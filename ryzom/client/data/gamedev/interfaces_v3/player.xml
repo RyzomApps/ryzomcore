@@ -126,6 +126,7 @@
 	<group id="header_opened" x="0" y="0" h="32" posref="TL TL" group_onclick_r="active_menu" group_params_r="menu=ui:interface:player_jauge_menu" group_onclick_l="self_target">
 		<!-- The Player Name -->
 		<view type="text" id="player_title" posref="BL BL" x="0" y="3" color="255 255 255 255" global_color="true" fontsize="11" shadow="true" hardtext="Refugee" line_maxw="140" over_extend_view_text="true" />
+		<group id="player_title_click" posref="BL BL" x="0" y="0" w="140" h="20" group_onclick_l="set" group_params_l="target_property=ui:interface:info_player_skills:active|value=1" />
 		<!-- PVP Tag Button -->
 		<instance template="t_pvp_tag_button" id="pvp_tag_button_0" tx="no_pvp.tga" mode="0" />
 		<instance template="t_pvp_tag_button" id="pvp_tag_button_1" tx="pvp_tag.tga" mode="1" />
