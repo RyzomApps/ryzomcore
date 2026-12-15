@@ -39,6 +39,25 @@ NLMISC_REGISTER_OBJECT(CViewBase, CCtrlButton, std::string, "button");
 namespace NLGUI
 {
 
+	namespace
+	{
+		// CViewRenderer has no outline primitive; draw a 1 px frame around the
+		// given rectangle with four quads using the blank texture, like
+		// CGroupTree::drawSelection().
+		void drawFocusFrame(CViewRenderer &rVR, sint layer, sint32 x, sint32 y, sint32 w, sint32 h, const CRGBA &color)
+		{
+			const sint32 blank = rVR.getBlankTextureId();
+			const sint32 left = x - 1;
+			const sint32 top = y - 1;
+			const sint32 right = x + w;
+			const sint32 bottom = y + h;
+			rVR.drawRotFlipBitmap(layer, left, top, w + 2, 1, 0, false, blank, color);
+			rVR.drawRotFlipBitmap(layer, left, bottom, w + 2, 1, 0, false, blank, color);
+			rVR.drawRotFlipBitmap(layer, left, y, 1, h, 0, false, blank, color);
+			rVR.drawRotFlipBitmap(layer, right, y, 1, h, 0, false, blank, color);
+		}
+	}
+
 	void CCtrlButton::setAlignFromString( const std::string &s )
 	{
 		_Align = 0;
@@ -84,6 +103,11 @@ namespace NLGUI
 		if( name == "tx_over" )
 		{
 			return CViewRenderer::getInstance()->getTextureNameFromId( _TextureIdOver );
+		}
+		else
+		if( name == "col_focus" )
+		{
+			return getColorFocusAsString();
 		}
 		else
 		if( name == "scale" )
@@ -140,6 +164,12 @@ namespace NLGUI
 			return;
 		}
 		else
+		if( name == "col_focus" )
+		{
+			setColorFocusAsString( value );
+			return;
+		}
+		else
 		if( name == "scale" )
 		{
 			bool b;
@@ -174,6 +204,8 @@ namespace NLGUI
 
 		xmlNewProp( node, BAD_CAST "tx_over",
 			BAD_CAST CViewRenderer::getInstance()->getTextureNameFromId( _TextureIdOver ).c_str() );
+
+		xmlNewProp( node, BAD_CAST "col_focus", BAD_CAST getColorFocusAsString().c_str() );
 
 		xmlNewProp( node, BAD_CAST "scale", BAD_CAST toString( _Scale ).c_str() );
 
@@ -230,6 +262,10 @@ namespace NLGUI
 		}
 
 		// *** Misc.
+		prop = (char*) xmlGetProp( cur, (xmlChar*)"col_focus" );
+		if (prop)
+			_ColorFocus = convertColor(prop);
+
 		prop = (char*) xmlGetProp( cur, (xmlChar*)"scale" );
 		_Scale = false;
 		if (prop)
@@ -359,6 +395,17 @@ namespace NLGUI
 								0, false,
 								nTxId,
 								color );
+
+		// Keyboard focus outline (1 px, color from col_focus), drawn just outside
+		// the button. The default color is transparent, so only skins that set
+		// col_focus show a frame. The +2 layer keeps it above the normal and over
+		// textures; clamp it to the renderer's valid range for extreme layers.
+		if (!editorMode && _ColorFocus.A != 0 && CWidgetManager::getInstance()->getCaptureKeyboard() == this)
+		{
+			sint focusLayer = (sint)_RenderLayer + 2;
+			NLMISC::clamp(focusLayer, VR_LAYER_MIN, VR_LAYER_MAX);
+			drawFocusFrame(rVR, focusLayer, _XReal, _YReal, _WReal, _HReal, _ColorFocus);
+		}
 
 		if ((_OverWhenPushed == false) && (_Pushed == true || (CWidgetManager::getInstance()->getCapturePointerLeft() == this)))
 			return;

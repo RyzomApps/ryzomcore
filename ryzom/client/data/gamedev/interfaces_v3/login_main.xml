@@ -24,8 +24,11 @@
 
 
 
+<!-- on_enter is the fallback when the focused control does not consume Return
+     (the Remember password checkbox). Edit boxes consume Return themselves and
+     keep their own onenter="on_login" below. -->
 <group id="checkpass" posref="MM MM" w="1024" h="768" active="false"
-  on_active="init_res_lod" on_deactive="uninit_res_lod" >
+  on_active="init_res_lod" on_deactive="uninit_res_lod" on_enter="on_login">
 
   <group id="content" x="0" y="0" w="1024" h="768" posref="TL TL" >
 
@@ -49,7 +52,7 @@
     <instance template="edit_box_widget_2" id="eb_login" posparent="log" posref="TM BM" w="292" h="48" fontsize="26" x="-4" y="-229"
     text_ref="BM BM" text_y="0"
     reset_focus_on_hide="false"  max_historic="0"
-    onenter="set_keyboard_focus" params="target=ui:login:checkpass:content:submit_gr:eb_password:eb|select_all=false"
+    onenter="on_login" params=""
     prompt="" enter_loose_focus="true" multi_line="false" max_num_chars="64" color="135 243 28 255" />
 
     <view type="text" id="tit_password" posref="TL BL" posparent="log" hardtext="uiPassword" fontsize="24" x="62" y="-293" color="208 212 182 255" />
@@ -66,7 +69,7 @@
     <instance template="edit_box_log" id="eb_login" posparent="txt_log" posref="BM TM" w="240" h="26" fontsize="12" x="0" y="-4"
     text_ref="BM BM" text_y="0"
     reset_focus_on_hide="false"  max_historic="0"
-    onenter="set_keyboard_focus" params="target=ui:login:checkpass:content:submit_gr:eb_password:eb|select_all=false"
+    onenter="on_login" params=""
     prompt="" enter_loose_focus="true" multi_line="false" max_num_chars="64" color="135 243 28 255" />
 
     <instance template="edit_box_log" id="eb_password" posparent="txt_pas" posref="BM TM" w="240" h="26" fontsize="12" x="0" y="-4"
@@ -80,7 +83,7 @@
     <ctrl type="button" id="cb_remember_pwd" button_type="toggle_button" pushed="false"
      posref="BL TL" posparent="eb_password" x="4" y="-6" tx_normal="w_slot_on.tga"
      tx_pushed="w_opacity_on.tga" tx_over="w_opacity_on.tga" color="255 255 255 255" col_pushed="255 255 255 255"
-     col_over="255 255 255 0" onclick_l="" params_l="" tooltip="" />
+     col_over="255 255 255 0" col_focus="%login_focus_color" onclick_l="" params_l="" tooltip="" />
     <view type="text" id="txt_remember_pwd" posref="BR BL" posparent="cb_remember_pwd" hardtext="uiRememberPassword" fontsize="12" x="6" y="-2" color="208 212 182 255" />
 
     <if flags="ryzom_classic" />

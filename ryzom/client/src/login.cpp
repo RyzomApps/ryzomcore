@@ -1561,17 +1561,29 @@ class CAHLoginTab : public IActionHandler
 
 		if (NLGUI::CDBManager::getInstance()->getDbProp("UI:VARIABLES:SCREEN")->getValue32() == UI_VARIABLES_SCREEN_CHECKPASS)
 		{
-			CCtrlBase *pCB = CWidgetManager::getInstance()->getCaptureKeyboard();
-			if (pCB != nullptr)
-			{
-				CCtrlBase *pNewCB;
-				string sID = pCB->getId();
-				if (sID == CTRL_EDITBOX_LOGIN)
-					pNewCB = dynamic_cast<CCtrlBase*>(CWidgetManager::getInstance()->getElementFromId(CTRL_EDITBOX_PASSWORD));
-				else
-					pNewCB = dynamic_cast<CCtrlBase*>(CWidgetManager::getInstance()->getElementFromId(CTRL_EDITBOX_LOGIN));
-				CWidgetManager::getInstance()->setCaptureKeyboard(pNewCB);
-			}
+			// Checkpass tab order: login -> password -> Remember password checkbox
+			// -> login. Unavailable controls (for example the Windows-only checkbox
+			// on other platforms) fall back to the login edit box. Edit boxes get the
+			// caret at the end of their text when focused with Tab.
+			CWidgetManager *pWM = CWidgetManager::getInstance();
+			CCtrlBase *pCB = pWM->getCaptureKeyboard();
+			if (pCB == nullptr)
+				return;
+
+			CCtrlBase *pNewCB = nullptr;
+			string sID = pCB->getId();
+			if (sID == CTRL_EDITBOX_LOGIN)
+				pNewCB = dynamic_cast<CCtrlBase*>(pWM->getElementFromId(CTRL_EDITBOX_PASSWORD));
+			else if (sID == CTRL_EDITBOX_PASSWORD)
+				pNewCB = dynamic_cast<CCtrlBase*>(pWM->getElementFromId(CTRL_CHECKBOX_REMEMBER));
+			if (pNewCB == nullptr || !pNewCB->getActive())
+				pNewCB = dynamic_cast<CCtrlBase*>(pWM->getElementFromId(CTRL_EDITBOX_LOGIN));
+			if (pNewCB == nullptr)
+				return;
+
+			pWM->setCaptureKeyboard(pNewCB);
+			if (CGroupEditBox *pGEB = dynamic_cast<CGroupEditBox*>(pNewCB))
+				pGEB->setCursorPos((sint32)pGEB->getInputStringRef().length());
 		}
 		else if (NLGUI::CDBManager::getInstance()->getDbProp("UI:VARIABLES:SCREEN")->getValue32() == UI_VARIABLES_SCREEN_CREATE_ACCOUNT)
 		{

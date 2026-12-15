@@ -765,6 +765,24 @@ namespace NLGUI
 
 
 		}
+		else if (event.getType() == NLGUI::CEventDescriptor::key)
+		{
+			const NLGUI::CEventDescriptorKey &keyEvent = (const NLGUI::CEventDescriptorKey &)event;
+			// Space activates the keyboard-focused button like a left click. Consume
+			// auto-repeat keydowns so holding Space does not toggle repeatedly.
+			if (keyEvent.getKeyEventType() == NLGUI::CEventDescriptorKey::keydown && keyEvent.getKey() == NLMISC::KeySPACE && !keyEvent.getKeyCtrl() && !keyEvent.getKeyAlt())
+			{
+				if (keyEvent.getKeyFirstTime())
+				{
+					if (_Type == ToggleButton)
+						_Pushed = !_Pushed;
+					else if (_Type == RadioButton)
+						setPushed(true);
+					runLeftClickAction();
+				}
+				return true;
+			}
+		}
 		else if (event.getType() == NLGUI::CEventDescriptor::system)
 		{
 			const NLGUI::CEventDescriptorSystem &systemEvent = (const NLGUI::CEventDescriptorSystem &) event;
@@ -978,7 +996,6 @@ namespace NLGUI
 			_Over = false;
 		}
 	}
-
 
 	// ***************************************************************************
 	void CCtrlBaseButton::runLeftClickAction()

@@ -536,5 +536,6 @@ This MUST follow the Enum MISSION_DESC::TIconId
 <define id="sta_color" value="255 0 255 255" />
 <define id="sap_color" value="72 255 0 255" />
 <define id="focus_color" value="0 128 255 255" />
+<define id="login_focus_color" value="134 241 28 255" />
 <define id="bulk_color" value="215 185 75 255" />
 </interface_config>

@@ -41,7 +41,7 @@ namespace NLGUI
         DECLARE_UI_CLASS( CCtrlButton )
 
 		/// Constructor
-		CCtrlButton(const TCtorParam &param) : CCtrlBaseButton(param)
+		CCtrlButton(const TCtorParam &param) : CCtrlBaseButton(param), _ColorFocus(0, 0, 0, 0)
 		{
 			_Scale = false;
 			_Align = 0;
@@ -64,6 +64,15 @@ namespace NLGUI
 
 		// Display part
 		virtual void draw() NL_OVERRIDE;
+
+		void setColorFocus(NLMISC::CRGBA col) { _ColorFocus = col; }
+		NLMISC::CRGBA getColorFocus() const { return _ColorFocus; }
+		std::string getColorFocusAsString() const
+		{
+			return NLMISC::toString(_ColorFocus.R) + " " + NLMISC::toString(_ColorFocus.G) + " " +
+				NLMISC::toString(_ColorFocus.B) + " " + NLMISC::toString(_ColorFocus.A);
+		}
+		void setColorFocusAsString(const std::string &col) { _ColorFocus = convertColor(col.c_str()); }
 
 		void setTexture (const std::string&name);
 		void setTexturePushed (const std::string&name);
@@ -90,6 +99,8 @@ namespace NLGUI
 			REFLECT_STRING("texture", getTexture, setTexture);
 			REFLECT_STRING("texture_pushed", getTexturePushed, setTexturePushed);
 			REFLECT_STRING("texture_over", getTextureOver, setTextureOver);
+			REFLECT_STRING("col_focus", getColorFocusAsString, setColorFocusAsString);
+			REFLECT_RGBA("col_focus_rgba", getColorFocus, setColorFocus);
 			REFLECT_BOOL("scale", getScale, setScale);
 		REFLECT_EXPORT_END
 
@@ -101,6 +112,7 @@ namespace NLGUI
 
 	private:
 
+		NLMISC::CRGBA	_ColorFocus;
 		bool	_Scale;
 		sint32	_Align;		/// 1st bit - Left/Right (0/1) 2nd bit - Bottom/Top (0/1)
 	};

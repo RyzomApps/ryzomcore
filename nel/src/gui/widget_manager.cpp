@@ -2451,13 +2451,14 @@ namespace NLGUI
 				// if the captured keyboard is in this Modal window, then must handle him in priority
 				if( getCaptureKeyboard() && getCaptureKeyboard()->getRootWindow()==tw)
 				{
-					bool result = getCaptureKeyboard()->handleEvent(evnt);
+					handled = getCaptureKeyboard()->handleEvent(evnt);
 					CDBManager::getInstance()->flushObserverCalls();
-					return result;
 				}
-				else
+				if( !handled )
 				{
-					// The window or modal control the OnEnter. Execute, and don't go to the chat.
+					// The captured control did not consume Return (for example a button
+					// focused with Tab); fall back to the window OnEnter. Edit boxes consume
+					// Return themselves and already ran their own onenter.
 					CAHManager::getInstance()->runActionHandler(tw->getAHOnEnter(), tw, tw->getAHOnEnterParams());
 					handled= true;
 				}

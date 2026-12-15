@@ -34,6 +34,7 @@ void CEventDescriptorKey::init(const NLMISC::CEventKey &ev)
 	_CtrlState = (ev.Button & NLMISC::ctrlKeyButton) != 0;
 	_ShiftState = (ev.Button & NLMISC::shiftKeyButton) != 0;
 	_AltState = (ev.Button & NLMISC::altKeyButton) != 0;
+	_FirstTime = false;
 	if (ev == NLMISC::EventCharId)
 	{
 		_KeyEvent = keychar;
@@ -48,6 +49,7 @@ void CEventDescriptorKey::init(const NLMISC::CEventKey &ev)
 	{
 		_KeyEvent = keydown;
 		_Key = ((const NLMISC::CEventKeyDown &) ev).Key;
+		_FirstTime = ((const NLMISC::CEventKeyDown &) ev).FirstTime;
 	}
 	else if (ev == NLMISC::EventStringId)
 	{

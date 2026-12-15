@@ -64,12 +64,12 @@ public:
 		keystring, // a string has been sent. The string is a utf-8 string
 		unknown, // uninitialized event
 	};
-	CEventDescriptorKey() : _KeyEvent(unknown), _CtrlState(false), _ShiftState(false), _AltState(false), _Char(0)
+	CEventDescriptorKey() : _KeyEvent(unknown), _CtrlState(false), _ShiftState(false), _AltState(false), _FirstTime(false), _Char(0)
 	{
 		_EventType = key;
 	}
 	// ctrcuct from a CEventKey obj
-	CEventDescriptorKey(const NLMISC::CEventKey &ev) : _KeyEvent(unknown)
+	CEventDescriptorKey(const NLMISC::CEventKey &ev) : _KeyEvent(unknown), _FirstTime(false)
 	{
 		_EventType = key;
 		init(ev);
@@ -106,6 +106,13 @@ public:
 	{
 		return _AltState;
 	}
+	// return true if this keydown is the initial press, not an auto-repeat
+	// (only valid for keydown events)
+	bool getKeyFirstTime() const
+	{
+		nlassert(_KeyEvent == keydown);
+		return _FirstTime;
+	}
 
 	// return true if key was pressed or held down at a time of this event
 	bool isShiftDown()
@@ -139,6 +146,7 @@ private:
 	bool		    _CtrlState;
 	bool			_ShiftState;
 	bool			_AltState;
+	bool			_FirstTime;
 	union
 	{
 		NLMISC::TKey	_Key;
