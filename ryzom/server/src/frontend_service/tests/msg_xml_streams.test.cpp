@@ -173,11 +173,12 @@ TEST(MsgXmlStreams, SignatureLeavesTheClassesOut)
 	}
 	writeFile(dir + "/repository_crlf.xml", repositoryCrlf);
 	CHECK(CGenericXmlMsgHeaderManager::getSignature(dir + "/repository_crlf.xml", false) == md5Of(old));
-	// and so does database.xml: the MD5 of the file as it was when the comment was written (ryzomcore4 0c484611d)
+	// and so does database.xml: the MD5 of the file as it was when the comment was written (ryzomcore4 0c484611d,
+	// written again for what Classic+ patch 31 says, classic/shard/core4-current 137dcd64af)
 	const std::string database = readFile(RYZOM_DATABASE_XML);
 	CHECK(withoutDeployedSignature(database) != database);
-	CHECK(CGenericXmlMsgHeaderManager::getDatabaseSignature(RYZOM_DATABASE_XML, false).toString() == "decfd6a15c0cce2214fd5de706af0430");
-	CHECK(CGenericXmlMsgHeaderManager::getDatabaseSignature(RYZOM_DATABASE_XML, true).toString() == "decfd6a15c0cce2214fd5de706af0430");
+	CHECK(CGenericXmlMsgHeaderManager::getDatabaseSignature(RYZOM_DATABASE_XML, false).toString() == "db49dd6dcb4e8584bb906ed699c620bc");
+	CHECK(CGenericXmlMsgHeaderManager::getDatabaseSignature(RYZOM_DATABASE_XML, true).toString() == "db49dd6dcb4e8584bb906ed699c620bc");
 
 	// More classes, more attributes, tabs, several attributes on a line, a class on the last line without a line end
 	const std::string plain = "<client_messages_description>\n\t<branch name=\"A\">\n\t\t<leaf name=\"X\" description=\"a stream=of words\"/>\n\t\t<leaf name=\"Y\" format=\"u8\"/>\n\t</branch>\n  <leaf name=\"C\"/>\n</client_messages_description>\n";
