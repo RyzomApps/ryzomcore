@@ -1,0 +1,14 @@
+# Classic+ fishing spots, version 1 (stage 1 data placeholder).
+#
+# One line per fishing spot:
+#   spot <visualSheet> <x> <y> <radiusMetres> <stock> <respawnSeconds> <lootTableSheet> # comment
+#
+# x/y are the mainland coordinates in metres (the mirror stores millimetres).
+# Place each spot in the water, a little inside the water next to the coast (about 1-3 m from
+# the shoreline), so a player on the shore is inside FishingRange (default 3 m + radius) without
+# entering the water. The player must not swim; the server rejects fishing while isInWater().
+# Water positions can be checked with the client/PACS water detection (isWaterPosition); EGS
+# has no terrain water map and trusts this static data.
+# visualSheet reuses the forage_source entity type in stage 1 (for example 0_0.forage_source);
+# the final sheet and the spot positions come with the leveldesign data (FI-02/FI-10).
+# No spots are active until the owner adds data and sets FishingEnabled=1.

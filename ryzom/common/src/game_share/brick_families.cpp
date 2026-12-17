@@ -32,6 +32,7 @@ namespace BRICK_FAMILIES
 	NL_BEGIN_STRING_CONVERSION_TABLE (TBrickFamily)
 		// root
 		NL_STRING_CONVERSION_TABLE_ENTRY(BFPA)
+		NL_STRING_CONVERSION_TABLE_ENTRY(BFIA)
 
 		NL_STRING_CONVERSION_TABLE_ENTRY(BMPA)
 
@@ -607,6 +608,8 @@ namespace BRICK_FAMILIES
 			return BRICK_TYPE::FORAGE_PROSPECTION;
 		else if(rootFamily>=BeginForageExtraction && rootFamily<=EndForageExtraction)
 			return BRICK_TYPE::FORAGE_EXTRACTION;
+		else if(rootFamily>=BeginFishing && rootFamily<=EndFishing)
+			return BRICK_TYPE::FISHING;
 		else if(rootFamily>=BeginSpecialPowers && rootFamily<=EndSpecialPowers)
 			return BRICK_TYPE::SPECIAL_POWER;
 		else if (rootFamily >= BeginProcEnchantement && rootFamily <=EndProcEnchantement)

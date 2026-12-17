@@ -41,6 +41,8 @@ extern NLMISC::CVariable<bool>					EnchantSystemEnabled;
 extern NLMISC::CVariable<bool>					ForageSystemEnabled;
 extern NLMISC::CVariable<bool>					CraftSystemEnabled;
 extern NLMISC::CVariable<bool>					HarvestSystemEnabled;
+extern NLMISC::CVariable<bool>					FishingEnabled;
+extern NLMISC::CVariable<std::string>			FishingSpotsFile;
 
 /// MISC
 extern NLMISC::CVariable<uint32>				DelayBeforeItemTP;

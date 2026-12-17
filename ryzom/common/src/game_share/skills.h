@@ -24,7 +24,7 @@
 
 #include <string.h>
 
-// NbSkills in enum : 225 Report this in database.xls
+// NbSkills in enum : 226 Report this in database.xls
 // BRIANCODE - adding an "any" enum AFTER NUM_SKILLS so I can check if "any" skill is level X or higher (for example)
 
 namespace SKILLS
@@ -259,6 +259,9 @@ namespace SKILLS
 		SMOEA,
 		SMOEAE,
 		SMOEAEM,
+
+		// FISHING
+		SFI,
 
 		NUM_SKILLS,
 		unknown,

@@ -41,6 +41,7 @@ namespace BRICK_TYPE
 		SPECIAL_POWER,
 		PROC_ENCHANTEMENT,
 		TIMED_ACTION,
+		FISHING,
 		BRICK_TYPE_COUNT,
 		BONUS,
 		UNKNOWN // Warning: Shouldn't exceed 32

@@ -1,0 +1,128 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  Ryzom Core contributors
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#include "stdpch.h"
+#include "fishing.h"
+
+namespace FISHING {
+CFishingSession::CFishingSession()
+{
+	reset();
+}
+
+void CFishingSession::reset()
+{
+	_Phase = PhaseNone;
+	_Outcome = OutcomeNone;
+	_StartCycle = 0;
+	_BiteCycle = 0;
+	_WindowEndCycle = 0;
+	_EndCycle = 0;
+}
+
+bool CFishingSession::begin(const SConfig &config, NLMISC::TGameCycle now, sint32 biteDelay)
+{
+	if (isActive())
+		return false;
+	if (biteDelay < 0)
+		return false;
+
+	_Config = config;
+	_Phase = PhaseWaiting;
+	_Outcome = OutcomeNone;
+	_StartCycle = now;
+	_BiteCycle = now + (NLMISC::TGameCycle)biteDelay;
+	_WindowEndCycle = 0;
+
+	// The session must at least outlive the bite window and its slack.
+	const NLMISC::TGameCycle needed = (NLMISC::TGameCycle)biteDelay + _Config.StrikeWindow + _Config.StrikeSlack + 1;
+	_EndCycle = now + std::max(_Config.MaxDuration, needed);
+	return true;
+}
+
+bool CFishingSession::isStrikeAccepted(NLMISC::TGameCycle now) const
+{
+	return _Phase == PhaseBite && now >= _BiteCycle && now <= _WindowEndCycle + _Config.StrikeSlack;
+}
+
+SEvent CFishingSession::update(NLMISC::TGameCycle now)
+{
+	if (_Phase == PhaseWaiting)
+	{
+		if (now >= _BiteCycle)
+		{
+			_Phase = PhaseBite;
+			// The window opens at the absolute bite cycle, not at the tick that noticed it.
+			_WindowEndCycle = _BiteCycle + _Config.StrikeWindow;
+			return SEvent(EventBiteStarted);
+		}
+	}
+	else if (_Phase == PhaseBite)
+	{
+		if (now > _WindowEndCycle + _Config.StrikeSlack)
+		{
+			_Phase = PhaseDone;
+			_Outcome = OutcomeSpooked;
+			return SEvent(EventOutcome, OutcomeSpooked);
+		}
+	}
+
+	if (isActive() && now > _EndCycle)
+	{
+		_Phase = PhaseDone;
+		_Outcome = OutcomeExpired;
+		return SEvent(EventOutcome, OutcomeExpired);
+	}
+
+	return SEvent();
+}
+
+SEvent CFishingSession::onAction(EAction action, NLMISC::TGameCycle now)
+{
+	if (action != ActionStrike || !isActive())
+		return SEvent();
+
+	if (_Phase == PhaseWaiting)
+	{
+		// Too early, before the bite: the fish is spooked.
+		_Phase = PhaseDone;
+		_Outcome = OutcomeSpooked;
+		return SEvent(EventStrikeResult, OutcomeSpooked);
+	}
+
+	if (isStrikeAccepted(now))
+	{
+		_Phase = PhaseDone;
+		_Outcome = OutcomeLanded;
+		return SEvent(EventStrikeResult, OutcomeLanded);
+	}
+
+	_Phase = PhaseDone;
+	_Outcome = OutcomeSpooked;
+	return SEvent(EventStrikeResult, OutcomeSpooked);
+}
+
+void CFishingSession::abort()
+{
+	if (!isActive())
+		return;
+
+	_Phase = PhaseDone;
+	_Outcome = OutcomeAborted;
+}
+}
+
+/* End of fishing.cpp */

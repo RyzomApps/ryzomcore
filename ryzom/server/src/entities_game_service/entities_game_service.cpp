@@ -88,6 +88,7 @@
 #include "phrase_manager/magic_phrase.h"
 
 #include "harvest_source.h"
+#include "fishing_spot.h"
 #include "weather_everywhere.h"
 
 #include "player_manager/character_respawn_points.h"
@@ -791,6 +792,10 @@ void CPlayerService::egsUpdate()
 	{
 		H_AUTO(CHarvestSourceManager_tickUpdate)
 		CHarvestSourceManager::getInstance()->tickUpdate();
+	}
+	{
+		H_AUTO(CFishingSpotManager_tickUpdate)
+		CFishingSpotManager::getInstance()->tickUpdate();
 	}
 	STL_ALLOC_TEST
 	{
@@ -1940,6 +1945,7 @@ void CPlayerService::release()
 
 	CCommonShardCallbacks::release();
 	CHarvestSourceManager::release();
+	CFishingSpotManager::release();
 	CEnvironmentalEffectManager::release();
 
 	if (!packingSheets) CPVPManager::release();

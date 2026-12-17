@@ -127,3 +127,7 @@ IF(WITH_PCH AND NOT MINGW) # FIXME: PCH too large (> 130MB), crashes cc1plus und
 ENDIF()
 
 INSTALL(TARGETS ryzom_entities_game_service RUNTIME DESTINATION sbin COMPONENT services)
+
+IF (WITH_NEL_TESTS OR WITH_TESTING)
+    ADD_SUBDIRECTORY(tests)
+ENDIF ()

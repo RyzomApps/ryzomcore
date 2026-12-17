@@ -286,6 +286,7 @@ public:
 	bool							isForageProspection() const;
 	// true if the brick is Forage Extraction Brick, according to BrickFamily
 	bool							isForageExtraction() const;
+	bool							isFishing() const;
 	// true if the brick is SpecialPower Brick, according to BrickFamily
 	bool							isSpecialPower() const;
 	// true if the brick is Enchantment Brick, according to BrickFamily

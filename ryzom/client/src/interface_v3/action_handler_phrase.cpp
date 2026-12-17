@@ -1415,6 +1415,21 @@ public:
 
 						UserEntity->executeCombatWithPhrase(target, memoryLine, memoryIndex, cyclic);
 					}
+					// Fishing: cast from the shore, never auto-move into the water
+					else if (rootBrick->isFishing())
+					{
+						if (UserEntity->isSwimming())
+						{
+							string msg = CI18N::get("msgNoCastWhileSwimming");
+							string cat = getStringCategory(msg, msg);
+							pIM->displaySystemInfo(msg, cat);
+							return;
+						}
+						UserEntity->disableFollow();
+						UserEntity->resetAnyMoveTo();
+						pPM->clientExecute(memoryLine, memoryIndex, cyclic);
+						pPM->sendExecuteToServer(memoryLine, memoryIndex, cyclic);
+					}
 					// else can cast soon!
 					else if (rootBrick->isForageExtraction() && (!UserEntity->isRiding())) // if mounted, send directly to server (without moving) to receive the error message
 					{

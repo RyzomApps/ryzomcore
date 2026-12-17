@@ -562,6 +562,14 @@ namespace BRICK_FAMILIES
 
 		EndForageExtraction = EndForageExtractionCredit,
 
+		// FISHING
+		// *******
+		BeginFishing,
+			BeginFishingRoot = BeginFishing,
+				BFIA = BeginFishingRoot,
+			EndFishingRoot = BFIA,
+		EndFishing = EndFishingRoot,
+
 		// HARVEST
 		// ********
 		BeginHarvest,
@@ -746,6 +754,7 @@ namespace BRICK_FAMILIES
 			(family >= BeginHarvestRoot && family <=EndHarvestRoot) ||
 			(family >= BeginForageProspectionRoot && family <=EndForageProspectionRoot) ||
 			(family >= BeginForageExtractionRoot && family <=EndForageExtractionRoot) ||
+			(family >= BeginFishingRoot && family <=EndFishingRoot) ||
 			(family >= BeginPowerRoot && family <=EndPowerRoot) ||
 			(family >= BeginProcEnchantement && family <=EndProcEnchantement)
 			) ;

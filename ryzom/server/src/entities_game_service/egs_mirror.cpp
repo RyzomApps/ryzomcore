@@ -27,6 +27,7 @@
 #include "guild_manager/guild_manager.h"
 
 #include "harvest_source.h"
+#include "fishing_spot.h"
 
 #include <vector>
 
@@ -217,6 +218,8 @@ void cbMirrorReadyForAddEntity( CMirror *mirror )
 		const TDeclaredEntityRange& range = GET_ENTITY_TYPE_RANGE(it);
 		(new CHarvestSourceManager())->init( range.baseIndex(), range.size() );
 	}
+	// Classic+: fishing spots reuse the forage source rows, loaded from FishingSpotsFile
+	CFishingSpotManager::getInstance()->init();
 	{
 		/************************************************************************/
 		/* Add here all types managed as environmental effects

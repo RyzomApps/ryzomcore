@@ -513,6 +513,12 @@ bool							CSBrickSheet::isForageExtraction() const
 }
 
 // ***************************************************************************
+bool							CSBrickSheet::isFishing() const
+{
+	return BRICK_FAMILIES::brickType(BrickFamily) == BRICK_TYPE::FISHING;
+}
+
+// ***************************************************************************
 bool							CSBrickSheet::isSpecialPower() const
 {
 	return BRICK_FAMILIES::brickType(BrickFamily) == BRICK_TYPE::SPECIAL_POWER;
