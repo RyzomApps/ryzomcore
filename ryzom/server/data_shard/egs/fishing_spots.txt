@@ -12,3 +12,7 @@
 # visualSheet reuses the forage_source entity type in stage 1 (for example 0_0.forage_source);
 # the final sheet and the spot positions come with the leveldesign data (FI-02/FI-10).
 # No spots are active until the owner adds data and sets FishingEnabled=1.
+
+# Test spot (owner, 2026-12-17): angler stands on land at 16662,-24631, the spot is in the water
+# at 16654,-24634 (8.54 m, cast over the shore). Radius 7 m + FishingRange 3 m = 10 m reach.
+spot 0_0.forage_source 16654 -24634 7.0 5 60 0 # test spot: owner shore/water coordinates
