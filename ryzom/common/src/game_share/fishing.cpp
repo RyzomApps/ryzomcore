@@ -32,6 +32,12 @@ void CFishingSession::reset()
 	_WindowEndCycle = 0;
 	_EndCycle = 0;
 	_BiteWillCome = true;
+	_FishStamina = 0;
+	_InitialStamina = 0;
+	_LineHealth = 0;
+	_PullsDone = 0;
+	_PullWindowEndCycle = 0;
+	_FightRestCycle = 0;
 }
 
 bool CFishingSession::begin(const SConfig &config, NLMISC::TGameCycle now, sint32 biteDelay, bool biteWillCome)
@@ -88,6 +94,21 @@ SEvent CFishingSession::update(NLMISC::TGameCycle now)
 			return SEvent(EventOutcome, OutcomeSpooked);
 		}
 	}
+	else if (_Phase == PhaseDrill)
+	{
+		if (_PullWindowEndCycle != 0)
+		{
+			// The fish is pulling and the player did not answer in time.
+			if (now > _PullWindowEndCycle + _Config.FightSlack)
+				return crackLine(now, EventOutcome);
+		}
+		else if (now >= _FightRestCycle)
+		{
+			// The fish starts the next pull.
+			_PullWindowEndCycle = now + _Config.FightWindow;
+			return SEvent(EventDrillPullStarted);
+		}
+	}
 
 	if (isActive() && now > _EndCycle)
 	{
@@ -103,6 +124,9 @@ SEvent CFishingSession::onAction(EAction action, NLMISC::TGameCycle now)
 {
 	if (action != ActionStrike || !isActive())
 		return SEvent();
+
+	if (_Phase == PhaseDrill)
+		return onDrillClick(now);
 
 	if (_Phase == PhaseWaiting)
 	{
@@ -120,6 +144,9 @@ SEvent CFishingSession::onAction(EAction action, NLMISC::TGameCycle now)
 
 	if (isStrikeAccepted(now))
 	{
+		if (_Config.FightPulls > 0)
+			return enterDrill(now);
+
 		_Phase = PhaseDone;
 		_Outcome = OutcomeLanded;
 		return SEvent(EventStrikeResult, OutcomeLanded);
@@ -128,6 +155,62 @@ SEvent CFishingSession::onAction(EAction action, NLMISC::TGameCycle now)
 	_Phase = PhaseDone;
 	_Outcome = OutcomeSpooked;
 	return SEvent(EventStrikeResult, OutcomeSpooked);
+}
+
+SEvent CFishingSession::enterDrill(NLMISC::TGameCycle now)
+{
+	_Phase = PhaseDrill;
+	_Outcome = OutcomeNone;
+	_FishStamina = _Config.FightPulls;
+	_InitialStamina = _Config.FightPulls;
+	_LineHealth = _Config.FightMaxMissed;
+	_PullsDone = 0;
+	_FightRestCycle = 0;
+	// The fish is hooked and starts pulling at once.
+	_PullWindowEndCycle = now + _Config.FightWindow;
+
+	// The fight must fit into the session: reserve a full pull budget on top of the hard limit.
+	const NLMISC::TGameCycle needed = (NLMISC::TGameCycle)_Config.FightPulls * (_Config.FightWindow + _Config.FightSlack + _Config.FightRestDelay) + 1;
+	_EndCycle = std::max(_EndCycle, now + needed);
+	return SEvent(EventDrillPullStarted);
+}
+
+SEvent CFishingSession::onDrillClick(NLMISC::TGameCycle now)
+{
+	if (_PullWindowEndCycle != 0 && now <= _PullWindowEndCycle + _Config.FightSlack)
+	{
+		// The pull was answered: the fish tires by one stamina step.
+		++_PullsDone;
+		--_FishStamina;
+		_PullWindowEndCycle = 0;
+		if (_FishStamina <= 0)
+		{
+			_Phase = PhaseDone;
+			_Outcome = OutcomeLanded;
+			return SEvent(EventStrikeResult, OutcomeLanded);
+		}
+		_FightRestCycle = now + _Config.FightRestDelay;
+		return SEvent();
+	}
+
+	// Clicked while the fish was not pulling: that cracks the line.
+	return crackLine(now, EventStrikeResult);
+}
+
+SEvent CFishingSession::crackLine(NLMISC::TGameCycle now, EEvent eventType)
+{
+	--_LineHealth;
+	_PullWindowEndCycle = 0;
+	if (_LineHealth < 0)
+	{
+		_Phase = PhaseDone;
+		_Outcome = OutcomeLost;
+		return SEvent(eventType, OutcomeLost);
+	}
+	// The fish had a moment of quiet and takes back some strength, never past its starting stamina.
+	_FishStamina = std::min(_FishStamina + _Config.FightRecovery, _InitialStamina);
+	_FightRestCycle = now + _Config.FightRestDelay;
+	return SEvent(EventDrillLineStrain);
 }
 
 void CFishingSession::abort()

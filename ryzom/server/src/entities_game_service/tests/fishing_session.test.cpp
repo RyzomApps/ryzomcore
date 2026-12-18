@@ -33,6 +33,20 @@ SConfig makeConfig(TGameCycle window = 15, TGameCycle slack = 3, TGameCycle maxD
 	config.MaxDuration = maxDuration;
 	return config;
 }
+
+// A config that arms the stage-2 drill: two answered pulls land the fish, one missed pull cracks
+// the line once, the line takes one miss before the fish is lost.
+SConfig makeDrillConfig(sint32 pulls = 2, sint32 maxMissed = 1, sint32 recovery = 0)
+{
+	SConfig config = makeConfig();
+	config.FightPulls = pulls;
+	config.FightMaxMissed = maxMissed;
+	config.FightWindow = 10;
+	config.FightSlack = 3;
+	config.FightRestDelay = 5;
+	config.FightRecovery = recovery;
+	return config;
+}
 }
 
 TEST(FishingSession, BeginsInWaitingAndOpensBiteAtAbsoluteCycle)
@@ -226,4 +240,170 @@ TEST(FishingSession, StageOneIgnoresTheLaterStageActions)
 	EXPECT_EQ(EventNone, session.onAction(ActionGive, 12).Type);
 	EXPECT_EQ(EventNone, session.onAction(ActionReel, 12).Type);
 	EXPECT_TRUE(session.isActive());
+}
+
+TEST(FishingSession, LandedStrikeWithoutDrillConfigLandsAtOnce)
+{
+	// FightPulls == 0 is the default: the proven stage-1 path is untouched.
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeConfig(), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+
+	const SEvent result = session.onAction(ActionStrike, 20);
+	EXPECT_EQ(EventStrikeResult, result.Type);
+	EXPECT_EQ(OutcomeLanded, result.Outcome);
+	EXPECT_EQ(PhaseDone, session.phase());
+}
+
+TEST(FishingSession, LandedStrikeWithDrillStartsTheFight)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeDrillConfig(), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+
+	const SEvent start = session.onAction(ActionStrike, 20);
+	EXPECT_EQ(EventDrillPullStarted, start.Type);
+	EXPECT_EQ(OutcomeNone, start.Outcome);
+	EXPECT_EQ(PhaseDrill, session.phase());
+	EXPECT_TRUE(session.isActive());
+	EXPECT_EQ(2, session.fishStamina());
+	EXPECT_EQ(1, session.lineHealth());
+	EXPECT_EQ(0, session.pullsDone());
+	// The first pull window opens right at the strike.
+	EXPECT_EQ(30u, session.pullWindowEndCycle());
+	// The session must outlive the full pull budget (2 * (10 + 3 + 5) + 1 = 37 from the strike).
+	EXPECT_GE(session.endCycle(), 57u);
+}
+
+TEST(FishingSession, DrillLandsAfterAllPullsAreAnswered)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeDrillConfig(), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	ASSERT_EQ(EventDrillPullStarted, session.onAction(ActionStrike, 20).Type);
+
+	// First pull answered at the very end of the window (slack inclusive).
+	const SEvent first = session.onAction(ActionStrike, 33);
+	EXPECT_EQ(EventNone, first.Type);
+	EXPECT_EQ(PhaseDrill, session.phase());
+	EXPECT_EQ(1, session.pullsDone());
+	EXPECT_EQ(1, session.fishStamina());
+	// The fish rests between the pulls: no window is open.
+	EXPECT_EQ(0u, session.pullWindowEndCycle());
+	EXPECT_EQ(EventNone, session.update(35).Type);
+
+	// The next pull starts when the rest is over and is answered inside its window.
+	const SEvent pull = session.update(38);
+	EXPECT_EQ(EventDrillPullStarted, pull.Type);
+	EXPECT_EQ(48u, session.pullWindowEndCycle());
+
+	const SEvent result = session.onAction(ActionStrike, 48);
+	EXPECT_EQ(EventStrikeResult, result.Type);
+	EXPECT_EQ(OutcomeLanded, result.Outcome);
+	EXPECT_EQ(PhaseDone, session.phase());
+	EXPECT_FALSE(session.isActive());
+}
+
+TEST(FishingSession, DrillMissedPullCracksTheLineAndLostFollows)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeDrillConfig(), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	ASSERT_EQ(EventDrillPullStarted, session.onAction(ActionStrike, 20).Type);
+
+	// The player does not answer the first pull: the line takes the strain, the fish is still on.
+	const SEvent strain = session.update(34);
+	EXPECT_EQ(EventDrillLineStrain, strain.Type);
+	EXPECT_EQ(PhaseDrill, session.phase());
+	EXPECT_EQ(0, session.lineHealth());
+	// After the strain the fish rests until 39 and pulls again.
+	const SEvent pull = session.update(40);
+	EXPECT_EQ(EventDrillPullStarted, pull.Type);
+	EXPECT_EQ(50u, session.pullWindowEndCycle());
+
+	// The second missed pull costs the fish.
+	const SEvent lost = session.update(54);
+	EXPECT_EQ(EventOutcome, lost.Type);
+	EXPECT_EQ(OutcomeLost, lost.Outcome);
+	EXPECT_EQ(PhaseDone, session.phase());
+	EXPECT_FALSE(session.isActive());
+}
+
+TEST(FishingSession, DrillEarlyClickDuringRestCracksTheLine)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeDrillConfig(), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	ASSERT_EQ(EventDrillPullStarted, session.onAction(ActionStrike, 20).Type);
+
+	// Answer the first pull, then click during the rest (window closed, rest ends 35):
+	// yanking on a quiet line strains it.
+	ASSERT_EQ(EventNone, session.onAction(ActionStrike, 30).Type);
+	const SEvent strain = session.onAction(ActionStrike, 33);
+	EXPECT_EQ(EventDrillLineStrain, strain.Type);
+	EXPECT_EQ(OutcomeNone, strain.Outcome);
+	EXPECT_EQ(0, session.lineHealth());
+	EXPECT_EQ(PhaseDrill, session.phase());
+
+	// With no line health left, the next missed window loses the fish.
+	const SEvent pull = session.update(45);
+	EXPECT_EQ(EventDrillPullStarted, pull.Type);
+	const SEvent lost = session.update(59);
+	EXPECT_EQ(EventOutcome, lost.Type);
+	EXPECT_EQ(OutcomeLost, lost.Outcome);
+	EXPECT_EQ(PhaseDone, session.phase());
+}
+
+TEST(FishingSession, DrillRecoveryRefillsButNeverPastStartingStamina)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeDrillConfig(3, 1, 2), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	ASSERT_EQ(EventDrillPullStarted, session.onAction(ActionStrike, 20).Type);
+
+	// Answer one pull (3 -> 2, rest ends 35, next pull at 40), then miss that one
+	// (2 + 2 recovery, capped at 3).
+	ASSERT_EQ(EventNone, session.onAction(ActionStrike, 30).Type);
+	ASSERT_EQ(EventDrillPullStarted, session.update(40).Type);
+	const SEvent strain = session.update(54);
+	EXPECT_EQ(EventDrillLineStrain, strain.Type);
+	EXPECT_EQ(3, session.fishStamina());
+	EXPECT_EQ(1, session.pullsDone());
+}
+
+TEST(FishingSession, DrillExpiryReadsAsLostFish)
+{
+	// A long enough session that the fight itself never ends.
+	CFishingSession session;
+	SConfig config = makeDrillConfig(2, 100);
+	config.MaxDuration = 40;
+	ASSERT_TRUE(session.begin(config, 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+
+	// The drill extends the end cycle (2 * 18 + 1 = 37 from the strike at 20 -> 57 > 40).
+	const SEvent start = session.onAction(ActionStrike, 20);
+	EXPECT_EQ(EventDrillPullStarted, start.Type);
+	EXPECT_EQ(57u, session.endCycle());
+
+	// Answer pulls until the extended session runs out at 57.
+	ASSERT_EQ(EventNone, session.onAction(ActionStrike, 30).Type);
+	const SEvent pull = session.update(45);
+	ASSERT_EQ(EventDrillPullStarted, pull.Type);
+	const SEvent expired = session.update(58);
+	EXPECT_EQ(EventOutcome, expired.Type);
+	EXPECT_EQ(OutcomeExpired, expired.Outcome);
+}
+
+TEST(FishingSession, DrillMissedWindowIsNotSpooked)
+{
+	// The spooked outcome belongs to the bite window only; the drill never reports it.
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeDrillConfig(1, 5), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	ASSERT_EQ(EventDrillPullStarted, session.onAction(ActionStrike, 20).Type);
+
+	const SEvent strain = session.update(34);
+	EXPECT_EQ(EventDrillLineStrain, strain.Type);
+	EXPECT_NE(OutcomeSpooked, strain.Outcome);
+	EXPECT_EQ(4, session.lineHealth());
 }

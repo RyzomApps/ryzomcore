@@ -41,6 +41,7 @@
 #include "nel/misc/random.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <sstream>
 #include <string>
 
@@ -67,6 +68,20 @@ CVariable<float> FishingBiteChanceStockBonus("egs", "FishingBiteChanceStockBonus
 CVariable<float> FishingQualitySkillRatio("egs", "FishingQualitySkillRatio", "Fishing: fish quality bonus as a ratio of the fishing skill value", 0.2f, 0, true);
 CVariable<float> FishingXPFactor("egs", "FishingXPFactor", "Fishing: XP factor of one landed catch", 5.0f, 0, true);
 CVariable<float> FishingRodWearFactor("egs", "FishingRodWearFactor", "Fishing: wear of the rod per landed catch", 1.0f, 0, true);
+
+/*
+ * Stage-2 drill tuning (Mapping.md, section 4). Default off: a shard enables the fight explicitly.
+ * A landed strike then enters the drill: the fish pulls in bursts and every burst must be answered
+ * with a re-click of the stanza inside the pull window.
+ */
+CVariable<bool> FishingFightEnabled("egs", "FishingFightEnabled", "Fishing: stage 2 drill — a landed strike starts a timed pull fight", false, 0, true);
+CVariable<sint32> FishingFightPulls("egs", "FishingFightPulls", "Fishing: default answered pulls needed to land a fighting fish", 2, 0, true);
+CVariable<float> FishingFightWindow("egs", "FishingFightWindow", "Fishing: default window to answer one fish pull (seconds)", 1.5f, 0, true);
+CVariable<sint32> FishingFightMaxMissed("egs", "FishingFightMaxMissed", "Fishing: missed pulls or early clicks the line survives before the fish is lost", 1, 0, true);
+CVariable<float> FishingFightRestDelay("egs", "FishingFightRestDelay", "Fishing: pause between two fish pulls (seconds)", 1.0f, 0, true);
+CVariable<sint32> FishingFightRecovery("egs", "FishingFightRecovery", "Fishing: stamina a missed pull gives the fish back (capped at its starting stamina)", 0, 0, true);
+CVariable<float> FishingFightXPFactor("egs", "FishingFightXPFactor", "Fishing: XP factor of a catch landed through the drill", 7.0f, 0, true);
+CVariable<string> FishingFightProfiles("egs", "FishingFightProfiles", "Fishing: per-species fight overrides as 'sheet:pulls:windowSeconds:maxMissed:xpFactor' entries separated by ';'", string(), 0, true);
 
 namespace {
 TGameCycle ticksFromSeconds(float seconds)
@@ -123,7 +138,94 @@ FISHING::SConfig buildSessionConfig()
 	config.StrikeWindow = ticksFromSeconds(FishingStrikeWindow.get());
 	config.StrikeSlack = ticksFromSeconds(FishingStrikeSlack.get());
 	config.MaxDuration = ticksFromSeconds(FishingMaxDuration.get());
+
+	// Default-off drill: without the CVar the session stays the proven stage-1 machine.
+	if (FishingFightEnabled)
+	{
+		config.FightPulls = std::max(FishingFightPulls.get(), (sint32)0);
+		config.FightWindow = ticksFromSeconds(FishingFightWindow.get());
+		config.FightSlack = ticksFromSeconds(FishingStrikeSlack.get()); // the slack is a network property
+		config.FightRestDelay = ticksFromSeconds(FishingFightRestDelay.get());
+		config.FightMaxMissed = std::max(FishingFightMaxMissed.get(), (sint32)0);
+		config.FightRecovery = std::max(FishingFightRecovery.get(), (sint32)0);
+	}
 	return config;
+}
+
+// Fight shape of one fish species (Mapping.md, section 4: pull count, window, misses, XP bonus).
+struct SFightProfile
+{
+	sint32 Pulls;
+	NLMISC::TGameCycle Window;
+	sint32 MaxMissed;
+	float XpFactor;
+};
+
+// Default fight profile from the CVars; a species entry in FishingFightProfiles overrides it.
+SFightProfile defaultFightProfile()
+{
+	SFightProfile profile;
+	profile.Pulls = std::max(FishingFightPulls.get(), (sint32)0);
+	profile.Window = ticksFromSeconds(FishingFightWindow.get());
+	profile.MaxMissed = std::max(FishingFightMaxMissed.get(), (sint32)0);
+	profile.XpFactor = FishingFightXPFactor.get();
+	return profile;
+}
+
+// Per-species override lookup in 'sheet:pulls:windowSeconds:maxMissed:xpFactor' entries separated
+// by ';'. Malformed entries are skipped with a warning; an empty list means "all defaults".
+bool fightProfileForSheet(const string &list, const CSheetId &sheet, SFightProfile &out)
+{
+	if (list.empty() || sheet == CSheetId::Unknown)
+		return false;
+
+	istringstream iss(list);
+	string token;
+	while (std::getline(iss, token, ';'))
+	{
+		const string::size_type first = token.find_first_not_of(" \t");
+		const string::size_type last = token.find_last_not_of(" \t");
+		if (first == string::npos)
+			continue;
+		const string entry = token.substr(first, last - first + 1);
+
+		istringstream fields(entry);
+		string sheetName;
+		string pullsText, windowText, missedText, xpText;
+		if (!std::getline(fields, sheetName, ':') || !std::getline(fields, pullsText, ':')
+		    || !std::getline(fields, windowText, ':') || !std::getline(fields, missedText, ':')
+		    || !std::getline(fields, xpText, ':'))
+		{
+			nlwarning("<CFishingPhrase> FishingFightProfiles entry '%s' is malformed (want sheet:pulls:window:maxMissed:xp)",
+			    entry.c_str());
+			continue;
+		}
+		if (CSheetId(sheetName) != sheet)
+			continue;
+
+		out.Pulls = std::max(atoi(pullsText.c_str()), 0);
+		out.Window = ticksFromSeconds((float)atof(windowText.c_str()));
+		out.MaxMissed = std::max(atoi(missedText.c_str()), 0);
+		out.XpFactor = (float)atof(xpText.c_str());
+		return true;
+	}
+	return false;
+}
+
+// The first real item of a loot set names the species of the cast (by-catch entries come after it).
+CSheetId firstFishSheet(const CStaticLootSet &lootSet)
+{
+	for (uint32 i = 0; i < (uint32)lootSet.ItemLoot.size(); ++i)
+	{
+		const string &item = lootSet.ItemLoot[i].Item;
+		if (item.find(".sitem") != string::npos)
+		{
+			const CSheetId sheet(item);
+			if (sheet != CSheetId::Unknown)
+				return sheet;
+		}
+	}
+	return CSheetId::Unknown;
 }
 }
 
@@ -135,6 +237,9 @@ CFishingPhrase::CFishingPhrase()
     , _UsedSkill(SKILLS::SFI)
     , _SkillValue(0)
     , _DeltaLvlAction(0)
+    , _FightLootSetId(CSheetId::Unknown)
+    , _XpFactorForCatch(0.0f)
+    , _DrillStarted(false)
 {
 	_PhraseType = BRICK_TYPE::FISHING;
 	_IsStatic = true;
@@ -183,6 +288,9 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 	_UsedSkill = SKILLS::SFI;
 	_SkillValue = 0;
 	_DeltaLvlAction = 0;
+	_FightLootSetId = CSheetId::Unknown;
+	_XpFactorForCatch = FishingXPFactor.get();
+	_DrillStarted = false;
 
 	if (!validateSabrinaGrammar(bricks, _ActorRowId))
 		return false;
@@ -192,9 +300,10 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 		CFishingPhrase *running = runningSession(_ActorRowId);
 		if (running)
 		{
-			// Re-click during the bite window is the strike; a re-click while waiting is ignored
-			// without penalty (Mapping.md, section 3.2).
-			if (running->session().phase() == FISHING::PhaseBite)
+			// Re-click during the bite window is the strike, re-clicks during the drill are the pull
+			// answers; a re-click while waiting is ignored without penalty (Mapping.md, sections 3 and 4).
+			const FISHING::EPhase phase = running->session().phase();
+			if (phase == FISHING::PhaseBite || phase == FISHING::PhaseDrill)
 				running->onPlayerAction(FISHING::ActionStrike, CTickEventHandler::getGameCycle());
 			return false;
 		}
@@ -386,16 +495,45 @@ void CFishingPhrase::execute()
 	if (maxBite < minBite)
 		std::swap(minBite, maxBite);
 	const TGameCycle biteDelay = minBite + ((maxBite > minBite) ? (TGameCycle)RandomGenerator.rand((uint32)(maxBite - minBite)) : 0);
-	const FISHING::SConfig config = buildSessionConfig();
+	FISHING::SConfig config = buildSessionConfig();
 
 	// A cast is not a catch: roll whether a fish takes the bait. The cast still takes the full
 	// wait either way, so the player cannot tell a poor roll from an empty spot by timing alone.
 	const CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
 	const bool biteWillCome = (spot != NULL) ? (RandomGenerator.frand(1.0) < biteChance(*spot)) : false;
+
+	// Drill armed: roll which fish took the hook already at cast time — the fish that fights in
+	// the drill must be the fish that is granted at the landing (Mapping.md, section 4). Its
+	// species profile decides the fight shape.
+	if (biteWillCome && config.FightPulls > 0)
+	{
+		const CStaticLootSet *lootSet = rollSpotLootSet(spot, _FightLootSetId);
+		if (lootSet != NULL)
+		{
+			const CSheetId fishSheet = firstFishSheet(*lootSet);
+			SFightProfile profile = defaultFightProfile();
+			fightProfileForSheet(FishingFightProfiles.get(), fishSheet, profile);
+			config.FightPulls = profile.Pulls; // 0 lands this species at once (an easy fish)
+			config.FightWindow = profile.Window;
+			config.FightMaxMissed = profile.MaxMissed;
+			_XpFactorForCatch = profile.XpFactor;
+		}
+		else
+		{
+			// Broken loot data: keep the stage-1 shape, the landing reports it like a missed bite.
+			_FightLootSetId = CSheetId::Unknown;
+			config.FightPulls = 0;
+		}
+	}
+
 	_Session.begin(config, time, biteDelay, biteWillCome);
 
-	// Keep the phrase alive until the session finishes; update() ends it earlier.
-	_ExecutionEndDate = time + std::max(config.MaxDuration, biteDelay + config.StrikeWindow + config.StrikeSlack + 1) + 10;
+	// Keep the phrase alive until the session finishes; update() ends it earlier. A drilled fight
+	// needs its pull budget on top of the wait, or the phrase would stop mid-fight.
+	NLMISC::TGameCycle drillBudget = 0;
+	if (config.FightPulls > 0)
+		drillBudget = config.FightPulls * (config.FightWindow + config.FightSlack + config.FightRestDelay) + 10;
+	_ExecutionEndDate = time + std::max(config.MaxDuration, biteDelay + config.StrikeWindow + config.StrikeSlack + 1 + drillBudget) + 10;
 
 	player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, _ExecutionEndDate);
 	player->staticActionInProgress(true, STATIC_ACT_TYPES::Forage);
@@ -441,27 +579,16 @@ bool CFishingPhrase::update()
 	}
 
 	const FISHING::SEvent event = _Session.update(now);
-	if (event.Type == FISHING::EventBiteStarted)
-	{
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_BITE");
-	}
-	else if (event.Type == FISHING::EventOutcome)
-	{
-		if (event.Outcome == FISHING::OutcomeSpooked)
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_SPOOKED");
-		else if (event.Outcome == FISHING::OutcomeExpired)
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_REELED_IN");
-		else if (event.Outcome == FISHING::OutcomeNoBite)
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
-		return false;
-	}
+	if (event.Type != FISHING::EventNone)
+		onSessionEvent(event, player, spot);
 
 	return _Session.isActive();
 }
 
 /*
- * A client action (strike) arrived on the server tick 'now'. The timer check is done by the
- * pure session; stage 1 only handles ActionStrike, later stages add Hold/Give/Reel.
+ * A client action (strike, or a drill pull answer) arrived on the server tick 'now'. The timer
+ * checks are done by the pure session; the phrase only maps the session events to messages, loot
+ * and progression.
  */
 FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, NLMISC::TGameCycle now)
 {
@@ -471,20 +598,68 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, NLMISC::
 		return FISHING::SEvent();
 
 	const FISHING::SEvent event = _Session.onAction(action, now);
-	if (event.Outcome == FISHING::OutcomeLanded)
+	if (event.Type != FISHING::EventNone)
 	{
 		CCharacter *player = dynamic_cast<CCharacter *>(CEntityBaseManager::getEntityBasePtr(_ActorRowId));
 		CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
-		if (player && spot)
-			landCatch(player, spot);
-		else
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_CAUGHT");
-	}
-	else if (event.Outcome == FISHING::OutcomeSpooked)
-	{
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_SPOOKED");
+		onSessionEvent(event, player, spot);
 	}
 	return event;
+}
+
+/*
+ * Map one session event to its chat message, loot grant or fight message. The drill prompts are
+ * the only "UI" the fight has: chat flavor and the re-click rhythm (Mapping.md, section 4).
+ */
+void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *player, CFishingSpot *spot)
+{
+	switch (event.Type)
+	{
+	case FISHING::EventBiteStarted:
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_BITE");
+		break;
+
+	case FISHING::EventDrillPullStarted:
+		_DrillStarted = true;
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_PULL");
+		break;
+
+	case FISHING::EventDrillLineStrain:
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_LINE");
+		break;
+
+	case FISHING::EventStrikeResult:
+	case FISHING::EventOutcome:
+		switch (event.Outcome)
+		{
+		case FISHING::OutcomeLanded:
+			if (player && spot)
+				landCatch(player, spot);
+			else
+				PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_CAUGHT");
+			break;
+		case FISHING::OutcomeSpooked:
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_SPOOKED");
+			break;
+		case FISHING::OutcomeLost:
+			// Only the drill produces a lost fish.
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_LOST");
+			break;
+		case FISHING::OutcomeExpired:
+			// A fight that runs out of time loses the fish; an idle cast is just reeled in.
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, _DrillStarted ? "FISHING_FIGHT_LOST" : "FISHING_REELED_IN");
+			break;
+		case FISHING::OutcomeNoBite:
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
+			break;
+		default:
+			break;
+		}
+		break;
+
+	default:
+		break;
+	}
 }
 
 /*
@@ -521,16 +696,18 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	}
 
 	// Same loot machinery as the creature loot: the table picks a set, the set names the items.
-	const CStaticLootTable *lootTable = CSheets::getLootTableForm(spot->lootTable());
+	// A drilled fight grants the set that was rolled at cast time — the fish that fought is the
+	// fish that lands. Without a drill roll the table is picked here, as in stage 1.
 	const CStaticLootSet *lootSet = NULL;
 	CSheetId lootSetId = CSheetId::Unknown;
-	if (lootTable)
+	if (_FightLootSetId != CSheetId::Unknown)
 	{
-		lootSetId = lootTable->selectRandomLootSet();
-		if (lootSetId != CSheetId::Unknown) // a ghost loot set means no fish in this spot
-			lootSet = CSheets::getLootSetForm(lootSetId);
+		lootSetId = _FightLootSetId;
+		lootSet = CSheets::getLootSetForm(lootSetId);
 	}
-	if (lootSet == NULL || lootSet->ItemLoot.empty())
+	else
+		lootSet = rollSpotLootSet(spot, lootSetId);
+	if (lootSet == NULL)
 	{
 		// A ghost entry in the table (or a loot set without items) means "no fish in this roll":
 		// the cast ends like a missed bite, without stock consume and without XP.
@@ -600,12 +777,12 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	// One landed catch takes one fish out of the spot.
 	spot->consumeStock();
 
-	// XP report in the shape of the forage extraction report.
+	// XP report in the shape of the forage extraction report; a drilled catch pays the fight bonus.
 	TReportAction report;
 	report.ActorRowId = _ActorRowId;
 	report.ActionNature = ACTNATURE::HARVEST;
 	report.DeltaLvl = player->getSkillBaseValue(_UsedSkill) - bestQuality;
-	report.factor = FishingXPFactor.get();
+	report.factor = _XpFactorForCatch;
 	report.Skill = _UsedSkill;
 	_DeltaLvlAction = report.DeltaLvl;
 
@@ -621,6 +798,25 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_ROD_WORNED");
 	else
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_CAUGHT");
+}
+
+/*
+ * Roll the spot loot table down to a usable loot set. NULL when the table is missing, the entry is
+ * a ghost or the set names no items; outSetId carries the rolled id for the caller.
+ */
+const CStaticLootSet *CFishingPhrase::rollSpotLootSet(const CFishingSpot *spot, CSheetId &outSetId)
+{
+	outSetId = CSheetId::Unknown;
+	const CStaticLootTable *lootTable = CSheets::getLootTableForm(spot->lootTable());
+	if (lootTable == NULL)
+		return NULL;
+	outSetId = lootTable->selectRandomLootSet();
+	if (outSetId == CSheetId::Unknown) // a ghost loot set means no fish in this spot
+		return NULL;
+	const CStaticLootSet *lootSet = CSheets::getLootSetForm(outSetId);
+	if (lootSet == NULL || lootSet->ItemLoot.empty())
+		return NULL;
+	return lootSet;
 }
 
 /*

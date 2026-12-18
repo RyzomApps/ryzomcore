@@ -21,7 +21,7 @@
 #include "nel/misc/time_nl.h"
 
 namespace FISHING {
-/// Phase of a fishing session. Stage 1 uses Waiting, Bite and Done; Drill comes in stage 2.
+/// Phase of a fishing session. Stage 1 uses Waiting, Bite and Done; the stage-2 fight uses Drill.
 enum EPhase
 {
 	PhaseNone = 0,
@@ -59,7 +59,11 @@ enum EEvent
 	EventNone = 0,
 	EventBiteStarted,
 	EventStrikeResult,
-	EventOutcome
+	EventOutcome,
+	/// Stage-2 drill: a fish pull opened its click window (Mapping.md, section 4).
+	EventDrillPullStarted,
+	/// Stage-2 drill: a missed pull window or an early click cracked the line, the fish is still on.
+	EventDrillLineStrain
 };
 
 /// Timers of one fishing session, in game ticks (1 tick = 100 ms).
@@ -69,10 +73,26 @@ struct SConfig
 	NLMISC::TGameCycle StrikeSlack;
 	NLMISC::TGameCycle MaxDuration;
 
+	/// Stage-2 drill (Mapping.md, section 4): after a landed strike the fish runs in bursts and the
+	/// player must answer every pull with a click inside the pull window. FightPulls == 0 keeps the
+	/// stage-1 behaviour: the landed strike lands the fish at once.
+	sint32 FightPulls;
+	sint32 FightMaxMissed;
+	NLMISC::TGameCycle FightWindow;
+	NLMISC::TGameCycle FightSlack;
+	NLMISC::TGameCycle FightRestDelay;
+	sint32 FightRecovery;
+
 	SConfig()
 	    : StrikeWindow(15)
 	    , StrikeSlack(3)
 	    , MaxDuration(300)
+	    , FightPulls(0)
+	    , FightMaxMissed(1)
+	    , FightWindow(15)
+	    , FightSlack(4)
+	    , FightRestDelay(10)
+	    , FightRecovery(0)
 	{
 	}
 };
@@ -120,8 +140,10 @@ public:
 	SEvent update(NLMISC::TGameCycle now);
 
 	/// Handle a client action that arrived at 'now' (server tick).
-	/// Strike inside the bite window (with slack) lands the fish; too early or too late spooks it.
-	/// Actions for later stages are ignored in stage 1.
+	/// Strike inside the bite window (with slack) lands the fish or — when the config arms the
+	/// stage-2 drill — starts the fight. In the drill, a strike inside the current pull window is a
+	/// accepted pull; an early or late click cracks the line. Too early or too late at the bite
+	/// spooks the fish.
 	SEvent onAction(EAction action, NLMISC::TGameCycle now);
 
 	/// Abort an active session (movement, death, logout, source lost).
@@ -129,7 +151,7 @@ public:
 
 	EPhase phase() const { return _Phase; }
 	EOutcome outcome() const { return _Outcome; }
-	bool isActive() const { return _Phase == PhaseWaiting || _Phase == PhaseBite; }
+	bool isActive() const { return _Phase == PhaseWaiting || _Phase == PhaseBite || _Phase == PhaseDrill; }
 
 	/// Absolute cycles of the current session.
 	NLMISC::TGameCycle biteCycle() const { return _BiteCycle; }
@@ -139,7 +161,26 @@ public:
 	/// Strike is accepted from the bite until the window end plus the ping slack (inclusive).
 	bool isStrikeAccepted(NLMISC::TGameCycle now) const;
 
+	/// Stage-2 drill state (hidden from the client; surfaced only through chat flavor).
+	/// Accepted pulls the fish still needs; 0 once it is tired enough to land.
+	sint32 fishStamina() const { return _FishStamina; }
+	/// Pulls answered so far.
+	sint32 pullsDone() const { return _PullsDone; }
+	/// Missed pull windows (or early clicks) the line can still take before the fish is lost.
+	sint32 lineHealth() const { return _LineHealth; }
+	/// End of the open pull window, 0 while the fish rests between pulls.
+	NLMISC::TGameCycle pullWindowEndCycle() const { return _PullWindowEndCycle; }
+
 private:
+	/// A landed strike when the config arms the drill: enter PhaseDrill and open the first pull window.
+	SEvent enterDrill(NLMISC::TGameCycle now);
+
+	/// A click while in PhaseDrill: accepted pull inside the window, line strain outside it.
+	SEvent onDrillClick(NLMISC::TGameCycle now);
+
+	/// The line took one missed pull or early click; lost the fish when no health is left.
+	SEvent crackLine(NLMISC::TGameCycle now, EEvent eventType);
+
 	EPhase _Phase;
 	EOutcome _Outcome;
 	SConfig _Config;
@@ -148,6 +189,14 @@ private:
 	NLMISC::TGameCycle _WindowEndCycle;
 	NLMISC::TGameCycle _EndCycle;
 	bool _BiteWillCome;
+
+	// Stage-2 drill state.
+	sint32 _FishStamina;
+	sint32 _InitialStamina;
+	sint32 _LineHealth;
+	sint32 _PullsDone;
+	NLMISC::TGameCycle _PullWindowEndCycle;
+	NLMISC::TGameCycle _FightRestCycle;
 };
 }
 
