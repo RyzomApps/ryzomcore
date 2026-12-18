@@ -407,3 +407,44 @@ TEST(FishingSession, DrillMissedWindowIsNotSpooked)
 	EXPECT_NE(OutcomeSpooked, strain.Outcome);
 	EXPECT_EQ(4, session.lineHealth());
 }
+
+TEST(FishingSession, DrillFightWearDefaultsToZeroAndIsCarriedByConfig)
+{
+	// Stage-1 default config and a drill config without wear both keep the rod untouched.
+	SConfig plain;
+	EXPECT_EQ(0.0f, plain.FightWear);
+
+	SConfig config = makeDrillConfig();
+	CFishingSession noWear;
+	ASSERT_TRUE(noWear.begin(config, 0, 10));
+	EXPECT_EQ(0.0f, noWear.fightWear());
+
+	config.FightWear = 0.25f;
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(config, 0, 10));
+	EXPECT_EQ(0.25f, session.fightWear());
+}
+
+TEST(FishingSession, WeakFishFlagMarksOnlyTheLastPull)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeDrillConfig(3), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+
+	// First pull of three: not tired yet.
+	ASSERT_EQ(EventDrillPullStarted, session.onAction(ActionStrike, 20).Type);
+	EXPECT_FALSE(session.weakFish());
+	ASSERT_EQ(EventNone, session.onAction(ActionStrike, 30).Type);
+
+	// Second pull: one more is still needed after it, so the prompt stays the plain pull.
+	ASSERT_EQ(EventDrillPullStarted, session.update(40).Type);
+	EXPECT_FALSE(session.weakFish());
+	ASSERT_EQ(EventNone, session.onAction(ActionStrike, 50).Type);
+
+	// Third pull: last stamina step, the flag is up while this window is open.
+	const SEvent last = session.update(60);
+	ASSERT_EQ(EventDrillPullStarted, last.Type);
+	EXPECT_TRUE(session.weakFish());
+	EXPECT_EQ(1, session.fishStamina());
+	EXPECT_EQ(OutcomeLanded, session.onAction(ActionStrike, 65).Outcome);
+}

@@ -82,6 +82,7 @@ CVariable<float> FishingFightRestDelay("egs", "FishingFightRestDelay", "Fishing:
 CVariable<sint32> FishingFightRecovery("egs", "FishingFightRecovery", "Fishing: stamina a missed pull gives the fish back (capped at its starting stamina)", 0, 0, true);
 CVariable<float> FishingFightXPFactor("egs", "FishingFightXPFactor", "Fishing: XP factor of a catch landed through the drill", 7.0f, 0, true);
 CVariable<string> FishingFightProfiles("egs", "FishingFightProfiles", "Fishing: per-species fight overrides as 'sheet:pulls:windowSeconds:maxMissed:xpFactor' entries separated by ';'", string(), 0, true);
+CVariable<float> FishingFightRodWearPerPull("egs", "FishingFightRodWearPerPull", "Fishing: wear of the rod for every pull answered in a drill fight", 0.1f, 0, true);
 
 namespace {
 TGameCycle ticksFromSeconds(float seconds)
@@ -148,6 +149,7 @@ FISHING::SConfig buildSessionConfig()
 		config.FightRestDelay = ticksFromSeconds(FishingFightRestDelay.get());
 		config.FightMaxMissed = std::max(FishingFightMaxMissed.get(), (sint32)0);
 		config.FightRecovery = std::max(FishingFightRecovery.get(), (sint32)0);
+		config.FightWear = std::max(FishingFightRodWearPerPull.get(), 0.0f);
 	}
 	return config;
 }
@@ -597,12 +599,34 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, NLMISC::
 	if (action != FISHING::ActionStrike || !_Session.isActive())
 		return FISHING::SEvent();
 
+	// An accepted drill pull reports EventNone, so the pull counter is what shows the answer
+	// landed: each answered pull wears the rod (FishingFightRodWearPerPull, Mapping.md section 4).
+	const sint32 pullsBefore = _Session.pullsDone();
 	const FISHING::SEvent event = _Session.onAction(action, now);
-	if (event.Type != FISHING::EventNone)
+	const bool pullAccepted = _Session.pullsDone() > pullsBefore;
+
+	if (event.Type != FISHING::EventNone || pullAccepted)
 	{
 		CCharacter *player = dynamic_cast<CCharacter *>(CEntityBaseManager::getEntityBasePtr(_ActorRowId));
-		CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
-		onSessionEvent(event, player, spot);
+
+		if (pullAccepted && _Session.fightWear() > 0.0f && player)
+		{
+			const CGameItemPtr rod = player->getItem(INVENTORIES::handling, INVENTORIES::right);
+			if (rod != 0)
+			{
+				const bool wasWorned = rod->getItemWornState() == ITEM_WORN_STATE::Worned;
+				player->wearRightHandItem(_Session.fightWear());
+				// Warn once on the transition into Worned; the next cast is refused at build().
+				if (!wasWorned && rod->getItemWornState() == ITEM_WORN_STATE::Worned)
+					PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_ROD_WORNED");
+			}
+		}
+
+		if (event.Type != FISHING::EventNone)
+		{
+			CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
+			onSessionEvent(event, player, spot);
+		}
 	}
 	return event;
 }
@@ -621,7 +645,8 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 
 	case FISHING::EventDrillPullStarted:
 		_DrillStarted = true;
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_PULL");
+		// Last stamina step: the tired-fish tier tells the player the next answer lands the fish.
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, _Session.weakFish() ? "FISHING_FIGHT_WEAK" : "FISHING_FIGHT_PULL");
 		break;
 
 	case FISHING::EventDrillLineStrain:

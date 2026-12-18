@@ -82,6 +82,8 @@ struct SConfig
 	NLMISC::TGameCycle FightSlack;
 	NLMISC::TGameCycle FightRestDelay;
 	sint32 FightRecovery;
+	/// Rod wear the phrase applies for one answered pull (0 keeps the rod untouched during a fight).
+	float FightWear;
 
 	SConfig()
 	    : StrikeWindow(15)
@@ -93,6 +95,7 @@ struct SConfig
 	    , FightSlack(4)
 	    , FightRestDelay(10)
 	    , FightRecovery(0)
+	    , FightWear(0.0f)
 	{
 	}
 };
@@ -170,6 +173,11 @@ public:
 	sint32 lineHealth() const { return _LineHealth; }
 	/// End of the open pull window, 0 while the fish rests between pulls.
 	NLMISC::TGameCycle pullWindowEndCycle() const { return _PullWindowEndCycle; }
+	/// The fish is in its last stamina step: the flavor prompt tells the player to land it.
+	bool weakFish() const { return _Phase == PhaseDrill && _FishStamina <= 1; }
+
+	/// Rod wear the phrase applies for one answered pull (0 keeps the rod untouched during a fight).
+	float fightWear() const { return _Config.FightWear; }
 
 private:
 	/// A landed strike when the config arms the drill: enter PhaseDrill and open the first pull window.
