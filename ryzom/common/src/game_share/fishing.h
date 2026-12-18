@@ -20,6 +20,8 @@
 #include "nel/misc/types_nl.h"
 #include "nel/misc/time_nl.h"
 
+#include <string>
+
 namespace FISHING {
 /// Phase of a fishing session. Stage 1 uses Waiting, Bite and Done; the stage-2 fight uses Drill.
 enum EPhase
@@ -118,6 +120,12 @@ struct SEvent
 	{
 	}
 };
+
+/// Look up one 'key:factor' entry in a stage-4 condition list (entries separated by ';',
+/// FishingBite*Modifiers CVars). Keys match case-insensitively and tolerate surrounding spaces.
+/// A missing key, an empty list or a malformed entry yields 1.0 (no modifier); factors are
+/// clamped to 0.. and the caller clamps the resulting chance.
+float lookupModifierFactor(const std::string &list, const std::string &key);
 
 /**
  * Server-side state machine of one fishing session.

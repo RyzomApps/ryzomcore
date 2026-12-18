@@ -448,3 +448,20 @@ TEST(FishingSession, WeakFishFlagMarksOnlyTheLastPull)
 	EXPECT_EQ(1, session.fishStamina());
 	EXPECT_EQ(OutcomeLanded, session.onAction(ActionStrike, 65).Outcome);
 }
+
+TEST(FishingBiteModifiers, LookupModifierFactorHandlesKeysFactorsAndJunk)
+{
+	// Missing key, empty list, entry without a factor, entry without a separator: no modifier.
+	EXPECT_EQ(1.0f, lookupModifierFactor("", "winter"));
+	EXPECT_EQ(1.0f, lookupModifierFactor("winter:0.5;summer:1.5", "spring"));
+	EXPECT_EQ(1.0f, lookupModifierFactor("winter:", "winter"));
+	EXPECT_EQ(1.0f, lookupModifierFactor("garbage;winter", "winter"));
+
+	// Hits match case-insensitively and tolerate spaces around key and factor.
+	EXPECT_EQ(0.5f, lookupModifierFactor("Winter:0.5", "winter"));
+	EXPECT_EQ(0.5f, lookupModifierFactor(" winter : 0.5 ; summer:2 ", "WINTER"));
+
+	// Negative factors clamp to 0; a factor above 1 is a valid multiplier.
+	EXPECT_EQ(0.0f, lookupModifierFactor("winter:-2", "winter"));
+	EXPECT_EQ(2.0f, lookupModifierFactor("it_fishing_bait:2", "it_fishing_bait"));
+}

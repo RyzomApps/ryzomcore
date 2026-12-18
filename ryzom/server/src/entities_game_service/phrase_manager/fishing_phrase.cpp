@@ -18,6 +18,7 @@
 #include "fishing_phrase.h"
 #include "s_phrase_factory.h"
 #include "fishing_spot.h"
+#include "weather_everywhere.h"
 #include "egs_globals.h"
 #include "egs_sheets/egs_sheets.h"
 #include "egs_variables.h"
@@ -31,6 +32,7 @@
 #include "game_share/mode_and_behaviour.h"
 #include "game_share/item_family.h"
 #include "game_share/scores.h"
+#include "game_share/time_weather_season/time_date_season_manager.h"
 #include "game_item_manager/item_worn_state.h"
 #include "static_action_types.h"
 #include "game_share/client_action_type.h"
@@ -70,6 +72,18 @@ CVariable<float> FishingXPFactor("egs", "FishingXPFactor", "Fishing: XP factor o
 CVariable<float> FishingRodWearFactor("egs", "FishingRodWearFactor", "Fishing: wear of the rod per landed catch", 1.0f, 0, true);
 
 /*
+ * Stage-4 bite conditions (Mapping.md, section 5). Each list is 'key:factor' entries separated
+ * by ';'; a key the current world state does not carry, an empty list or a malformed entry
+ * yields no modifier (1.0). All four lists default to empty, so stage 1 behaviour is untouched
+ * until a shard tunes them. Keys: seasons spring/summer/autumn/winter, day cycles
+ * dawn/day/evening/nightfall/night, weathers best/good/bad/worst, bait item sheet ids.
+ */
+CVariable<string> FishingBiteSeasonModifiers("egs", "FishingBiteSeasonModifiers", "Fishing: bite chance factors per season as 'season:factor' entries separated by ';'", string(), 0, true);
+CVariable<string> FishingBiteTimeOfDayModifiers("egs", "FishingBiteTimeOfDayModifiers", "Fishing: bite chance factors per time of day as 'dawn|day|evening|nightfall|night:factor' entries separated by ';'", string(), 0, true);
+CVariable<string> FishingBiteWeatherModifiers("egs", "FishingBiteWeatherModifiers", "Fishing: bite chance factors per weather as 'best|good|bad|worst:factor' entries separated by ';'", string(), 0, true);
+CVariable<string> FishingBiteBaitModifiers("egs", "FishingBiteBaitModifiers", "Fishing: bite chance factors per bait item sheet as 'sheetId:factor' entries separated by ';'", string(), 0, true);
+
+/*
  * Stage-2 drill tuning (Mapping.md, section 4). Default off: a shard enables the fight explicitly.
  * A landed strike then enters the drill: the fish pulls in bursts and every burst must be answered
  * with a re-click of the stanza inside the pull window.
@@ -90,6 +104,61 @@ TGameCycle ticksFromSeconds(float seconds)
 	if (seconds <= 0.0f)
 		return 0;
 	return (TGameCycle)(seconds * 10.0f + 0.5f);
+}
+
+// Stage-4 modifier list keys (FishingBite*Modifiers CVars), lower case as the lookup matches
+// case-insensitively. A value outside the known enum range maps to a name no list entry uses.
+const char *seasonName(EGSPD::CSeason::TSeason season)
+{
+	switch (season)
+	{
+	case EGSPD::CSeason::Spring:
+		return "spring";
+	case EGSPD::CSeason::Summer:
+		return "summer";
+	case EGSPD::CSeason::Autumn:
+		return "autumn";
+	case EGSPD::CSeason::Winter:
+		return "winter";
+	default:
+		return "unknown";
+	}
+}
+
+const char *dayCycleName(CRyzomTime::ETimeOfDay timeOfDay)
+{
+	switch (timeOfDay)
+	{
+	case CRyzomTime::dawn:
+		return "dawn";
+	case CRyzomTime::day:
+		return "day";
+	case CRyzomTime::evening:
+		return "evening";
+	case CRyzomTime::nightfall:
+		return "nightfall";
+	case CRyzomTime::night:
+		return "night";
+	default:
+		return "unknown";
+	}
+}
+
+const char *weatherName(CRyzomTime::EWeather weather)
+{
+	switch (weather)
+	{
+	case CRyzomTime::best:
+		return "best";
+	case CRyzomTime::good:
+		return "good";
+	case CRyzomTime::bad:
+		return "bad";
+	case CRyzomTime::worst:
+		return "worst";
+	default:
+		return "unknown";
+	}
 }
 
 bool sheetInList(const string &list, const CSheetId &sheet)
@@ -502,7 +571,7 @@ void CFishingPhrase::execute()
 	// A cast is not a catch: roll whether a fish takes the bait. The cast still takes the full
 	// wait either way, so the player cannot tell a poor roll from an empty spot by timing alone.
 	const CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
-	const bool biteWillCome = (spot != NULL) ? (RandomGenerator.frand(1.0) < biteChance(*spot)) : false;
+	const bool biteWillCome = (spot != NULL) ? (RandomGenerator.frand(1.0) < biteChance(*spot, player)) : false;
 
 	// Drill armed: roll which fish took the hook already at cast time — the fish that fights in
 	// the drill must be the fish that is granted at the landing (Mapping.md, section 4). Its
@@ -689,19 +758,44 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 
 /*
  * Chance that a fish takes the bait on this cast: the CVar base plus the skill bonus and the
- * spot richness bonus, clamped to 0..1.
+ * spot richness bonus, multiplied by the stage-4 condition factors, clamped to 0..1.
  */
-float CFishingPhrase::biteChance(const CFishingSpot &spot) const
+float CFishingPhrase::biteChance(const CFishingSpot &spot, const CCharacter *player) const
 {
 	float chance = FishingBiteChance.get();
 	chance += FishingBiteChanceSkillBonus.get() * ((float)_SkillValue / 250.0f);
 	if (spot.maxStock() > 0)
 		chance += FishingBiteChanceStockBonus.get() * ((float)spot.stock() / (float)spot.maxStock());
+	if (player)
+		chance *= biteConditionFactor(*player);
 	if (chance < 0.0f)
 		return 0.0f;
 	if (chance > 1.0f)
 		return 1.0f;
 	return chance;
+}
+
+/*
+ * Combined bite chance multiplier of the world state at the cast tick and the bait in the left
+ * hand. All four modifier lists default to empty, so this stays 1.0 until a shard tunes them.
+ * Season and day cycle come from the shared time manager, weather from the region weather used
+ * by the forage phrases (fg_prospection_phrase.cpp uses the same position scaling).
+ */
+float CFishingPhrase::biteConditionFactor(const CCharacter &player) const
+{
+	const CRyzomTime &ryzomTime = CTimeDateSeasonManager::getRyzomTimeReference();
+	float factor = FISHING::lookupModifierFactor(FishingBiteSeasonModifiers.get(), seasonName(ryzomTime.getRyzomSeason()));
+	factor *= FISHING::lookupModifierFactor(FishingBiteTimeOfDayModifiers.get(), dayCycleName(CTimeDateSeasonManager::getDayCycle()));
+
+	const CEntityState &state = player.getState();
+	const CVector pos((float)state.X / 1000.0f, (float)state.Y / 1000.0f, (float)state.Z / 1000.0f);
+	factor *= FISHING::lookupModifierFactor(FishingBiteWeatherModifiers.get(), weatherName(WeatherEverywhere.getWeather(pos, ryzomTime)));
+
+	// Bait filter: the sheet of the bait in the left hand may raise or lower the chance.
+	const CGameItemPtr bait = player.getItem(INVENTORIES::handling, INVENTORIES::left);
+	if (bait != 0)
+		factor *= FISHING::lookupModifierFactor(FishingBiteBaitModifiers.get(), bait->getSheetId().toString());
+	return factor;
 }
 
 /*

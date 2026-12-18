@@ -76,8 +76,13 @@ private:
 	static CFishingPhrase *runningSession(const TDataSetRow &actorRowId);
 
 	/// Chance that a fish takes the bait on this cast: CVar base plus skill and spot richness
-	/// bonuses, clamped to 0..1.
-	float biteChance(const CFishingSpot &spot) const;
+	/// bonuses, multiplied by the stage-4 condition factors, clamped to 0..1.
+	float biteChance(const CFishingSpot &spot, const CCharacter *player) const;
+
+	/// Combined bite chance multiplier of the current world state (season, time of day, weather)
+	/// and the bait in the left hand. All four CVar lists default to empty, so this is 1.0 and
+	/// the stage-1 chance stays untouched until a shard tunes the lists.
+	float biteConditionFactor(const CCharacter &player) const;
 
 	/// A landed catch: roll the spot loot table, put the fish in the bag, take the stock,
 	/// report the XP and wear the rod. Does nothing when the bag has no free slot.

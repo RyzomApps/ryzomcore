@@ -17,6 +17,10 @@
 #include "stdpch.h"
 #include "fishing.h"
 
+#include <algorithm>
+#include <cctype>
+#include <sstream>
+
 namespace FISHING {
 CFishingSession::CFishingSession()
 {
@@ -220,6 +224,41 @@ void CFishingSession::abort()
 
 	_Phase = PhaseDone;
 	_Outcome = OutcomeAborted;
+}
+
+float lookupModifierFactor(const std::string &list, const std::string &key)
+{
+	if (list.empty())
+		return 1.0f;
+
+	// The config keys are matched case-insensitively: "Winter" and "winter" behave the same.
+	std::string want = key;
+	std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+
+	std::istringstream entries(list);
+	std::string entry;
+	while (std::getline(entries, entry, ';'))
+	{
+		const std::string::size_type sep = entry.find(':');
+		if (sep == std::string::npos)
+			continue; // not a 'key:factor' entry
+
+		std::string name = entry.substr(0, sep);
+		const std::string::size_type first = name.find_first_not_of(" \t");
+		const std::string::size_type last = name.find_last_not_of(" \t");
+		if (first == std::string::npos)
+			continue;
+		name = name.substr(first, last - first + 1);
+		std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+		if (name != want)
+			continue;
+
+		const std::string value = entry.substr(sep + 1);
+		if (value.find_first_not_of(" \t") == std::string::npos)
+			return 1.0f; // 'key:' without a factor: no modifier
+		return std::max((float)std::atof(value.c_str()), 0.0f);
+	}
+	return 1.0f;
 }
 }
 
