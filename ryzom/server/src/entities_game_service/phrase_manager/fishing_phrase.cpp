@@ -31,8 +31,11 @@
 #include "game_share/mode_and_behaviour.h"
 #include "game_share/item_family.h"
 #include "game_share/scores.h"
+#include "game_item_manager/item_worn_state.h"
 #include "static_action_types.h"
 #include "game_share/client_action_type.h"
+#include "progression/progression_pve.h"
+#include "progression/progression_pvp.h"
 
 #include "nel/misc/variable.h"
 #include "nel/misc/random.h"
@@ -58,6 +61,12 @@ CVariable<sint32> FishingFocusCost("egs", "FishingFocusCost", "Fishing: focus co
 CVariable<float> FishingRange("egs", "FishingRange", "Fishing: extra interaction range around a spot (metres)", 3.0f, 0, true);
 CVariable<string> FishingRodSheets("egs", "FishingRodSheets", "Fishing: optional comma separated extra rod item sheets (in addition to HARVEST_TOOL)", string(), 0, true);
 CVariable<string> FishingBaitSheets("egs", "FishingBaitSheets", "Fishing: optional comma separated extra bait item sheets (in addition to RAW_MATERIAL)", string(), 0, true);
+CVariable<float> FishingBiteChance("egs", "FishingBiteChance", "Fishing: base chance that a fish takes the bait (0..1)", 0.5f, 0, true);
+CVariable<float> FishingBiteChanceSkillBonus("egs", "FishingBiteChanceSkillBonus", "Fishing: extra bite chance at full fishing skill (added to the base, 0..1)", 0.4f, 0, true);
+CVariable<float> FishingBiteChanceStockBonus("egs", "FishingBiteChanceStockBonus", "Fishing: extra bite chance on a full spot (added to the base, 0..1)", 0.1f, 0, true);
+CVariable<float> FishingQualitySkillRatio("egs", "FishingQualitySkillRatio", "Fishing: fish quality bonus as a ratio of the fishing skill value", 0.2f, 0, true);
+CVariable<float> FishingXPFactor("egs", "FishingXPFactor", "Fishing: XP factor of one landed catch", 5.0f, 0, true);
+CVariable<float> FishingRodWearFactor("egs", "FishingRodWearFactor", "Fishing: wear of the rod per landed catch", 1.0f, 0, true);
 
 namespace {
 TGameCycle ticksFromSeconds(float seconds)
@@ -134,8 +143,33 @@ CFishingPhrase::CFishingPhrase()
 }
 
 /*
+ * The fishing phrase the actor is running right now, NULL when there is none.
+ * Only the current action of an entity is validated, executed and updated by the phrase manager,
+ * so a live session can only be found there.
+ */
+CFishingPhrase *CFishingPhrase::runningSession(const TDataSetRow &actorRowId)
+{
+	const CEntityPhrases *entityPhrases = CPhraseManager::getInstance().getEntityPhrases(actorRowId);
+	if (!entityPhrases)
+		return NULL;
+
+	const CSPhrasePtr &current = entityPhrases->getCurrentActionConst();
+	if (current == NULL)
+		return NULL;
+
+	CFishingPhrase *phrase = dynamic_cast<CFishingPhrase *>(static_cast<CSPhrase *>(current));
+	if (phrase == NULL || !phrase->isFishing())
+		return NULL;
+	return phrase;
+}
+
+/*
  * Build the phrase from the bricks and the player's current target.
  * V1 adds no new brick parameters; the focus parameter is accepted like in forage bricks.
+ *
+ * While a session is running, the client sends the strike as another cast of the same stanza on
+ * the same spot (there is no fishing protocol node). That second cast is consumed here: the
+ * phrase manager never sees it, so no second cast is queued after the running one.
  */
 bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<const CStaticBrick *> &bricks, bool buildToExecute)
 {
@@ -152,6 +186,19 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 
 	if (!validateSabrinaGrammar(bricks, _ActorRowId))
 		return false;
+
+	if (buildToExecute)
+	{
+		CFishingPhrase *running = runningSession(_ActorRowId);
+		if (running)
+		{
+			// Re-click during the bite window is the strike; a re-click while waiting is ignored
+			// without penalty (Mapping.md, section 3.2).
+			if (running->session().phase() == FISHING::PhaseBite)
+				running->onPlayerAction(FISHING::ActionStrike, CTickEventHandler::getGameCycle());
+			return false;
+		}
+	}
 
 	sint32 sabrinaCredit = 0, sabrinaCost = 0;
 	for (vector<const CStaticBrick *>::const_iterator ib = bricks.begin(); ib != bricks.end(); ++ib)
@@ -283,6 +330,12 @@ bool CFishingPhrase::validate()
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_SPOT_EMPTY");
 		return false;
 	}
+	if (spot->lootTable() == CSheetId::Unknown || CSheets::getLootTableForm(spot->lootTable()) == NULL)
+	{
+		// Broken leveldesign data: a spot without a loot table holds no fish (warned at load).
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_SPOT");
+		return false;
+	}
 
 	const CEntityState &state = player->getState();
 	const CVector2f playerPos((float)state.X / 1000.0f, (float)state.Y / 1000.0f);
@@ -334,7 +387,12 @@ void CFishingPhrase::execute()
 		std::swap(minBite, maxBite);
 	const TGameCycle biteDelay = minBite + ((maxBite > minBite) ? (TGameCycle)RandomGenerator.rand((uint32)(maxBite - minBite)) : 0);
 	const FISHING::SConfig config = buildSessionConfig();
-	_Session.begin(config, time, biteDelay);
+
+	// A cast is not a catch: roll whether a fish takes the bait. The cast still takes the full
+	// wait either way, so the player cannot tell a poor roll from an empty spot by timing alone.
+	const CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
+	const bool biteWillCome = (spot != NULL) ? (RandomGenerator.frand(1.0) < biteChance(*spot)) : false;
+	_Session.begin(config, time, biteDelay, biteWillCome);
 
 	// Keep the phrase alive until the session finishes; update() ends it earlier.
 	_ExecutionEndDate = time + std::max(config.MaxDuration, biteDelay + config.StrikeWindow + config.StrikeSlack + 1) + 10;
@@ -393,6 +451,8 @@ bool CFishingPhrase::update()
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_SPOOKED");
 		else if (event.Outcome == FISHING::OutcomeExpired)
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_REELED_IN");
+		else if (event.Outcome == FISHING::OutcomeNoBite)
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
 		return false;
 	}
 
@@ -413,14 +473,154 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, NLMISC::
 	const FISHING::SEvent event = _Session.onAction(action, now);
 	if (event.Outcome == FISHING::OutcomeLanded)
 	{
-		// Stage 2 of the slices wires the loot roll, inventory, XP and wear here.
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_CAUGHT");
+		CCharacter *player = dynamic_cast<CCharacter *>(CEntityBaseManager::getEntityBasePtr(_ActorRowId));
+		CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
+		if (player && spot)
+			landCatch(player, spot);
+		else
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_CAUGHT");
 	}
 	else if (event.Outcome == FISHING::OutcomeSpooked)
 	{
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_SPOOKED");
 	}
 	return event;
+}
+
+/*
+ * Chance that a fish takes the bait on this cast: the CVar base plus the skill bonus and the
+ * spot richness bonus, clamped to 0..1.
+ */
+float CFishingPhrase::biteChance(const CFishingSpot &spot) const
+{
+	float chance = FishingBiteChance.get();
+	chance += FishingBiteChanceSkillBonus.get() * ((float)_SkillValue / 250.0f);
+	if (spot.maxStock() > 0)
+		chance += FishingBiteChanceStockBonus.get() * ((float)spot.stock() / (float)spot.maxStock());
+	if (chance < 0.0f)
+		return 0.0f;
+	if (chance > 1.0f)
+		return 1.0f;
+	return chance;
+}
+
+/*
+ * The strike landed: roll the loot table of the spot, put the fish in the bag, take it out of the
+ * stock, report the XP and wear the rod. Free bag slots are checked before the roll, so an
+ * encumbered player costs no stock and no loot.
+ */
+void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
+{
+	H_AUTO(CFishingPhrase_landCatch);
+
+	const CInventoryPtr bag = player->getInventory(INVENTORIES::bag);
+	if (bag == NULL || bag->getFreeSlotCount() == 0)
+	{
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_BAG_FULL");
+		return;
+	}
+
+	// Same loot machinery as the creature loot: the table picks a set, the set names the items.
+	const CStaticLootTable *lootTable = CSheets::getLootTableForm(spot->lootTable());
+	const CStaticLootSet *lootSet = NULL;
+	CSheetId lootSetId = CSheetId::Unknown;
+	if (lootTable)
+	{
+		lootSetId = lootTable->selectRandomLootSet();
+		if (lootSetId != CSheetId::Unknown) // a ghost loot set means no fish in this spot
+			lootSet = CSheets::getLootSetForm(lootSetId);
+	}
+	if (lootSet == NULL || lootSet->ItemLoot.empty())
+	{
+		// A ghost entry in the table (or a loot set without items) means "no fish in this roll":
+		// the cast ends like a missed bite, without stock consume and without XP.
+		nlwarning("<CFishingPhrase::landCatch> spot E%u has loot table %s without a usable loot set",
+		    spot->rowId().getIndex(), spot->lootTable().toString().c_str());
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
+		return;
+	}
+
+	sint32 bestQuality = 0;
+	bool gotFish = false;
+	bool bagFull = false;
+	for (uint32 i = 0; i < (uint32)lootSet->ItemLoot.size(); ++i)
+	{
+		const CStaticLootSet::SItemLoot &entry = lootSet->ItemLoot[i];
+		if (entry.Item.find(".sitem") == string::npos)
+		{
+			nlwarning("<CFishingPhrase::landCatch> loot set %s names '%s': fishing loot must name a .sitem",
+			    lootSetId.toString().c_str(), entry.Item.c_str());
+			continue;
+		}
+		const CSheetId itemSheet(entry.Item);
+		if (itemSheet == CSheetId::Unknown)
+		{
+			nlwarning("<CFishingPhrase::landCatch> loot set %s names the unknown item %s",
+			    lootSetId.toString().c_str(), entry.Item.c_str());
+			continue;
+		}
+
+		// Quality: the quality written on the spot, or the angler's skill when the spot leaves it
+		// open, plus the skill bonus. Landing a better fish than your skill is what pays, as in
+		// foraging (reportXPTo uses the same delta).
+		sint32 quality = (sint32)entry.Level;
+		if (quality == 0)
+			quality = (sint32)_SkillValue;
+		quality += (sint32)(FishingQualitySkillRatio.get() * (float)_SkillValue);
+		quality = std::min(std::max(quality, (sint32)1), (sint32)250);
+
+		if (bag->getFreeSlotCount() == 0)
+		{
+			bagFull = true;
+			break;
+		}
+		const CGameItemPtr item = player->createItemInInventoryFreeSlot(INVENTORIES::bag, (uint16)quality, entry.Quantity, itemSheet);
+		if (item == NULL)
+		{
+			nlwarning("<CFishingPhrase::landCatch> cannot create %s q%u in the bag of %s",
+			    itemSheet.toString().c_str(), (uint16)quality, player->getId().toString().c_str());
+			break;
+		}
+
+		gotFish = true;
+		if (quality > bestQuality)
+			bestQuality = quality;
+	}
+
+	if (!gotFish)
+	{
+		// Nothing landed: the bag was full, or every entry of the set was unusable.
+		if (bagFull)
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_BAG_FULL");
+		else
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
+		return;
+	}
+
+	// One landed catch takes one fish out of the spot.
+	spot->consumeStock();
+
+	// XP report in the shape of the forage extraction report.
+	TReportAction report;
+	report.ActorRowId = _ActorRowId;
+	report.ActionNature = ACTNATURE::HARVEST;
+	report.DeltaLvl = player->getSkillBaseValue(_UsedSkill) - bestQuality;
+	report.factor = FishingXPFactor.get();
+	report.Skill = _UsedSkill;
+	_DeltaLvlAction = report.DeltaLvl;
+
+	// The rod wears on every landed catch.
+	const CGameItemPtr rod = player->getItem(INVENTORIES::handling, INVENTORIES::right);
+	if (rod != 0)
+		player->wearRightHandItem(FishingRodWearFactor.get());
+
+	PROGRESSIONPVE::CCharacterProgressionPVE::getInstance()->actionReport(report, true, false);
+	PROGRESSIONPVP::CCharacterProgressionPVP::getInstance()->reportAction(report);
+
+	if (rod != 0 && rod->getItemWornState() == ITEM_WORN_STATE::Worned)
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_ROD_WORNED");
+	else
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_CAUGHT");
 }
 
 /*

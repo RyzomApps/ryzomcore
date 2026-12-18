@@ -202,6 +202,8 @@ bool CFishingSpotManager::addSpot(const string &visualSheet, float x, float y, f
 	spot->setStock(stock, stock);
 	spot->setRespawnTicks((TGameCycle)(respawnSeconds * 10));
 	spot->setLootTable(CSheetId(lootTable));
+	if (spot->lootTable() == CSheetId::Unknown)
+		nlwarning("<CFishingSpotManager::addSpot> spot at (%.2f, %.2f) has no loot table: casting there is refused", x, y);
 
 	if (!spot->spawn())
 	{

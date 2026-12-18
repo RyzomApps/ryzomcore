@@ -170,3 +170,60 @@ TEST(FishingSession, MaxDurationExpiresBeforeBiteIfConfiguredSo)
 	EXPECT_EQ(EventNone, session.update(28).Type);
 	EXPECT_EQ(OutcomeSpooked, session.update(29).Outcome);
 }
+
+TEST(FishingSession, CastWithoutBiteEndsAtTheRolledBiteCycle)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeConfig(), 0, 10, false));
+	EXPECT_EQ(PhaseWaiting, session.phase());
+	EXPECT_TRUE(session.isActive());
+
+	// The cast takes the full wait: no bite event, no window.
+	EXPECT_EQ(EventNone, session.update(9).Type);
+	EXPECT_EQ(PhaseWaiting, session.phase());
+
+	const SEvent outcome = session.update(10);
+	EXPECT_EQ(EventOutcome, outcome.Type);
+	EXPECT_EQ(OutcomeNoBite, outcome.Outcome);
+	EXPECT_EQ(PhaseDone, session.phase());
+	EXPECT_FALSE(session.isActive());
+}
+
+TEST(FishingSession, StrikeWhileWaitingWithoutBiteIsIgnored)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeConfig(), 0, 10, false));
+
+	// Nothing bit: a click cannot spook a fish that never came, and it does not end the cast.
+	const SEvent strike = session.onAction(ActionStrike, 5);
+	EXPECT_EQ(EventNone, strike.Type);
+	EXPECT_EQ(OutcomeNone, session.outcome());
+	EXPECT_TRUE(session.isActive());
+
+	const SEvent outcome = session.update(10);
+	EXPECT_EQ(EventOutcome, outcome.Type);
+	EXPECT_EQ(OutcomeNoBite, outcome.Outcome);
+}
+
+TEST(FishingSession, ActionsAfterANoBiteCastAreIgnored)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeConfig(), 0, 10, false));
+	ASSERT_EQ(OutcomeNoBite, session.update(10).Outcome);
+
+	const SEvent late = session.onAction(ActionStrike, 11);
+	EXPECT_EQ(EventNone, late.Type);
+	EXPECT_EQ(OutcomeNoBite, session.outcome());
+}
+
+TEST(FishingSession, StageOneIgnoresTheLaterStageActions)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeConfig(), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+
+	EXPECT_EQ(EventNone, session.onAction(ActionHold, 12).Type);
+	EXPECT_EQ(EventNone, session.onAction(ActionGive, 12).Type);
+	EXPECT_EQ(EventNone, session.onAction(ActionReel, 12).Type);
+	EXPECT_TRUE(session.isActive());
+}

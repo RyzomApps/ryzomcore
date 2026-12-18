@@ -48,7 +48,9 @@ enum EOutcome
 	OutcomeSpooked,
 	OutcomeLost,
 	OutcomeAborted,
-	OutcomeExpired
+	OutcomeExpired,
+	/// The cast was valid but no fish took the bait. The session ends at the rolled bite cycle.
+	OutcomeNoBite
 };
 
 /// Event returned by CFishingSession::update() and CFishingSession::onAction().
@@ -108,8 +110,10 @@ public:
 	void reset();
 
 	/// Start a new session at 'now' with the already rolled bite delay (ticks).
+	/// When 'biteWillCome' is false the cast still takes the full wait but no bite ever opens:
+	/// update() reports OutcomeNoBite at the rolled bite cycle.
 	/// Returns false if the session is already active or the delay is negative.
-	bool begin(const SConfig &config, NLMISC::TGameCycle now, sint32 biteDelay);
+	bool begin(const SConfig &config, NLMISC::TGameCycle now, sint32 biteDelay, bool biteWillCome = true);
 
 	/// Advance the absolute timers to 'now'. Returns EventBiteStarted when the bite opens,
 	/// or an outcome event when the window or the session times out.
@@ -143,6 +147,7 @@ private:
 	NLMISC::TGameCycle _BiteCycle;
 	NLMISC::TGameCycle _WindowEndCycle;
 	NLMISC::TGameCycle _EndCycle;
+	bool _BiteWillCome;
 };
 }
 

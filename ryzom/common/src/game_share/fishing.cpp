@@ -31,9 +31,10 @@ void CFishingSession::reset()
 	_BiteCycle = 0;
 	_WindowEndCycle = 0;
 	_EndCycle = 0;
+	_BiteWillCome = true;
 }
 
-bool CFishingSession::begin(const SConfig &config, NLMISC::TGameCycle now, sint32 biteDelay)
+bool CFishingSession::begin(const SConfig &config, NLMISC::TGameCycle now, sint32 biteDelay, bool biteWillCome)
 {
 	if (isActive())
 		return false;
@@ -46,6 +47,7 @@ bool CFishingSession::begin(const SConfig &config, NLMISC::TGameCycle now, sint3
 	_StartCycle = now;
 	_BiteCycle = now + (NLMISC::TGameCycle)biteDelay;
 	_WindowEndCycle = 0;
+	_BiteWillCome = biteWillCome;
 
 	// The session must at least outlive the bite window and its slack.
 	const NLMISC::TGameCycle needed = (NLMISC::TGameCycle)biteDelay + _Config.StrikeWindow + _Config.StrikeSlack + 1;
@@ -64,6 +66,13 @@ SEvent CFishingSession::update(NLMISC::TGameCycle now)
 	{
 		if (now >= _BiteCycle)
 		{
+			if (!_BiteWillCome)
+			{
+				// The roll said no fish takes the bait: the cast ends at the rolled bite cycle.
+				_Phase = PhaseDone;
+				_Outcome = OutcomeNoBite;
+				return SEvent(EventOutcome, OutcomeNoBite);
+			}
 			_Phase = PhaseBite;
 			// The window opens at the absolute bite cycle, not at the tick that noticed it.
 			_WindowEndCycle = _BiteCycle + _Config.StrikeWindow;
@@ -97,6 +106,12 @@ SEvent CFishingSession::onAction(EAction action, NLMISC::TGameCycle now)
 
 	if (_Phase == PhaseWaiting)
 	{
+		if (!_BiteWillCome)
+		{
+			// No fish took the bait: striking early cannot spook anything, and it does not
+			// end the cast either. The session closes at the rolled bite cycle.
+			return SEvent();
+		}
 		// Too early, before the bite: the fish is spooked.
 		_Phase = PhaseDone;
 		_Outcome = OutcomeSpooked;

@@ -20,10 +20,16 @@
 #include "forage_phrase.h"
 #include "game_share/fishing.h"
 
+class CFishingSpot;
+
 /**
- * Fishing phrase (stage 1: cast, wait, bite, strike).
+ * Fishing phrase (stage 1: cast, wait, bite, strike, catch).
  * Built like CFgExtractionPhrase/CForagePhrase: the server owns the timers and the rolls, the
  * client only sends the strike action. The phrase runs in the phrase manager tick.
+ *
+ * The strike arrives as a re-click of the same stanza on the same spot: there is no fishing
+ * protocol node, so build() intercepts the second cast and turns it into the strike action of the
+ * session that is already running (see Mapping.md, section 3).
  */
 class CFishingPhrase : public CForagePhrase
 {
@@ -58,6 +64,18 @@ public:
 private:
 	/// Reset the character action/behaviour and abort the session if it is still active.
 	void cleanup();
+
+	/// The fishing phrase the actor is running right now, NULL when there is none.
+	/// Used by build() to turn a re-click into the strike of the running session.
+	static CFishingPhrase *runningSession(const TDataSetRow &actorRowId);
+
+	/// Chance that a fish takes the bait on this cast: CVar base plus skill and spot richness
+	/// bonuses, clamped to 0..1.
+	float biteChance(const CFishingSpot &spot) const;
+
+	/// A landed catch: roll the spot loot table, put the fish in the bag, take the stock,
+	/// report the XP and wear the rod. Does nothing when the bag has no free slot.
+	void landCatch(CCharacter *player, CFishingSpot *spot);
 
 	/// Target fishing spot (resolved in build() from the player's target).
 	TDataSetRow _SpotRowId;

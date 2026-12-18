@@ -15,4 +15,4 @@
 
 # Test spot (owner, 2026-12-17): angler stands on land at 16662,-24631, the spot is in the water
 # at 16654,-24634 (8.54 m, cast over the shore). Radius 7 m + FishingRange 3 m = 10 m reach.
-spot 0_0.forage_source 16654 -24634 7.0 5 60 0 # test spot: owner shore/water coordinates
+spot 0_0.forage_source 16654 -24634 7.0 5 60 fishing_fish.loot_table # test spot: owner shore/water coordinates
