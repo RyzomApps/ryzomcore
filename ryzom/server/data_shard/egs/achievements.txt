@@ -202,6 +202,20 @@ achievement digs_1000 occupations ico_extracting.tga counter digs 1000 title=Tit
 achievement digs_5000 occupations ico_extracting.tga counter digs 5000 title=Title00111
 achievement digs_10000 occupations ico_extracting.tga counter digs 10000 title=Title00112
 
+# Occupations: fish caught (counter fish_catches) and the best quality ever reached on a fish (counter best_fish_quality)
+achievement fish_catch_1 occupations ico_prospecting.tga counter fish_catches 1
+achievement fish_catch_25 occupations ico_prospecting.tga counter fish_catches 25
+achievement fish_catch_100 occupations ico_prospecting.tga counter fish_catches 100
+achievement fish_catch_500 occupations ico_prospecting.tga counter fish_catches 500
+achievement fish_quality_100 occupations ico_prospecting.tga counter best_fish_quality 100 hidden
+achievement fish_quality_150 occupations ico_prospecting.tga counter best_fish_quality 150 hidden
+achievement fish_quality_200 occupations ico_prospecting.tga counter best_fish_quality 200
+achievement fish_quality_250 occupations ico_prospecting.tga counter best_fish_quality 250
+# Occupations: the species of fish caught (the flag fish_<sheet> of the fish item), then all of them
+achievement fish_arrowfish occupations ico_prospecting.tga counter fish_it_fishing_arrowfish 1 hidden # Arrow Fish
+achievement fish_stingfish occupations ico_prospecting.tga counter fish_it_fishing_stingfish 1 hidden # Sting Fish
+achievement all_fish occupations ico_prospecting.tga meta fish_arrowfish,fish_stingfish
+
 # ================ fame ================
 # Fame: 100 with each faction (gauge, display units); an Ally title for the nations
 achievement fame_fyros_100 fame faction_fyros.tga fame fyros 100 title=Title00049

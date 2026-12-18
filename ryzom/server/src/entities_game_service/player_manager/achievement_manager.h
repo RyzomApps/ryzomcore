@@ -138,6 +138,8 @@ public:
 	void onHarvest(CCharacter &character, bool excellent, const std::string &supremeNode, const NLMISC::CSheetId &material, uint32 quality);
 	/// the character crafted an item of this quality
 	void onCraft(CCharacter &character, uint32 quality, uint32 nbItems);
+	/// the character caught a fish of this species and quality (fishSheet is the sheet of the fish item)
+	void onFishCaught(CCharacter &character, const NLMISC::CSheetId &fishSheet, uint32 quality);
 	/// the character completed a mission
 	void onMissionDone(CCharacter &character);
 	/// the character died (killer is the entity that gave the last blow, NULL for none, like the goo)

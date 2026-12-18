@@ -40,6 +40,9 @@ const char *AchCounterGuildFounded = "guild_founded";
 const char *AchCounterMountBought = "mount_bought";
 const char *AchCounterStablePrefix = "stable_";
 const char *AchCounterSeasonPrefix = "season_";
+const char *AchCounterFishCatches = "fish_catches";
+const char *AchCounterFishPrefix = "fish_";
+const char *AchCounterBestFishQuality = "best_fish_quality";
 
 //-----------------------------------------------------------------------------
 const vector<string> &getAchievementFamilies()
@@ -88,7 +91,8 @@ static bool validId(const string &id)
 static bool validCounter(const string &name)
 {
 	if (name == AchCounterKills || name == AchCounterKillsBoss || name == AchCounterDigs
-		|| name == AchCounterCrafts || name == AchCounterMissions)
+	    || name == AchCounterCrafts || name == AchCounterMissions || name == AchCounterFishCatches
+	    || name == AchCounterBestFishQuality)
 		return true;
 	if (name == AchCounterDeathsGoo || name == AchCounterDeathsForage || name == AchCounterDeathsQuick
 		|| name == AchCounterDeathPenaltyCap || name == AchCounterResurrected || name == AchCounterResurrections
@@ -109,6 +113,9 @@ static bool validCounter(const string &name)
 		return true;
 	const string kill = AchCounterKillPrefix;
 	if (name.size() > kill.size() && name.compare(0, kill.size(), kill) == 0)
+		return true;
+	const string fish = AchCounterFishPrefix;
+	if (name.size() > fish.size() && name.compare(0, fish.size(), fish) == 0)
 		return true;
 	const string rite = AchCounterRitePrefix;
 	if (name.size() > rite.size() && name.compare(0, rite.size(), rite) == 0)

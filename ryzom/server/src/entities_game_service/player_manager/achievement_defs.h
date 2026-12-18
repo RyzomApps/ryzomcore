@@ -76,6 +76,10 @@ extern const char *AchCounterMountBought;		///< riding mektoubs bought
 extern const char *AchCounterStablePrefix;
 /// season_<season>: 1 once the character was online in that season (spring, summer, autumn, winter)
 extern const char *AchCounterSeasonPrefix;
+extern const char *AchCounterFishCatches; ///< fish caught
+/// fish_<sheet>: 1 once a fish of that species was caught (the sheet name of the fish, without its extension)
+extern const char *AchCounterFishPrefix;
+extern const char *AchCounterBestFishQuality; ///< the best quality ever reached on a fish caught (max)
 
 /// the families of kills_family_<family>, in the order of the spec
 const std::vector<std::string> &getAchievementFamilies();

@@ -1136,6 +1136,40 @@ void CAchievementManager::onCraft(CCharacter &character, uint32 quality, uint32 
 }
 
 //-----------------------------------------------------------------------------
+void CAchievementManager::onFishCaught(CCharacter &character, const CSheetId &fishSheet, uint32 quality)
+{
+	if (!AchievementsEnabled)
+		return;
+	CAccountAchievements *acc = accountOf(character);
+	if (acc == NULL)
+		return;
+
+	// the fish caught, and the best quality ever reached with one (like the best craft quality)
+	addCounter(character, AchCounterFishCatches, 1);
+	uint32 &best = acc->Counters[AchCounterBestFishQuality];
+	const bool better = quality > best;
+	if (better)
+	{
+		best = quality;
+		acc->Dirty = true;
+	}
+	if (character.getAchievements().Started)
+	{
+		updateDependents(character, _ByCounter, AchCounterFishCatches);
+		if (better)
+			updateDependents(character, _ByCounter, AchCounterBestFishQuality);
+	}
+
+	// the species: a flag fish_<sheet> (the sheet name of the fish item, without its extension, like kill_<sheet>)
+	string sheet = toLowerAscii(fishSheet.toString());
+	const size_t dot = sheet.find('.');
+	if (dot != string::npos)
+		sheet = sheet.substr(0, dot);
+	if (!sheet.empty())
+		flag(character, string(AchCounterFishPrefix) + sheet);
+}
+
+//-----------------------------------------------------------------------------
 void CAchievementManager::onMissionDone(CCharacter &character)
 {
 	if (!AchievementsEnabled)

@@ -24,6 +24,7 @@
 #include "egs_variables.h"
 #include "phrase_manager/phrase_utilities_functions.h"
 #include "player_manager/character.h"
+#include "player_manager/achievement_manager.h"
 #include "entity_manager/entity_manager.h"
 #include "entity_manager/entity_base.h"
 #include "phrase_manager/phrase_manager.h"
@@ -844,6 +845,8 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	sint32 bestQuality = 0;
 	bool gotFish = false;
 	bool bagFull = false;
+	// the fish that really went into the bag (sheet and quality): what the achievements count
+	vector<pair<CSheetId, sint32>> landedFish;
 	for (uint32 i = 0; i < (uint32)lootSet->ItemLoot.size(); ++i)
 	{
 		const CStaticLootSet::SItemLoot &entry = lootSet->ItemLoot[i];
@@ -884,6 +887,7 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 		}
 
 		gotFish = true;
+		landedFish.push_back(make_pair(itemSheet, quality));
 		if (quality > bestQuality)
 			bestQuality = quality;
 	}
@@ -900,6 +904,10 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 
 	// One landed catch takes one fish out of the spot.
 	spot->consumeStock();
+
+	// The achievements: one count per fish landed, a flag per species, the best quality ever landed.
+	for (uint i = 0; i < landedFish.size(); ++i)
+		CAchievementManager::getInstance().onFishCaught(*player, landedFish[i].first, (uint32)landedFish[i].second);
 
 	// XP report in the shape of the forage extraction report; a drilled catch pays the fight bonus.
 	TReportAction report;
