@@ -939,7 +939,7 @@
       <leaf name="Current" type="I9" />
     </branch>
     <branch name="SKILLS">
-      <branch name="" count="225">
+      <branch name="" count="226">
         <leaf name="SKILL" type="I12" />
         <leaf name="BaseSKILL" type="I12" />
         <leaf name="PROGRESS_BAR" type="I8" />
