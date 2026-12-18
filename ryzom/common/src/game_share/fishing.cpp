@@ -226,11 +226,12 @@ void CFishingSession::abort()
 	_Outcome = OutcomeAborted;
 }
 
-float lookupModifierFactor(const std::string &list, const std::string &key)
+/*
+ * Extract the factor of one 'key:factor' entry. Returns false when the list holds no such entry
+ * (a bare 'key' without a ':' is not an entry, a 'key:' without a factor is one and means 1.0).
+ */
+static bool findModifierFactor(const std::string &list, const std::string &key, float &factor)
 {
-	if (list.empty())
-		return 1.0f;
-
 	// The config keys are matched case-insensitively: "Winter" and "winter" behave the same.
 	std::string want = key;
 	std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return (char)std::tolower(c); });
@@ -255,9 +256,37 @@ float lookupModifierFactor(const std::string &list, const std::string &key)
 
 		const std::string value = entry.substr(sep + 1);
 		if (value.find_first_not_of(" \t") == std::string::npos)
-			return 1.0f; // 'key:' without a factor: no modifier
-		return std::max((float)std::atof(value.c_str()), 0.0f);
+		{
+			factor = 1.0f; // 'key:' without a factor: no modifier
+			return true;
+		}
+		factor = std::max((float)std::atof(value.c_str()), 0.0f);
+		return true;
 	}
+	return false;
+}
+
+float lookupModifierFactor(const std::string &list, const std::string &key)
+{
+	float factor = 1.0f;
+	findModifierFactor(list, key, factor);
+	return factor;
+}
+
+float lookupSheetModifierFactor(const std::string &list, const std::string &sheetName, uint32 sheetId)
+{
+	if (list.empty())
+		return 1.0f;
+
+	float factor = 1.0f;
+	// The numeric id is the unambiguous spelling, so it wins over the two name spellings.
+	if (findModifierFactor(list, std::to_string(sheetId), factor))
+		return factor;
+	if (findModifierFactor(list, sheetName, factor))
+		return factor;
+	const std::string::size_type dot = sheetName.rfind('.');
+	if (dot != std::string::npos && findModifierFactor(list, sheetName.substr(0, dot), factor))
+		return factor;
 	return 1.0f;
 }
 }

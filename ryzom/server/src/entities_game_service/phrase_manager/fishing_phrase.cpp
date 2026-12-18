@@ -81,7 +81,7 @@ CVariable<float> FishingRodWearFactor("egs", "FishingRodWearFactor", "Fishing: w
 CVariable<string> FishingBiteSeasonModifiers("egs", "FishingBiteSeasonModifiers", "Fishing: bite chance factors per season as 'season:factor' entries separated by ';'", string(), 0, true);
 CVariable<string> FishingBiteTimeOfDayModifiers("egs", "FishingBiteTimeOfDayModifiers", "Fishing: bite chance factors per time of day as 'dawn|day|evening|nightfall|night:factor' entries separated by ';'", string(), 0, true);
 CVariable<string> FishingBiteWeatherModifiers("egs", "FishingBiteWeatherModifiers", "Fishing: bite chance factors per weather as 'best|good|bad|worst:factor' entries separated by ';'", string(), 0, true);
-CVariable<string> FishingBiteBaitModifiers("egs", "FishingBiteBaitModifiers", "Fishing: bite chance factors per bait item sheet as 'sheetId:factor' entries separated by ';'", string(), 0, true);
+CVariable<string> FishingBiteBaitModifiers("egs", "FishingBiteBaitModifiers", "Fishing: bite chance factors per bait item sheet as 'key:factor' entries separated by ';'; the key is the bait sheet as numeric sheet id, name with extension or bare name", string(), 0, true);
 
 /*
  * Stage-2 drill tuning (Mapping.md, section 4). Default off: a shard enables the fight explicitly.
@@ -792,9 +792,14 @@ float CFishingPhrase::biteConditionFactor(const CCharacter &player) const
 	factor *= FISHING::lookupModifierFactor(FishingBiteWeatherModifiers.get(), weatherName(WeatherEverywhere.getWeather(pos, ryzomTime)));
 
 	// Bait filter: the sheet of the bait in the left hand may raise or lower the chance.
+	// toString() is the registry name with extension, so the lookup also takes the numeric id
+	// and the bare name — those are the spellings a shard writes into the CVar.
 	const CGameItemPtr bait = player.getItem(INVENTORIES::handling, INVENTORIES::left);
 	if (bait != 0)
-		factor *= FISHING::lookupModifierFactor(FishingBiteBaitModifiers.get(), bait->getSheetId().toString());
+	{
+		const CSheetId baitSheet = bait->getSheetId();
+		factor *= FISHING::lookupSheetModifierFactor(FishingBiteBaitModifiers.get(), baitSheet.toString(), baitSheet.asInt());
+	}
 	return factor;
 }
 

@@ -128,6 +128,16 @@ struct SEvent
 float lookupModifierFactor(const std::string &list, const std::string &key);
 
 /**
+ * Look up the entry of a stage-4 condition list that belongs to one item sheet (the bait list).
+ * The server asks with CSheetId::toString(), which is the registry name **with** its extension
+ * ("it_fishing_bait.sitem"), while a shard writes whichever form it has at hand. All three
+ * spellings therefore address the same entry: the numeric sheet id ("8932654:1.2"), the registry
+ * name with extension ("it_fishing_bait.sitem:1.2") and the bare name ("it_fishing_bait:1.2").
+ * The numeric id wins, then the name with extension, then the bare name; a missing entry yields 1.0.
+ */
+float lookupSheetModifierFactor(const std::string &list, const std::string &sheetName, uint32 sheetId);
+
+/**
  * Server-side state machine of one fishing session.
  * Pure logic: no entities, no inventory, no random generator. The caller passes absolute
  * game cycles and the rolled bite delay. The server owns all timers; the client only sends actions.

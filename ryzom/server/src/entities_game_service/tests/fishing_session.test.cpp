@@ -465,3 +465,23 @@ TEST(FishingBiteModifiers, LookupModifierFactorHandlesKeysFactorsAndJunk)
 	EXPECT_EQ(0.0f, lookupModifierFactor("winter:-2", "winter"));
 	EXPECT_EQ(2.0f, lookupModifierFactor("it_fishing_bait:2", "it_fishing_bait"));
 }
+
+TEST(FishingBiteModifiers, LookupSheetModifierFactorAcceptsAllThreeKeySpellings)
+{
+	// The server asks with the registry name including the extension, so a bare name written in
+	// the CVar must still hit the bait, and so must the numeric id from the shard's id table.
+	const uint32 sheetId = 8932654;
+	const char *const sheetName = "it_fishing_bait.sitem";
+	EXPECT_EQ(1.2f, lookupSheetModifierFactor("it_fishing_bait:1.2", sheetName, sheetId));
+	EXPECT_EQ(1.2f, lookupSheetModifierFactor("it_fishing_bait.sitem:1.2", sheetName, sheetId));
+	EXPECT_EQ(1.2f, lookupSheetModifierFactor("8932654:1.2", sheetName, sheetId));
+	EXPECT_EQ(1.2f, lookupSheetModifierFactor(" IT_FISHING_BAIT : 1.2 ", sheetName, sheetId));
+
+	// The numeric id wins over a conflicting name entry, and a bait that is not listed is unmodified.
+	EXPECT_EQ(3.0f, lookupSheetModifierFactor("it_fishing_bait:1.2;8932654:3", sheetName, sheetId));
+	EXPECT_EQ(1.0f, lookupSheetModifierFactor("it_other_bait:1.2", sheetName, sheetId));
+	EXPECT_EQ(1.0f, lookupSheetModifierFactor("", sheetName, sheetId));
+
+	// Other stage-4 keys (seasons, day cycles, weathers) are not sheet lookups: plain key match.
+	EXPECT_EQ(0.5f, lookupModifierFactor("winter:0.5", "winter"));
+}
