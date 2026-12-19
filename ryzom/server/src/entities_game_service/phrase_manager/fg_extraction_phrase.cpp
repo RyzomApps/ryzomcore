@@ -31,6 +31,7 @@
 #include "player_manager/player_manager.h"
 #include "player_manager/player.h"
 #include "forage_progress.h"
+#include "fishing_spot.h"
 #include "deposit.h"
 #include "progression/progression_pve.h"
 #include "entities_game_service.h"
@@ -251,6 +252,16 @@ bool CFgExtractionPhrase::build( const TDataSetRow & actorRowId, const std::vect
 		if ( player->getTarget().getType() == RYZOMID::forageSource )
 		{
 			_SourceRowId = player->getTargetDataSetRow();
+
+			// Classic+ fishing: a fishing spot is mirrored as a forageSource entity but it is no
+			// harvest source. Refuse the plain extraction action; the spot is used via the
+			// fishing stanza only.
+			if ( CFishingSpotManager::getInstance()->getSpot( _SourceRowId ) )
+			{
+				player->sendCloseTempInventoryImpulsion();
+				return false;
+			}
+
 			_Source = CHarvestSourceManager::getInstance()->getEntity( _SourceRowId );
 			if ( _Source )
 			{

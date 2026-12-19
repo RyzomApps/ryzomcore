@@ -21,6 +21,15 @@
 
 #include "forage_phrase.h"
 #include "game_share/fishing.h"
+#include "game_item_manager/game_item_ptr.h"
+
+namespace FISHING
+{
+	/// True when the item counts as a fishing rod (CVar list or HARVEST_TOOL family).
+	bool isAcceptableRod(const CGameItemPtr &item);
+	/// True when the item counts as fishing bait (CVar list or RAW_MATERIAL family, stack > 0).
+	bool isAcceptableBait(const CGameItemPtr &item);
+}
 
 class CFishingSpot;
 class CStaticLootSet;
