@@ -98,6 +98,7 @@ CVariable<sint32> FishingFightRecovery("egs", "FishingFightRecovery", "Fishing: 
 CVariable<float> FishingFightXPFactor("egs", "FishingFightXPFactor", "Fishing: XP factor of a catch landed through the drill", 7.0f, 0, true);
 CVariable<string> FishingFightProfiles("egs", "FishingFightProfiles", "Fishing: per-species fight overrides as 'sheet:pulls:windowSeconds:maxMissed:xpFactor' entries separated by ';'", string(), 0, true);
 CVariable<float> FishingFightRodWearPerPull("egs", "FishingFightRodWearPerPull", "Fishing: wear of the rod for every pull answered in a drill fight", 0.1f, 0, true);
+CVariable<bool> FishingFightReelAnim("egs", "FishingFightReelAnim", "Fishing: play one reel stroke animation cycle on the client for every accepted drill pull", false, 0, true);
 
 namespace {
 TGameCycle ticksFromSeconds(float seconds)
@@ -105,6 +106,13 @@ TGameCycle ticksFromSeconds(float seconds)
 	if (seconds <= 0.0f)
 		return 0;
 	return (TGameCycle)(seconds * 10.0f + 0.5f);
+}
+
+// Forage extraction level encoding reused by fishing (cast and drill reel cycle): skill
+// 0..250 maps to level 1..15; the client scales the extraction trail with it.
+uint8 extractionLevel(sint32 skillValue)
+{
+	return (uint8)(std::min((sint32)(skillValue * 15 / 250), (sint32)14) + 1);
 }
 
 // Stage-4 modifier list keys (FishingBite*Modifiers CVars), lower case as the lookup matches
@@ -612,7 +620,7 @@ void CFishingPhrase::execute()
 
 	// Reuse the existing extracting behaviour and level encoding until an own fishing animation exists.
 	MBEHAV::CBehaviour behav(MBEHAV::EXTRACTING);
-	behav.ForageExtraction.Level = (uint8)(std::min((sint32)(_SkillValue * 15 / 250), (sint32)14) + 1);
+	behav.ForageExtraction.Level = extractionLevel(_SkillValue);
 	PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, behav);
 }
 
@@ -690,6 +698,20 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, NLMISC::
 				if (!wasWorned && rod->getItemWornState() == ITEM_WORN_STATE::Worned)
 					PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_ROD_WORNED");
 			}
+		}
+
+		// Reel stroke per accepted drill pull (FI-22): the client only restarts the use
+		// animation when the behaviour enum changes (CCharacter::applyBehaviour), so a fresh
+		// EXTRACTING alone does nothing mid-fight. EXTRACTING_END + EXTRACTING plays one
+		// FY_HOM_Peche_End stroke and returns the rod to the Peche ready loop on unmodified
+		// clients. Flag off (default) keeps stage-2 behaviour byte-identical; an answer that
+		// already ended the fight is skipped here - cleanup() sends the closing EXTRACTING_END.
+		if (pullAccepted && event.Type == FISHING::EventNone && FishingFightReelAnim && _Session.isActive())
+		{
+			PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, MBEHAV::EXTRACTING_END);
+			MBEHAV::CBehaviour behav(MBEHAV::EXTRACTING);
+			behav.ForageExtraction.Level = extractionLevel(_SkillValue);
+			PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, behav);
 		}
 
 		if (event.Type != FISHING::EventNone)
