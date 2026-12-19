@@ -1831,7 +1831,11 @@ void CUserEntity::checkPos()
 			UGlobalPosition gPos;
 			_Primitive->getGlobalPosition(gPos, dynamicWI);
 			float waterHeight;
-			if(GR->isWaterPosition(gPos, waterHeight))
+			// FI-37: a shore surface carries the water flag while its terrain sits above the water
+			// surface. Switching to SWIM there selects the swim animset, which has no tool-use
+			// animation, so a stationary action (the fishing stanza) shows no animation at all.
+			// Swim only when the ground is at or below the water surface.
+			if(GR->isWaterPosition(gPos, waterHeight) && GR->getGlobalPosition(gPos).z <= waterHeight)
 			{
 				if(isSwimming() == false)
 				{
@@ -2503,36 +2507,39 @@ double CUserEntity::getMaxSpeed()	const // virtual
 //-----------------------------------------------
 void CUserEntity::snapToGround()
 {
+	// FI-36: stand height of the previous tick, before CEntityCL::snapToGround can replace it
+	// with a swim depth (waterHeight + WaterOffset).
+	const float standZ = pos().z;
+
 	CEntityCL::snapToGround();
 
-	// FI-36: at the water edge the per-frame water snap uses the swim depth (waterHeight +
-	// WaterOffset). While a stationary action (the fishing stanza) runs, this can pull the user
-	// below the bank surface he stands on - he visibly sinks into the ground. Keep the higher of
-	// the water height and the landscape snap while such an action runs (plain fix, no switch).
+	// FI-36: while a stationary action (the fishing stanza reuses EXTRACTING) runs, the water snap
+	// can pull the user below the bank surface he stood on - he visibly sinks into the ground.
+	// Hold the previous stand height (plain fix, no switch). The log doubles as the FI-36
+	// diagnostic: without it, the drop came from another path (PACS/server move or visual stance).
 	if (_Primitive && GR && UserControls.mode() != UserControls.DeathMode
-	    && isStationaryActionBehaviour(_CurrentBehaviour.Behaviour))
+	    && isStationaryActionBehaviour(_CurrentBehaviour.Behaviour) && pos().z < standZ)
 	{
 		UGlobalPosition gPos;
 		_Primitive->getGlobalPosition(gPos, dynamicWI);
 		float waterHeight = 0.0f;
-		if (GR->isWaterPosition(gPos, waterHeight) && getCollisionEntity())
+		const bool onWater = GR->isWaterPosition(gPos, waterHeight);
+		static TTime lastGuardLog = 0;
+		TTime now = ryzomGetLocalTime();
+		if (now - lastGuardLog > 2000)
 		{
-			// Same landscape snap CEntityCL::snapToGround() does when not on water.
-			CVector ground = pos();
-			getCollisionEntity()->snapToGround(ground);
-			if (ground.z > pos().z)
-			{
-				static TTime lastGuardLog = 0;
-				TTime now = ryzomGetLocalTime();
-				if (now - lastGuardLog > 2000)
-				{
-					lastGuardLog = now;
-					nlinfo("UE:snapToGround: FI-36 stand guard held z=%.2f (water surface %.2f, stand offset %.2f)",
-					    ground.z, waterHeight, ClientCfg.WaterOffset);
-				}
-				pos().z = ground.z;
-				posBox(pos());
-			}
+			lastGuardLog = now;
+			if (onWater)
+				nlinfo("UE:snapToGround: FI-36 stand guard restored z %.2f->%.2f (water surface %.2f)",
+				    pos().z, standZ, waterHeight);
+			else
+				nlinfo("UE:snapToGround: FI-36 stand z dropped %.2f->%.2f (behaviour %d, not on water) - other cause",
+				    standZ, pos().z, (int)_CurrentBehaviour.Behaviour);
+		}
+		if (onWater)
+		{
+			pos().z = standZ;
+			posBox(pos());
 		}
 	}
 
