@@ -185,7 +185,7 @@
                 <link expr="depends(@UI:VARIABLES:ISACTIVE:SKILL_TRACKER, @UI:SAVE:SKILL_TRACKER:SKILL, @SERVER:USER:DEATH_XP_MALUS)" action="lua" params="game:skillTrackerRefresh()" />
         </group>
         <tree node="skill_tracker" />
-        <!-- one observer per skill (225 = SKILLS::NUM_SKILLS): tells the tracker which skill gained -->
+        <!-- one observer per skill (0 .. SKILLS::NUM_SKILLS-1, 226 skills today): tells the tracker which skill gained -->
         <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:0:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:0:BaseSKILL)" action="lua" params="game:skillTrackerChanged(0)" />
         <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:1:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:1:BaseSKILL)" action="lua" params="game:skillTrackerChanged(1)" />
         <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:2:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:2:BaseSKILL)" action="lua" params="game:skillTrackerChanged(2)" />
@@ -411,6 +411,8 @@
         <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:222:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:222:BaseSKILL)" action="lua" params="game:skillTrackerChanged(222)" />
         <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:223:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:223:BaseSKILL)" action="lua" params="game:skillTrackerChanged(223)" />
         <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:224:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:224:BaseSKILL)" action="lua" params="game:skillTrackerChanged(224)" />
+        <!-- FISHING: the appended skill SFI (index 225), appended at the end of the block, never renumbered -->
+        <link expr="depends(@SERVER:CHARACTER_INFO:SKILLS:225:PROGRESS_BAR, @SERVER:CHARACTER_INFO:SKILLS:225:BaseSKILL)" action="lua" params="game:skillTrackerChanged(225)" />
         <!-- **************************************** -->
         <!-- * PEOPLE LISTS BASE CONTAINER TEMPLATE * -->
         <!-- **************************************** -->
