@@ -1834,8 +1834,8 @@ void CUserEntity::checkPos()
 			// FI-37: a shore surface carries the water flag while its terrain sits above the water
 			// surface. Switching to SWIM there selects the swim animset, which has no tool-use
 			// animation, so a stationary action (the fishing stanza) shows no animation at all.
-			// Swim only when the ground is at or below the water surface.
-			if(GR->isWaterPosition(gPos, waterHeight) && GR->getGlobalPosition(gPos).z <= waterHeight)
+			// Swim only when the ground under the entity is at or below the water surface.
+			if(GR->isWaterPosition(gPos, waterHeight) && GR->getMeanHeight(gPos) <= waterHeight)
 			{
 				if(isSwimming() == false)
 				{
