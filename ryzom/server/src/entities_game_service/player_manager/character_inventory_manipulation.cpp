@@ -45,6 +45,7 @@
 #include "phrase_manager/phrase_manager.h"
 #include "player_manager/character.h"
 #include "phrase_manager/phrase_utilities_functions.h"
+#include "phrase_manager/fishing_phrase.h"
 #include "phrase_manager/magic_phrase.h"
 #include "pvp_manager/pvp_manager_2.h"
 #include "shop_type/static_items.h"
@@ -1009,6 +1010,16 @@ void CCharacter::equipCharacter(INVENTORIES::TInventory dstInvId, uint32 dstSlot
 
 	if( checkItemValidityWithSlot( item->getSheetId(), dstInvId, (uint16)dstSlot ) == false )
 		return;
+
+	// Classic+ fishing: bait in the left hand requires a rod in the right hand.
+	if (dstInvId == INVENTORIES::handling && dstSlot == INVENTORIES::left && FISHING::isAcceptableBait(item))
+	{
+		if (!FISHING::isAcceptableRod(getItem(INVENTORIES::handling, INVENTORIES::right)))
+		{
+			sendDynamicSystemMessage(_EntityRowId, "FISHING_NEED_ROD");
+			return;
+		}
+	}
 	
 	// check if item can be equipped
 	if (!checkPreRequired(item,true))
@@ -1160,6 +1171,11 @@ void CCharacter::unequipCharacter(INVENTORIES::TInventory invId, uint32 slot, bo
 		CBankAccessor_PLR::getCHARACTER_INFO().getPARRY().setCurrent(_PropertyDatabase, checkedCast<uint16>(_CurrentParryLevel));
 
 		CPhraseManager::getInstance().disengage( _EntityRowId, true );
+
+		// Classic+ fishing: unequip the bait in the left hand together with the rod.
+		CGameItemPtr leftItem = getItem(INVENTORIES::handling, INVENTORIES::left);
+		if (FISHING::isAcceptableBait(leftItem))
+			unequipCharacter(INVENTORIES::handling, INVENTORIES::left, true);
 	}
 
 	// Remove enchant weapon effects as they are linked to equipped item

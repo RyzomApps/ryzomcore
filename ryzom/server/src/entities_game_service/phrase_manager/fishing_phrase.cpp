@@ -221,28 +221,6 @@ bool sheetInList(const string &list, const CSheetId &sheet)
 	return false;
 }
 
-bool isAcceptableRod(const CGameItemPtr &item)
-{
-	if (item == 0)
-		return false;
-	const CSheetId sheet = item->getSheetId();
-	if (sheetInList(FishingRodSheets.get(), sheet))
-		return true;
-	const CStaticItem *staticItem = CSheets::getForm(sheet);
-	return staticItem && staticItem->Family == ITEMFAMILY::HARVEST_TOOL;
-}
-
-bool isAcceptableBait(const CGameItemPtr &item)
-{
-	if (item == 0 || item->getStackSize() == 0)
-		return false;
-	const CSheetId sheet = item->getSheetId();
-	if (sheetInList(FishingBaitSheets.get(), sheet))
-		return true;
-	const CStaticItem *staticItem = CSheets::getForm(sheet);
-	return staticItem && staticItem->Family == ITEMFAMILY::RAW_MATERIAL;
-}
-
 FISHING::SConfig buildSessionConfig()
 {
 	FISHING::SConfig config;
@@ -338,6 +316,31 @@ CSheetId firstFishSheet(const CStaticLootSet &lootSet)
 		}
 	}
 	return CSheetId::Unknown;
+}
+}
+
+namespace FISHING
+{
+bool isAcceptableRod(const CGameItemPtr &item)
+{
+	if (item == 0)
+		return false;
+	const CSheetId sheet = item->getSheetId();
+	if (sheetInList(FishingRodSheets.get(), sheet))
+		return true;
+	const CStaticItem *staticItem = CSheets::getForm(sheet);
+	return staticItem && staticItem->Family == ITEMFAMILY::HARVEST_TOOL;
+}
+
+bool isAcceptableBait(const CGameItemPtr &item)
+{
+	if (item == 0 || item->getStackSize() == 0)
+		return false;
+	const CSheetId sheet = item->getSheetId();
+	if (sheetInList(FishingBaitSheets.get(), sheet))
+		return true;
+	const CStaticItem *staticItem = CSheets::getForm(sheet);
+	return staticItem && staticItem->Family == ITEMFAMILY::RAW_MATERIAL;
 }
 }
 
@@ -507,7 +510,7 @@ bool CFishingPhrase::validate()
 
 	// Rod in the right hand, not worn out.
 	CGameItemPtr rod = player->getItem(INVENTORIES::handling, INVENTORIES::right);
-	if (!isAcceptableRod(rod))
+	if (!FISHING::isAcceptableRod(rod))
 	{
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NEED_ROD");
 		return false;
@@ -520,7 +523,7 @@ bool CFishingPhrase::validate()
 
 	// Bait in the left hand.
 	CGameItemPtr bait = player->getItem(INVENTORIES::handling, INVENTORIES::left);
-	if (!isAcceptableBait(bait))
+	if (!FISHING::isAcceptableBait(bait))
 	{
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NEED_BAIT");
 		return false;
