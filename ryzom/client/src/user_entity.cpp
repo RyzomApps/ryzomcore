@@ -2507,39 +2507,76 @@ double CUserEntity::getMaxSpeed()	const // virtual
 //-----------------------------------------------
 void CUserEntity::snapToGround()
 {
-	// FI-36: stand height of the previous tick, before CEntityCL::snapToGround can replace it
-	// with a swim depth (waterHeight + WaterOffset).
+	// FI-36: height arriving here, before CEntityCL::snapToGround can replace it.
 	const float standZ = pos().z;
 
 	CEntityCL::snapToGround();
 
-	// FI-36: while a stationary action (the fishing stanza reuses EXTRACTING) runs, the water snap
-	// can pull the user below the bank surface he stood on - he visibly sinks into the ground.
-	// Hold the previous stand height (plain fix, no switch). The log doubles as the FI-36
-	// diagnostic: without it, the drop came from another path (PACS/server move or visual stance).
-	if (_Primitive && GR && UserControls.mode() != UserControls.DeathMode
-	    && isStationaryActionBehaviour(_CurrentBehaviour.Behaviour) && pos().z < standZ)
+	// FI-36: height the snap itself produced.
+	const float snapZ = pos().z;
+
+	// FI-36: stand height captured outside a stationary action (the fishing stanza reuses
+	// EXTRACTING/EXTRACTING_END). Measured on the live client during such an action: the height
+	// arriving here is 1.00 while the snap answers the idle stand height (-0.69 / -0.86), behaviour
+	// 9, not on water. Record both patterns, hold only the one the terrain cannot explain: the hold
+	// value always comes from a snap answer, never from the lifted height, and it ends with the
+	// action behaviour or as soon as the user leaves the place.
+	static float guardZ = 0.0f;
+	static CVectorD guardPos;
+	static bool guardValid = false;
+	static TTime lastGuardLog = 0;
+
+	const bool stationaryAction = isStationaryActionBehaviour(_CurrentBehaviour.Behaviour)
+	    && UserControls.mode() != UserControls.DeathMode;
+	const bool samePlace = guardValid
+	    && CVectorD(pos().x - guardPos.x, pos().y - guardPos.y, 0.0).norm() < 1.0;
+
+	if (!stationaryAction || !samePlace)
 	{
-		UGlobalPosition gPos;
-		_Primitive->getGlobalPosition(gPos, dynamicWI);
-		float waterHeight = 0.0f;
-		const bool onWater = GR->isWaterPosition(gPos, waterHeight);
-		static TTime lastGuardLog = 0;
-		TTime now = ryzomGetLocalTime();
-		if (now - lastGuardLog > 2000)
+		// Outside the action or on another place: the snap answer is the stand height to trust.
+		guardZ = snapZ;
+		guardPos = pos();
+		guardValid = true;
+	}
+	else
+	{
+		const float inDev = std::fabs(standZ - guardZ);
+		const float snapDev = std::fabs(snapZ - guardZ);
+		if (inDev > 0.5f || snapDev > 0.5f)
 		{
-			lastGuardLog = now;
-			if (onWater)
-				nlinfo("UE:snapToGround: FI-36 stand guard restored z %.2f->%.2f (water surface %.2f)",
-				    pos().z, standZ, waterHeight);
-			else
-				nlinfo("UE:snapToGround: FI-36 stand z dropped %.2f->%.2f (behaviour %d, not on water) - other cause",
-				    standZ, pos().z, (int)_CurrentBehaviour.Behaviour);
-		}
-		if (onWater)
-		{
-			pos().z = standZ;
-			posBox(pos());
+			// Sinking pattern: the user came in on the captured height and the snap lands a
+			// character below it. Hold. A lifted incoming height keeps the snap answer.
+			const bool hold = (snapDev > 0.5f && inDev <= 0.5f);
+			if (hold)
+			{
+				pos().z = guardZ;
+				posBox(pos());
+			}
+
+			// Where the heights came from: PACS answer, final primitive height, terrain mean height,
+			// water state. Throttled, this line is the FI-36 proof of the lift source.
+			float pacsZ = standZ, finalZ = standZ, meanZ = 0.0f, waterZ = 0.0f;
+			bool onWater = false, interior = false;
+			if (_Primitive && GR)
+			{
+				UGlobalPosition gPos;
+				_Primitive->getGlobalPosition(gPos, dynamicWI);
+				const NLMISC::CVector gVect = GR->getGlobalPosition(gPos);
+				const NLMISC::CVectorD finalVect = _Primitive->getFinalPosition(dynamicWI);
+				pacsZ = gVect.z;
+				finalZ = (float)finalVect.z;
+				meanZ = GR->getMeanHeight(gPos);
+				interior = GR->isInterior(gPos);
+				onWater = GR->isWaterPosition(gPos, waterZ);
+			}
+			const TTime now = ryzomGetLocalTime();
+			if (now - lastGuardLog > 2000)
+			{
+				lastGuardLog = now;
+				nlinfo("UE:snapToGround: FI-36 stand guard %s in %.2f snap %.2f guard %.2f (behaviour %d, pacs %.2f, final %.2f, mean %.2f, onWater %d, waterZ %.2f, interior %d)",
+				    hold ? "held" : "record", standZ, snapZ, guardZ, (int)_CurrentBehaviour.Behaviour,
+				    pacsZ, finalZ, meanZ, onWater ? 1 : 0, waterZ, interior ? 1 : 0);
+			}
 		}
 	}
 
