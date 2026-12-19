@@ -147,17 +147,6 @@ bool isStationaryActionBehaviour(MBEHAV::EBehaviour b)
 {
 	return b == MBEHAV::EXTRACTING || b == MBEHAV::EXTRACTING_END;
 }
-
-/*
- * FI-36 stand guard switch. The client is not a service, so it never runs IVariable::init; the
- * working client-side switch is a client.cfg key (same pattern as BackgroundDownloaderManualLaunch).
- * Default off; client.cfg "FishingStandGuard = 1" turns it on and reloads live on file change.
- */
-bool fishingStandGuardEnabled()
-{
-	const CConfigFile::CVar *var = ClientCfg.ConfigFile.getVarPtr("FishingStandGuard");
-	return (var != nullptr) && var->asBool();
-}
 } // namespace
 
 //-----------------------------------------------
@@ -2519,8 +2508,8 @@ void CUserEntity::snapToGround()
 	// FI-36: at the water edge the per-frame water snap uses the swim depth (waterHeight +
 	// WaterOffset). While a stationary action (the fishing stanza) runs, this can pull the user
 	// below the bank surface he stands on - he visibly sinks into the ground. Keep the higher of
-	// the water height and the landscape snap while such an action runs and the guard is on.
-	if (fishingStandGuardEnabled() && _Primitive && GR && UserControls.mode() != UserControls.DeathMode
+	// the water height and the landscape snap while such an action runs (plain fix, no switch).
+	if (_Primitive && GR && UserControls.mode() != UserControls.DeathMode
 	    && isStationaryActionBehaviour(_CurrentBehaviour.Behaviour))
 	{
 		UGlobalPosition gPos;
