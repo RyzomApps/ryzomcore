@@ -48,6 +48,7 @@
 // Client
 #include "entity_cl.h"
 #include "entity_animation_manager.h"
+#include "fishing_spot_visual.h" // Classic+: fishing spots keep their fish at a fixed depth below the surface
 #include "pacs_client.h"
 #include "ig_client.h"
 #include "debug_client.h"
@@ -1684,7 +1685,12 @@ void CEntityCL::snapToGround()
 					}
 					else // creature
 					{
-						vect.z = waterHeight + ClientCfg.WaterOffsetCreature;
+						// Classic+: a fishing spot shows its fish just below the surface, not at the
+						// creature water offset (the server POSZ is overwritten here).
+						if (CFishingSpotVisual::isFishingSpot(sheetId()))
+							vect.z = CFishingSpotVisual::fishZ(waterHeight);
+						else
+							vect.z = waterHeight + ClientCfg.WaterOffsetCreature;
 					}
 
 					needSnap= false;

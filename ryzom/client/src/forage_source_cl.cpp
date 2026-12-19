@@ -29,6 +29,7 @@
 #include "client_sheets/forage_source_sheet.h"
 #include "interface_v3/group_in_scene_user_info.h"
 #include "fx_manager.h"
+#include "fishing_spot_visual.h"
 #include "string_manager_client.h"
 #include "sheet_manager.h"
 #include "entities.h"
@@ -127,8 +128,11 @@ bool CForageSourceCL::build( const CEntitySheet *sheet )
 		}
 	}
 
-	// Set default name (with no knowledge)
-	_EntityName = CI18N::get( "mpSource" );
+	// Set default name (with no knowledge). A fishing spot is not a raw material source.
+	if (CFishingSpotVisual::isFishingSpot(sheetId()))
+		_EntityName = CFishingSpotVisual::spotName();
+	else
+		_EntityName = CI18N::get( "mpSource" );
 
 	// Build hud interface
 	buildInSceneInterface();
@@ -232,6 +236,9 @@ void CForageSourceCL::updateVisible(const NLMISC::TTime &time, CEntityCL *target
 
 	// parent
 	CFxCL::updateVisible(time, target);
+
+	// Classic+: keep the ripple ring of a fishing spot at the water surface
+	FishingSpotVisual.syncRing(this);
 }
 
 
@@ -657,6 +664,9 @@ void CForageSourceCL::displayModifiers()
 CForageSourceCL::~CForageSourceCL()
 {
 	releaseInSceneInterfaces();
+
+	// Classic+: drop the ripple ring of a fishing spot
+	FishingSpotVisual.removeRing(this);
 }
 
 

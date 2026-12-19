@@ -57,6 +57,7 @@
 #include "action_handler_tools.h"
 #include "../connection.h"
 #include "../client_chat_manager.h"
+#include "../fishing_spot_visual.h" // Classic+: fishing spots are fished by stanza, not extracted
 #include "group_compas.h"
 
 // Game specific includes
@@ -945,7 +946,8 @@ public:
 		{
 			CEntityCL *pSel = EntitiesMngr.entity(UserEntity->selection());
 			if (pSel != nullptr)
-				if (pSel->isForageSource())
+				// Classic+: a fishing spot is fished with the fishing stanza, it is not extractable
+				if (pSel->isForageSource() && !CFishingSpotVisual::isFishingSpot(pSel->sheetId()))
 					UserEntity->moveToExtractionPhrase(UserEntity->selection(), MaxExtractionDistance, std::numeric_limits<uint>::max(), std::numeric_limits<uint>::max(), true);
 		}
 	}
