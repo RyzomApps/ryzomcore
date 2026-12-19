@@ -127,6 +127,7 @@ uint32				CharPlayedTime = 0;
 
 const double		MaxExtractionDistance = 1.0f;
 
+
 ////////////
 // GLOBAL //
 ////////////
@@ -138,6 +139,26 @@ H_AUTO_DECL ( RZ_Client_Update_Sound )
 // FUNCTION //
 //////////////
 //string chooseRandom( const vector<string>& sounds, uint32& previousIndex );
+
+namespace {
+// A behaviour that locks the user in place on the spot (FI-36 stand guard scope). The fishing
+// stanza reuses the forage extracting pair; EXTRACTING_END is the closing tick of the same action.
+bool isStationaryActionBehaviour(MBEHAV::EBehaviour b)
+{
+	return b == MBEHAV::EXTRACTING || b == MBEHAV::EXTRACTING_END;
+}
+
+/*
+ * FI-36 stand guard switch. The client is not a service, so it never runs IVariable::init; the
+ * working client-side switch is a client.cfg key (same pattern as BackgroundDownloaderManualLaunch).
+ * Default off; client.cfg "FishingStandGuard = 1" turns it on and reloads live on file change.
+ */
+bool fishingStandGuardEnabled()
+{
+	const CConfigFile::CVar *var = ClientCfg.ConfigFile.getVarPtr("FishingStandGuard");
+	return (var != nullptr) && var->asBool();
+}
+} // namespace
 
 //-----------------------------------------------
 // CUserEntity :
@@ -2494,6 +2515,37 @@ double CUserEntity::getMaxSpeed()	const // virtual
 void CUserEntity::snapToGround()
 {
 	CEntityCL::snapToGround();
+
+	// FI-36: at the water edge the per-frame water snap uses the swim depth (waterHeight +
+	// WaterOffset). While a stationary action (the fishing stanza) runs, this can pull the user
+	// below the bank surface he stands on - he visibly sinks into the ground. Keep the higher of
+	// the water height and the landscape snap while such an action runs and the guard is on.
+	if (fishingStandGuardEnabled() && _Primitive && GR && UserControls.mode() != UserControls.DeathMode
+	    && isStationaryActionBehaviour(_CurrentBehaviour.Behaviour))
+	{
+		UGlobalPosition gPos;
+		_Primitive->getGlobalPosition(gPos, dynamicWI);
+		float waterHeight = 0.0f;
+		if (GR->isWaterPosition(gPos, waterHeight) && getCollisionEntity())
+		{
+			// Same landscape snap CEntityCL::snapToGround() does when not on water.
+			CVector ground = pos();
+			getCollisionEntity()->snapToGround(ground);
+			if (ground.z > pos().z)
+			{
+				static TTime lastGuardLog = 0;
+				TTime now = ryzomGetLocalTime();
+				if (now - lastGuardLog > 2000)
+				{
+					lastGuardLog = now;
+					nlinfo("UE:snapToGround: FI-36 stand guard held z=%.2f (water surface %.2f, stand offset %.2f)",
+					    ground.z, waterHeight, ClientCfg.WaterOffset);
+				}
+				pos().z = ground.z;
+				posBox(pos());
+			}
+		}
+	}
 
 	updateSound (ryzomGetLocalTime ());
 }// // snapToGround //
