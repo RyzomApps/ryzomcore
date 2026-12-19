@@ -34,6 +34,7 @@
 #include "game_share/item_family.h"
 #include "game_share/scores.h"
 #include "game_share/time_weather_season/time_date_season_manager.h"
+#include "game_share/generic_xml_msg_mngr.h"
 #include "game_item_manager/item_worn_state.h"
 #include "static_action_types.h"
 #include "game_share/client_action_type.h"
@@ -42,6 +43,7 @@
 
 #include "nel/misc/variable.h"
 #include "nel/misc/random.h"
+#include "nel/net/unified_network.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -52,6 +54,9 @@ DEFAULT_SPHRASE_FACTORY(CFishingPhrase, BRICK_TYPE::FISHING);
 
 using namespace NLMISC;
 using namespace std;
+
+// the msg.xml name manager of the EGS (game_share/generic_xml_msg_mngr.cpp)
+extern CGenericXmlMsgHeaderManager GenericMsgManager;
 
 /*
  * Stage 1 tuning variables. Times are in seconds on the 100 ms game tick.
@@ -99,6 +104,7 @@ CVariable<float> FishingFightXPFactor("egs", "FishingFightXPFactor", "Fishing: X
 CVariable<string> FishingFightProfiles("egs", "FishingFightProfiles", "Fishing: per-species fight overrides as 'sheet:pulls:windowSeconds:maxMissed:xpFactor' entries separated by ';'", string(), 0, true);
 CVariable<float> FishingFightRodWearPerPull("egs", "FishingFightRodWearPerPull", "Fishing: wear of the rod for every pull answered in a drill fight", 0.1f, 0, true);
 CVariable<bool> FishingFightReelAnim("egs", "FishingFightReelAnim", "Fishing: play one reel stroke animation cycle on the client for every accepted drill pull", false, 0, true);
+CVariable<bool> FishingBiteFx("egs", "FishingBiteFx", "Fishing: tell the client to play the bite FX at the spot when a fish takes the bait", false, 0, true);
 
 namespace {
 TGameCycle ticksFromSeconds(float seconds)
@@ -113,6 +119,32 @@ TGameCycle ticksFromSeconds(float seconds)
 uint8 extractionLevel(sint32 skillValue)
 {
 	return (uint8)(std::min((sint32)(skillValue * 15 / 250), (sint32)14) + 1);
+}
+
+// The bite impulse of msg.xml (FISHING:BITE): the spot position in millimetres, so that the client
+// plays the ripple where the fish took the bait. Off behind FishingBiteFx. A client whose msg.xml
+// has no FISHING branch logs one "no valid sequence found" per bite and does nothing else.
+void sendBiteFx(const CCharacter *player, const CFishingSpot *spot)
+{
+	if (!FishingBiteFx || player == nullptr || spot == nullptr)
+		return;
+
+	CBitMemStream bms;
+	if (!GenericMsgManager.pushNameToStream("FISHING:BITE", bms))
+	{
+		nlwarning("<CFishingPhrase::onSessionEvent> msg name FISHING:BITE not found");
+		return;
+	}
+	sint32 x = (sint32)(spot->pos().x * 1000.0f);
+	sint32 y = (sint32)(spot->pos().y * 1000.0f);
+	bms.serial(x);
+	bms.serial(y);
+
+	CEntityId id = player->getId();
+	NLNET::CMessage msgout("IMPULSION_ID");
+	msgout.serial(id);
+	msgout.serialBufferWithSize((uint8 *)bms.buffer(), bms.length());
+	NLNET::CUnifiedNetwork::getInstance()->send(NLNET::TServiceId(id.getDynamicId()), msgout);
 }
 
 // Stage-4 modifier list keys (FishingBite*Modifiers CVars), lower case as the lookup matches
@@ -733,6 +765,7 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 	{
 	case FISHING::EventBiteStarted:
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_BITE");
+		sendBiteFx(player, spot);
 		break;
 
 	case FISHING::EventDrillPullStarted:

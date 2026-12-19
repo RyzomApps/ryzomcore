@@ -1,0 +1,70 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2010  Winch Gate Property Limited
+//
+// This source file has been modified by the following contributors:
+// Copyright (C) 2013  Laszlo KIS-ADAM (dfighter) <dfighter1985@gmail.com>
+// Copyright (C) 2020  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#include "stdpch.h"
+#include "fishing_bite_fx.h"
+
+#include "nel/misc/variable.h"
+
+#include "fx_manager.h"
+#include "user_entity.h"
+
+/*
+ * The particle system to play at the spot. It must be one the client knows: ju_fo_fishes.ps is the FX
+ * of the fishing spot sheets (FI-25, proved live). An empty name turns the FX off client side too.
+ */
+NLMISC::CVariable<std::string> FishingBiteFxName("client", "FishingBiteFxName",
+    "Fishing: particle system to play at the spot when a fish takes the bait",
+    "ju_fo_fishes.ps", 0, true);
+
+NLMISC::CVariable<float> FishingBiteFxSeconds("client", "FishingBiteFxSeconds",
+    "Fishing: how long the client keeps the bite FX (seconds)",
+    4.0f, 0, true);
+
+/*
+ * msg.xml FISHING:BITE (EGS CFishingPhrase::sendBiteFx): two sint32, the spot position in millimetres.
+ * The height is the user's own: the server only sends the impulse to a character fishing in that spot,
+ * and FishingRange keeps the spot within a few metres of it. FXMngr removes the FX after the timeout.
+ */
+void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
+{
+	sint32 x = 0;
+	sint32 y = 0;
+	impulse.serial(x);
+	impulse.serial(y);
+
+	// the body is untrusted: a spot is far inside this box, ignore anything else
+	const sint32 maxMM = 100000000;
+	if (x < -maxMM || x > maxMM || y < -maxMM || y > maxMM)
+		return;
+
+	const std::string &fxName = FishingBiteFxName.get();
+	if (fxName.empty() || UserEntity == nullptr)
+		return;
+
+	NL3D::UParticleSystemInstance fx = FXMngr.instantFX(fxName, FishingBiteFxSeconds.get());
+	if (fx.empty())
+	{
+		nlwarning("<impulseFishingBiteFx> can't create the bite FX '%s'", fxName.c_str());
+		return;
+	}
+	fx.setClusterSystem(UserEntity->getClusterSystem());
+	fx.setPos(CVector((float)x / 1000.0f, (float)y / 1000.0f, UserEntity->pos().z));
+}
