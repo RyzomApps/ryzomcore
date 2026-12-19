@@ -30,6 +30,7 @@
 #include "cursor_functions.h"
 #include "user_entity.h"
 #include "entities.h"
+#include "fishing_spot_visual.h" // Classic+: fishing spots are fished by stanza, not extracted
 #include "net_manager.h"
 #include "interface_v3/interface_manager.h"
 #include "interface_v3/interface_3d_scene.h"
@@ -354,7 +355,8 @@ void checkUnderCursor()
 					// Forage source
 					if ( entity->isForageSource() )
 					{
-						if( !UserEntity->isFighting() )
+						// Classic+: a fishing spot is fished with the fishing stanza, so no extract cursor
+						if ( !CFishingSpotVisual::isFishingSpot(entity->sheetId()) && !UserEntity->isFighting() )
 						{
 							if(ContextCur.context("EXTRACT_RM"))
 								return;

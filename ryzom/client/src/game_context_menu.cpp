@@ -31,6 +31,7 @@
 #include "nel/gui/ctrl_text_button.h"
 #include "nel/gui/group_menu.h"
 #include "entities.h"
+#include "fishing_spot_visual.h" // Classic+: fishing spots are fished by stanza, not extracted
 #include "interface_v3/bot_chat_manager.h"
 #include "interface_v3/guild_manager.h"
 #include "interface_v3/people_interraction.h"
@@ -443,7 +444,8 @@ void		CGameContextMenu::update()
 		if(_TextExtractRM)
 		{
 			_TextExtractRM->setActive(false);
-			if ( selection && selection->isForageSource() )
+			// Classic+: a fishing spot is fished with the fishing stanza, it is not extractable
+			if ( selection && selection->isForageSource() && !CFishingSpotVisual::isFishingSpot(selection->sheetId()) )
 				_TextExtractRM->setActive(true);
 		}
 	}
