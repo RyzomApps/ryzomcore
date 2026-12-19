@@ -50,6 +50,7 @@
 #include "entities.h"
 #include "teleporter_altars.h"
 #include "achievements.h"
+#include "fishing_bite_fx.h"
 #include "client_chat_manager.h"
 #include "world_database_manager.h"
 #include "continent_manager.h"
@@ -3997,6 +3998,7 @@ void initializeNetwork()
 	GenericMsgHeaderMngr.setCallback("MAP_MARKS:SET",			impulseMapMarksSet);
 	GenericMsgHeaderMngr.setCallback("TARGET_WEAKNESS:SET",		impulseTargetWeaknessSet);
 	GenericMsgHeaderMngr.setCallback("BUILDER:STATE",			impulseBuilderState);
+	GenericMsgHeaderMngr.setCallback("FISHING:BITE",			impulseFishingBiteFx);
 
 	GenericMsgHeaderMngr.setCallback("EXCHANGE:INVITATION",		impulseExchangeInvitation);
 	GenericMsgHeaderMngr.setCallback("EXCHANGE:CLOSE_INVITATION", impulseExchangeCloseInvitation);
