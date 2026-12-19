@@ -1835,7 +1835,7 @@ void CUserEntity::checkPos()
 			// surface. Switching to SWIM there selects the swim animset, which has no tool-use
 			// animation, so a stationary action (the fishing stanza) shows no animation at all.
 			// Swim only when the ground under the entity is at or below the water surface.
-			if(GR->isWaterPosition(gPos, waterHeight) && GR->getMeanHeight(gPos) <= waterHeight)
+			if (GR->isWaterPosition(gPos, waterHeight) && GR->getMeanHeight(gPos) <= waterHeight)
 			{
 				if(isSwimming() == false)
 				{

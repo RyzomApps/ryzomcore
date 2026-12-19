@@ -6540,7 +6540,7 @@ void CCharacterCL::updatePostCollision(const TTime &/* currentTimeInMs */, CEnti
 				// FI-37: shore surfaces are water-flagged while their terrain sits above the water
 				// surface; switching to SWIM there drops the swim animset (no tool-use animation).
 				// Swim only when the ground under the entity is at or below the water surface.
-				if(GR->isWaterPosition(gPos, waterHeight) && GR->getMeanHeight(gPos) <= waterHeight)
+				if (GR->isWaterPosition(gPos, waterHeight) && GR->getMeanHeight(gPos) <= waterHeight)
 				{
 					if(isSwimming()==false)
 					{
