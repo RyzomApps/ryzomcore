@@ -4811,6 +4811,22 @@ void CCharacterCL::applyBehaviourFlyingHPs(const CBehaviourContext &bc, const MB
 // Apply the behaviour.
 // \param behaviour : the behaviour to apply.
 //-----------------------------------------------
+// FI-37: the tool-use families of the character animation sets (fishing rod, pickaxe,
+// sickle) define no 'use_init' state; their tool-use start animation lives under
+// 'use_begin'. Ask for the state that carries an animation and exists in the automaton,
+// so a stationary action shows its start animation instead of nothing at all.
+static TAnimStateKey toolUseStartState(const CAnimationSet *animSet, const std::string &automaton)
+{
+	const TAnimStateKey candidates[2] = { CAnimationStateSheet::UseInit, CAnimationStateSheet::UseBegin };
+	for (uint32 i = 0; i < 2; ++i)
+	{
+		const CAnimationState *state = animSet ? animSet->getAnimationState(candidates[i]) : nullptr;
+		if (state && state->getNumAnimation() > 0 && EAM->mState(automaton, candidates[i]))
+			return candidates[i];
+	}
+	return CAnimationStateSheet::UseInit;
+}
+
 void CCharacterCL::applyBehaviour(const CBehaviourContext &bc)	// virtual
 {
 	// Backup the current behaviour.
@@ -5134,7 +5150,7 @@ void CCharacterCL::applyBehaviour(const CBehaviourContext &bc)	// virtual
 					target->addHPOutput(behaviour.DeltaHP,CRGBA(0,220,0));
 			// If receiving a new DeltaHP in the current extraction, don't reset the animation
 			if ( previousBehaviour.Behaviour != _CurrentBehaviour.Behaviour )
-				setAnim(CAnimationStateSheet::UseInit);
+				setAnim(toolUseStartState(_CurrentAnimSet[MOVE], _CurrentAutomaton));
 			break;
 		// Extracting End
 		case MBEHAV::EXTRACTING_END:
