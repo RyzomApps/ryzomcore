@@ -11,6 +11,11 @@ target_compile_features(ryzom_frontend_streams_simlib PUBLIC cxx_std_17)
 add_executable(ryzom_frontend_streams_sim stream_sim_main.cpp)
 target_link_libraries(ryzom_frontend_streams_sim PRIVATE ryzom_frontend_streams_simlib)
 
+# The deployed_signature record of a msg.xml or database.xml (game_share): print what a file should name, check it, or
+# write it (ryzom_xml_signature --help).
+add_executable(ryzom_xml_signature xml_signature.cpp)
+target_link_libraries(ryzom_xml_signature PRIVATE Ryzom::gameshare NeL::misc)
+
 add_test_executable(ryzom_frontend_streams_test
         test_context.cpp
         stream_record.test.cpp
