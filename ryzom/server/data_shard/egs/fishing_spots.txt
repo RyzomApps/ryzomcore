@@ -9,10 +9,11 @@
 # entering the water. The player must not swim; the server rejects fishing while isInWater().
 # Water positions can be checked with the client/PACS water detection (isWaterPosition); EGS
 # has no terrain water map and trusts this static data.
-# visualSheet reuses the forage_source entity type in stage 1 (for example 0_0.forage_source);
-# the final sheet and the spot positions come with the leveldesign data (FI-02/FI-10).
+# visualSheet reuses the forage_source entity type. Since stage 9 the spot sheet
+# fishing_spot.forage_source shows a small fish FX (ju_fo_fishes.ps) instead of the
+# harvest-spot bubble.
 # No spots are active until the owner adds data and sets FishingEnabled=1.
 
 # Test spot (owner, 2026-12-17): angler stands on land at 16662,-24631, the spot is in the water
 # at 16654,-24634 (8.54 m, cast over the shore). Radius 7 m + FishingRange 3 m = 10 m reach.
-spot 0_0.forage_source 16654 -24634 7.0 5 60 fishing_fish.loot_table # test spot: owner shore/water coordinates
+spot fishing_spot.forage_source 16654 -24634 7.0 5 60 fishing_fish.loot_table # test spot: owner shore/water coordinates
