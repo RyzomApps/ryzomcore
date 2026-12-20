@@ -46,6 +46,9 @@ const uint32 MaxRingInstances = 64;
 
 } // namespace //
 
+/// Half size of the selection box of a fishing spot (FI-39).
+const float CFishingSpotVisual::SelectionHalfSize = 1.0f;
+
 /*
  * Sheet id of fishing_spot.forage_source.
  * Resolved on first use (the sheet id table is deployed before entities are built).

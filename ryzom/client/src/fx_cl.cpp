@@ -28,6 +28,7 @@
 #include "misc.h"
 #include "debug_client.h"
 #include "client_sheets/fx_sheet.h"
+#include "fishing_spot_visual.h"
 
 #include "nel/3d/u_driver.h"
 #include "nel/3d/u_scene.h"
@@ -199,6 +200,21 @@ void CFxCL::updateVisualPropertyPos(const NLMISC::TGameCycle &/* gameCycle */, c
 		fxInst.getShapeAABBox( _SelectBox );
 		_SelectBox.setCenter( pos() + _SelectBox.getCenter() );
 		//nldebug( "SelectBox: %s %s", _SelectBox.getCenter().asString().c_str(), _SelectBox.getHalfSize().asString().c_str() );
+
+		// FI-39: the fishing spot sheet's FX (fish school) is a wide particle system; its
+		// AABB would scale the selection reticle and the click primitive to the FX spread.
+		// A fixed small box at the entity position marks the spot instead.
+		if (CFishingSpotVisual::isFishingSpot(sheetId()))
+		{
+			_SelectBox.setCenter(pos().asVector());
+			_SelectBox.setHalfSize(NLMISC::CVector(CFishingSpotVisual::SelectionHalfSize, CFishingSpotVisual::SelectionHalfSize, CFishingSpotVisual::SelectionHalfSize));
+			static bool fixedBoxLogged = false;
+			if (!fixedBoxLogged)
+			{
+				fixedBoxLogged = true;
+				nlinfo("FXCL:selectBox: FI-39 fishing spot selection box fixed to half %.2f", CFishingSpotVisual::SelectionHalfSize);
+			}
+		}
 
 		// Adjust the collision.
 		if( _Primitive )
