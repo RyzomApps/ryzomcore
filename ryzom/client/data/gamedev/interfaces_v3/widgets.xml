@@ -156,6 +156,15 @@
         </group>
     </template>
     <instance template="forage_source" id="forage_source_proto" />
+    <!-- FI-40: own in-scene window for a fishing spot: name label only, no harvest bars -->
+    <template name="fishing_spot" id="" keep="true">
+        <group id="#id" type="in_scene_user_info" header_active="false" options="no_bordure" openable="false" savable="false" resizer="true" movable="false" right_button="false" opened="true" child_resize_w="true" child_resize_h="true" win_priority="%win_priority_world_space" posref="BL BM" use_cursor="true">
+            <group id="right" child_resize_w="true" w="0" h="16" x="0" y="-20" posref="TL TL">
+                <view type="text" id="info0" posref="TL TL" x="0" y="0" fontsize="14" shadow="true" hardtext="mpFishingSpot" color="255 255 255 255" global_color="true" />
+            </group>
+        </group>
+    </template>
+    <instance template="fishing_spot" id="fishing_spot_proto" />
     <!-- flying text in scene (deltax is the delta xcoord to apply right for the user, and left for the ennemy) -->
     <define id="in_scene_flying_char_offsetx" value="30" />
     <template name="in_scene_flying_text" id="" keep="true">

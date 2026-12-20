@@ -29,6 +29,7 @@
 #include "../entities.h"
 #include "../user_entity.h"
 #include "../forage_source_cl.h"
+#include "../fishing_spot_visual.h"
 #include "guild_manager.h"
 #include "dbctrl_sheet.h"
 #include "bar_manager.h"
@@ -173,6 +174,8 @@ CGroupInSceneUserInfo *CGroupInSceneUserInfo::build (CEntityCL *entity)
 	bool user = entity->isUser ();
 	bool _friend = entity->isViewedAsFriend ();
 	bool isForageSource = entity->isForageSource ();
+	// FI-40: a fishing spot is a forage-source entity but shows its own window (no harvest bars)
+	bool isFishingSpot = isForageSource && CFishingSpotVisual::isFishingSpot(entity->sheetId());
 	// Special display for roleMaster etc...
 	// NB: fauna can be friend too (kami!!!)
 	bool npcFriendAndNeutral = (entity->canHaveMissionIcon() || entity->isFauna()) && entity->isFriend ();
@@ -220,7 +223,19 @@ CGroupInSceneUserInfo *CGroupInSceneUserInfo::build (CEntityCL *entity)
 	string entityPermanentContent = entity->getPermanentStatutIcon();
 
 	// Active fields and bars
-	if ( isForageSource )
+	if (isFishingSpot)
+	{
+		// FI-40: own window, name label only, no harvest bars
+		name = !entityName.empty();
+		symbol = false;
+		title = false;
+		guildName = false;
+		forageSourceBarDisplayed = (entity->slot() == UserEntity->selection());
+		for (uint i = 0; i < NumBars; i++)
+			bars[i] = false;
+		templateName = "fishing_spot";
+	}
+	else if ( isForageSource )
 	{
 		CForageSourceCL *forageSource = static_cast<CForageSourceCL*>(entity);
 
@@ -531,7 +546,7 @@ CGroupInSceneUserInfo *CGroupInSceneUserInfo::build (CEntityCL *entity)
 			//	stringSpace += textH;
 
 			// Hide guild symbol / raw material source icon?
-			if ( isForageSource )
+			if (isForageSource && !isFishingSpot)
 			{
 				CViewBase *logo = info->getView( "guild_logo" );
 				if (!symbol)
@@ -620,6 +635,13 @@ CGroupInSceneUserInfo *CGroupInSceneUserInfo::build (CEntityCL *entity)
 						}
 					}
 				}
+			}
+
+			if (isFishingSpot)
+			{
+				// FI-40: keep the forage ZBias for the water surface, cursor only when the spot is selected
+				info->setZBias(ClientCfg.ForageInterfaceZBias);
+				info->setUseCursor(forageSourceBarDisplayed);
 			}
 
 			if (!isForageSource)
