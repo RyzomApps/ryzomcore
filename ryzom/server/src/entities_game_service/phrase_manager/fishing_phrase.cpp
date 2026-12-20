@@ -95,11 +95,11 @@ CVariable<string> FishingBiteWeatherModifiers("egs", "FishingBiteWeatherModifier
 CVariable<string> FishingBiteBaitModifiers("egs", "FishingBiteBaitModifiers", "Fishing: bite chance factors per bait item sheet as 'key:factor' entries separated by ';'; the key is the bait sheet as numeric sheet id, name with extension or bare name", string(), 0, true);
 
 /*
- * Stage-2 drill tuning (Mapping.md, section 4). Default off: a shard enables the fight explicitly.
- * A landed strike then enters the drill: the fish pulls in bursts and every burst must be answered
- * with a re-click of the stanza inside the pull window.
+ * Stage-2 drill tuning (Mapping.md, section 4). The drill is part of the skill: with FishingEnabled
+ * on, a landed strike enters it. The fish pulls in bursts and every burst must be answered with a
+ * re-click of the stanza inside the pull window; FishingFightPulls 0 lands a species at once
+ * (an easy fish).
  */
-CVariable<bool> FishingFightEnabled("egs", "FishingFightEnabled", "Fishing: stage 2 drill — a landed strike starts a timed pull fight", false, 0, true);
 CVariable<sint32> FishingFightPulls("egs", "FishingFightPulls", "Fishing: default answered pulls needed to land a fighting fish", 2, 0, true);
 CVariable<float> FishingFightWindow("egs", "FishingFightWindow", "Fishing: default window to answer one fish pull (seconds)", 1.5f, 0, true);
 CVariable<sint32> FishingFightMaxMissed("egs", "FishingFightMaxMissed", "Fishing: missed pulls or early clicks the line survives before the fish is lost", 1, 0, true);
@@ -108,8 +108,6 @@ CVariable<sint32> FishingFightRecovery("egs", "FishingFightRecovery", "Fishing: 
 CVariable<float> FishingFightXPFactor("egs", "FishingFightXPFactor", "Fishing: XP factor of a catch landed through the drill", 7.0f, 0, true);
 CVariable<string> FishingFightProfiles("egs", "FishingFightProfiles", "Fishing: per-species fight overrides as 'sheet:pulls:windowSeconds:maxMissed:xpFactor' entries separated by ';'", string(), 0, true);
 CVariable<float> FishingFightRodWearPerPull("egs", "FishingFightRodWearPerPull", "Fishing: wear of the rod for every pull answered in a drill fight", 0.1f, 0, true);
-CVariable<bool> FishingFightReelAnim("egs", "FishingFightReelAnim", "Fishing: play one reel stroke animation cycle on the client for every accepted drill pull", false, 0, true);
-CVariable<bool> FishingBiteFx("egs", "FishingBiteFx", "Fishing: tell the client to play the bite FX at the spot when a fish takes the bait", false, 0, true);
 
 namespace {
 // Upper bound on every CVar-derived timer: 100000 s = 1'000'000 ticks. A mistyped value like
@@ -150,11 +148,11 @@ uint8 extractionLevel(sint32 skillValue)
 }
 
 // The bite impulse of msg.xml (FISHING:BITE): the spot position in millimetres, so that the client
-// plays the ripple where the fish took the bait. Off behind FishingBiteFx. A client whose msg.xml
-// has no FISHING branch logs one "no valid sequence found" per bite and does nothing else.
+// plays the ripple where the fish took the bait. A client whose msg.xml has no FISHING branch logs
+// one "no valid sequence found" per bite and does nothing else.
 void sendBiteFx(const CCharacter *player, const CFishingSpot *spot)
 {
-	if (!FishingBiteFx || player == nullptr || spot == nullptr)
+	if (player == nullptr || spot == nullptr)
 		return;
 
 	CBitMemStream bms;
@@ -256,18 +254,14 @@ FISHING::SConfig buildSessionConfig()
 	config.StrikeSlack = ticksFromSeconds(FishingStrikeSlack.get());
 	config.MaxDuration = ticksFromSeconds(FishingMaxDuration.get());
 
-	// Default-off drill: without the CVar the session stays the proven stage-1 machine.
 	// Upper bounds (FI-52): the pulls and misses feed the 32-bit drillBudget and timer sums.
-	if (FishingFightEnabled)
-	{
-		config.FightPulls = clampedSint(FishingFightPulls.get(), 0, 100);
-		config.FightWindow = ticksFromSeconds(FishingFightWindow.get());
-		config.FightSlack = ticksFromSeconds(FishingStrikeSlack.get()); // the slack is a network property
-		config.FightRestDelay = ticksFromSeconds(FishingFightRestDelay.get());
-		config.FightMaxMissed = clampedSint(FishingFightMaxMissed.get(), 0, 100);
-		config.FightRecovery = clampedSint(FishingFightRecovery.get(), 0, 250);
-		config.FightWear = clampedFloat(FishingFightRodWearPerPull.get(), 0.0f, 250.0f);
-	}
+	config.FightPulls = clampedSint(FishingFightPulls.get(), 0, 100);
+	config.FightWindow = ticksFromSeconds(FishingFightWindow.get());
+	config.FightSlack = ticksFromSeconds(FishingStrikeSlack.get()); // the slack is a network property
+	config.FightRestDelay = ticksFromSeconds(FishingFightRestDelay.get());
+	config.FightMaxMissed = clampedSint(FishingFightMaxMissed.get(), 0, 100);
+	config.FightRecovery = clampedSint(FishingFightRecovery.get(), 0, 250);
+	config.FightWear = clampedFloat(FishingFightRodWearPerPull.get(), 0.0f, 250.0f);
 	return config;
 }
 
@@ -771,11 +765,11 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, NLMISC::
 		// animation when the behaviour enum changes (CCharacter::applyBehaviour), so a fresh
 		// EXTRACTING alone does nothing mid-fight. EXTRACTING_END + EXTRACTING plays one
 		// FY_HOM_Peche_End stroke and returns the rod to the Peche ready loop on unmodified
-		// clients. Flag off (default) keeps stage-2 behaviour byte-identical; an answer that
-		// already ended the fight is skipped here - cleanup() sends the closing EXTRACTING_END.
+		// clients. An answer that already ended the fight is skipped here - cleanup() sends the
+		// closing EXTRACTING_END.
 		// Level 0 marks the stroke as mid-fight (a real cast is always level 1..15), so the
 		// client can tell a reel stroke from a recast after a landed fish (FI-55 cast ripple).
-		if (pullAccepted && event.Type == FISHING::EventNone && FishingFightReelAnim && _Session.isActive())
+		if (pullAccepted && event.Type == FISHING::EventNone && _Session.isActive())
 		{
 			PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, MBEHAV::EXTRACTING_END);
 			MBEHAV::CBehaviour behav(MBEHAV::EXTRACTING);

@@ -2254,7 +2254,7 @@ void CUserEntity::applyBehaviour(const CBehaviourContext &behaviourContext)	// v
 	// starts with a fishing spot targeted, play one ripple burst at the spot water surface, right
 	// after the cast. Two cases must not splash: an EXTRACTING resent mid-action (previous
 	// behaviour EXTRACTING, e.g. the bite-window lockout) and a mid-fight reel stroke
-	// (FishingFightReelAnim sends EXTRACTING_END + EXTRACTING): the server marks those behaviours
+	// (a drill pull answer sends EXTRACTING_END + EXTRACTING): the server marks those behaviours
 	// with ForageExtraction.Level 0, while a real cast is always level 1..15. A regular forage on
 	// a plant is filtered by playSplash checking the spot sheet.
 	const bool midActionResend = _CurrentBehaviour.Behaviour == MBEHAV::EXTRACTING;
