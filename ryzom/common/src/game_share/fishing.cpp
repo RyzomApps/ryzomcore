@@ -289,6 +289,22 @@ float lookupSheetModifierFactor(const std::string &list, const std::string &shee
 		return factor;
 	return 1.0f;
 }
+
+uint16 capCatchQuality(sint32 quality, uint16 rodQuality)
+{
+	sint32 capped = std::min(std::max(quality, (sint32)1), (sint32)250);
+	if (rodQuality > 0)
+		capped = std::min(capped, (sint32)std::min(rodQuality, (uint16)250));
+	return (uint16)capped;
+}
+
+float baitQualityFactor(uint16 baitQuality, float bonus)
+{
+	if (bonus <= 0.0f || baitQuality == 0)
+		return 1.0f;
+	const float clampedQuality = (float)std::min(baitQuality, (uint16)250);
+	return 1.0f + bonus * (clampedQuality / 250.0f);
+}
 }
 
 /* End of fishing.cpp */

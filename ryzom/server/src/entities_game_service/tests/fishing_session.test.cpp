@@ -485,3 +485,32 @@ TEST(FishingBiteModifiers, LookupSheetModifierFactorAcceptsAllThreeKeySpellings)
 	// Other stage-4 keys (seasons, day cycles, weathers) are not sheet lookups: plain key match.
 	EXPECT_EQ(0.5f, lookupModifierFactor("winter:0.5", "winter"));
 }
+
+TEST(FishingQuality, CapCatchQualityLimitsToRodQuality)
+{
+	// A rod caps the computed catch quality, like a forage tool caps the harvested material.
+	EXPECT_EQ((uint16)100, capCatchQuality(200, 100));
+	EXPECT_EQ((uint16)50, capCatchQuality(50, 100));
+
+	// The computed value and the rod cap both stay inside the 1..250 quality range.
+	EXPECT_EQ((uint16)1, capCatchQuality(0, 100));
+	EXPECT_EQ((uint16)250, capCatchQuality(300, 250));
+	EXPECT_EQ((uint16)250, capCatchQuality(300, 400));
+
+	// A rod without a quality value (0) does not cap the computed quality.
+	EXPECT_EQ((uint16)100, capCatchQuality(100, 0));
+	EXPECT_EQ((uint16)250, capCatchQuality(400, 0));
+}
+
+TEST(FishingBiteModifiers, BaitQualityFactorIsNeutralAtZeroAndScalesToTheBonus)
+{
+	// No bonus, no bait quality or a negative bonus leaves the bite chance untouched.
+	EXPECT_FLOAT_EQ(1.0f, baitQualityFactor(0, 0.2f));
+	EXPECT_FLOAT_EQ(1.0f, baitQualityFactor(250, 0.0f));
+	EXPECT_FLOAT_EQ(1.0f, baitQualityFactor(250, -1.0f));
+
+	// The factor grows linearly with quality up to the 250 cap: full quality adds the full bonus.
+	EXPECT_FLOAT_EQ(1.1f, baitQualityFactor(125, 0.2f));
+	EXPECT_FLOAT_EQ(1.2f, baitQualityFactor(250, 0.2f));
+	EXPECT_FLOAT_EQ(1.2f, baitQualityFactor(400, 0.2f));
+}
