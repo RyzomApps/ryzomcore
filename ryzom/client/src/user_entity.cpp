@@ -70,6 +70,7 @@
 #include "interface_v3/skill_manager.h"
 #include "far_tp.h"
 #include "npc_icon.h"
+#include "shore_water.h"
 // game share
 #include "game_share/slot_types.h"
 #include "game_share/player_visual_properties.h"
@@ -1830,12 +1831,8 @@ void CUserEntity::checkPos()
 		{
 			UGlobalPosition gPos;
 			_Primitive->getGlobalPosition(gPos, dynamicWI);
-			float waterHeight;
-			// FI-37: a shore surface carries the water flag while its terrain sits above the water
-			// surface. Switching to SWIM there selects the swim animset, which has no tool-use
-			// animation, so a stationary action (the fishing stanza) shows no animation at all.
-			// Swim only when the ground under the entity is at or below the water surface.
-			if (GR->isWaterPosition(gPos, waterHeight) && GR->getMeanHeight(gPos) <= waterHeight)
+			// FI-37: shared shore rule (shore_water.h): dry shore must not select the swim animset.
+			if (CShoreWater::isWaterUnderEntity(*GR, gPos))
 			{
 				if(isSwimming() == false)
 				{

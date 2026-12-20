@@ -87,6 +87,7 @@
 #include "attack_list.h"
 #include "animation_fx_id_array.h"
 #include "cursor_functions.h"
+#include "shore_water.h"
 #include "interface_v3/bar_manager.h"
 #include "sound_manager.h"
 // sheets
@@ -6579,11 +6580,8 @@ void CCharacterCL::updatePostCollision(const TTime &/* currentTimeInMs */, CEnti
 			{
 				UGlobalPosition gPos;
 				_Primitive->getGlobalPosition(gPos, dynamicWI);
-				float waterHeight;
-				// FI-37: shore surfaces are water-flagged while their terrain sits above the water
-				// surface; switching to SWIM there drops the swim animset (no tool-use animation).
-				// Swim only when the ground under the entity is at or below the water surface.
-				if (GR->isWaterPosition(gPos, waterHeight) && GR->getMeanHeight(gPos) <= waterHeight)
+				// FI-37: shared shore rule (shore_water.h): dry shore must not select the swim animset.
+				if (CShoreWater::isWaterUnderEntity(*GR, gPos))
 				{
 					if(isSwimming()==false)
 					{
