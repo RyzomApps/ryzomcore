@@ -44,6 +44,11 @@ public:
 	/// Tell whether an entity is a fishing spot (as opposed to a regular forage source).
 	static bool isFishingSpot(const NLMISC::CSheetId &sheetId);
 
+	/// Half size of the selection box of a fishing spot (FI-39): the spot sheet's FX
+	/// (fish school) is a wide particle system whose AABB would scale the selection
+	/// reticle and the click primitive to the FX spread instead of the spot.
+	static const float SelectionHalfSize;
+
 	/// Z at which the fish of a fishing spot are drawn, from the water surface height.
 	static float fishZ(float waterHeight);
 
