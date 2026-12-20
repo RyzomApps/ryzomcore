@@ -160,7 +160,9 @@
     <template name="fishing_spot" id="" keep="true">
         <group id="#id" type="in_scene_user_info" header_active="false" options="no_bordure" openable="false" savable="false" resizer="true" movable="false" right_button="false" opened="true" child_resize_w="true" child_resize_h="true" win_priority="%win_priority_world_space" posref="BL BM" use_cursor="true">
             <group id="right" child_resize_w="true" w="0" h="158" x="42" y="-20" posref="TL TL">
-                <view type="text" id="info0" posref="TL TL" x="0" y="0" fontsize="14" shadow="true" hardtext="mpFishingSpot" color="255 255 255 255" global_color="true" />
+                <!-- FI-54: label anchored at the bottom of the accepted 158-high area, so it sits
+                     just above the spot instead of far above it -->
+                <view type="text" id="info0" posref="BL BL" x="0" y="0" fontsize="14" shadow="true" hardtext="mpFishingSpot" color="255 255 255 255" global_color="true" />
             </group>
         </group>
     </template>
