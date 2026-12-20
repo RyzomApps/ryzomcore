@@ -297,7 +297,8 @@ namespace BRICK_FAMILIES
 				BCOKARM02,
 				BCOKARR02,
 				BCOKART02,
-			EndFaberMandatory = BCOKART02,
+				BCCTEA,			// Fishing rod craft plan (common tool family)
+			EndFaberMandatory = BCCTEA,
 
 			// OPTION FABER
 			BeginFaberOption,
