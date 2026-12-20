@@ -773,11 +773,13 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, NLMISC::
 		// FY_HOM_Peche_End stroke and returns the rod to the Peche ready loop on unmodified
 		// clients. Flag off (default) keeps stage-2 behaviour byte-identical; an answer that
 		// already ended the fight is skipped here - cleanup() sends the closing EXTRACTING_END.
+		// Level 0 marks the stroke as mid-fight (a real cast is always level 1..15), so the
+		// client can tell a reel stroke from a recast after a landed fish (FI-55 cast ripple).
 		if (pullAccepted && event.Type == FISHING::EventNone && FishingFightReelAnim && _Session.isActive())
 		{
 			PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, MBEHAV::EXTRACTING_END);
 			MBEHAV::CBehaviour behav(MBEHAV::EXTRACTING);
-			behav.ForageExtraction.Level = extractionLevel(_SkillValue);
+			behav.ForageExtraction.Level = 0;
 			PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, behav);
 		}
 

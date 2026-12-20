@@ -18,6 +18,7 @@
 
 #include "fishing_spot_visual.h"
 
+#include "debug_client.h"
 #include "entity_cl.h"
 #include "fx_manager.h"
 #include "pacs_client.h"
@@ -202,7 +203,9 @@ void CFishingSpotVisual::removeRing(const CEntityCL *entity)
  */
 void CFishingSpotVisual::playSplash(CEntityCL *entity)
 {
-	if (entity == nullptr || !isFishingSpot(entity->sheetId()))
+	if (entity == nullptr)
+		return;
+	if (!isFishingSpot(entity->sheetId()))
 		return;
 
 	const std::string &fxName = FishingSplashFxName.get();
@@ -211,7 +214,11 @@ void CFishingSpotVisual::playSplash(CEntityCL *entity)
 
 	float waterHeight = 0.f;
 	if (!waterHeightAt(entity, waterHeight))
+	{
+		if (VerboseAnimUser)
+			nlinfo("FI-55: cast ripple skipped, no water surface at the targeted spot");
 		return;
+	}
 
 	NL3D::UParticleSystemInstance fx = FXMngr.instantFX(fxName, FishingSplashFxSeconds.get());
 	if (fx.empty())

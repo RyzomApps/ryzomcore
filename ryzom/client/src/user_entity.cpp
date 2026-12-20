@@ -2238,12 +2238,28 @@ void CUserEntity::applyBehaviour(const CBehaviourContext &behaviourContext)	// v
 {
 	const MBEHAV::CBehaviour &behaviour = behaviourContext.Behav;
 
+	// FI-55 debug line (VerboseAnimUser gate): shows why an EXTRACTING does or does not splash -
+	// the previous behaviour, the extraction level marker and the target/selection entities.
+	if (behaviour.Behaviour == MBEHAV::EXTRACTING && VerboseAnimUser)
+	{
+		CEntityCL *tgt = EntitiesMngr.entity(targetSlot());
+		CEntityCL *sel = EntitiesMngr.entity(selection());
+		nlinfo("FI-55: EXTRACTING applied prev %d level %d, target %d '%s', selection %d '%s'",
+		    (sint32)_CurrentBehaviour.Behaviour, (sint32)behaviour.ForageExtraction.Level, (sint32)targetSlot(),
+		    tgt ? tgt->getEntityName().c_str() : "none",
+		    (sint32)selection(), sel ? sel->getEntityName().c_str() : "none");
+	}
+
 	// FI-55: the cast ripple. Fishing reuses the forage behaviour EXTRACTING; when the action
-	// starts on a fishing spot, play one ripple burst at the spot water surface, right after the
-	// cast. Reel strokes (FishingFightReelAnim restarts EXTRACTING mid-fight) must not splash
-	// again, so only a start from a non-stationary behaviour counts; regular forage on a plant
-	// is filtered by playSplash checking the spot sheet.
-	if (behaviour.Behaviour == MBEHAV::EXTRACTING && !isStationaryActionBehaviour(_CurrentBehaviour.Behaviour))
+	// starts with a fishing spot targeted, play one ripple burst at the spot water surface, right
+	// after the cast. Two cases must not splash: an EXTRACTING resent mid-action (previous
+	// behaviour EXTRACTING, e.g. the bite-window lockout) and a mid-fight reel stroke
+	// (FishingFightReelAnim sends EXTRACTING_END + EXTRACTING): the server marks those behaviours
+	// with ForageExtraction.Level 0, while a real cast is always level 1..15. A regular forage on
+	// a plant is filtered by playSplash checking the spot sheet.
+	const bool midActionResend = _CurrentBehaviour.Behaviour == MBEHAV::EXTRACTING;
+	const bool reelStroke = _CurrentBehaviour.Behaviour == MBEHAV::EXTRACTING_END && behaviour.ForageExtraction.Level == 0;
+	if (behaviour.Behaviour == MBEHAV::EXTRACTING && !midActionResend && !reelStroke)
 	{
 		CEntityCL *spot = EntitiesMngr.entity(targetSlot());
 		if (spot == nullptr)
