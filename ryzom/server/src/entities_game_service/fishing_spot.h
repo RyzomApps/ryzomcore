@@ -93,7 +93,8 @@ public:
 	static CFishingSpotManager *getInstance();
 	static void release();
 
-	/// Load the spot definitions and publish the spots when fishing is enabled.
+	/// Load the spot definitions and publish the spots when fishing is enabled. Idempotent:
+	/// a later call never loads or publishes the spots again.
 	bool init();
 
 	/// Tick respawn of all spots. Called from the EGS update after the harvest sources.
@@ -105,13 +106,19 @@ public:
 	uint32 nbSpots() const { return (uint32)_Spots.size(); }
 
 private:
-	CFishingSpotManager() { }
+	CFishingSpotManager()
+	    : _Initialized(false)
+	{
+	}
 	~CFishingSpotManager();
 
 	bool parseLine(const std::string &line);
 	bool addSpot(const std::string &visualSheet, float x, float y, float radius, uint16 stock, uint32 respawnSeconds, const std::string &lootTable);
 
 	static CFishingSpotManager *_Instance;
+
+	// init() guard: the spots are loaded and published at most once per process.
+	bool _Initialized;
 
 	/// Key: mirror row index (TDataSetRow::getIndex()).
 	std::map<uint32, CFishingSpot *> _Spots;

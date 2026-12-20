@@ -19,6 +19,7 @@
 #include "egs_mirror.h"
 #include "egs_globals.h"
 #include "egs_variables.h"
+#include "game_share/fishing.h"
 #include "game_share/properties.h"
 #include "game_share/mirror_prop_value.h"
 #include "server_share/r2_vision.h"
@@ -140,6 +141,12 @@ bool CFishingSpotManager::init()
 	if (!FishingEnabled)
 		return false;
 
+	// Idempotent: a second call must not publish the spots a second time. Today mirror.cpp
+	// latches the ready callback once per process; this guard keeps init() safe without it.
+	if (_Initialized)
+		return !_Spots.empty();
+	_Initialized = true;
+
 	const string file = FishingSpotsFile.get();
 	const string path = file.empty() ? string() : CPath::lookup(file, false, false);
 	if (path.empty())
@@ -172,25 +179,16 @@ bool CFishingSpotManager::init()
 
 bool CFishingSpotManager::parseLine(const string &line)
 {
-	const string::size_type comment = line.find('#');
-	const string text = (comment == string::npos) ? line : line.substr(0, comment);
-	istringstream iss(text);
-	string keyword;
-	if (!(iss >> keyword) || keyword != "spot")
-		return false;
-
-	string visualSheet;
-	float x = 0.0f, y = 0.0f, radius = 2.0f;
-	uint32 stock = 0, respawnSeconds = 0;
-	string lootTable;
-	if (!(iss >> visualSheet >> x >> y >> radius >> stock >> respawnSeconds >> lootTable))
+	FISHING::SSpotLine spot;
+	string error;
+	if (!FISHING::parseSpotLine(line, spot, error))
 	{
-		nlwarning("<CFishingSpotManager::parseLine> malformed spot line: %s", line.c_str());
+		// The pure parser warns only on real errors; comment and foreign lines pass silently.
+		if (!error.empty())
+			nlwarning("<CFishingSpotManager::parseLine> %s: '%s'", error.c_str(), line.c_str());
 		return false;
 	}
-	if (stock > 0xffff)
-		stock = 0xffff;
-	return addSpot(visualSheet, x, y, radius, (uint16)stock, respawnSeconds, lootTable);
+	return addSpot(spot.VisualSheet, spot.X, spot.Y, spot.Radius, spot.Stock, spot.RespawnSeconds, spot.LootTable);
 }
 
 bool CFishingSpotManager::addSpot(const string &visualSheet, float x, float y, float radius, uint16 stock, uint32 respawnSeconds, const string &lootTable)

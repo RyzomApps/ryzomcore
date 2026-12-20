@@ -112,11 +112,34 @@ CVariable<bool> FishingFightReelAnim("egs", "FishingFightReelAnim", "Fishing: pl
 CVariable<bool> FishingBiteFx("egs", "FishingBiteFx", "Fishing: tell the client to play the bite FX at the spot when a fish takes the bait", false, 0, true);
 
 namespace {
+// Upper bound on every CVar-derived timer: 100000 s = 1'000'000 ticks. A mistyped value like
+// FishingFightWindow 1e9 can then no longer overflow the derived sums (drillBudget, end cycles).
+// The inverted comparison also turns NaN into 0 instead of an undefined cast.
 TGameCycle ticksFromSeconds(float seconds)
 {
-	if (seconds <= 0.0f)
+	if (!(seconds > 0.0f))
 		return 0;
+	if (seconds > 100000.0f)
+		return 1000000;
 	return (TGameCycle)(seconds * 10.0f + 0.5f);
+}
+
+// Clamp helpers for the fishing CVars (CVariable itself has no bounds concept).
+sint32 clampedSint(sint32 value, sint32 lo, sint32 hi)
+{
+	return std::min(std::max(value, lo), hi);
+}
+
+float clampedFloat(float value, float lo, float hi)
+{
+	return std::min(std::max(value, lo), hi);
+}
+
+// strtoll saturates huge texts; clamping in sint64 keeps the cast into sint32 defined.
+sint32 clampedAtoi(const char *text, sint32 lo, sint32 hi)
+{
+	const sint64 value = std::strtoll(text, nullptr, 10);
+	return (sint32)std::min(std::max(value, (sint64)lo), (sint64)hi);
 }
 
 // Forage extraction level encoding reused by fishing (cast and drill reel cycle): skill
@@ -234,15 +257,16 @@ FISHING::SConfig buildSessionConfig()
 	config.MaxDuration = ticksFromSeconds(FishingMaxDuration.get());
 
 	// Default-off drill: without the CVar the session stays the proven stage-1 machine.
+	// Upper bounds (FI-52): the pulls and misses feed the 32-bit drillBudget and timer sums.
 	if (FishingFightEnabled)
 	{
-		config.FightPulls = std::max(FishingFightPulls.get(), (sint32)0);
+		config.FightPulls = clampedSint(FishingFightPulls.get(), 0, 100);
 		config.FightWindow = ticksFromSeconds(FishingFightWindow.get());
 		config.FightSlack = ticksFromSeconds(FishingStrikeSlack.get()); // the slack is a network property
 		config.FightRestDelay = ticksFromSeconds(FishingFightRestDelay.get());
-		config.FightMaxMissed = std::max(FishingFightMaxMissed.get(), (sint32)0);
-		config.FightRecovery = std::max(FishingFightRecovery.get(), (sint32)0);
-		config.FightWear = std::max(FishingFightRodWearPerPull.get(), 0.0f);
+		config.FightMaxMissed = clampedSint(FishingFightMaxMissed.get(), 0, 100);
+		config.FightRecovery = clampedSint(FishingFightRecovery.get(), 0, 250);
+		config.FightWear = clampedFloat(FishingFightRodWearPerPull.get(), 0.0f, 250.0f);
 	}
 	return config;
 }
@@ -260,10 +284,10 @@ struct SFightProfile
 SFightProfile defaultFightProfile()
 {
 	SFightProfile profile;
-	profile.Pulls = std::max(FishingFightPulls.get(), (sint32)0);
+	profile.Pulls = clampedSint(FishingFightPulls.get(), 0, 100);
 	profile.Window = ticksFromSeconds(FishingFightWindow.get());
-	profile.MaxMissed = std::max(FishingFightMaxMissed.get(), (sint32)0);
-	profile.XpFactor = FishingFightXPFactor.get();
+	profile.MaxMissed = clampedSint(FishingFightMaxMissed.get(), 0, 100);
+	profile.XpFactor = clampedFloat(FishingFightXPFactor.get(), 0.0f, 1000.0f);
 	return profile;
 }
 
@@ -298,10 +322,10 @@ bool fightProfileForSheet(const string &list, const CSheetId &sheet, SFightProfi
 		if (CSheetId(sheetName) != sheet)
 			continue;
 
-		out.Pulls = std::max(atoi(pullsText.c_str()), 0);
+		out.Pulls = clampedAtoi(pullsText.c_str(), 0, 100);
 		out.Window = ticksFromSeconds((float)atof(windowText.c_str()));
-		out.MaxMissed = std::max(atoi(missedText.c_str()), 0);
-		out.XpFactor = (float)atof(xpText.c_str());
+		out.MaxMissed = clampedAtoi(missedText.c_str(), 0, 100);
+		out.XpFactor = clampedFloat((float)atof(xpText.c_str()), 0.0f, 1000.0f);
 		return true;
 	}
 	return false;
