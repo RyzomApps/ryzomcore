@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <sstream>
 
@@ -343,6 +344,68 @@ bool mpFamilyAllowed(const std::string &allowlist, uint32 familyId)
 			return true;
 	}
 	return false;
+}
+
+bool parseSpotLine(const std::string &line, SSpotLine &spot, std::string &error)
+{
+	// '#' starts a comment; only the part before it carries fields.
+	const std::string::size_type comment = line.find('#');
+	const std::string text = (comment == std::string::npos) ? line : line.substr(0, comment);
+
+	std::istringstream fields(text);
+	std::string keyword;
+	if (!(fields >> keyword) || keyword != "spot")
+		return false; // comment-only, empty and foreign lines stay silent
+
+	std::string visualSheet, lootTable;
+	double x = 0.0, y = 0.0, radius = 2.0;
+	sint64 stock = 0, respawnSeconds = 0;
+	if (!(fields >> visualSheet >> x >> y >> radius >> stock >> respawnSeconds >> lootTable))
+	{
+		error = "malformed spot line (want: spot <visualSheet> <x> <y> <radius> <stock> <respawnSeconds> <lootTable>)";
+		return false;
+	}
+	// 'nan' and 'inf' parse as numbers; neither can ever be a position or a radius.
+	if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(radius))
+	{
+		error = "spot line has a non-finite number";
+		return false;
+	}
+	// The mirror stores positions in millimetres; a coordinate near the map border is a data error.
+	if (std::fabs(x) > 100000.0 || std::fabs(y) > 100000.0)
+	{
+		error = "spot coordinates out of range (max 100000 m)";
+		return false;
+	}
+	if (stock < 0)
+	{
+		error = "spot stock is negative";
+		return false;
+	}
+	if (respawnSeconds < 0)
+	{
+		error = "spot respawnSeconds is negative";
+		return false;
+	}
+
+	// Soft bounds clamp instead of refusing: 604800 s * 10 still fits in a TGameCycle.
+	if (radius <= 0.0)
+		radius = 2.0;
+	else if (radius > 100.0)
+		radius = 100.0;
+	if (stock > 0xffff)
+		stock = 0xffff;
+	if (respawnSeconds > 604800)
+		respawnSeconds = 604800;
+
+	spot.VisualSheet = visualSheet;
+	spot.X = (float)x;
+	spot.Y = (float)y;
+	spot.Radius = (float)radius;
+	spot.Stock = (uint16)stock;
+	spot.RespawnSeconds = (uint32)respawnSeconds;
+	spot.LootTable = lootTable;
+	return true;
 }
 }
 
