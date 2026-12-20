@@ -23,13 +23,12 @@
 #include "game_share/fishing.h"
 #include "game_item_manager/game_item_ptr.h"
 
-namespace FISHING
-{
-	/// True when the item counts as a fishing rod (CVar list or HARVEST_TOOL family).
-	bool isAcceptableRod(const CGameItemPtr &item);
-    /// True when the item counts as fishing bait (CVar sheet list, or RAW_MATERIAL whose mp family
-    /// is on the FishingBaitFamilies allowlist, stack > 0).
-    bool isAcceptableBait(const CGameItemPtr &item);
+namespace FISHING {
+/// True when the item counts as a fishing rod (CVar list or HARVEST_TOOL family).
+bool isAcceptableRod(const CGameItemPtr &item);
+/// True when the item counts as fishing bait (CVar sheet list, or RAW_MATERIAL whose mp family
+/// is on the FishingBaitFamilies allowlist, stack > 0).
+bool isAcceptableBait(const CGameItemPtr &item);
 }
 
 class CFishingSpot;

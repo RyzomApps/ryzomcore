@@ -297,7 +297,7 @@ namespace BRICK_FAMILIES
 				BCOKARM02,
 				BCOKARR02,
 				BCOKART02,
-				BCCTEA,			// Fishing rod craft plan (common tool family)
+				BCCTEA, // Fishing rod craft plan (common tool family)
 			EndFaberMandatory = BCCTEA,
 
 			// OPTION FABER
@@ -563,13 +563,13 @@ namespace BRICK_FAMILIES
 
 		EndForageExtraction = EndForageExtractionCredit,
 
-		// FISHING
-		// *******
-		BeginFishing,
-			BeginFishingRoot = BeginFishing,
-				BFIA = BeginFishingRoot,
-			EndFishingRoot = BFIA,
-		EndFishing = EndFishingRoot,
+	// FISHING
+	// *******
+	BeginFishing,
+	BeginFishingRoot = BeginFishing,
+	BFIA = BeginFishingRoot,
+	EndFishingRoot = BFIA,
+	EndFishing = EndFishingRoot,
 
 		// HARVEST
 		// ********
@@ -755,7 +755,7 @@ namespace BRICK_FAMILIES
 			(family >= BeginHarvestRoot && family <=EndHarvestRoot) ||
 			(family >= BeginForageProspectionRoot && family <=EndForageProspectionRoot) ||
 			(family >= BeginForageExtractionRoot && family <=EndForageExtractionRoot) ||
-			(family >= BeginFishingRoot && family <=EndFishingRoot) ||
+			(family >= BeginFishingRoot && family <= EndFishingRoot) ||
 			(family >= BeginPowerRoot && family <=EndPowerRoot) ||
 			(family >= BeginProcEnchantement && family <=EndProcEnchantement)
 			) ;

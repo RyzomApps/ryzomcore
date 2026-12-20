@@ -260,8 +260,8 @@ namespace SKILLS
 		SMOEAE,
 		SMOEAEM,
 
-		// FISHING
-		SFI,
+	// FISHING
+	SFI,
 
 		NUM_SKILLS,
 		unknown,

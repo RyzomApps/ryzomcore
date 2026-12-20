@@ -1144,19 +1144,19 @@ void CCharacterCL::computeAnimSet()
 		nlwarning("CH:computeAnimSet:%d: pb when trying to compute the animset. Sheet Id '%u(%s)'.", _Slot, _SheetId.asInt(), _SheetId.toString().c_str());
 	}
 	// FI-37 evidence: log for the user what the computation saw, only when the result changes.
-	if(_Slot == 0)
+	if (_Slot == 0)
 	{
 		static std::string lastLogged;
 		const std::string setName = _CurrentAnimSet[MOVE] ? _CurrentAnimSet[MOVE]->getSheetName() : "";
 		const std::string lAnim = leftHand ? leftHand->getAnimSet() : "";
 		const std::string rAnim = rightHand ? rightHand->getAnimSet() : "";
 		const std::string line = lAnim + "|" + rAnim + "|" + setName;
-		if(line != lastLogged)
+		if (line != lastLogged)
 		{
 			lastLogged = line;
 			nlinfo("CH:computeAnimSet:0: mode '%s' hidden %d L '%s' R '%s' -> set '%s'",
-				MBEHAV::modeToString(_Mode).c_str(), modeWithHiddenItems() ? 1 : 0,
-				lAnim.c_str(), rAnim.c_str(), setName.c_str());
+			    MBEHAV::modeToString(_Mode).c_str(), modeWithHiddenItems() ? 1 : 0,
+			    lAnim.c_str(), rAnim.c_str(), setName.c_str());
 		}
 	}
 
@@ -1179,7 +1179,7 @@ NLMISC::TGameCycle CCharacterCL::adjustPI(float x , float y, float /* z */, cons
 			if(adjustedPI > maxPi)
 			{
 				adjustedPI = maxPi;
-				if(verboseAnimLogged(_Slot))
+				if (verboseAnimLogged(_Slot))
 					nlinfo("CH:updtVPPos:%d: dist'%f' PI'%d' newPI'%d'.", _Slot, sqrt(dist), pI, adjustedPI);
 			}
 		}
@@ -2307,7 +2307,7 @@ void CCharacterCL::endAnimTransition()
 		hideSkin();
 
 	// Debug Animation for the selection
-	if(verboseAnimLogged(_Slot))
+	if (verboseAnimLogged(_Slot))
 		nlinfo("CH:endAnimTransition:%d: current animation finished.", _Slot);
 	// If the animation is a rotation, set the character direction he should have at the end of the animation.
 	if(_CurrentState->Rotation)
@@ -2586,7 +2586,7 @@ ADD_METHOD(void CCharacterCL::setAnim(TAnimStateKey newKey, TAnimStateKey subKey
 		return;
 
 	// Debug Animation for the target
-	if(verboseAnimLogged(_Slot))
+	if (verboseAnimLogged(_Slot))
 		nlinfo("CH:setAnim:%d: state '%s'.", _Slot, CAnimationState::getAnimationStateName (newKey).c_str());
 
 
@@ -3297,10 +3297,10 @@ KeyChosen:
 		else
 		{
 			// INFO : Verbose mode for Animations of the selection.
-			if(verboseAnimLogged(_Slot))
-				nlinfo("CH:setAnim:%d: Anim Not Found, state '%s' (animset '%s').", _Slot,
-					CAnimationState::getAnimationStateName(animState(MOVE)).c_str(),
-					_CurrentAnimSet[MOVE] ? _CurrentAnimSet[MOVE]->getSheetName().c_str() : "");
+		    if (verboseAnimLogged(_Slot))
+			    nlinfo("CH:setAnim:%d: Anim Not Found, state '%s' (animset '%s').", _Slot,
+			        CAnimationState::getAnimationStateName(animState(MOVE)).c_str(),
+			        _CurrentAnimSet[MOVE] ? _CurrentAnimSet[MOVE]->getSheetName().c_str() : "");
 
 			// If the next animation or automaton is not the same -> this is a transition -> no animation needed.
 			if(_CurrentState->MoveState != _CurrentState->NextState || (_CurrentState->NextMode != _Mode))
@@ -5449,7 +5449,7 @@ double CCharacterCL::getMaxSpeed()	const // virtual
 bool CCharacterCL::mode(MBEHAV::EMode m)
 {
 	// DEBUG INFOS
-	if(verboseAnimLogged(_Slot))
+	if (verboseAnimLogged(_Slot))
 	{
 		nlinfo("CH::mode:%d: m'%s(%d)', _ModeWanted'%s(%d)', _Mode'%s(%d)'", _Slot,
 			MBEHAV::modeToString(m          ).c_str(), m,
@@ -5868,7 +5868,7 @@ void CCharacterCL::updateStages()
 				stage.removeProperty(CLFECOMMON::PROPERTY_POSZ);
 				hasPos= false;
 				//
-				if(verboseAnimLogged(_Slot))
+				if (verboseAnimLogged(_Slot))
 					nlinfo("CH:updateStages:%d: Bad First, distToFirst(%f), ClientCfg.DestThreshold(%f), distToLimiter(%f), ClientCfg.PositionLimiterRadius(%f)", _Slot,
 					distToFirst, ClientCfg.DestThreshold, distToLimiter, ClientCfg.PositionLimiterRadius);
 			}
@@ -9099,7 +9099,7 @@ bool CCharacterCL::animationStateKey(TAnimationType channel, TAnimStateId value)
 	// Set the new key.
 	animState(channel, value);
 	// Debug Animation for the selection
-	if(verboseAnimLogged(_Slot))
+	if (verboseAnimLogged(_Slot))
 		nlinfo("CH:animationStateKey:%d: state '%s'.", _Slot, CAnimationState::getAnimationStateName(value).c_str());
 	//
 	return true;

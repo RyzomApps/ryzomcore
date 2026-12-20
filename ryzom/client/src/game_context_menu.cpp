@@ -445,7 +445,7 @@ void		CGameContextMenu::update()
 		{
 			_TextExtractRM->setActive(false);
 			// Classic+: a fishing spot is fished with the fishing stanza, it is not extractable
-			if ( selection && selection->isForageSource() && !CFishingSpotVisual::isFishingSpot(selection->sheetId()) )
+			if (selection && selection->isForageSource() && !CFishingSpotVisual::isFishingSpot(selection->sheetId()))
 				_TextExtractRM->setActive(true);
 		}
 	}
