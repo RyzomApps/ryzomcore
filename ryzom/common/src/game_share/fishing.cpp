@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <sstream>
 
 namespace FISHING {
@@ -304,6 +305,44 @@ float baitQualityFactor(uint16 baitQuality, float bonus)
 		return 1.0f;
 	const float clampedQuality = (float)std::min(baitQuality, (uint16)250);
 	return 1.0f + bonus * (clampedQuality / 250.0f);
+}
+
+bool mpFamilyAllowed(const std::string &allowlist, uint32 familyId)
+{
+	// RM_FAMILY::Unknown is 0 and no allowlist entry can name it: fail closed.
+	if (familyId == 0)
+		return false;
+
+	std::istringstream entries(allowlist);
+	std::string entry;
+	while (std::getline(entries, entry, ';'))
+	{
+		const std::string::size_type first = entry.find_first_not_of(" \t");
+		if (first == std::string::npos)
+			continue;
+		const std::string::size_type last = entry.find_last_not_of(" \t");
+		const std::string item = entry.substr(first, last - first + 1);
+
+		// 'from' or 'from-to'; anything else (a name, a sign, a one-sided range) is skipped.
+		const std::string::size_type dash = item.find('-');
+		std::string fromText = item;
+		std::string toText = item;
+		if (dash != std::string::npos)
+		{
+			fromText = item.substr(0, dash);
+			toText = item.substr(dash + 1);
+			if (toText.empty() || toText.find_first_not_of("0123456789") != std::string::npos)
+				continue; // a range needs both ends
+		}
+		if (fromText.empty() || fromText.find_first_not_of("0123456789") != std::string::npos)
+			continue;
+
+		const uint32 from = (uint32)std::strtoul(fromText.c_str(), nullptr, 10);
+		const uint32 to = (uint32)std::strtoul(toText.c_str(), nullptr, 10);
+		if (familyId >= from && familyId <= to)
+			return true;
+	}
+	return false;
 }
 }
 

@@ -151,6 +151,14 @@ uint16 capCatchQuality(sint32 quality, uint16 rodQuality);
 float baitQualityFactor(uint16 baitQuality, float bonus);
 
 /**
+ * True when a raw material mp family id is on a bait allowlist (FishingBaitFamilies CVar, FI-48).
+ * The list is ';' separated; an entry is one id ("248") or an inclusive range ("263-276"), blanks
+ * and spaces are ignored and malformed entries are skipped. An empty list allows nothing, and the
+ * unknown family 0 can never match, so unknown raw material fails closed.
+ */
+bool mpFamilyAllowed(const std::string &allowlist, uint32 familyId);
+
+/**
  * Server-side state machine of one fishing session.
  * Pure logic: no entities, no inventory, no random generator. The caller passes absolute
  * game cycles and the rolled bite delay. The server owns all timers; the client only sends actions.
