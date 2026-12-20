@@ -2518,9 +2518,11 @@ void CUserEntity::snapToGround()
 	// FI-36: stand height captured outside a stationary action (the fishing stanza reuses
 	// EXTRACTING/EXTRACTING_END). Measured on the live client at a fishing spot: the height
 	// arriving here is 1.00 while the snap answers the idle terrain height (-0.69 / -0.88), and
-	// pacs, final and terrain mean all say 1.00 - the snap sink is not explained by the terrain.
-	// Hold the action's stand height while the snap lands below the terrain mean; a snap the
-	// terrain agrees with is kept. The hold lasts only for the action behaviour and the place.
+	// pacs, final and terrain mean all say 1.00 - neither the incoming height nor the snap
+	// explains the stand. For the whole action keep the ground the character stood on before
+	// the action started: the incoming height during behaviour 9 is lifted (FI-41 midair), the
+	// shore snap sinks below the visible floor (FI-36). The hold lasts only for the action
+	// behaviour and the place.
 	static float guardZ = 0.0f;
 	static CVectorD guardPos;
 	static bool guardValid = false;
@@ -2544,7 +2546,6 @@ void CUserEntity::snapToGround()
 		// water state. Throttled, this line is the FI-36 proof of the lift source.
 		float pacsZ = standZ, finalZ = standZ, meanZ = 0.0f, waterZ = 0.0f;
 		bool onWater = false, interior = false;
-		bool haveTerrain = false;
 		if (_Primitive && GR)
 		{
 			UGlobalPosition gPos;
@@ -2556,38 +2557,33 @@ void CUserEntity::snapToGround()
 			meanZ = GR->getMeanHeight(gPos);
 			interior = GR->isInterior(gPos);
 			onWater = GR->isWaterPosition(gPos, waterZ);
-			haveTerrain = true;
 		}
 
+		bool held = false;
 		const float inDev = std::fabs(standZ - guardZ);
 		const float snapDev = std::fabs(snapZ - guardZ);
-		// The snap landed below what the terrain itself reports: no ground explains the sink.
-		const bool terrainDisagrees = haveTerrain && meanZ - snapZ > 0.2f;
-		if (inDev > 0.5f || snapDev > 0.5f || terrainDisagrees)
+		if (inDev > 0.3f || snapDev > 0.3f)
 		{
-			// Sink the terrain cannot explain: hold the height the action stands on (the
-			// incoming stand height when the terrain agrees with it, else the captured height).
-			const bool hold = terrainDisagrees || (snapDev > 0.5f && inDev <= 0.5f);
-			if (hold)
-			{
-				pos().z = terrainDisagrees ? std::max(standZ, snapZ) : guardZ;
-				posBox(pos());
-			}
+			// Neither the incoming height nor the snap answer is the ground the character stood
+			// on before the action (lifted incoming during behaviour 9, sinking shore snap):
+			// keep that ground for the whole action.
+			pos().z = guardZ;
+			posBox(pos());
+			held = true;
+		}
 
-			const TTime now = ryzomGetLocalTime();
-			if (now - lastGuardLog > 2000)
-			{
-				lastGuardLog = now;
-				nlinfo("UE:snapToGround: FI-36 stand guard %s in %.2f snap %.2f guard %.2f (behaviour %d, pacs %.2f, final %.2f, mean %.2f, onWater %d, waterZ %.2f, interior %d)",
-				    hold ? "held" : "record", standZ, snapZ, guardZ, (int)_CurrentBehaviour.Behaviour,
-				    pacsZ, finalZ, meanZ, onWater ? 1 : 0, waterZ, interior ? 1 : 0);
-			}
+		const TTime now = ryzomGetLocalTime();
+		if (now - lastGuardLog > 2000)
+		{
+			lastGuardLog = now;
+			nlinfo("UE:snapToGround: FI-36 stand guard %s in %.2f snap %.2f guard %.2f (behaviour %d, pacs %.2f, final %.2f, mean %.2f, onWater %d, waterZ %.2f, interior %d)",
+			    held ? "held" : "ok", standZ, snapZ, guardZ, (int)_CurrentBehaviour.Behaviour,
+			    pacsZ, finalZ, meanZ, onWater ? 1 : 0, waterZ, interior ? 1 : 0);
 		}
 	}
 
 	updateSound (ryzomGetLocalTime ());
 }// // snapToGround //
-
 
 //-----------------------------------------------
 // updateSound :
