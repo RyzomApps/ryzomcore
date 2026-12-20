@@ -356,7 +356,7 @@ void checkUnderCursor()
 					if ( entity->isForageSource() )
 					{
 						// Classic+: a fishing spot is fished with the fishing stanza, so no extract cursor
-						if ( !CFishingSpotVisual::isFishingSpot(entity->sheetId()) && !UserEntity->isFighting() )
+						if (!CFishingSpotVisual::isFishingSpot(entity->sheetId()) && !UserEntity->isFighting())
 						{
 							if(ContextCur.context("EXTRACT_RM"))
 								return;

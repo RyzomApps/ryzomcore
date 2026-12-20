@@ -256,7 +256,7 @@ bool CFgExtractionPhrase::build( const TDataSetRow & actorRowId, const std::vect
 			// Classic+ fishing: a fishing spot is mirrored as a forageSource entity but it is no
 			// harvest source. Refuse the plain extraction action; the spot is used via the
 			// fishing stanza only.
-			if ( CFishingSpotManager::getInstance()->getSpot( _SourceRowId ) )
+			if (CFishingSpotManager::getInstance()->getSpot(_SourceRowId))
 			{
 				player->sendCloseTempInventoryImpulsion();
 				return false;

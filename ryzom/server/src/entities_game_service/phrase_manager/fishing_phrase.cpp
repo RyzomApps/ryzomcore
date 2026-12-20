@@ -324,8 +324,7 @@ CSheetId firstFishSheet(const CStaticLootSet &lootSet)
 }
 }
 
-namespace FISHING
-{
+namespace FISHING {
 bool isAcceptableRod(const CGameItemPtr &item)
 {
 	if (item == 0)

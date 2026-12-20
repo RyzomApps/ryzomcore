@@ -132,7 +132,7 @@ bool CForageSourceCL::build( const CEntitySheet *sheet )
 	if (CFishingSpotVisual::isFishingSpot(sheetId()))
 		_EntityName = CFishingSpotVisual::spotName();
 	else
-		_EntityName = CI18N::get( "mpSource" );
+		_EntityName = CI18N::get("mpSource");
 
 	// Build hud interface
 	buildInSceneInterface();
