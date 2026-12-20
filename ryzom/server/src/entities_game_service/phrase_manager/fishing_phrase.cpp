@@ -68,11 +68,12 @@ CVariable<float> FishingStrikeSlack("egs", "FishingStrikeSlack", "Fishing: extra
 CVariable<float> FishingMaxDuration("egs", "FishingMaxDuration", "Fishing: hard upper limit of one fishing action (seconds)", 30.0f, 0, true);
 CVariable<sint32> FishingFocusCost("egs", "FishingFocusCost", "Fishing: focus cost of one cast", 10, 0, true);
 CVariable<float> FishingRange("egs", "FishingRange", "Fishing: extra interaction range around a spot (metres)", 3.0f, 0, true);
-CVariable<string> FishingRodSheets("egs", "FishingRodSheets", "Fishing: optional comma separated extra rod item sheets (in addition to HARVEST_TOOL)", string(), 0, true);
+CVariable<string> FishingRodSheets("egs", "FishingRodSheets", "Fishing: optional comma separated extra rod item sheets (in addition to HARVEST_TOOL items with the fishing skill SFI)", string(), 0, true);
 CVariable<string> FishingBaitSheets("egs", "FishingBaitSheets", "Fishing: optional comma separated extra bait item sheets (in addition to RAW_MATERIAL)", string(), 0, true);
 CVariable<float> FishingBiteChance("egs", "FishingBiteChance", "Fishing: base chance that a fish takes the bait (0..1)", 0.5f, 0, true);
 CVariable<float> FishingBiteChanceSkillBonus("egs", "FishingBiteChanceSkillBonus", "Fishing: extra bite chance at full fishing skill (added to the base, 0..1)", 0.4f, 0, true);
 CVariable<float> FishingBiteChanceStockBonus("egs", "FishingBiteChanceStockBonus", "Fishing: extra bite chance on a full spot (added to the base, 0..1)", 0.1f, 0, true);
+CVariable<float> FishingBiteChanceBaitQualityBonus("egs", "FishingBiteChanceBaitQualityBonus", "Fishing: extra bite chance multiplier at full bait quality (0 = off, 0..1)", 0.0f, 0, true);
 CVariable<float> FishingQualitySkillRatio("egs", "FishingQualitySkillRatio", "Fishing: fish quality bonus as a ratio of the fishing skill value", 0.2f, 0, true);
 CVariable<float> FishingXPFactor("egs", "FishingXPFactor", "Fishing: XP factor of one landed catch", 5.0f, 0, true);
 CVariable<float> FishingRodWearFactor("egs", "FishingRodWearFactor", "Fishing: wear of the rod per landed catch", 1.0f, 0, true);
@@ -329,7 +330,7 @@ bool isAcceptableRod(const CGameItemPtr &item)
 	if (sheetInList(FishingRodSheets.get(), sheet))
 		return true;
 	const CStaticItem *staticItem = CSheets::getForm(sheet);
-	return staticItem && staticItem->Family == ITEMFAMILY::HARVEST_TOOL;
+	return staticItem && staticItem->Family == ITEMFAMILY::HARVEST_TOOL && staticItem->Skill == SKILLS::SFI;
 }
 
 bool isAcceptableBait(const CGameItemPtr &item)
@@ -858,6 +859,7 @@ float CFishingPhrase::biteConditionFactor(const CCharacter &player) const
 	{
 		const CSheetId baitSheet = bait->getSheetId();
 		factor *= FISHING::lookupSheetModifierFactor(FishingBiteBaitModifiers.get(), baitSheet.toString(), baitSheet.asInt());
+		factor *= FISHING::baitQualityFactor(bait->quality(), FishingBiteChanceBaitQualityBonus.get());
 	}
 	return factor;
 }
@@ -900,6 +902,10 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 		return;
 	}
 
+	// The rod caps the landed fish quality like a forage tool caps the harvested material.
+	const CGameItemPtr rod = player->getItem(INVENTORIES::handling, INVENTORIES::right);
+	const uint16 rodQuality = (rod != 0) ? rod->quality() : (uint16)0;
+
 	sint32 bestQuality = 0;
 	bool gotFish = false;
 	bool bagFull = false;
@@ -929,7 +935,7 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 		if (quality == 0)
 			quality = (sint32)_SkillValue;
 		quality += (sint32)(FishingQualitySkillRatio.get() * (float)_SkillValue);
-		quality = std::min(std::max(quality, (sint32)1), (sint32)250);
+		quality = (sint32)FISHING::capCatchQuality(quality, rodQuality);
 
 		if (bag->getFreeSlotCount() == 0)
 		{
@@ -977,7 +983,6 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	_DeltaLvlAction = report.DeltaLvl;
 
 	// The rod wears on every landed catch.
-	const CGameItemPtr rod = player->getItem(INVENTORIES::handling, INVENTORIES::right);
 	if (rod != 0)
 		player->wearRightHandItem(FishingRodWearFactor.get());
 

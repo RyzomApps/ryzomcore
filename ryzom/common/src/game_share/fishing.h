@@ -138,6 +138,19 @@ float lookupModifierFactor(const std::string &list, const std::string &key);
 float lookupSheetModifierFactor(const std::string &list, const std::string &sheetName, uint32 sheetId);
 
 /**
+ * Cap a computed catch quality at the rod quality (like a forage tool caps the material) and
+ * clamp it to the 1..250 game quality range. A rod quality of 0 means the item carries no
+ * quality cap, so existing data without a rod quality still yields the computed quality.
+ */
+uint16 capCatchQuality(sint32 quality, uint16 rodQuality);
+
+/**
+ * Relative bite chance factor of a bait quality: 1.0 for quality 0 or a non-positive bonus,
+ * otherwise 1.0 + bonus * min(quality, 250) / 250. Bait quality never lowers the chance.
+ */
+float baitQualityFactor(uint16 baitQuality, float bonus);
+
+/**
  * Server-side state machine of one fishing session.
  * Pure logic: no entities, no inventory, no random generator. The caller passes absolute
  * game cycles and the rolled bite delay. The server owns all timers; the client only sends actions.
