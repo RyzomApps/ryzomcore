@@ -2516,11 +2516,11 @@ void CUserEntity::snapToGround()
 	const float snapZ = pos().z;
 
 	// FI-36: stand height captured outside a stationary action (the fishing stanza reuses
-	// EXTRACTING/EXTRACTING_END). Measured on the live client during such an action: the height
-	// arriving here is 1.00 while the snap answers the idle stand height (-0.69 / -0.86), behaviour
-	// 9, not on water. Record both patterns, hold only the one the terrain cannot explain: the hold
-	// value always comes from a snap answer, never from the lifted height, and it ends with the
-	// action behaviour or as soon as the user leaves the place.
+	// EXTRACTING/EXTRACTING_END). Measured on the live client at a fishing spot: the height
+	// arriving here is 1.00 while the snap answers the idle terrain height (-0.69 / -0.88), and
+	// pacs, final and terrain mean all say 1.00 - the snap sink is not explained by the terrain.
+	// Hold the action's stand height while the snap lands below the terrain mean; a snap the
+	// terrain agrees with is kept. The hold lasts only for the action behaviour and the place.
 	static float guardZ = 0.0f;
 	static CVectorD guardPos;
 	static bool guardValid = false;
@@ -2540,35 +2540,40 @@ void CUserEntity::snapToGround()
 	}
 	else
 	{
+		// Where the heights came from: PACS answer, final primitive height, terrain mean height,
+		// water state. Throttled, this line is the FI-36 proof of the lift source.
+		float pacsZ = standZ, finalZ = standZ, meanZ = 0.0f, waterZ = 0.0f;
+		bool onWater = false, interior = false;
+		bool haveTerrain = false;
+		if (_Primitive && GR)
+		{
+			UGlobalPosition gPos;
+			_Primitive->getGlobalPosition(gPos, dynamicWI);
+			const NLMISC::CVector gVect = GR->getGlobalPosition(gPos);
+			const NLMISC::CVectorD finalVect = _Primitive->getFinalPosition(dynamicWI);
+			pacsZ = gVect.z;
+			finalZ = (float)finalVect.z;
+			meanZ = GR->getMeanHeight(gPos);
+			interior = GR->isInterior(gPos);
+			onWater = GR->isWaterPosition(gPos, waterZ);
+			haveTerrain = true;
+		}
+
 		const float inDev = std::fabs(standZ - guardZ);
 		const float snapDev = std::fabs(snapZ - guardZ);
-		if (inDev > 0.5f || snapDev > 0.5f)
+		// The snap landed below what the terrain itself reports: no ground explains the sink.
+		const bool terrainDisagrees = haveTerrain && meanZ - snapZ > 0.2f;
+		if (inDev > 0.5f || snapDev > 0.5f || terrainDisagrees)
 		{
-			// Sinking pattern: the user came in on the captured height and the snap lands a
-			// character below it. Hold. A lifted incoming height keeps the snap answer.
-			const bool hold = (snapDev > 0.5f && inDev <= 0.5f);
+			// Sink the terrain cannot explain: hold the height the action stands on (the
+			// incoming stand height when the terrain agrees with it, else the captured height).
+			const bool hold = terrainDisagrees || (snapDev > 0.5f && inDev <= 0.5f);
 			if (hold)
 			{
-				pos().z = guardZ;
+				pos().z = terrainDisagrees ? std::max(standZ, snapZ) : guardZ;
 				posBox(pos());
 			}
 
-			// Where the heights came from: PACS answer, final primitive height, terrain mean height,
-			// water state. Throttled, this line is the FI-36 proof of the lift source.
-			float pacsZ = standZ, finalZ = standZ, meanZ = 0.0f, waterZ = 0.0f;
-			bool onWater = false, interior = false;
-			if (_Primitive && GR)
-			{
-				UGlobalPosition gPos;
-				_Primitive->getGlobalPosition(gPos, dynamicWI);
-				const NLMISC::CVector gVect = GR->getGlobalPosition(gPos);
-				const NLMISC::CVectorD finalVect = _Primitive->getFinalPosition(dynamicWI);
-				pacsZ = gVect.z;
-				finalZ = (float)finalVect.z;
-				meanZ = GR->getMeanHeight(gPos);
-				interior = GR->isInterior(gPos);
-				onWater = GR->isWaterPosition(gPos, waterZ);
-			}
 			const TTime now = ryzomGetLocalTime();
 			if (now - lastGuardLog > 2000)
 			{
