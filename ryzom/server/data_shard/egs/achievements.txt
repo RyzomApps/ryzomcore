@@ -214,7 +214,15 @@ achievement fish_quality_250 occupations ico_prospecting.tga counter best_fish_q
 # Occupations: the species of fish caught (the flag fish_<sheet> of the fish item), then all of them
 achievement fish_arrowfish occupations ico_prospecting.tga counter fish_it_fishing_arrowfish 1 hidden # Arrow Fish
 achievement fish_stingfish occupations ico_prospecting.tga counter fish_it_fishing_stingfish 1 hidden # Sting Fish
-achievement all_fish occupations ico_prospecting.tga meta fish_arrowfish,fish_stingfish
+achievement fish_kavor occupations ico_prospecting.tga counter fish_it_fishing_kavor 1 hidden # Kavor
+achievement fish_drux occupations ico_prospecting.tga counter fish_it_fishing_drux 1 hidden # Drux
+achievement fish_skirr occupations ico_prospecting.tga counter fish_it_fishing_skirr 1 hidden # Skirr
+achievement fish_trik occupations ico_prospecting.tga counter fish_it_fishing_trik 1 hidden # Trik
+achievement fish_vornek occupations ico_prospecting.tga counter fish_it_fishing_vornek 1 hidden # Vornek
+achievement fish_zurex occupations ico_prospecting.tga counter fish_it_fishing_zurex 1 hidden # Zurex
+achievement fish_kaldr occupations ico_prospecting.tga counter fish_it_fishing_kaldr 1 hidden # Kaldr
+achievement fish_skorvax occupations ico_prospecting.tga counter fish_it_fishing_skorvax 1 hidden # Skorvax
+achievement all_fish occupations ico_prospecting.tga meta fish_arrowfish,fish_stingfish,fish_kavor,fish_drux,fish_skirr,fish_trik,fish_vornek,fish_zurex,fish_kaldr,fish_skorvax
 
 # ================ fame ================
 # Fame: 100 with each faction (gauge, display units); an Ally title for the nations
