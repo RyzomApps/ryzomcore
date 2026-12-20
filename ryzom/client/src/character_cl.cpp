@@ -1120,7 +1120,6 @@ void CCharacterCL::computeAutomaton()
 	_CurrentAutomaton = automatonType() + "_" + NLMISC::toLowerAscii(MBEHAV::modeToString(_Mode)) + ".automaton";
 }// computeAutomaton //
 
-
 // FI-37: animation debug log gate. VerboseAnimUser logs the user (slot 0), VerboseAnimSelection
 // the current selection; the same pattern applyBehaviour already uses for the behaviour log.
 static bool verboseAnimLogged(sint32 slot)
