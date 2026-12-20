@@ -23,16 +23,18 @@
 
 #include "nel/misc/variable.h"
 
+#include "fishing_spot_visual.h"
 #include "fx_manager.h"
 #include "user_entity.h"
 
 /*
- * The particle system to play at the spot. It must be one the client knows: ju_fo_fishes.ps is the FX
- * of the fishing spot sheets (FI-25, proved live). An empty name turns the FX off client side too.
+ * The particle system to play at the spot. It must be one the client knows: the owner asked for the
+ * surface ripple FX (FI-55), the same one the spot ring uses (FI-25, proved live). An empty name
+ * turns the FX off client side too.
  */
 NLMISC::CVariable<std::string> FishingBiteFxName("client", "FishingBiteFxName",
     "Fishing: particle system to play at the spot when a fish takes the bait",
-    "ju_fo_fishes.ps", 0, true);
+    "StepSwimUnderWater.ps", 0, true);
 
 NLMISC::CVariable<float> FishingBiteFxSeconds("client", "FishingBiteFxSeconds",
     "Fishing: how long the client keeps the bite FX (seconds)",
@@ -65,6 +67,18 @@ void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 		nlwarning("<impulseFishingBiteFx> can't create the bite FX '%s'", fxName.c_str());
 		return;
 	}
+
+	// FI-55: the ripple rides the water surface. The ring of the spot at that position is the live
+	// water height; without a ring (spot off screen) fall back to the user's own height.
+	float waterZ = 0.f;
+	if (FishingSpotVisual.surfaceZNear((float)x / 1000.0f, (float)y / 1000.0f, waterZ))
+		fx.setZBias(0.2f);
+	else
+		waterZ = UserEntity->pos().z;
+
 	fx.setClusterSystem(UserEntity->getClusterSystem());
-	fx.setPos(CVector((float)x / 1000.0f, (float)y / 1000.0f, UserEntity->pos().z));
+	fx.setPos(CVector((float)x / 1000.0f, (float)y / 1000.0f, waterZ));
+
+	nlinfo("FI-55: bite ripple at the fishing spot (%.1f, %.1f), z %.2f", (float)x / 1000.0f,
+	    (float)y / 1000.0f, waterZ);
 }

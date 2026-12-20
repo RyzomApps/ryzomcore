@@ -19,11 +19,13 @@
 #include "fishing_spot_visual.h"
 
 #include "entity_cl.h"
+#include "fx_manager.h"
 #include "pacs_client.h"
 
 #include "nel/3d/u_particle_system_instance.h"
 #include "nel/3d/u_scene.h"
 #include "nel/misc/i18n.h"
+#include "nel/misc/variable.h"
 
 using namespace NL3D;
 using namespace NLMISC;
@@ -44,7 +46,20 @@ const float RingZBias = 0.2f;
 // Safety limit: one ring per spot entity, spots never reach this in a loaded zone.
 const uint32 MaxRingInstances = 64;
 
+// FI-55: search radius for the spot of a cast or bite. FishingRange keeps the action within a
+// few metres of the character, so a spot further than this is not the one being fished.
+const float SplashSpotSearchRadius = 10.0f;
+
 } // namespace //
+
+// FI-55: the cast ripple. The owner asked to reuse the surface ripple FX for it, so the ring
+// particle system is played once for a short time at the spot instead of permanently.
+NLMISC::CVariable<std::string> FishingSplashFxName("client", "FishingSplashFxName",
+    "Fishing: particle system played once at the spot when a cast lands",
+    "StepSwimUnderWater.ps", 0, true);
+
+NLMISC::CVariable<float> FishingSplashFxSeconds("client", "FishingSplashFxSeconds",
+    "Fishing: how long the cast ripple lasts (seconds)", 2.5f, 0, true);
 
 /// Half size of the selection box of a fishing spot (FI-39).
 const float CFishingSpotVisual::SelectionHalfSize = 1.0f;
@@ -178,6 +193,65 @@ void CFishingSpotVisual::removeRing(const CEntityCL *entity)
 	if (Scene && !it->second.empty())
 		Scene->deleteInstance(it->second);
 	_Rings.erase(it);
+}
+
+/*
+ * Play one short ripple burst at the water surface of a fishing spot (FI-55: the cast ripple).
+ * FXMngr removes the instance after FishingSplashFxSeconds; the spot's permanent ring is not
+ * touched. The proof line is the FI-55 log evidence.
+ */
+void CFishingSpotVisual::playSplash(CEntityCL *entity)
+{
+	if (entity == nullptr || !isFishingSpot(entity->sheetId()))
+		return;
+
+	const std::string &fxName = FishingSplashFxName.get();
+	if (fxName.empty())
+		return;
+
+	float waterHeight = 0.f;
+	if (!waterHeightAt(entity, waterHeight))
+		return;
+
+	NL3D::UParticleSystemInstance fx = FXMngr.instantFX(fxName, FishingSplashFxSeconds.get());
+	if (fx.empty())
+	{
+		nlwarning("Fishing spot: cast ripple FX '%s' not found.", fxName.c_str());
+		return;
+	}
+
+	fx.setZBias(RingZBias);
+	fx.setPos(CVector((float)entity->pos().x, (float)entity->pos().y, waterHeight));
+	fx.setClusterSystem(entity->getClusterSystem());
+
+	nlinfo("FI-55: cast ripple at the fishing spot (%.1f, %.1f), water z %.2f",
+	    entity->pos().x, entity->pos().y, waterHeight);
+}
+
+/*
+ * Water surface height of the ripple ring of the fishing spot nearest to a world position in
+ * metres (FI-55: the bite impulse knows only the spot x/y; its ring is the live water height).
+ */
+bool CFishingSpotVisual::surfaceZNear(float x, float y, float &waterHeight)
+{
+	float bestDist = SplashSpotSearchRadius;
+	bool found = false;
+
+	for (TRings::iterator it = _Rings.begin(); it != _Rings.end(); ++it)
+	{
+		const CVector ringPos = it->second.getPos();
+		const float dx = ringPos.x - x;
+		const float dy = ringPos.y - y;
+		const float dist = sqrtf(dx * dx + dy * dy);
+		if (dist < bestDist)
+		{
+			bestDist = dist;
+			waterHeight = ringPos.z;
+			found = true;
+		}
+	}
+
+	return found;
 }
 
 // Global manager for the ripple rings of fishing spots.

@@ -70,6 +70,7 @@
 #include "interface_v3/skill_manager.h"
 #include "far_tp.h"
 #include "npc_icon.h"
+#include "fishing_spot_visual.h"
 #include "shore_water.h"
 // game share
 #include "game_share/slot_types.h"
@@ -2236,6 +2237,21 @@ void CUserEntity::pacsFinalizeMove()	// virtual
 void CUserEntity::applyBehaviour(const CBehaviourContext &behaviourContext)	// virtual
 {
 	const MBEHAV::CBehaviour &behaviour = behaviourContext.Behav;
+
+	// FI-55: the cast ripple. Fishing reuses the forage behaviour EXTRACTING; when the action
+	// starts on a fishing spot, play one ripple burst at the spot water surface, right after the
+	// cast. Reel strokes (FishingFightReelAnim restarts EXTRACTING mid-fight) must not splash
+	// again, so only a start from a non-stationary behaviour counts; regular forage on a plant
+	// is filtered by playSplash checking the spot sheet.
+	if (behaviour.Behaviour == MBEHAV::EXTRACTING && !isStationaryActionBehaviour(_CurrentBehaviour.Behaviour))
+	{
+		CEntityCL *spot = EntitiesMngr.entity(targetSlot());
+		if (spot == nullptr)
+			spot = EntitiesMngr.entity(selection());
+		if (spot != nullptr)
+			FishingSpotVisual.playSplash(spot);
+	}
+
 	// Special code for the First Person View
 	if((viewMode() == FirstPV) && behaviour.isCombat())
 	{

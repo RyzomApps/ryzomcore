@@ -63,6 +63,14 @@ public:
 	/// Remove the ripple ring of a fishing spot (called from the entity destructor).
 	void removeRing(const CEntityCL *entity);
 
+	/// Play one short ripple burst at the water surface of a fishing spot (FI-55: the cast
+	/// ripple). Does nothing when the entity is not a fishing spot or is not on water.
+	void playSplash(CEntityCL *entity);
+
+	/// Water surface height of the ripple ring of the fishing spot nearest to a world position
+	/// in metres, false when no ring is near (FI-55: position of the bite ripple).
+	bool surfaceZNear(float x, float y, float &waterHeight);
+
 private:
 	/// Water surface height at the position of an entity, false when the entity is not on water.
 	static bool waterHeightAt(const CEntityCL *entity, float &waterHeight);
