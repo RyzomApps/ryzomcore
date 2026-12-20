@@ -514,3 +514,64 @@ TEST(FishingBiteModifiers, BaitQualityFactorIsNeutralAtZeroAndScalesToTheBonus)
 	EXPECT_FLOAT_EQ(1.2f, baitQualityFactor(250, 0.2f));
 	EXPECT_FLOAT_EQ(1.2f, baitQualityFactor(400, 0.2f));
 }
+
+// mp family ids of the FishingBaitFamilies default, from the leveldesign type file
+// DFN/game_elem/_item/item_mp_family.typ (label -> packed value).
+static const char *const DefaultBaitFamilies = "246;247;248;249;259;261;262;263-276";
+
+TEST(FishingBaitAllowlist, DefaultListAcceptsForagedAndHuntedMaterialOnly)
+{
+	// Mushroom, insect larva (the family of it_fishing_bait), cereal, wild berry, fruit and meat cuts.
+	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 246)); // Small Mushroom
+	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 247)); // Large Mushroom
+	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 248)); // Living Insect Larva
+	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 249)); // Fresh Cereal
+	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 259)); // Fresh Wild Berry
+	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 261)); // Small Fruit
+	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 262)); // Large Fruit
+	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 263)); // Mektoub Meat
+	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 276)); // Timari Meat
+
+	// Craft material is not bait: wood, bark, amber, fiber, and the dried or dead MP variants.
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 1)); // Abhaya Wood
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 14)); // Beckers Bark
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 13)); // Batoo Amber
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 6)); // Anete Fiber
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 250)); // Dried Cereal
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 251)); // Dead Insect Larva
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 260)); // Dried Wild Berry
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 252)); // Small Egg
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 254)); // Fresh Honey
+
+	// Blood stays out (chum base later), and the unknown family 0 can never match.
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 287)); // Mektoub Blood
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 294)); // Cray Blood
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 0)); // RM_FAMILY::Unknown
+}
+
+TEST(FishingBaitAllowlist, ParsingStaysFailClosedOnJunkAndEmptyLists)
+{
+	// An empty allowlist accepts nothing: there is no default that opens every raw material.
+	EXPECT_FALSE(mpFamilyAllowed("", 248));
+	EXPECT_FALSE(mpFamilyAllowed(";;  ;", 248));
+
+	// Names are not ids, and a partial or inverted range matches nothing.
+	EXPECT_FALSE(mpFamilyAllowed("Small Mushroom", 246));
+	EXPECT_FALSE(mpFamilyAllowed("246-;248-", 248));
+	EXPECT_FALSE(mpFamilyAllowed("248-", 248));
+	EXPECT_FALSE(mpFamilyAllowed("-248", 248));
+	EXPECT_FALSE(mpFamilyAllowed("263-276-283", 270));
+	EXPECT_FALSE(mpFamilyAllowed("276-263", 270));
+
+	// Spaces, an inclusive single id range and a junk entry next to a good one all work.
+	EXPECT_TRUE(mpFamilyAllowed(" 248 ; junk; 263-276 ", 270));
+	EXPECT_TRUE(mpFamilyAllowed("248-248", 248));
+
+	// A shard can widen the list, for example to the flesh families 277-283.
+	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 281)); // Kipee Flesh
+	EXPECT_TRUE(mpFamilyAllowed("263-283", 281));
+
+	// Bait quality keeps working on an allowed family: the allowlist does not touch the bonus.
+	EXPECT_FLOAT_EQ(1.2f, baitQualityFactor(250, 0.2f));
+	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 248));
+}

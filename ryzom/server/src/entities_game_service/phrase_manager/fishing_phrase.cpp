@@ -69,7 +69,11 @@ CVariable<float> FishingMaxDuration("egs", "FishingMaxDuration", "Fishing: hard 
 CVariable<sint32> FishingFocusCost("egs", "FishingFocusCost", "Fishing: focus cost of one cast", 10, 0, true);
 CVariable<float> FishingRange("egs", "FishingRange", "Fishing: extra interaction range around a spot (metres)", 3.0f, 0, true);
 CVariable<string> FishingRodSheets("egs", "FishingRodSheets", "Fishing: optional comma separated extra rod item sheets (in addition to HARVEST_TOOL items with the fishing skill SFI)", string(), 0, true);
-CVariable<string> FishingBaitSheets("egs", "FishingBaitSheets", "Fishing: optional comma separated extra bait item sheets (in addition to RAW_MATERIAL)", string(), 0, true);
+CVariable<string> FishingBaitSheets("egs", "FishingBaitSheets", "Fishing: optional comma separated extra bait item sheets (in addition to the FishingBaitFamilies raw material allowlist)", string(), 0, true);
+CVariable<string> FishingBaitFamilies("egs", "FishingBaitFamilies",
+    "Fishing: semicolon separated raw material mp family ids accepted as bait; an entry is one id or an inclusive 'from-to' range. Default: mushroom 246-247, insect larva 248, "
+    "cereal 249, wild berry 259, fruit 261-262, meat 263-276. An empty list accepts no raw material at all.",
+    "246;247;248;249;259;261;262;263-276", 0, true);
 CVariable<float> FishingBiteChance("egs", "FishingBiteChance", "Fishing: base chance that a fish takes the bait (0..1)", 0.5f, 0, true);
 CVariable<float> FishingBiteChanceSkillBonus("egs", "FishingBiteChanceSkillBonus", "Fishing: extra bite chance at full fishing skill (added to the base, 0..1)", 0.4f, 0, true);
 CVariable<float> FishingBiteChanceStockBonus("egs", "FishingBiteChanceStockBonus", "Fishing: extra bite chance on a full spot (added to the base, 0..1)", 0.1f, 0, true);
@@ -340,8 +344,12 @@ bool isAcceptableBait(const CGameItemPtr &item)
 	const CSheetId sheet = item->getSheetId();
 	if (sheetInList(FishingBaitSheets.get(), sheet))
 		return true;
+	// FI-48: a raw material is bait only when its mp family is on the FishingBaitFamilies allowlist.
+	// Wood, bark, amber, blood, dried or dead variants and any unknown family are refused.
 	const CStaticItem *staticItem = CSheets::getForm(sheet);
-	return staticItem && staticItem->Family == ITEMFAMILY::RAW_MATERIAL;
+	if (staticItem == 0 || staticItem->Family != ITEMFAMILY::RAW_MATERIAL || staticItem->Mp == 0)
+		return false;
+	return FISHING::mpFamilyAllowed(FishingBaitFamilies.get(), (uint32)staticItem->Mp->Family);
 }
 }
 
