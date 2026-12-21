@@ -670,6 +670,7 @@ CClientConfig::CClientConfig()
 	DefaultEntity = "ccafb1.creature";
 	RestrainPI = true;
 	DumpVSIndex = false;
+	FishingStandGuard = true;
 	HelpFontSize  = 12;
 	HelpFontColor = CRGBA(255,255,255);
 	HelpLineStep  = 0.025f;
@@ -1711,6 +1712,7 @@ void CClientConfig::setValues()
 	READ_STRING_DEV(DefaultEntity)
 	READ_BOOL_DEV(RestrainPI)
 	READ_BOOL_DEV(DumpVSIndex)
+	READ_BOOL_DEV(FishingStandGuard)
 	READ_INT_DEV(HelpFontSize)
 #if !FINAL_VERSION
 	// HelpFontColor

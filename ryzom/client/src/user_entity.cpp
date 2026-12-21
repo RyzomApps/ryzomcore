@@ -2554,20 +2554,60 @@ void CUserEntity::snapToGround()
 	// behaviour and the place.
 	static float guardZ = 0.0f;
 	static CVectorD guardPos;
+	static TTime guardArmedAt = 0;
 	static bool guardValid = false;
 	static TTime lastGuardLog = 0;
 
-	const bool stationaryAction = isStationaryActionBehaviour(_CurrentBehaviour.Behaviour)
+	// FI-70: the guard must never act while the user moves. The behaviour of a character stays
+	// EXTRACTING_END after a fishing session (forage extraction ends the same way and nothing
+	// resets it to IDLE), so the guard stayed armed through the whole session tail and walking
+	// near the spot kept the user inside its 1 m radius, where it held the stand height of the
+	// previous place: every step up a slope crossed the radius and released a height the terrain
+	// had already changed (owner report: walking up a hill in steps). Proof, client.log
+	// 2026-12-21 21:40:00-21:46:12: 186 held lines every 2 s, pos().z kept at 0.10 while the
+	// snap answered -0.53 and PACS said 1.00, also during walk animation states. "moving" is the
+	// real motion speed (CUserEntity::speed(): PACS speed in internal view, stage speed in third
+	// person view); walking is 1.66 m/s or more (ClientCfg.Walk) and the drift a cast leaves is
+	// far below the 0.3 threshold. Client.cfg key FishingStandGuard = 0 switches the guard off.
+	const bool moving = speed() > 0.3;
+	const bool actionBehaviour = isStationaryActionBehaviour(_CurrentBehaviour.Behaviour)
 	    && UserControls.mode() != UserControls.DeathMode;
-	const bool samePlace = guardValid
+	const bool stationaryAction = ClientCfg.FishingStandGuard && !moving && actionBehaviour;
+	const TTime now = ryzomGetLocalTime();
+	// A fishing stanza lasts seconds. A guard older than this window cannot belong to a running
+	// action any more (behaviour 9 is never reset to IDLE), so it is dropped.
+	const bool samePlace = guardValid && now - guardArmedAt <= 120000
 	    && CVectorD(pos().x - guardPos.x, pos().y - guardPos.y, 0.0).norm() < 1.0;
 
 	if (!stationaryAction || !samePlace)
 	{
 		// Outside the action or on another place: the snap answer is the stand height to trust.
 		guardZ = snapZ;
+		if (std::fabs(snapZ - standZ) > 0.3f && _Primitive && GR)
+		{
+			// FI-70: the shore snap is bistable at a fishing spot (measured -0.53 and 1.65 at one
+			// place while pacs, final and the terrain mean all said 1.00). Arm on the candidate
+			// that matches the terrain mean instead of blindly on the snap answer.
+			UGlobalPosition gPos;
+			_Primitive->getGlobalPosition(gPos, dynamicWI);
+			const float meanZ = GR->getMeanHeight(gPos);
+			if (std::fabs(standZ - meanZ) < std::fabs(snapZ - meanZ))
+				guardZ = standZ;
+		}
 		guardPos = pos();
+		guardArmedAt = now;
 		guardValid = true;
+
+		// FI-70 proof line: the action behaviour is still set but the guard is disarmed. Throttled
+		// like the held line; the owner log of 2026-12-21 had held lines instead of these.
+		if (VerboseAnimUser && actionBehaviour && (moving || !ClientCfg.FishingStandGuard)
+		    && now - lastGuardLog > 2000)
+		{
+			lastGuardLog = now;
+			nlinfo("UE:snapToGround: FI-36 stand guard disarmed (moving %.2f, key %d, behaviour %d, z %.2f, snap %.2f)",
+			    speed(), ClientCfg.FishingStandGuard ? 1 : 0, (int)_CurrentBehaviour.Behaviour,
+			    standZ, snapZ);
+		}
 	}
 	else
 	{
@@ -2601,8 +2641,8 @@ void CUserEntity::snapToGround()
 			held = true;
 		}
 
-		const TTime now = ryzomGetLocalTime();
-		if (now - lastGuardLog > 2000)
+		// FI-70: debug line, gated like the FI-55 one: the owner log of 2026-12-21 carried 2505.
+		if (VerboseAnimUser && now - lastGuardLog > 2000)
 		{
 			lastGuardLog = now;
 			nlinfo("UE:snapToGround: FI-36 stand guard %s in %.2f snap %.2f guard %.2f (behaviour %d, pacs %.2f, final %.2f, mean %.2f, onWater %d, waterZ %.2f, interior %d)",

@@ -718,6 +718,9 @@ struct CClientConfig
 	bool			RestrainPI;
 	// Dump Visual Slot IDs.
 	bool			DumpVSIndex;
+	// FI-36 stand guard: hold the stand height during a fishing action. Set 0 to compare the
+	// snap answer of the shipped client (client.cfg dev key, read as 0/1).
+	bool			FishingStandGuard;
 	// Font size for Help infos.
 	uint32			HelpFontSize;
 	// Color for the Help Font.
