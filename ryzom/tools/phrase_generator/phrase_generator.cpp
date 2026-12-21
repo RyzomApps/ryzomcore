@@ -1612,7 +1612,7 @@ void makeSkillTreeFile( char filter, string skillFamily, bool withTraduction )
 		{
 			uint sIdx = skillCode.length()-2; // -1 for 'S', -1 for 0
 			// FI-59 fishing leaf codes have 8 chars (SFIFPAEM): keep them in the top tier column.
-			if( sIdx >= skillsArray.size() )
+			if (sIdx >= skillsArray.size())
 				sIdx = (uint)skillsArray.size() - 1;
 			skillsArray[sIdx].insert( make_pair(skillCode,SkillsTree.SkillsTree[i].MaxSkillValue) );
 		}

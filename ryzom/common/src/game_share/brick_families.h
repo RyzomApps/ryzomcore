@@ -297,8 +297,7 @@ namespace BRICK_FAMILIES
 				BCOKARM02,
 				BCOKARR02,
 				BCOKART02,
-				BCCTEA, // Fishing rod craft plan (common tool family)
-			EndFaberMandatory = BCCTEA,
+			EndFaberMandatory = BCOKART02,
 
 			// OPTION FABER
 			BeginFaberOption,
@@ -563,35 +562,6 @@ namespace BRICK_FAMILIES
 
 		EndForageExtraction = EndForageExtractionCredit,
 
-	// FISHING
-	// *******
-	BeginFishing,
-	BeginFishingRoot = BeginFishing,
-	BFIA = BeginFishingRoot, // Cast / wait
-	BFIS, // Strike
-	BFIR, // Reel in
-	BFIG, // Give line
-	BFIC, // Chum
-	EndFishingRoot = BFIC,
-
-	BeginFishingMandatory,
-	BFIAQ = BeginFishingMandatory, // Cast quality band
-	BFISS, // Strike grade
-	BFIRP, // Reel progress
-	BFIGT, // Give progress
-	BFICQ, // Chum grade
-	EndFishingMandatory = BFICQ,
-
-	BeginFishingCredit,
-	BFIAC = BeginFishingCredit, // FOCUS credit of a cast
-	BFISC, // STA credit of a strike
-	BFIRC, // STA credit of a reel
-	BFIGC, // STA credit of a give
-	BFICC, // FOCUS credit of a chum
-	EndFishingCredit = BFICC,
-
-	EndFishing = EndFishingCredit,
-
 		// HARVEST
 		// ********
 		BeginHarvest,
@@ -725,6 +695,37 @@ namespace BRICK_FAMILIES
 			BEPA = BeginProcEnchantement,
 		EndProcEnchantement = BEPA,
 
+		// FISHING (appended after all existing families so their saved BRICK_FAMILY ids stay stable)
+		// *******
+		BeginFishing,
+		BeginFishingRoot = BeginFishing,
+		BFIA = BeginFishingRoot, // Cast / wait
+		BFIS, // Strike
+		BFIR, // Reel in
+		BFIG, // Give line
+		BFIC, // Chum
+		EndFishingRoot = BFIC,
+
+		BeginFishingMandatory,
+		BFIAQ = BeginFishingMandatory, // Cast quality band
+		BFISS, // Strike grade
+		BFIRP, // Reel progress
+		BFIGT, // Give progress
+		BFICQ, // Chum grade
+		EndFishingMandatory = BFICQ,
+
+		BeginFishingCredit,
+		BFIAC = BeginFishingCredit, // FOCUS credit of a cast
+		BFISC, // STA credit of a strike
+		BFIRC, // STA credit of a reel
+		BFIGC, // STA credit of a give
+		BFICC, // FOCUS credit of a chum
+		EndFishingCredit = BFICC,
+
+		EndFishing = EndFishingCredit,
+
+		// Fishing rod craft plan (Faber mandatory); appended after existing families for the same reason.
+		BCCTEA,
 
 		NbFamilies,
 		Unknown,
@@ -783,13 +784,23 @@ namespace BRICK_FAMILIES
 	}
 
 	/**
+	 * \return true if the family is a faber mandatory one (Faber plans)
+	 */
+	inline bool isFaberMandatoryFamily(TBrickFamily family)
+	{
+		return ( (family >= BeginFaberMandatory && family <= EndFaberMandatory) ||
+			family == BCCTEA
+			) ;
+	}
+
+	/**
 	 * \return true if the family is a mandatory one
 	 */
 	inline bool isMandatoryFamily(TBrickFamily family)
 	{
 		return ( (family >= BeginCombatMandatory && family <=EndCombatMandatory) ||
 			(family >= BeginMagicMandatory && family <=EndMagicMandatory) ||
-			(family >= BeginFaberMandatory && family <=EndFaberMandatory) ||
+			isFaberMandatoryFamily(family) ||
 			(family >= BeginHarvestMandatory && family <=EndHarvestMandatory) ||
 			(family >= BeginForageProspectionMandatory && family <=EndForageProspectionMandatory) ||
 			(family >= BeginForageExtractionMandatory && family <=EndForageExtractionMandatory) ||

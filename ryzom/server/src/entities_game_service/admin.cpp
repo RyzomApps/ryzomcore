@@ -2307,7 +2307,7 @@ NLMISC_COMMAND (learnAllFaberPlans, "Specified player learns all faber plans", "
 		for (uint i = 0; i < phrase.Bricks.size() && !hasPlan; ++i)
 		{
 			const CStaticBrick *brick = CSheets::getSBrickForm(phrase.Bricks[i]);
-			hasPlan = brick && brick->Family >= BRICK_FAMILIES::BeginFaberMandatory && brick->Family <= BRICK_FAMILIES::EndFaberMandatory;
+			hasPlan = brick && BRICK_FAMILIES::isFaberMandatoryFamily(brick->Family);
 		}
 		if (!hasPlan)
 			continue;

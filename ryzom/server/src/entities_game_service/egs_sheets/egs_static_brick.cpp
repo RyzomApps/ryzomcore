@@ -203,7 +203,7 @@ void CStaticBrick::serial(NLMISC::IStream &f)
 		}
 
 		// if bricks is faber mandatory
-		if( Family >= BRICK_FAMILIES::BeginFaberMandatory && Family <= BRICK_FAMILIES::EndFaberMandatory )
+		if (BRICK_FAMILIES::isFaberMandatoryFamily(Family))
 		{
 			Faber = new CFaber();
 			Faber->serial(f);
@@ -538,7 +538,7 @@ void CStaticBrick::readStaticBrick( const NLGEORGES::UFormElm &root, const NLMIS
 	}
 
 	// Load faber plan if brick is faber mandatory
-	if( Family >= BRICK_FAMILIES::BeginFaberMandatory && Family <= BRICK_FAMILIES::EndFaberMandatory )
+	if (BRICK_FAMILIES::isFaberMandatoryFamily(Family))
 	{
 		loadFaber( root, sheetId );
 	}
