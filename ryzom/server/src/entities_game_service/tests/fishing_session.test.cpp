@@ -18,6 +18,8 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
+
 #include "nel/misc/types_nl.h"
 #include "game_share/fishing.h"
 
@@ -893,4 +895,158 @@ TEST(FishingActionStanzas, LegacyConfigStillUsesReClickPulls)
 	EXPECT_EQ(EventNone, session.onAction(ActionReel, 25).Type);
 	EXPECT_EQ(1, session.fishStamina());
 	EXPECT_EQ(OutcomeLanded, session.onAction(ActionStrike, 30).Outcome);
+}
+
+// FI-58: cast methods from the BFIA root index and their method profiles.
+TEST(FishingMethods, RootIndexSelectsMethodAndInvalidFallsBackToFloat)
+{
+	EXPECT_EQ(MethodFloat, methodFromRootIndex(1));
+	EXPECT_EQ(MethodBottom, methodFromRootIndex(2));
+	EXPECT_EQ(MethodLure, methodFromRootIndex(3));
+	EXPECT_EQ(MethodFloat, methodFromRootIndex(0));
+	EXPECT_EQ(MethodFloat, methodFromRootIndex(4));
+	EXPECT_EQ(MethodFloat, methodFromRootIndex(255));
+}
+
+TEST(FishingMethods, DefaultProfilesKeepFloatNeutral)
+{
+	const SMethodProfile floatProfile = defaultMethodProfile(MethodFloat);
+	EXPECT_FLOAT_EQ(1.0f, floatProfile.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(1.0f, floatProfile.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(1.0f, floatProfile.WindowFactor);
+	EXPECT_FLOAT_EQ(1.0f, floatProfile.ProgressFactor);
+	EXPECT_EQ(0, floatProfile.QualityBias);
+
+	const SMethodProfile bottom = defaultMethodProfile(MethodBottom);
+	EXPECT_FLOAT_EQ(1.25f, bottom.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(1.3f, bottom.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(0.85f, bottom.WindowFactor);
+	EXPECT_FLOAT_EQ(1.25f, bottom.ProgressFactor);
+	EXPECT_EQ(15, bottom.QualityBias);
+
+	const SMethodProfile lure = defaultMethodProfile(MethodLure);
+	EXPECT_FLOAT_EQ(1.5f, lure.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(0.7f, lure.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(0.75f, lure.WindowFactor);
+	EXPECT_FLOAT_EQ(1.15f, lure.ProgressFactor);
+	EXPECT_EQ(0, lure.QualityBias);
+
+	// An empty list keeps the built-in defaults; Float stays neutral.
+	const SMethodProfile emptyFloat = lookupMethodProfile("", MethodFloat);
+	EXPECT_FLOAT_EQ(1.0f, emptyFloat.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(1.0f, emptyFloat.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(1.0f, emptyFloat.WindowFactor);
+	EXPECT_FLOAT_EQ(1.0f, emptyFloat.ProgressFactor);
+	EXPECT_EQ(0, emptyFloat.QualityBias);
+	EXPECT_FLOAT_EQ(1.25f, lookupMethodProfile("", MethodBottom).FocusDrainFactor);
+}
+
+TEST(FishingMethods, ProfileListParsesCaseWhitespaceNumericKeysAndSkipsMalformed)
+{
+	const SMethodProfile numeric = lookupMethodProfile(" 2 : 1.1 : 1.2 : 1.3 : 1.4 : 5 ", MethodBottom);
+	EXPECT_FLOAT_EQ(1.1f, numeric.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(1.2f, numeric.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(1.3f, numeric.WindowFactor);
+	EXPECT_FLOAT_EQ(1.4f, numeric.ProgressFactor);
+	EXPECT_EQ(5, numeric.QualityBias);
+
+	// Case-insensitive names; a malformed entry is skipped and a later valid entry applies.
+	const SMethodProfile good = lookupMethodProfile(
+	    "bottom:1.25:1.3:0.85:1.25:15x; junk; BOTTOM : 2.0 : 0.5 : 1.5 : 0.5 : -50", MethodBottom);
+	EXPECT_FLOAT_EQ(2.0f, good.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(0.5f, good.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(1.5f, good.WindowFactor);
+	EXPECT_FLOAT_EQ(0.5f, good.ProgressFactor);
+	EXPECT_EQ(-50, good.QualityBias);
+
+	// Unknown methods, missing fields and non-numeric values leave the default untouched.
+	EXPECT_FLOAT_EQ(1.0f, lookupMethodProfile("bogus:2:2:2:2:10", MethodFloat).FocusDrainFactor);
+	EXPECT_FLOAT_EQ(1.0f, lookupMethodProfile("float:2:2", MethodFloat).FocusDrainFactor);
+	EXPECT_FLOAT_EQ(1.0f, lookupMethodProfile("float:abc:1:1:1:0", MethodFloat).FocusDrainFactor);
+	EXPECT_FLOAT_EQ(1.25f, lookupMethodProfile("lure:2:2:2:2:10", MethodBottom).FocusDrainFactor);
+	EXPECT_EQ(15, lookupMethodProfile("lure:2:2:2:2:10", MethodBottom).QualityBias);
+}
+
+TEST(FishingMethods, ProfileValuesAreClamped)
+{
+	const SMethodProfile clamped = lookupMethodProfile("float:99:0.0:99:-5:999", MethodFloat);
+	EXPECT_FLOAT_EQ(10.0f, clamped.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(0.1f, clamped.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(4.0f, clamped.WindowFactor);
+	EXPECT_FLOAT_EQ(0.25f, clamped.ProgressFactor);
+	EXPECT_EQ(250, clamped.QualityBias);
+
+	const SMethodProfile low = lookupMethodProfile("float:-1:99:0.01:99:-999", MethodFloat);
+	EXPECT_FLOAT_EQ(0.1f, low.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(10.0f, low.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(0.25f, low.WindowFactor);
+	EXPECT_FLOAT_EQ(4.0f, low.ProgressFactor);
+	EXPECT_EQ(-250, low.QualityBias);
+}
+
+TEST(FishingMethods, FocusDrainFactorScalesWaitingDrain)
+{
+	const SMethodProfile floatProfile = defaultMethodProfile(MethodFloat);
+	const SMethodProfile bottom = defaultMethodProfile(MethodBottom);
+	const SMethodProfile lure = defaultMethodProfile(MethodLure);
+	// 40 focus over 8 s: 4 s (40 ticks) drains 20 / 25 / 30 by method factor.
+	EXPECT_EQ(20, focusDrainForTicks(40, floatProfile.FocusDrainFactor, 8.0f, 40));
+	EXPECT_EQ(25, focusDrainForTicks(40, bottom.FocusDrainFactor, 8.0f, 40));
+	EXPECT_EQ(30, focusDrainForTicks(40, lure.FocusDrainFactor, 8.0f, 40));
+}
+
+TEST(FishingMethods, DelayWindowAndProgressFactorsScaleSafely)
+{
+	const SMethodProfile floatProfile = defaultMethodProfile(MethodFloat);
+	const SMethodProfile bottom = defaultMethodProfile(MethodBottom);
+	const SMethodProfile lure = defaultMethodProfile(MethodLure);
+
+	EXPECT_EQ((TGameCycle)80, scaleByMethodFactor(80, floatProfile.BiteDelayFactor));
+	EXPECT_EQ((TGameCycle)104, scaleByMethodFactor(80, bottom.BiteDelayFactor)); // 80 * 1.3
+	EXPECT_EQ((TGameCycle)56, scaleByMethodFactor(80, lure.BiteDelayFactor)); // 80 * 0.7
+
+	EXPECT_EQ((TGameCycle)15, scaleByMethodFactor(15, floatProfile.WindowFactor));
+	EXPECT_EQ((TGameCycle)13, scaleByMethodFactor(15, bottom.WindowFactor)); // 12.75 rounds to 13
+	EXPECT_EQ((TGameCycle)11, scaleByMethodFactor(15, lure.WindowFactor)); // 11.25 rounds to 11
+	EXPECT_EQ((TGameCycle)0, scaleByMethodFactor(0, 2.0f));
+	EXPECT_EQ((TGameCycle)1000000, scaleByMethodFactor(1000000, 2.0f));
+	EXPECT_EQ((TGameCycle)15, scaleByMethodFactor(15, 0.0f)); // neutral fallback
+	EXPECT_EQ((TGameCycle)15, scaleByMethodFactor(15, std::numeric_limits<float>::quiet_NaN()));
+
+	EXPECT_EQ(20, drillProgress(2, floatProfile.ProgressFactor));
+	EXPECT_EQ(25, drillProgress(2, bottom.ProgressFactor));
+	EXPECT_EQ(23, drillProgress(2, lure.ProgressFactor));
+	EXPECT_EQ(0, drillProgress(0, 1.25f));
+	EXPECT_EQ(0, drillProgress(-2, 1.25f));
+	EXPECT_EQ(80, drillProgress(2, 99.0f)); // factor clamped to 4
+	EXPECT_EQ(5, drillProgress(2, 0.01f)); // factor clamped to 0.25
+	EXPECT_EQ(20, drillProgress(2, 0.0f)); // neutral fallback
+	EXPECT_EQ(4000, drillProgress(100, 4.0f));
+}
+
+TEST(FishingMethods, ProgressFactorScalesActionDrillBudgetAndStamina)
+{
+	SConfig config = makeActionDrillConfig(2);
+	config.FightProgressFactor = 1.25f;
+	EXPECT_EQ(450u, fightBudgetTicks(config)); // 25 progress steps * (10 + 3 + 5)
+
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(config, 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	SActionParams params;
+	ASSERT_EQ(EventDrillRunStarted, session.onAction(ActionStrike, params, 20).Type);
+	EXPECT_EQ(25, session.fishStamina());
+}
+
+TEST(FishingMethods, QualityBiasIsAdditiveBeforeBandClampAndRodCap)
+{
+	const SMethodProfile bottom = defaultMethodProfile(MethodBottom);
+	// Natural 50 + method bias 15 = 65 inside band 51..100.
+	EXPECT_EQ((uint16)65, applyBandQuality(50, 0 + bottom.QualityBias, 51, 100, 0));
+	// The band still clamps the biased value; the rod cap still caps it.
+	EXPECT_EQ((uint16)100, applyBandQuality(95, bottom.QualityBias, 51, 100, 0));
+	EXPECT_EQ((uint16)70, applyBandQuality(90, bottom.QualityBias, 51, 100, 70));
+	// Float bias 0 reproduces the old neutral quality.
+	const SMethodProfile floatProfile = defaultMethodProfile(MethodFloat);
+	EXPECT_EQ((uint16)50, applyBandQuality(50, 0 + floatProfile.QualityBias, 1, 250, 0));
 }

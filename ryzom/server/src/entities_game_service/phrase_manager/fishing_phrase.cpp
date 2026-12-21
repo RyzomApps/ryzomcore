@@ -83,6 +83,9 @@ CVariable<float> FishingXPFactor("egs", "FishingXPFactor", "Fishing: XP factor o
 CVariable<float> FishingRodWearFactor("egs", "FishingRodWearFactor", "Fishing: wear of the rod per landed catch (legacy root-only phrase)", 1.0f, 0, true);
 CVariable<float> FishingFocusDrainSeconds("egs", "FishingFocusDrainSeconds", "Fishing: seconds a cast's FOCUS budget takes to drain while waiting", 8.0f, 0, true);
 CVariable<float> FishingFocusRefundRatio("egs", "FishingFocusRefundRatio", "Fishing: share of the drained cast FOCUS refunded on a landed catch (0..1)", 0.25f, 0, true);
+CVariable<string> FishingMethodProfiles("egs", "FishingMethodProfiles",
+    "Fishing: cast method profiles as 'method:focusDrainFactor:biteDelayFactor:windowFactor:progressFactor:qualityBias' entries separated by ';' (method: float|bottom|lure or 1|2|3)",
+    "float:1.0:1.0:1.0:1.0:0;bottom:1.25:1.3:0.85:1.25:15;lure:1.5:0.7:0.75:1.15:0", 0, true);
 
 /*
  * Stage-4 bite conditions (Mapping.md, section 5). Each list is 'key:factor' entries separated
@@ -249,16 +252,18 @@ bool sheetInList(const string &list, const CSheetId &sheet)
 	return false;
 }
 
-FISHING::SConfig buildSessionConfig()
+FISHING::SConfig buildSessionConfig(const FISHING::SMethodProfile &profile)
 {
 	FISHING::SConfig config;
-	config.StrikeWindow = ticksFromSeconds(FishingStrikeWindow.get());
+	// FI-58: the method window factor scales the bite strike window and the drill fight window.
+	config.StrikeWindow = FISHING::scaleByMethodFactor(ticksFromSeconds(FishingStrikeWindow.get()), profile.WindowFactor);
 	config.StrikeSlack = ticksFromSeconds(FishingStrikeSlack.get());
 	config.MaxDuration = ticksFromSeconds(FishingMaxDuration.get());
 
 	// Upper bounds (FI-52): the pulls and misses feed the 32-bit drillBudget and timer sums.
 	config.FightPulls = clampedSint(FishingFightPulls.get(), 0, 100);
-	config.FightWindow = ticksFromSeconds(FishingFightWindow.get());
+	config.FightProgressFactor = profile.ProgressFactor;
+	config.FightWindow = FISHING::scaleByMethodFactor(ticksFromSeconds(FishingFightWindow.get()), profile.WindowFactor);
 	config.FightSlack = ticksFromSeconds(FishingStrikeSlack.get()); // the slack is a network property
 	config.FightRestDelay = ticksFromSeconds(FishingFightRestDelay.get());
 	config.FightMaxMissed = clampedSint(FishingFightMaxMissed.get(), 0, 100);
@@ -381,6 +386,8 @@ CFishingPhrase::CFishingPhrase()
     , _Action(FISHING::ActionCast)
     , _ActionParams()
     , _Legacy(false)
+    , _Method(FISHING::MethodFloat)
+    , _MethodProfile()
     , _HasBand(false)
     , _BandMin(1)
     , _BandMax(250)
@@ -453,6 +460,8 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 	_FocusDrainStartCycle = 0;
 	_FocusDrained = 0;
 	_FocusDrainTarget = 0;
+	_Method = FISHING::MethodFloat;
+	_MethodProfile = FISHING::SMethodProfile();
 
 	if (bricks.empty() || bricks.front() == NULL)
 		return false;
@@ -490,6 +499,17 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 	// Root-only BFIA (old abfia01 without mandatory/credit) keeps the legacy re-click path.
 	_Legacy = (root.Family == BRICK_FAMILIES::BFIA && bricks.size() == 1
 	    && root.MandatoryFamilies.empty() && root.CreditFamilies.empty());
+
+	// FI-58: the BFIA root index selects Float/Bottom/Lure; a legacy root-only phrase stays
+	// neutral (Float) and any invalid index falls back to Float inside methodFromRootIndex().
+	if (root.Family == BRICK_FAMILIES::BFIA)
+	{
+		_Method = FISHING::methodFromRootIndex(root.IndexInFamily);
+		if (_Legacy)
+			_Method = FISHING::MethodFloat;
+		else
+			_MethodProfile = FISHING::lookupMethodProfile(FishingMethodProfiles.get(), _Method);
+	}
 
 	sint32 sabrinaCredit = 0, sabrinaCost = 0;
 	float sabrinaRelativeCredit = 1.0f, sabrinaRelativeCost = 1.0f;
@@ -802,13 +822,15 @@ void CFishingPhrase::execute()
 		_FocusDrainTarget = 0;
 	}
 
-	// Roll the bite delay on the server and start the pure session.
-	TGameCycle minBite = ticksFromSeconds(FishingBiteMinDelay.get());
-	TGameCycle maxBite = ticksFromSeconds(FishingBiteMaxDelay.get());
+	// FI-58: the method profile scales the rolled bite delay and the session windows.
+	const float delayFactor = _Legacy ? 1.0f : _MethodProfile.BiteDelayFactor;
+	TGameCycle minBite = FISHING::scaleByMethodFactor(ticksFromSeconds(FishingBiteMinDelay.get()), delayFactor);
+	TGameCycle maxBite = FISHING::scaleByMethodFactor(ticksFromSeconds(FishingBiteMaxDelay.get()), delayFactor);
 	if (maxBite < minBite)
 		std::swap(minBite, maxBite);
 	const TGameCycle biteDelay = minBite + ((maxBite > minBite) ? (TGameCycle)RandomGenerator.rand((uint32)(maxBite - minBite)) : 0);
-	FISHING::SConfig config = buildSessionConfig();
+	const FISHING::SMethodProfile profile = _Legacy ? FISHING::defaultMethodProfile(FISHING::MethodFloat) : _MethodProfile;
+	FISHING::SConfig config = buildSessionConfig(profile);
 	config.DrillStanzas = !_Legacy;
 
 	// A cast is not a catch: roll whether a fish takes the bait. The cast still takes the full
@@ -921,8 +943,8 @@ bool CFishingPhrase::drainCastFocus(CCharacter *player, NLMISC::TGameCycle now)
 		return false;
 	const NLMISC::TGameCycle elapsed = until - _FocusDrainStartCycle;
 	const float drainSeconds = clampedFloat(FishingFocusDrainSeconds.get(), 0.1f, 100000.0f);
-	// FI-58 replaces the 1.0 factor with the method profile multiplier (Float 1.0, Bottom/Lure later).
-	const float methodFactor = 1.0f;
+	// FI-58: Float 1.0, Bottom 1.25, Lure 1.5 (profile values are clamped on read).
+	const float methodFactor = _Legacy ? 1.0f : _MethodProfile.FocusDrainFactor;
 	const sint32 target = FISHING::focusDrainForTicks(_FocusCost, methodFactor, drainSeconds, elapsed);
 	if (target <= _FocusDrainTarget)
 		return false;
@@ -1208,6 +1230,7 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	// The rod caps the landed fish quality like a forage tool caps the harvested material.
 	const CGameItemPtr rod = player->getItem(INVENTORIES::handling, INVENTORIES::right);
 	const uint16 rodQuality = (rod != 0) ? rod->quality() : (uint16)0;
+	const sint32 methodBias = _Legacy ? 0 : _MethodProfile.QualityBias;
 
 	sint32 bestQuality = 0;
 	bool gotFish = false;
@@ -1232,13 +1255,14 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 		}
 
 		// Quality: the quality written on the spot, or the angler's skill when the spot leaves it
-		// open, plus the skill bonus; then the strike grade bonus, the cast band clamp and the rod
-		// cap (FI-56). Landing a better fish than your skill is what pays, as in foraging.
+		// open, plus the skill bonus; then the strike grade bonus, the method quality bias (FI-58),
+		// the cast band clamp and the rod cap (FI-56). Landing a better fish than your skill is
+		// what pays, as in foraging.
 		sint32 natural = (sint32)entry.Level;
 		if (natural == 0)
 			natural = (sint32)_SkillValue;
 		natural += (sint32)(FishingQualitySkillRatio.get() * (float)_SkillValue);
-		const sint32 quality = (sint32)FISHING::applyBandQuality(natural, _Session.strikeQualityBonus(), _BandMin, _BandMax, rodQuality);
+		const sint32 quality = (sint32)FISHING::applyBandQuality(natural, _Session.strikeQualityBonus() + methodBias, _BandMin, _BandMax, rodQuality);
 
 		if (bag->getFreeSlotCount() == 0)
 		{

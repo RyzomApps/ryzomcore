@@ -46,6 +46,14 @@ enum EAction
 	ActionChum
 };
 
+/// FI-58: cast method selected by the BFIA root brick IndexInFamily (1 Float, 2 Bottom, 3 Lure).
+enum EMethod
+{
+	MethodFloat = 0,
+	MethodBottom,
+	MethodLure
+};
+
 /// FI-56: Run/Rest alternation of the action-stanza drill. Run answers with Give line,
 /// Rest answers with Reel in; DrillNone is the legacy pull drill and idle sessions.
 enum EDrillStep
@@ -124,6 +132,8 @@ struct SConfig
 	/// player must answer every pull with a click inside the pull window. FightPulls == 0 keeps the
 	/// stage-1 behaviour: the landed strike lands the fish at once.
 	sint32 FightPulls;
+	/// FI-58: factor applied to the action-stanza drill progress budget (FightPulls * 10 * factor).
+	float FightProgressFactor;
 	sint32 FightMaxMissed;
 	NLMISC::TGameCycle FightWindow;
 	NLMISC::TGameCycle FightSlack;
@@ -140,6 +150,7 @@ struct SConfig
 	    , StrikeSlack(3)
 	    , MaxDuration(300)
 	    , FightPulls(0)
+	    , FightProgressFactor(1.0f)
 	    , FightMaxMissed(1)
 	    , FightWindow(15)
 	    , FightSlack(4)
@@ -150,6 +161,47 @@ struct SConfig
 	{
 	}
 };
+
+/// FI-58: tuning profile of one cast method. The default constructor is neutral (Float behavior).
+struct SMethodProfile
+{
+	float FocusDrainFactor;
+	float BiteDelayFactor;
+	float WindowFactor;
+	float ProgressFactor;
+	sint32 QualityBias;
+
+	SMethodProfile()
+	    : FocusDrainFactor(1.0f)
+	    , BiteDelayFactor(1.0f)
+	    , WindowFactor(1.0f)
+	    , ProgressFactor(1.0f)
+	    , QualityBias(0)
+	{
+	}
+};
+
+/// FI-58: map the BFIA root IndexInFamily to a cast method. Only 1 (Float), 2 (Bottom) and
+/// 3 (Lure) are valid; any other index warns and falls back to Float.
+EMethod methodFromRootIndex(uint8 rootIndex);
+
+/// FI-58: built-in defaults per method (Float neutral; Bottom/Lure as the CVar default list).
+SMethodProfile defaultMethodProfile(EMethod method);
+
+/// FI-58: look up the profile of 'method' in a ';' separated list of
+/// 'method:focusDrainFactor:biteDelayFactor:windowFactor:progressFactor:qualityBias' entries.
+/// Method names are case-insensitive (float|bottom|lure or 1|2|3) and malformed entries are
+/// skipped with a warning. Factors are clamped to safe bounds; a missing entry keeps the
+/// built-in default, so an empty or broken list leaves Float neutral.
+SMethodProfile lookupMethodProfile(const std::string &list, EMethod method);
+
+/// FI-58: scale ticks by a method factor (rounded, clamped to 1..1000000 when ticks > 0).
+/// A non-positive or non-finite factor keeps the base ticks unchanged.
+NLMISC::TGameCycle scaleByMethodFactor(NLMISC::TGameCycle ticks, float factor);
+
+/// FI-58: starting drill progress of the action-stanza drill. pulls <= 0 yields 0; otherwise
+/// round(pulls * 10 * progressFactor), factor clamped to 0.25..4 and result at least 1.
+sint32 drillProgress(sint32 pulls, float progressFactor);
 
 /// Event with the outcome of the session when there is one.
 struct SEvent

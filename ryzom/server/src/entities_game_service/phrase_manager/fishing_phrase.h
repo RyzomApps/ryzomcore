@@ -75,6 +75,10 @@ public:
 	/// Current state of the session (for messages and tests).
 	const FISHING::CFishingSession &session() const { return _Session; }
 
+	/// FI-58: cast method selected by the BFIA root index and its resolved profile.
+	FISHING::EMethod method() const { return _Method; }
+	const FISHING::SMethodProfile &methodProfile() const { return _MethodProfile; }
+
 private:
 	/// Reset the character action/behaviour and abort the session if it is still active.
 	void cleanup();
@@ -128,6 +132,9 @@ private:
 	FISHING::SActionParams _ActionParams;
 	/// True for a root-only BFIA phrase (old abfia01): keeps the upfront focus cost and re-click path.
 	bool _Legacy;
+	/// FI-58: cast method from BFIA IndexInFamily (1 Float, 2 Bottom, 3 Lure) and its cached profile.
+	FISHING::EMethod _Method;
+	FISHING::SMethodProfile _MethodProfile;
 	/// Cast quality band from BFIAQ FI_QUALITY (1..50, 51..100, ... 201..250).
 	bool _HasBand;
 	sint32 _BandMin;

@@ -17,11 +17,14 @@
 #include "stdpch.h"
 #include "fishing.h"
 
+#include "nel/misc/log.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <sstream>
+#include <vector>
 
 namespace FISHING {
 namespace {
@@ -59,6 +62,192 @@ NLMISC::TGameCycle scaledStrikeWindow(NLMISC::TGameCycle base, float factor)
 	const NLMISC::TGameCycle result = (NLMISC::TGameCycle)(ticks + 0.5);
 	return result == 0 ? 1 : result;
 }
+
+std::string trimmedText(const std::string &text)
+{
+	const std::string::size_type first = text.find_first_not_of(" \t\r\n");
+	if (first == std::string::npos)
+		return std::string();
+	const std::string::size_type last = text.find_last_not_of(" \t\r\n");
+	return text.substr(first, last - first + 1);
+}
+
+std::string lowerText(std::string text)
+{
+	std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+	return text;
+}
+
+bool parseProfileNumber(const std::string &text, double &value)
+{
+	const std::string field = trimmedText(text);
+	if (field.empty())
+		return false;
+	char *end = nullptr;
+	value = std::strtod(field.c_str(), &end);
+	return end != field.c_str() && *end == '\0' && std::isfinite(value);
+}
+
+float clampProfileFactor(float value, float lo, float hi)
+{
+	if (!(value == value)) // NaN keeps the neutral factor
+		return 1.0f;
+	return std::min(std::max(value, lo), hi);
+}
+
+sint32 clampProfileBias(double value)
+{
+	if (!(value == value)) // NaN keeps the neutral bias
+		return 0;
+	const double clamped = std::min(std::max(value, -250.0), 250.0);
+	return (sint32)(clamped >= 0.0 ? clamped + 0.5 : clamped - 0.5);
+}
+
+bool methodNameMatches(const std::string &name, EMethod method)
+{
+	switch (method)
+	{
+	case MethodBottom:
+		return name == "bottom" || name == "2";
+	case MethodLure:
+		return name == "lure" || name == "3";
+	default:
+		return name == "float" || name == "1";
+	}
+}
+}
+
+EMethod methodFromRootIndex(uint8 rootIndex)
+{
+	switch (rootIndex)
+	{
+	case 1:
+		return MethodFloat;
+	case 2:
+		return MethodBottom;
+	case 3:
+		return MethodLure;
+	default:
+		nlwarning("<FISHING::methodFromRootIndex> invalid BFIA root index %u (want 1..3), falling back to Float", (unsigned)rootIndex);
+		return MethodFloat;
+	}
+}
+
+SMethodProfile defaultMethodProfile(EMethod method)
+{
+	SMethodProfile profile;
+	switch (method)
+	{
+	case MethodBottom:
+		profile.FocusDrainFactor = 1.25f;
+		profile.BiteDelayFactor = 1.3f;
+		profile.WindowFactor = 0.85f;
+		profile.ProgressFactor = 1.25f;
+		profile.QualityBias = 15;
+		break;
+	case MethodLure:
+		profile.FocusDrainFactor = 1.5f;
+		profile.BiteDelayFactor = 0.7f;
+		profile.WindowFactor = 0.75f;
+		profile.ProgressFactor = 1.15f;
+		profile.QualityBias = 0;
+		break;
+	default:
+		break;
+	}
+	return profile;
+}
+
+SMethodProfile lookupMethodProfile(const std::string &list, EMethod method)
+{
+	SMethodProfile profile = defaultMethodProfile(method);
+	if (list.empty())
+		return profile;
+
+	std::istringstream entries(list);
+	std::string entry;
+	while (std::getline(entries, entry, ';'))
+	{
+		const std::string text = trimmedText(entry);
+		if (text.empty())
+			continue;
+
+		std::vector<std::string> fields;
+		std::string::size_type start = 0;
+		for (;;)
+		{
+			const std::string::size_type pos = text.find(':', start);
+			if (pos == std::string::npos)
+			{
+				fields.push_back(text.substr(start));
+				break;
+			}
+			fields.push_back(text.substr(start, pos - start));
+			start = pos + 1;
+		}
+		if (fields.size() != 6)
+		{
+			nlwarning("<FISHING::lookupMethodProfile> entry '%s' is malformed (want method:focusDrain:delay:window:progress:qualityBias)", text.c_str());
+			continue;
+		}
+
+		const std::string name = lowerText(trimmedText(fields[0]));
+		if (name != "float" && name != "1" && name != "bottom" && name != "2" && name != "lure" && name != "3")
+		{
+			nlwarning("<FISHING::lookupMethodProfile> entry '%s' has unknown method '%s'", text.c_str(), fields[0].c_str());
+			continue;
+		}
+		if (!methodNameMatches(name, method))
+			continue;
+
+		double drain = 0.0, delay = 0.0, window = 0.0, progress = 0.0, bias = 0.0;
+		if (!parseProfileNumber(fields[1], drain) || !parseProfileNumber(fields[2], delay)
+		    || !parseProfileNumber(fields[3], window) || !parseProfileNumber(fields[4], progress)
+		    || !parseProfileNumber(fields[5], bias))
+		{
+			nlwarning("<FISHING::lookupMethodProfile> entry '%s' has a non-numeric field", text.c_str());
+			continue;
+		}
+		profile.FocusDrainFactor = clampProfileFactor((float)drain, 0.1f, 10.0f);
+		profile.BiteDelayFactor = clampProfileFactor((float)delay, 0.1f, 10.0f);
+		profile.WindowFactor = clampProfileFactor((float)window, 0.25f, 4.0f);
+		profile.ProgressFactor = clampProfileFactor((float)progress, 0.25f, 4.0f);
+		profile.QualityBias = clampProfileBias(bias);
+		return profile;
+	}
+	return profile;
+}
+
+NLMISC::TGameCycle scaleByMethodFactor(NLMISC::TGameCycle ticks, float factor)
+{
+	if (ticks == 0)
+		return 0;
+	if (!(factor > 0.0f) || !(factor == factor))
+		return ticks;
+	const double scaled = (double)ticks * (double)factor;
+	if (scaled >= 1000000.0)
+		return (NLMISC::TGameCycle)1000000;
+	if (!(scaled > 0.0))
+		return (NLMISC::TGameCycle)1;
+	const NLMISC::TGameCycle result = (NLMISC::TGameCycle)(scaled + 0.5);
+	return result == 0 ? (NLMISC::TGameCycle)1 : result;
+}
+
+sint32 drillProgress(sint32 pulls, float progressFactor)
+{
+	if (pulls <= 0)
+		return 0;
+	float factor = progressFactor;
+	if (!(factor > 0.0f) || !(factor == factor))
+		factor = 1.0f;
+	factor = std::min(std::max(factor, 0.25f), 4.0f);
+	const double scaled = (double)pulls * 10.0 * (double)factor;
+	if (!(scaled > 0.0))
+		return 1;
+	if (scaled >= 2000000000.0)
+		return (sint32)2000000000;
+	const sint32 progress = (sint32)(scaled + 0.5);
+	return progress < 1 ? 1 : progress;
 }
 
 CFishingSession::CFishingSession()
@@ -306,8 +495,8 @@ SEvent CFishingSession::enterDrill(NLMISC::TGameCycle now)
 
 	if (_Config.DrillStanzas)
 	{
-		// Progress starts at FightPulls * 10 (default 2 -> 20); Give and Reel grade bricks subtract 1..10.
-		_FishStamina = _Config.FightPulls * 10;
+		// Progress starts at FightPulls * 10 * FightProgressFactor (FI-58); Give and Reel bricks subtract 1..10.
+		_FishStamina = drillProgress(_Config.FightPulls, _Config.FightProgressFactor);
 		_InitialStamina = _FishStamina;
 		_DrillStep = DrillRun;
 		const NLMISC::TGameCycle needed = fightBudgetTicks(_Config) + 1;
@@ -532,7 +721,9 @@ sint32 focusRefundAmount(sint32 drained, float ratio)
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config)
 {
 	const sint32 pulls = config.FightPulls < 0 ? 0 : config.FightPulls;
-	const unsigned long long steps = config.DrillStanzas ? (unsigned long long)pulls * 10ULL : (unsigned long long)pulls;
+	const unsigned long long steps = config.DrillStanzas
+	    ? (unsigned long long)(drillProgress(pulls, config.FightProgressFactor))
+	    : (unsigned long long)pulls;
 	if (steps == 0)
 		return 0;
 	const unsigned long long stepBudget = (unsigned long long)config.FightWindow + (unsigned long long)config.FightSlack + (unsigned long long)config.FightRestDelay;
