@@ -727,6 +727,9 @@ namespace BRICK_FAMILIES
 		// Fishing rod craft plan (Faber mandatory); appended after existing families for the same reason.
 		BCCTEA,
 
+		// Fish dish craft plans (Faber mandatory); cooked from fished fish (FI-66).
+		BCCTFA,
+
 		NbFamilies,
 		Unknown,
 
@@ -789,7 +792,7 @@ namespace BRICK_FAMILIES
 	inline bool isFaberMandatoryFamily(TBrickFamily family)
 	{
 		return ( (family >= BeginFaberMandatory && family <= EndFaberMandatory) ||
-			family == BCCTEA
+			family == BCCTEA || family == BCCTFA
 			) ;
 	}
 
