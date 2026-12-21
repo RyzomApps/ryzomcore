@@ -28,13 +28,13 @@
 #include "user_entity.h"
 
 /*
- * The particle system to play at the spot. It must be one the client knows: the owner asked for the
- * surface ripple FX (FI-55), the same one the spot ring uses (FI-25, proved live). An empty name
- * turns the FX off client side too.
+ * The particle system to play at the spot. It must be one the client knows: the above-water
+ * surface ripple shipped in sfx.bnp (FI-55; StepSwimUnderWater.ps is the underwater swim trail
+ * and was not visible from the shore). An empty name turns the FX off client side too.
  */
 NLMISC::CVariable<std::string> FishingBiteFxName("client", "FishingBiteFxName",
     "Fishing: particle system to play at the spot when a fish takes the bait",
-    "StepSwimUnderWater.ps", 0, true);
+    "eauripple.ps", 0, true);
 
 NLMISC::CVariable<float> FishingBiteFxSeconds("client", "FishingBiteFxSeconds",
     "Fishing: how long the client keeps the bite FX (seconds)",
@@ -79,6 +79,6 @@ void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 	fx.setClusterSystem(UserEntity->getClusterSystem());
 	fx.setPos(CVector((float)x / 1000.0f, (float)y / 1000.0f, waterZ));
 
-	nlinfo("FI-55: bite ripple at the fishing spot (%.1f, %.1f), z %.2f", (float)x / 1000.0f,
-	    (float)y / 1000.0f, waterZ);
+	nlinfo("FI-55: bite ripple at the fishing spot (%.1f, %.1f), z %.2f, FX '%s'",
+	    (float)x / 1000.0f, (float)y / 1000.0f, waterZ, fxName.c_str());
 }

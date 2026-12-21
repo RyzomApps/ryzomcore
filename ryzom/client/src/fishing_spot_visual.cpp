@@ -38,8 +38,10 @@ namespace {
 // The fish swim this many metres below the water surface. Fixed constant, not configurable.
 const float FishDepthUnderSurface = 0.5f;
 
-// Ripple ring shown at the water surface of a fishing spot. Shipped in sfx.bnp, unchanged.
-const char *RingFXName = "StepSwimUnderWater.ps";
+// Ripple ring shown at the water surface of a fishing spot. Above-water surface ripple (flat
+// ripple plane, texture rippleB.tga), shipped in sfx.bnp. The earlier StepSwimUnderWater.ps is
+// the underwater-only swim trail (ground_fx_manager.cpp) and stayed invisible from the shore.
+const char *RingFXName = "eauripple.ps";
 
 // Z bias used for FX riding the water surface, same as the ground FX manager uses for water FX.
 const float RingZBias = 0.2f;
@@ -57,7 +59,7 @@ const float SplashSpotSearchRadius = 10.0f;
 // particle system is played once for a short time at the spot instead of permanently.
 NLMISC::CVariable<std::string> FishingSplashFxName("client", "FishingSplashFxName",
     "Fishing: particle system played once at the spot when a cast lands",
-    "StepSwimUnderWater.ps", 0, true);
+    "eauripple.ps", 0, true);
 
 NLMISC::CVariable<float> FishingSplashFxSeconds("client", "FishingSplashFxSeconds",
     "Fishing: how long the cast ripple lasts (seconds)", 2.5f, 0, true);
@@ -231,8 +233,8 @@ void CFishingSpotVisual::playSplash(CEntityCL *entity)
 	fx.setPos(CVector((float)entity->pos().x, (float)entity->pos().y, waterHeight));
 	fx.setClusterSystem(entity->getClusterSystem());
 
-	nlinfo("FI-55: cast ripple at the fishing spot (%.1f, %.1f), water z %.2f",
-	    entity->pos().x, entity->pos().y, waterHeight);
+	nlinfo("FI-55: cast ripple at the fishing spot (%.1f, %.1f), water z %.2f, FX '%s'",
+	    entity->pos().x, entity->pos().y, waterHeight, fxName.c_str());
 }
 
 /*
