@@ -39,7 +39,20 @@ enum EAction
 	ActionStrike = 0,
 	ActionHold,
 	ActionGive,
-	ActionReel
+	ActionReel,
+	/// FI-56: cast/wait stanza root (BFIA); starts a session when idle.
+	ActionCast,
+	/// FI-56: chum stanza root (BFIC); wired by FI-57.
+	ActionChum
+};
+
+/// FI-56: Run/Rest alternation of the action-stanza drill. Run answers with Give line,
+/// Rest answers with Reel in; DrillNone is the legacy pull drill and idle sessions.
+enum EDrillStep
+{
+	DrillNone = 0,
+	DrillRun,
+	DrillRest
 };
 
 /// Result of a fishing session.
@@ -65,7 +78,39 @@ enum EEvent
 	/// Stage-2 drill: a fish pull opened its click window (Mapping.md, section 4).
 	EventDrillPullStarted,
 	/// Stage-2 drill: a missed pull window or an early click cracked the line, the fish is still on.
-	EventDrillLineStrain
+	EventDrillLineStrain,
+	/// FI-56: a landed strike opened the Run window; Give line is due.
+	EventDrillRunStarted,
+	/// FI-56: the next drill window is Rest; Reel in is due.
+	EventDrillRestStarted
+};
+
+/// FI-56: effect values collected from the graded action stanzas. Defaults keep the legacy
+/// root-only phrase unchanged (base strike window, no bonus, no progress).
+struct SActionParams
+{
+	/// Multiplier of the bite strike window (0.65..1.5).
+	float StrikeWindowFactor;
+	/// Hook quality bonus of the strike grade (clamped to 0..250).
+	sint32 StrikeQuality;
+	/// Progress removed from the fish in Rest (1..10).
+	sint32 ReelProgress;
+	/// Progress removed from the fish in Run (1..10).
+	sint32 GiveProgress;
+	/// Chum technique grade (1..5); wired by FI-57.
+	sint32 ChumGrade;
+	/// False refuses an otherwise accepted action without progress, toggle or strain.
+	bool StaminaAvailable;
+
+	SActionParams()
+	    : StrikeWindowFactor(1.0f)
+	    , StrikeQuality(0)
+	    , ReelProgress(1)
+	    , GiveProgress(1)
+	    , ChumGrade(1)
+	    , StaminaAvailable(true)
+	{
+	}
 };
 
 /// Timers of one fishing session, in game ticks (1 tick = 100 ms).
@@ -86,6 +131,9 @@ struct SConfig
 	sint32 FightRecovery;
 	/// Rod wear the phrase applies for one answered pull (0 keeps the rod untouched during a fight).
 	float FightWear;
+	/// FI-56: true runs the Run/Rest action-stanza drill; false keeps the legacy re-click pull
+	/// drill for a root-only BFIA phrase. Existing profiles and tests stay valid either way.
+	bool DrillStanzas;
 
 	SConfig()
 	    : StrikeWindow(15)
@@ -98,6 +146,7 @@ struct SConfig
 	    , FightRestDelay(10)
 	    , FightRecovery(0)
 	    , FightWear(0.0f)
+	    , DrillStanzas(false)
 	{
 	}
 };
@@ -149,6 +198,35 @@ uint16 capCatchQuality(sint32 quality, uint16 rodQuality);
  * otherwise 1.0 + bonus * min(quality, 250) / 250. Bait quality never lowers the chance.
  */
 float baitQualityFactor(uint16 baitQuality, float bonus);
+
+/**
+ * FI-56 quality band helpers: the cast band max is the FI_QUALITY value (50..250), the band
+ * min is the previous band max + 1 (first band starts at 1): 50 -> 1, 100 -> 51, 150 -> 101,
+ * 200 -> 151, 250 -> 201. The result is clamped to 1..250.
+ */
+uint16 bandMinForQualityMax(sint32 qualityMax);
+
+/**
+ * Apply the cast band and the rod cap: clamp(natural + strikeBonus, bandMin, bandMax) in 1..250,
+ * then cap at rodQuality (0 means the rod carries no cap, like capCatchQuality).
+ */
+uint16 applyBandQuality(sint32 natural, sint32 strikeBonus, sint32 bandMin, sint32 bandMax, uint16 rodQuality);
+
+/**
+ * Focus drained for 'elapsedTicks' in Waiting: budget * methodFactor * elapsed / drainSeconds,
+ * floored and capped at budget. Non-positive budget, factor, drainSeconds or elapsed yield 0.
+ */
+sint32 focusDrainForTicks(sint32 budget, float methodFactor, float drainSeconds, NLMISC::TGameCycle elapsedTicks);
+
+/// Focus refunded on a landed catch: floor(drained * ratio), ratio clamped to 0..1.
+sint32 focusRefundAmount(sint32 drained, float ratio);
+
+/**
+ * Worst-case tick budget of a drill fight: FightPulls pull steps in the legacy drill, or
+ * FightPulls * 10 progress steps in the action-stanza drill, each with window + slack + rest delay.
+ * Saturating arithmetic so extreme CVar values cannot wrap.
+ */
+NLMISC::TGameCycle fightBudgetTicks(const SConfig &config);
 
 /**
  * True when a raw material mp family id is on a bait allowlist (FishingBaitFamilies CVar, FI-48).
@@ -208,10 +286,15 @@ public:
 
 	/// Handle a client action that arrived at 'now' (server tick).
 	/// Strike inside the bite window (with slack) lands the fish or — when the config arms the
-	/// stage-2 drill — starts the fight. In the drill, a strike inside the current pull window is a
-	/// accepted pull; an early or late click cracks the line. Too early or too late at the bite
-	/// spooks the fish.
+	/// stage-2 drill - starts the fight. In the legacy drill, a strike inside the current pull
+	/// window is an accepted pull; an early or late click cracks the line. Too early or too late at
+	/// the bite spooks the fish.
 	SEvent onAction(EAction action, NLMISC::TGameCycle now);
+
+	/// FI-56 action overload: carries the stanza effect values (strike window/quality, Give/Reel
+	/// progress, chum grade) and the stamina gate. With DrillStanzas the bite strike opens Run,
+	/// Give answers Run and Reel answers Rest; progress starts at FightPulls * 10.
+	SEvent onAction(EAction action, const SActionParams &params, NLMISC::TGameCycle now);
 
 	/// Abort an active session (movement, death, logout, source lost).
 	void abort();
@@ -240,15 +323,25 @@ public:
 	/// The fish is in its last stamina step: the flavor prompt tells the player to land it.
 	bool weakFish() const { return _Phase == PhaseDrill && _FishStamina <= 1; }
 
+	/// FI-56: Run or Rest while the action-stanza drill runs, DrillNone otherwise.
+	EDrillStep drillStep() const { return _DrillStep; }
+	/// FI-56: true when the session uses the Run/Rest action-stanza drill.
+	bool usesActionStanzas() const { return _Config.DrillStanzas; }
+	/// FI-56: hook quality bonus of the strike grade that started this fight (0 for none).
+	sint32 strikeQualityBonus() const { return _StrikeQualityBonus; }
+
 	/// Rod wear the phrase applies for one answered pull (0 keeps the rod untouched during a fight).
 	float fightWear() const { return _Config.FightWear; }
 
 private:
-	/// A landed strike when the config arms the drill: enter PhaseDrill and open the first pull window.
+	/// A landed strike when the config arms the drill: enter PhaseDrill and open the first window.
 	SEvent enterDrill(NLMISC::TGameCycle now);
 
-	/// A click while in PhaseDrill: accepted pull inside the window, line strain outside it.
+	/// Legacy drill click: accepted pull inside the window, line strain outside it.
 	SEvent onDrillClick(NLMISC::TGameCycle now);
+
+	/// FI-56 Run/Rest drill action: validates the expected stanza, applies its progress and toggles.
+	SEvent onDrillAction(EAction action, const SActionParams &params, NLMISC::TGameCycle now);
 
 	/// The line took one missed pull or early click; lost the fish when no health is left.
 	SEvent crackLine(NLMISC::TGameCycle now, EEvent eventType);
@@ -269,6 +362,8 @@ private:
 	sint32 _PullsDone;
 	NLMISC::TGameCycle _PullWindowEndCycle;
 	NLMISC::TGameCycle _FightRestCycle;
+	EDrillStep _DrillStep;
+	sint32 _StrikeQualityBonus;
 };
 }
 

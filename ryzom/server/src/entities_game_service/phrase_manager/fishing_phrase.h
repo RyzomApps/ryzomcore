@@ -35,15 +35,15 @@ class CFishingSpot;
 class CStaticLootSet;
 
 /**
- * Fishing phrase (stage 1: cast, wait, bite, strike, catch; stage 2: the drill after a landed
- * strike, Mapping.md section 4).
- * Built like CFgExtractionPhrase/CForagePhrase: the server owns the timers and the rolls, the
- * client only sends the strike action. The phrase runs in the phrase manager tick.
+ * Fishing phrase: cast/wait/bite/strike/catch and the drill after a landed strike.
+ * Built like CFgExtractionPhrase/CForagePhrase: the server owns the timers and the rolls; there is
+ * no fishing protocol node, so build() dispatches the clicked stanza root (Cast, Strike, Reel,
+ * Give, Chum) to the session that is already running.
  *
- * The strike arrives as a re-click of the same stanza on the same spot: there is no fishing
- * protocol node, so build() intercepts the second cast and turns it into the strike action of the
- * session that is already running (see Mapping.md, section 3). The drill uses the same re-click:
- * every pull answer is one more cast of the stanza consumed by build().
+ * FI-56 action stanzas: the root family picks the action, the mandatory effect brick carries the
+ * graded FI_* values and the credit brick its FOCUS/STA cost; the drill alternates Run (Give line)
+ * and Rest (Reel in). A legacy root-only BFIA phrase (old abfia01 without mandatory/credit) keeps
+ * the old re-click strike/pull path unchanged.
  */
 class CFishingPhrase : public CForagePhrase
 {
@@ -65,10 +65,9 @@ public:
 	virtual void setPrimaryTarget(const TDataSetRow &) NL_OVERRIDE { }
 	//@}
 
-	/// Handle a client action (strike in stage 1, strike re-clicks as drill pulls in stage 2) that
-	/// arrived on the server tick 'now'.
-	/// Returns the session event; the caller (client_messages) ignores it if Type is EventNone.
-	FISHING::SEvent onPlayerAction(FISHING::EAction action, NLMISC::TGameCycle now);
+	/// Handle a fishing action that arrived on the server tick 'now' (strike, give line, reel in,
+	/// cancel cast). Returns the session event; the caller ignores it if Type is EventNone.
+	FISHING::SEvent onPlayerAction(FISHING::EAction action, const FISHING::SActionParams &params, NLMISC::TGameCycle now);
 
 	/// True while the session is waiting for the bite, for the strike or in the drill.
 	bool isFishing() const { return _Session.isActive(); }
@@ -79,6 +78,14 @@ public:
 private:
 	/// Reset the character action/behaviour and abort the session if it is still active.
 	void cleanup();
+
+	/// FI-56 focus drain while Waiting: removes the focus accumulated since cast start up to
+	/// 'now' (capped at the cast budget). Returns true once the player's focus reaches 0.
+	bool drainCastFocus(CCharacter *player, NLMISC::TGameCycle now);
+
+	/// Wear the rod for one accepted drill action (only Reel in the action-stanza drill, any legacy
+	/// pull for the root-only phrase). Announces the transition into Worned once.
+	void wearFightRod(CCharacter *player);
 
 	/// The fishing phrase the actor is running right now, NULL when there is none.
 	/// Used by build() to turn a re-click into the strike of the running session.
@@ -111,10 +118,26 @@ private:
 	/// Pure server-side session state.
 	FISHING::CFishingSession _Session;
 
-	/// Loot set rolled at cast time when the drill is armed: the fish that fights is the fish that
-	/// is granted, so the loot roll rides the cast and not the landing (Mapping.md, section 4).
-	/// CSheetId::Unknown when no drill fight was rolled (stage-1 path rolls at landing).
-	NLMISC::CSheetId _FightLootSetId;
+	/// Loot set rolled at cast time for every cast (FI-56): the fish that fights is the fish that is
+	/// granted, and the action-stanza band applies to it. CSheetId::Unknown when the table has no
+	/// usable set (reported at landing like a missed bite).
+	NLMISC::CSheetId _LootSetId;
+
+	/// FI-56 action stanza parsed from the bricks: root action, effect params, legacy flag.
+	FISHING::EAction _Action;
+	FISHING::SActionParams _ActionParams;
+	/// True for a root-only BFIA phrase (old abfia01): keeps the upfront focus cost and re-click path.
+	bool _Legacy;
+	/// Cast quality band from BFIAQ FI_QUALITY (1..50, 51..100, ... 201..250).
+	bool _HasBand;
+	sint32 _BandMin;
+	sint32 _BandMax;
+	/// STA credit of one accepted Strike/Reel/Give.
+	sint32 _StaminaCost;
+	/// Upstream FOCUS drain while Waiting (budget = BFIAC FOCUS credit; legacy casts pay upfront).
+	NLMISC::TGameCycle _FocusDrainStartCycle;
+	sint32 _FocusDrained;
+	sint32 _FocusDrainTarget;
 
 	/// XP factor used for the grant: the species fight profile when the drill armed, else the CVar.
 	float _XpFactorForCatch;

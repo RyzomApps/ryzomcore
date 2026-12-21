@@ -80,7 +80,9 @@ CVariable<float> FishingBiteChanceStockBonus("egs", "FishingBiteChanceStockBonus
 CVariable<float> FishingBiteChanceBaitQualityBonus("egs", "FishingBiteChanceBaitQualityBonus", "Fishing: extra bite chance multiplier at full bait quality (0 = off, 0..1)", 0.0f, 0, true);
 CVariable<float> FishingQualitySkillRatio("egs", "FishingQualitySkillRatio", "Fishing: fish quality bonus as a ratio of the fishing skill value", 0.2f, 0, true);
 CVariable<float> FishingXPFactor("egs", "FishingXPFactor", "Fishing: XP factor of one landed catch", 5.0f, 0, true);
-CVariable<float> FishingRodWearFactor("egs", "FishingRodWearFactor", "Fishing: wear of the rod per landed catch", 1.0f, 0, true);
+CVariable<float> FishingRodWearFactor("egs", "FishingRodWearFactor", "Fishing: wear of the rod per landed catch (legacy root-only phrase)", 1.0f, 0, true);
+CVariable<float> FishingFocusDrainSeconds("egs", "FishingFocusDrainSeconds", "Fishing: seconds a cast's FOCUS budget takes to drain while waiting", 8.0f, 0, true);
+CVariable<float> FishingFocusRefundRatio("egs", "FishingFocusRefundRatio", "Fishing: share of the drained cast FOCUS refunded on a landed catch (0..1)", 0.25f, 0, true);
 
 /*
  * Stage-4 bite conditions (Mapping.md, section 5). Each list is 'key:factor' entries separated
@@ -375,12 +377,22 @@ bool isAcceptableBait(const CGameItemPtr &item)
  */
 CFishingPhrase::CFishingPhrase()
     : _SpotRowId(TDataSetRow::createFromRawIndex(INVALID_DATASET_ROW))
+    , _LootSetId(CSheetId::Unknown)
+    , _Action(FISHING::ActionCast)
+    , _ActionParams()
+    , _Legacy(false)
+    , _HasBand(false)
+    , _BandMin(1)
+    , _BandMax(250)
+    , _StaminaCost(0)
+    , _FocusDrainStartCycle(0)
+    , _FocusDrained(0)
+    , _FocusDrainTarget(0)
+    , _XpFactorForCatch(0.0f)
+    , _DrillStarted(false)
     , _UsedSkill(SKILLS::SFI)
     , _SkillValue(0)
     , _DeltaLvlAction(0)
-    , _FightLootSetId(CSheetId::Unknown)
-    , _XpFactorForCatch(0.0f)
-    , _DrillStarted(false)
 {
 	_PhraseType = BRICK_TYPE::FISHING;
 	_IsStatic = true;
@@ -411,11 +423,10 @@ CFishingPhrase *CFishingPhrase::runningSession(const TDataSetRow &actorRowId)
 
 /*
  * Build the phrase from the bricks and the player's current target.
- * V1 adds no new brick parameters; the focus parameter is accepted like in forage bricks.
- *
- * While a session is running, the client sends the strike as another cast of the same stanza on
- * the same spot (there is no fishing protocol node). That second cast is consumed here: the
- * phrase manager never sees it, so no second cast is queued after the running one.
+ * FI-56: validate grammar, parse Sabrina balance with SabrinaRelativeValue, sum FOCUS/STA credits
+ * and collect the graded FI_* effect params. The root family picks the fishing action. An active
+ * session receives the clicked stanza's action (legacy root-only BFIA keeps the re-click strike
+ * path); idle only builds a Cast in this slice (Chum is wired by FI-57).
  */
 bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<const CStaticBrick *> &bricks, bool buildToExecute)
 {
@@ -429,28 +440,60 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 	_UsedSkill = SKILLS::SFI;
 	_SkillValue = 0;
 	_DeltaLvlAction = 0;
-	_FightLootSetId = CSheetId::Unknown;
+	_LootSetId = CSheetId::Unknown;
 	_XpFactorForCatch = FishingXPFactor.get();
 	_DrillStarted = false;
+	_Action = FISHING::ActionCast;
+	_ActionParams = FISHING::SActionParams();
+	_Legacy = false;
+	_HasBand = false;
+	_BandMin = 1;
+	_BandMax = 250;
+	_StaminaCost = 0;
+	_FocusDrainStartCycle = 0;
+	_FocusDrained = 0;
+	_FocusDrainTarget = 0;
 
-	if (!validateSabrinaGrammar(bricks, _ActorRowId))
+	if (bricks.empty() || bricks.front() == NULL)
 		return false;
 
-	if (buildToExecute)
+	// Grammar is the same one the action composer follows; the CSPhrase helper is a stub in base.
+	vector<CSheetId> brickIds;
+	brickIds.reserve(bricks.size());
+	for (vector<const CStaticBrick *>::const_iterator ib = bricks.begin(); ib != bricks.end(); ++ib)
 	{
-		CFishingPhrase *running = runningSession(_ActorRowId);
-		if (running)
-		{
-			// Re-click during the bite window is the strike, re-clicks during the drill are the pull
-			// answers; a re-click while waiting is ignored without penalty (Mapping.md, sections 3 and 4).
-			const FISHING::EPhase phase = running->session().phase();
-			if (phase == FISHING::PhaseBite || phase == FISHING::PhaseDrill)
-				running->onPlayerAction(FISHING::ActionStrike, CTickEventHandler::getGameCycle());
+		if (*ib == NULL)
 			return false;
-		}
+		brickIds.push_back((*ib)->SheetId);
+	}
+	string refusal;
+	if (!CPhraseManager::getInstance().checkPhraseGrammar(brickIds, refusal))
+	{
+		nlwarning("<CFishingPhrase::build> grammar refused the phrase %s: %s", brickIds.front().toString().c_str(), refusal.c_str());
+		return false;
 	}
 
+	const CStaticBrick &root = *bricks.front();
+	if (root.Family == BRICK_FAMILIES::BFIA)
+		_Action = FISHING::ActionCast;
+	else if (root.Family == BRICK_FAMILIES::BFIS)
+		_Action = FISHING::ActionStrike;
+	else if (root.Family == BRICK_FAMILIES::BFIR)
+		_Action = FISHING::ActionReel;
+	else if (root.Family == BRICK_FAMILIES::BFIG)
+		_Action = FISHING::ActionGive;
+	else if (root.Family == BRICK_FAMILIES::BFIC)
+		_Action = FISHING::ActionChum;
+	else
+		return false;
+
+	// Root-only BFIA (old abfia01 without mandatory/credit) keeps the legacy re-click path.
+	_Legacy = (root.Family == BRICK_FAMILIES::BFIA && bricks.size() == 1
+	    && root.MandatoryFamilies.empty() && root.CreditFamilies.empty());
+
 	sint32 sabrinaCredit = 0, sabrinaCost = 0;
+	float sabrinaRelativeCredit = 1.0f, sabrinaRelativeCost = 1.0f;
+	sint32 focusFromBricks = 0;
 	for (vector<const CStaticBrick *>::const_iterator ib = bricks.begin(); ib != bricks.end(); ++ib)
 	{
 		const CStaticBrick &brick = *(*ib);
@@ -458,17 +501,131 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 			sabrinaCost += brick.SabrinaValue;
 		else
 			sabrinaCredit -= brick.SabrinaValue;
+		if (brick.SabrinaRelativeValue > 0.0f)
+			sabrinaRelativeCost += brick.SabrinaRelativeValue;
+		else
+			sabrinaRelativeCredit -= brick.SabrinaRelativeValue;
 
 		for (vector<TBrickParam::IIdPtr>::const_iterator ip = brick.Params.begin(); ip != brick.Params.end(); ++ip)
 		{
 			const TBrickParam::IId *param = *ip;
-			if (param->id() == TBrickParam::FOCUS)
-				_FocusCost += ((CSBrickParamFocus *)param)->Focus;
+			switch (param->id())
+			{
+			case TBrickParam::FOCUS:
+				focusFromBricks += ((CSBrickParamFocus *)param)->Focus;
+				break;
+			case TBrickParam::STA:
+				_StaminaCost += (sint32)((CSBrickParamSta *)param)->Sta;
+				break;
+			case TBrickParam::FI_QUALITY: {
+				sint32 bandMax = ((CSBrickParamFishingQuality *)param)->Quality;
+				if (bandMax < 50 || bandMax > 250)
+				{
+					nlwarning("<CFishingPhrase::build> brick %s FI_QUALITY %d out of range (50..250), clamped",
+					    brick.SheetId.toString().c_str(), bandMax);
+					bandMax = std::min(std::max(bandMax, (sint32)50), (sint32)250);
+				}
+				_HasBand = true;
+				_BandMax = bandMax;
+				_BandMin = (sint32)FISHING::bandMinForQualityMax(bandMax);
+				break;
+			}
+			case TBrickParam::FI_STRIKE_WINDOW: {
+				float factor = ((CSBrickParamFishingStrikeWindow *)param)->Factor;
+				if (factor < 0.65f || factor > 1.5f)
+				{
+					nlwarning("<CFishingPhrase::build> brick %s FI_STRIKE_WINDOW %.3f out of range (0.65..1.5), clamped",
+					    brick.SheetId.toString().c_str(), (double)factor);
+					factor = std::min(std::max(factor, 0.65f), 1.5f);
+				}
+				_ActionParams.StrikeWindowFactor = factor;
+				break;
+			}
+			case TBrickParam::FI_STRIKE_QUALITY: {
+				sint32 bonus = ((CSBrickParamFishingStrikeQuality *)param)->Quality;
+				if (bonus < 0 || bonus > 250)
+				{
+					nlwarning("<CFishingPhrase::build> brick %s FI_STRIKE_QUALITY %d out of range (0..250), clamped",
+					    brick.SheetId.toString().c_str(), bonus);
+					bonus = std::min(std::max(bonus, (sint32)0), (sint32)250);
+				}
+				_ActionParams.StrikeQuality = bonus;
+				break;
+			}
+			case TBrickParam::FI_REEL: {
+				sint32 progress = ((CSBrickParamFishingReel *)param)->Progress;
+				if (progress < 1 || progress > 10)
+				{
+					nlwarning("<CFishingPhrase::build> brick %s FI_REEL %d out of range (1..10), clamped",
+					    brick.SheetId.toString().c_str(), progress);
+					progress = std::min(std::max(progress, (sint32)1), (sint32)10);
+				}
+				_ActionParams.ReelProgress = progress;
+				break;
+			}
+			case TBrickParam::FI_GIVE: {
+				sint32 progress = ((CSBrickParamFishingGive *)param)->Progress;
+				if (progress < 1 || progress > 10)
+				{
+					nlwarning("<CFishingPhrase::build> brick %s FI_GIVE %d out of range (1..10), clamped",
+					    brick.SheetId.toString().c_str(), progress);
+					progress = std::min(std::max(progress, (sint32)1), (sint32)10);
+				}
+				_ActionParams.GiveProgress = progress;
+				break;
+			}
+			case TBrickParam::FI_CHUM: {
+				sint32 grade = ((CSBrickParamFishingChum *)param)->Grade;
+				if (grade < 1 || grade > 5)
+				{
+					nlwarning("<CFishingPhrase::build> brick %s FI_CHUM %d out of range (1..5), clamped",
+					    brick.SheetId.toString().c_str(), grade);
+					grade = std::min(std::max(grade, (sint32)1), (sint32)5);
+				}
+				_ActionParams.ChumGrade = grade;
+				break;
+			}
+			default:
+				break;
+			}
+		}
+	}
+
+	if (_StaminaCost < 0)
+		_StaminaCost = 0;
+	if (_Legacy)
+		_FocusCost = FishingFocusCost.get() + std::max(focusFromBricks, (sint32)0);
+	else
+		_FocusCost = focusFromBricks > 0 ? focusFromBricks : FishingFocusCost.get();
+	if (_FocusCost < 0)
+		_FocusCost = 0;
+
+	if (!testSabrinaBalance((sint32)(sabrinaCredit * sabrinaRelativeCredit), (sint32)(sabrinaCost * sabrinaRelativeCost)))
+		return false;
+
+	if (buildToExecute)
+	{
+		CFishingPhrase *running = runningSession(_ActorRowId);
+		if (running)
+		{
+			// Running session: dispatch the clicked stanza; a cast or chum during a session is refused.
+			if (_Legacy && running->_Legacy)
+			{
+				running->onPlayerAction(FISHING::ActionStrike, _ActionParams, CTickEventHandler::getGameCycle());
+				return false;
+			}
+			if (_Action == FISHING::ActionCast || _Action == FISHING::ActionChum)
+				return false;
+			running->onPlayerAction(_Action, _ActionParams, CTickEventHandler::getGameCycle());
+			return false;
 		}
 	}
 
 	if (buildToExecute)
 	{
+		if (_Action != FISHING::ActionCast)
+			return false; // only Cast starts an idle session in this slice; Chum is wired by FI-57
+
 		CCharacter *player = dynamic_cast<CCharacter *>(CEntityBaseManager::getEntityBasePtr(_ActorRowId));
 		if (player)
 		{
@@ -481,9 +638,7 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 		}
 	}
 
-	if (_FocusCost < 0)
-		_FocusCost = 0;
-	return testSabrinaBalance(sabrinaCredit, sabrinaCost);
+	return true;
 }
 
 /*
@@ -546,6 +701,11 @@ bool CFishingPhrase::validate()
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_ROD_WORNED");
 		return false;
 	}
+	if (_HasBand && rod->quality() > 0 && (sint32)rod->quality() < _BandMin)
+	{
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_ROD_QUALITY_LOW");
+		return false;
+	}
 
 	// Bait in the left hand.
 	CGameItemPtr bait = player->getItem(INVENTORIES::handling, INVENTORIES::left);
@@ -599,7 +759,9 @@ bool CFishingPhrase::validate()
 }
 
 /*
- * Execute the phrase: consume bait and focus, start the session and the action timers.
+ * Execute the phrase: consume bait, start the session and the action timers. Legacy root-only
+ * casts pay the upfront CVar focus; action-stanza casts drain the BFIAC FOCUS budget while
+ * Waiting and refund a share on a landed catch (FI-56).
  */
 void CFishingPhrase::execute()
 {
@@ -621,13 +783,23 @@ void CFishingPhrase::execute()
 			bait.deleteItem();
 	}
 
-	// Spend focus like a forage action.
-	SCharacteristicsAndScores &focus = player->getScores()._PhysicalScores[SCORES::focus];
-	if (focus.Current != 0)
+	if (_Legacy)
 	{
-		focus.Current = focus.Current - _FocusCost;
-		if (focus.Current < 0)
-			focus.Current = 0;
+		// Legacy root-only cast: spend focus upfront like stage 1.
+		SCharacteristicsAndScores &focus = player->getScores()._PhysicalScores[SCORES::focus];
+		if (focus.Current != 0)
+		{
+			focus.Current = focus.Current - _FocusCost;
+			if (focus.Current < 0)
+				focus.Current = 0;
+		}
+	}
+	else
+	{
+		// Action-stanza cast: nothing is paid upfront; update() drains the budget during Waiting.
+		_FocusDrainStartCycle = time;
+		_FocusDrained = 0;
+		_FocusDrainTarget = 0;
 	}
 
 	// Roll the bite delay on the server and start the pure session.
@@ -637,18 +809,23 @@ void CFishingPhrase::execute()
 		std::swap(minBite, maxBite);
 	const TGameCycle biteDelay = minBite + ((maxBite > minBite) ? (TGameCycle)RandomGenerator.rand((uint32)(maxBite - minBite)) : 0);
 	FISHING::SConfig config = buildSessionConfig();
+	config.DrillStanzas = !_Legacy;
 
 	// A cast is not a catch: roll whether a fish takes the bait. The cast still takes the full
 	// wait either way, so the player cannot tell a poor roll from an empty spot by timing alone.
 	const CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
 	const bool biteWillCome = (spot != NULL) ? (RandomGenerator.frand(1.0) < biteChance(*spot, player)) : false;
 
-	// Drill armed: roll which fish took the hook already at cast time — the fish that fights in
-	// the drill must be the fish that is granted at the landing (Mapping.md, section 4). Its
-	// species profile decides the fight shape.
+	// FI-56: roll the spot loot set at cast time for every cast; the fish that fights is the fish
+	// that lands and the cast band applies to its quality.
+	const CStaticLootSet *lootSet = (spot != NULL) ? rollSpotLootSet(spot, _LootSetId) : NULL;
+	if (lootSet == NULL)
+		_LootSetId = CSheetId::Unknown;
+
+	// Drill armed: the rolled species profile decides the fight shape (FishingFightProfiles stays
+	// valid; FightPulls is the step count in both the legacy and the action-stanza drill).
 	if (biteWillCome && config.FightPulls > 0)
 	{
-		const CStaticLootSet *lootSet = rollSpotLootSet(spot, _FightLootSetId);
 		if (lootSet != NULL)
 		{
 			const CSheetId fishSheet = firstFishSheet(*lootSet);
@@ -662,19 +839,18 @@ void CFishingPhrase::execute()
 		else
 		{
 			// Broken loot data: keep the stage-1 shape, the landing reports it like a missed bite.
-			_FightLootSetId = CSheetId::Unknown;
+			_LootSetId = CSheetId::Unknown;
 			config.FightPulls = 0;
 		}
 	}
 
 	_Session.begin(config, time, biteDelay, biteWillCome);
 
-	// Keep the phrase alive until the session finishes; update() ends it earlier. A drilled fight
-	// needs its pull budget on top of the wait, or the phrase would stop mid-fight.
-	NLMISC::TGameCycle drillBudget = 0;
-	if (config.FightPulls > 0)
-		drillBudget = config.FightPulls * (config.FightWindow + config.FightSlack + config.FightRestDelay) + 10;
-	_ExecutionEndDate = time + std::max(config.MaxDuration, biteDelay + config.StrikeWindow + config.StrikeSlack + 1 + drillBudget) + 10;
+	// Keep the phrase alive until the session finishes; update() ends it earlier. The drill needs
+	// its full answer budget on top of the wait, or the phrase would stop mid-fight.
+	const NLMISC::TGameCycle drillBudget = FISHING::fightBudgetTicks(config);
+	const NLMISC::TGameCycle waitBudget = biteDelay + config.StrikeWindow + config.StrikeSlack + 1;
+	_ExecutionEndDate = time + std::max(config.MaxDuration, waitBudget + drillBudget) + 10;
 
 	player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, _ExecutionEndDate);
 	player->staticActionInProgress(true, STATIC_ACT_TYPES::Forage);
@@ -719,6 +895,14 @@ bool CFishingPhrase::update()
 		return false;
 	}
 
+	// FI-56: drain the cast FOCUS budget while waiting; focus 0 ends the cast like reeling in.
+	if (!_Legacy && _Session.phase() == FISHING::PhaseWaiting && drainCastFocus(player, now))
+	{
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_REELED_IN");
+		_Session.abort();
+		return false;
+	}
+
 	const FISHING::SEvent event = _Session.update(now);
 	if (event.Type != FISHING::EventNone)
 		onSessionEvent(event, player, spot);
@@ -726,42 +910,128 @@ bool CFishingPhrase::update()
 	return _Session.isActive();
 }
 
+bool CFishingPhrase::drainCastFocus(CCharacter *player, NLMISC::TGameCycle now)
+{
+	if (player == NULL || _Legacy || _FocusCost <= 0 || !_Session.isActive() || _Session.phase() != FISHING::PhaseWaiting)
+		return false;
+
+	// Drain only up to the bite cycle: a late tick that notices the bite must not keep draining.
+	const NLMISC::TGameCycle until = std::min(now, _Session.biteCycle());
+	if (until <= _FocusDrainStartCycle)
+		return false;
+	const NLMISC::TGameCycle elapsed = until - _FocusDrainStartCycle;
+	const float drainSeconds = clampedFloat(FishingFocusDrainSeconds.get(), 0.1f, 100000.0f);
+	// FI-58 replaces the 1.0 factor with the method profile multiplier (Float 1.0, Bottom/Lure later).
+	const float methodFactor = 1.0f;
+	const sint32 target = FISHING::focusDrainForTicks(_FocusCost, methodFactor, drainSeconds, elapsed);
+	if (target <= _FocusDrainTarget)
+		return false;
+	const sint32 delta = target - _FocusDrainTarget;
+	_FocusDrainTarget = target;
+
+	SCharacteristicsAndScores &focus = player->getScores()._PhysicalScores[SCORES::focus];
+	const sint32 current = focus.Current;
+	if (current <= 0)
+		return true;
+	const sint32 actual = std::min(delta, current);
+	focus.Current = current - actual;
+	_FocusDrained += actual;
+	return current <= actual;
+}
+
+void CFishingPhrase::wearFightRod(CCharacter *player)
+{
+	if (player == NULL || _Session.fightWear() <= 0.0f)
+		return;
+	const CGameItemPtr rod = player->getItem(INVENTORIES::handling, INVENTORIES::right);
+	if (rod == 0)
+		return;
+	const bool wasWorned = rod->getItemWornState() == ITEM_WORN_STATE::Worned;
+	player->wearRightHandItem(_Session.fightWear());
+	// Warn once on the transition into Worned; the next cast is refused at build().
+	if (!wasWorned && rod->getItemWornState() == ITEM_WORN_STATE::Worned)
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_ROD_WORNED");
+}
+
 /*
- * A client action (strike, or a drill pull answer) arrived on the server tick 'now'. The timer
- * checks are done by the pure session; the phrase only maps the session events to messages, loot
- * and progression.
+ * A fishing action arrived on the server tick 'now'. The pure session validates timing, phase and
+ * Run/Rest step; the phrase spends STA and rod wear for accepted actions, sends the wrong-action
+ * and stamina messages and maps the session events to messages, loot and progression.
  */
-FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, NLMISC::TGameCycle now)
+FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FISHING::SActionParams &params, NLMISC::TGameCycle now)
 {
 	H_AUTO(CFishingPhrase_onPlayerAction);
 
-	if (action != FISHING::ActionStrike || !_Session.isActive())
+	if (!_Session.isActive())
 		return FISHING::SEvent();
 
-	// An accepted drill pull reports EventNone, so the pull counter is what shows the answer
-	// landed: each answered pull wears the rod (FishingFightRodWearPerPull, Mapping.md section 4).
+	CCharacter *player = dynamic_cast<CCharacter *>(CEntityBaseManager::getEntityBasePtr(_ActorRowId));
+	const FISHING::EPhase phase = _Session.phase();
+	const bool actionStanzas = _Session.usesActionStanzas();
+
+	// Wrong stanza: warn and let the session apply the phase penalty (spook in Bite, strain in Drill).
+	if (actionStanzas)
+	{
+		if (phase == FISHING::PhaseBite)
+		{
+			if (action != FISHING::ActionStrike && action != FISHING::ActionCast && action != FISHING::ActionChum)
+				PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_WRONG_ACTION");
+		}
+		else if (phase == FISHING::PhaseDrill)
+		{
+			const FISHING::EAction expected = (_Session.drillStep() == FISHING::DrillRun) ? FISHING::ActionGive : FISHING::ActionReel;
+			if (action != expected)
+				PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_WRONG_ACTION");
+		}
+	}
+
+	// Nominal valid actions pay their STA credit only when accepted; stamina refusal gives no
+	// progress and does not toggle the drill window.
+	const FISHING::EAction expectedDrill = actionStanzas ? ((_Session.drillStep() == FISHING::DrillRun) ? FISHING::ActionGive : FISHING::ActionReel) : FISHING::ActionStrike;
+	const bool nominal = (action == FISHING::ActionStrike && phase == FISHING::PhaseBite)
+	    || (phase == FISHING::PhaseDrill && action == expectedDrill)
+	    || (action == FISHING::ActionReel && phase == FISHING::PhaseWaiting);
+	bool staminaAvailable = true;
+	if (nominal && _StaminaCost > 0 && action != FISHING::ActionReel)
+	{
+		if (player == NULL)
+			staminaAvailable = false;
+		else
+			staminaAvailable = player->getScores()._PhysicalScores[SCORES::stamina].Current >= _StaminaCost;
+	}
+	FISHING::SActionParams effective = params;
+	effective.StaminaAvailable = staminaAvailable;
+
 	const sint32 pullsBefore = _Session.pullsDone();
-	const FISHING::SEvent event = _Session.onAction(action, now);
+	const FISHING::SEvent event = _Session.onAction(action, effective, now);
 	const bool pullAccepted = _Session.pullsDone() > pullsBefore;
+	const bool drillStarted = (event.Type == FISHING::EventDrillRunStarted || event.Type == FISHING::EventDrillPullStarted);
+	const bool landedFromStrike = (action == FISHING::ActionStrike && phase == FISHING::PhaseBite
+	    && event.Type == FISHING::EventStrikeResult && event.Outcome == FISHING::OutcomeLanded);
+	const bool accepted = pullAccepted || drillStarted || landedFromStrike;
+
+	if (!staminaAvailable && nominal && event.Type == FISHING::EventNone)
+	{
+		// Timing was valid but the player could not pay: the session kept the window open.
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_STAMINA");
+		return event;
+	}
+
+	if (accepted && player != NULL && _StaminaCost > 0 && action != FISHING::ActionReel && phase != FISHING::PhaseWaiting)
+	{
+		SCharacteristicsAndScores &sta = player->getScores()._PhysicalScores[SCORES::stamina];
+		sta.Current = std::max(sta.Current - _StaminaCost, (sint32)0);
+	}
+
+	// Rod wear only on an accepted Reel in the action-stanza drill (Give adds none); the legacy
+	// re-click keeps its wear per answered pull.
+	const bool wear = actionStanzas ? (action == FISHING::ActionReel && accepted) : pullAccepted;
+	if (wear && player != NULL)
+		wearFightRod(player);
 
 	if (event.Type != FISHING::EventNone || pullAccepted)
 	{
-		CCharacter *player = dynamic_cast<CCharacter *>(CEntityBaseManager::getEntityBasePtr(_ActorRowId));
-
-		if (pullAccepted && _Session.fightWear() > 0.0f && player)
-		{
-			const CGameItemPtr rod = player->getItem(INVENTORIES::handling, INVENTORIES::right);
-			if (rod != 0)
-			{
-				const bool wasWorned = rod->getItemWornState() == ITEM_WORN_STATE::Worned;
-				player->wearRightHandItem(_Session.fightWear());
-				// Warn once on the transition into Worned; the next cast is refused at build().
-				if (!wasWorned && rod->getItemWornState() == ITEM_WORN_STATE::Worned)
-					PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_ROD_WORNED");
-			}
-		}
-
-		// Reel stroke per accepted drill pull (FI-22): the client only restarts the use
+		// Reel stroke per accepted drill action (FI-22): the client only restarts the use
 		// animation when the behaviour enum changes (CCharacter::applyBehaviour), so a fresh
 		// EXTRACTING alone does nothing mid-fight. EXTRACTING_END + EXTRACTING plays one
 		// FY_HOM_Peche_End stroke and returns the rod to the Peche ready loop on unmodified
@@ -788,7 +1058,7 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, NLMISC::
 
 /*
  * Map one session event to its chat message, loot grant or fight message. The drill prompts are
- * the only "UI" the fight has: chat flavor and the re-click rhythm (Mapping.md, section 4).
+ * the only "UI" the fight has: chat flavor names the next stanza needed (FI-56).
  */
 void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *player, CFishingSpot *spot)
 {
@@ -801,8 +1071,18 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 
 	case FISHING::EventDrillPullStarted:
 		_DrillStarted = true;
-		// Last stamina step: the tired-fish tier tells the player the next answer lands the fish.
+		// Legacy root-only drill: last stamina step tells the player the next pull lands the fish.
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, _Session.weakFish() ? "FISHING_FIGHT_WEAK" : "FISHING_FIGHT_PULL");
+		break;
+
+	case FISHING::EventDrillRunStarted:
+		_DrillStarted = true;
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_RUN");
+		break;
+
+	case FISHING::EventDrillRestStarted:
+		_DrillStarted = true;
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_TIRE");
 		break;
 
 	case FISHING::EventDrillLineStrain:
@@ -832,6 +1112,10 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 			break;
 		case FISHING::OutcomeNoBite:
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
+			break;
+		case FISHING::OutcomeAborted:
+			// Reel in while waiting cancels the cast.
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_REELED_IN");
 			break;
 		default:
 			break;
@@ -907,18 +1191,10 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 		return;
 	}
 
-	// Same loot machinery as the creature loot: the table picks a set, the set names the items.
-	// A drilled fight grants the set that was rolled at cast time — the fish that fought is the
-	// fish that lands. Without a drill roll the table is picked here, as in stage 1.
-	const CStaticLootSet *lootSet = NULL;
-	CSheetId lootSetId = CSheetId::Unknown;
-	if (_FightLootSetId != CSheetId::Unknown)
-	{
-		lootSetId = _FightLootSetId;
-		lootSet = CSheets::getLootSetForm(lootSetId);
-	}
-	else
-		lootSet = rollSpotLootSet(spot, lootSetId);
+	// Same loot machinery as the creature loot: the table picked a set at cast time (FI-56), so
+	// the fish that fought is the fish that lands and the cast band applies to it.
+	const CSheetId lootSetId = _LootSetId;
+	const CStaticLootSet *lootSet = (lootSetId != CSheetId::Unknown) ? CSheets::getLootSetForm(lootSetId) : NULL;
 	if (lootSet == NULL)
 	{
 		// A ghost entry in the table (or a loot set without items) means "no fish in this roll":
@@ -956,13 +1232,13 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 		}
 
 		// Quality: the quality written on the spot, or the angler's skill when the spot leaves it
-		// open, plus the skill bonus. Landing a better fish than your skill is what pays, as in
-		// foraging (reportXPTo uses the same delta).
-		sint32 quality = (sint32)entry.Level;
-		if (quality == 0)
-			quality = (sint32)_SkillValue;
-		quality += (sint32)(FishingQualitySkillRatio.get() * (float)_SkillValue);
-		quality = (sint32)FISHING::capCatchQuality(quality, rodQuality);
+		// open, plus the skill bonus; then the strike grade bonus, the cast band clamp and the rod
+		// cap (FI-56). Landing a better fish than your skill is what pays, as in foraging.
+		sint32 natural = (sint32)entry.Level;
+		if (natural == 0)
+			natural = (sint32)_SkillValue;
+		natural += (sint32)(FishingQualitySkillRatio.get() * (float)_SkillValue);
+		const sint32 quality = (sint32)FISHING::applyBandQuality(natural, _Session.strikeQualityBonus(), _BandMin, _BandMax, rodQuality);
 
 		if (bag->getFreeSlotCount() == 0)
 		{
@@ -996,6 +1272,22 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	// One landed catch takes one fish out of the spot.
 	spot->consumeStock();
 
+	// FI-56: refund a share of the drained cast focus on a landed catch only, capped at max focus.
+	if (!_Legacy && _FocusDrained > 0)
+	{
+		const float ratio = clampedFloat(FishingFocusRefundRatio.get(), 0.0f, 1.0f);
+		const sint32 refund = FISHING::focusRefundAmount(_FocusDrained, ratio);
+		if (refund > 0)
+		{
+			SCharacteristicsAndScores &focus = player->getScores()._PhysicalScores[SCORES::focus];
+			const sint32 maxFocus = focus.Max;
+			sint32 updated = (sint32)focus.Current + refund;
+			if (maxFocus > 0 && updated > maxFocus)
+				updated = maxFocus;
+			focus.Current = updated;
+		}
+	}
+
 	// The achievements: one count per fish landed, a flag per species, the best quality ever landed.
 	for (uint i = 0; i < landedFish.size(); ++i)
 		CAchievementManager::getInstance().onFishCaught(*player, landedFish[i].first, (uint32)landedFish[i].second);
@@ -1009,8 +1301,9 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	report.Skill = _UsedSkill;
 	_DeltaLvlAction = report.DeltaLvl;
 
-	// The rod wears on every landed catch.
-	if (rod != 0)
+	// Legacy root-only cast wears on every landed catch; the action-stanza path already wore
+	// the rod per accepted Reel (FishingFightRodWearPerPull), Give adds none.
+	if (_Legacy && rod != 0)
 		player->wearRightHandItem(FishingRodWearFactor.get());
 
 	PROGRESSIONPVE::CCharacterProgressionPVE::getInstance()->actionReport(report, true, false);

@@ -24,6 +24,43 @@
 #include <sstream>
 
 namespace FISHING {
+namespace {
+// Strike grade window bounds (FI-56): Easy 1.5, Medium 1.0, Hard 0.65; bad values fall back to 1.0.
+const float MinStrikeWindowFactor = 0.65f;
+const float MaxStrikeWindowFactor = 1.5f;
+
+float clampedStrikeFactor(float factor)
+{
+	if (!(factor > 0.0f))
+		return 1.0f;
+	if (factor < MinStrikeWindowFactor)
+		return MinStrikeWindowFactor;
+	if (factor > MaxStrikeWindowFactor)
+		return MaxStrikeWindowFactor;
+	return factor;
+}
+
+sint32 clampedProgress(sint32 progress)
+{
+	if (progress < 1)
+		return 1;
+	if (progress > 10)
+		return 10;
+	return progress;
+}
+
+NLMISC::TGameCycle scaledStrikeWindow(NLMISC::TGameCycle base, float factor)
+{
+	if (base == 0)
+		return 0;
+	const double ticks = (double)base * (double)factor;
+	if (ticks >= 1000000.0)
+		return 1000000;
+	const NLMISC::TGameCycle result = (NLMISC::TGameCycle)(ticks + 0.5);
+	return result == 0 ? 1 : result;
+}
+}
+
 CFishingSession::CFishingSession()
 {
 	reset();
@@ -44,6 +81,8 @@ void CFishingSession::reset()
 	_PullsDone = 0;
 	_PullWindowEndCycle = 0;
 	_FightRestCycle = 0;
+	_DrillStep = DrillNone;
+	_StrikeQualityBonus = 0;
 }
 
 bool CFishingSession::begin(const SConfig &config, NLMISC::TGameCycle now, sint32 biteDelay, bool biteWillCome)
@@ -60,6 +99,8 @@ bool CFishingSession::begin(const SConfig &config, NLMISC::TGameCycle now, sint3
 	_BiteCycle = now + (NLMISC::TGameCycle)biteDelay;
 	_WindowEndCycle = 0;
 	_BiteWillCome = biteWillCome;
+	_DrillStep = DrillNone;
+	_StrikeQualityBonus = 0;
 
 	// The session must at least outlive the bite window and its slack.
 	const NLMISC::TGameCycle needed = (NLMISC::TGameCycle)biteDelay + _Config.StrikeWindow + _Config.StrikeSlack + 1;
@@ -93,7 +134,12 @@ SEvent CFishingSession::update(NLMISC::TGameCycle now)
 	}
 	else if (_Phase == PhaseBite)
 	{
-		if (now > _WindowEndCycle + _Config.StrikeSlack)
+		// With action stanzas the strike grade decides the window (easy x1.5 is the widest), so
+		// the session only spooks once even the easy grade can no longer strike.
+		NLMISC::TGameCycle windowEnd = _WindowEndCycle;
+		if (_Config.DrillStanzas)
+			windowEnd = _BiteCycle + scaledStrikeWindow(_Config.StrikeWindow, MaxStrikeWindowFactor);
+		if (now > windowEnd + _Config.StrikeSlack)
 		{
 			_Phase = PhaseDone;
 			_Outcome = OutcomeSpooked;
@@ -110,9 +156,11 @@ SEvent CFishingSession::update(NLMISC::TGameCycle now)
 		}
 		else if (now >= _FightRestCycle)
 		{
-			// The fish starts the next pull.
+			// The fish starts the next window: legacy pull, or the next Run/Rest stanza.
 			_PullWindowEndCycle = now + _Config.FightWindow;
-			return SEvent(EventDrillPullStarted);
+			if (!_Config.DrillStanzas)
+				return SEvent(EventDrillPullStarted);
+			return SEvent(_DrillStep == DrillRest ? EventDrillRestStarted : EventDrillRunStarted);
 		}
 	}
 
@@ -128,14 +176,38 @@ SEvent CFishingSession::update(NLMISC::TGameCycle now)
 
 SEvent CFishingSession::onAction(EAction action, NLMISC::TGameCycle now)
 {
-	if (action != ActionStrike || !isActive())
+	return onAction(action, SActionParams(), now);
+}
+
+SEvent CFishingSession::onAction(EAction action, const SActionParams &params, NLMISC::TGameCycle now)
+{
+	if (!isActive())
 		return SEvent();
 
-	if (_Phase == PhaseDrill)
-		return onDrillClick(now);
+	if (!_Config.DrillStanzas)
+	{
+		// Legacy root-only phrase: only the re-click strike exists, later actions stay ignored.
+		if (action != ActionStrike)
+			return SEvent();
+		if (_Phase == PhaseDrill)
+			return onDrillClick(now);
+	}
+	else if (_Phase == PhaseDrill)
+	{
+		return onDrillAction(action, params, now);
+	}
 
 	if (_Phase == PhaseWaiting)
 	{
+		if (_Config.DrillStanzas && action == ActionReel)
+		{
+			// Reel in while waiting cancels the cast; bait stays spent and no stamina is paid.
+			_Phase = PhaseDone;
+			_Outcome = OutcomeAborted;
+			return SEvent(EventOutcome, OutcomeAborted);
+		}
+		if (action != ActionStrike)
+			return SEvent();
 		if (!_BiteWillCome)
 		{
 			// No fish took the bait: striking early cannot spook anything, and it does not
@@ -148,33 +220,104 @@ SEvent CFishingSession::onAction(EAction action, NLMISC::TGameCycle now)
 		return SEvent(EventStrikeResult, OutcomeSpooked);
 	}
 
-	if (isStrikeAccepted(now))
+	if (_Phase == PhaseBite)
 	{
-		if (_Config.FightPulls > 0)
-			return enterDrill(now);
+		if (action != ActionStrike)
+		{
+			// Wrong stanza in the bite window: with action stanzas it spooks like a bad strike.
+			if (!_Config.DrillStanzas)
+				return SEvent();
+			_Phase = PhaseDone;
+			_Outcome = OutcomeSpooked;
+			return SEvent(EventStrikeResult, OutcomeSpooked);
+		}
+
+		bool accepted = false;
+		if (_Config.DrillStanzas)
+		{
+			const NLMISC::TGameCycle window = scaledStrikeWindow(_Config.StrikeWindow, clampedStrikeFactor(params.StrikeWindowFactor));
+			accepted = (now >= _BiteCycle && now <= _BiteCycle + window + _Config.StrikeSlack);
+		}
+		else
+			accepted = isStrikeAccepted(now);
+
+		if (accepted && params.StaminaAvailable)
+		{
+			_StrikeQualityBonus = std::min(std::max(params.StrikeQuality, (sint32)0), (sint32)250);
+			if (_Config.FightPulls > 0)
+				return enterDrill(now);
+
+			_Phase = PhaseDone;
+			_Outcome = OutcomeLanded;
+			return SEvent(EventStrikeResult, OutcomeLanded);
+		}
+		if (accepted)
+			return SEvent(); // no stamina: the window stays open, no progress and no spook
 
 		_Phase = PhaseDone;
-		_Outcome = OutcomeLanded;
-		return SEvent(EventStrikeResult, OutcomeLanded);
+		_Outcome = OutcomeSpooked;
+		return SEvent(EventStrikeResult, OutcomeSpooked);
 	}
 
-	_Phase = PhaseDone;
-	_Outcome = OutcomeSpooked;
-	return SEvent(EventStrikeResult, OutcomeSpooked);
+	return SEvent();
+}
+
+SEvent CFishingSession::onDrillAction(EAction action, const SActionParams &params, NLMISC::TGameCycle now)
+{
+	const EAction expected = (_DrillStep == DrillRun) ? ActionGive : ActionReel;
+	if (action != expected)
+		return crackLine(now, EventOutcome);
+
+	if (_PullWindowEndCycle != 0 && now <= _PullWindowEndCycle + _Config.FightSlack)
+	{
+		if (!params.StaminaAvailable)
+			return SEvent(); // refused for stamina: no progress and no toggle
+
+		++_PullsDone;
+		const sint32 progress = (action == ActionGive) ? clampedProgress(params.GiveProgress) : clampedProgress(params.ReelProgress);
+		_FishStamina = std::max(_FishStamina - progress, (sint32)0);
+		_PullWindowEndCycle = 0;
+		if (_FishStamina <= 0)
+		{
+			_Phase = PhaseDone;
+			_Outcome = OutcomeLanded;
+			_DrillStep = DrillNone;
+			return SEvent(EventStrikeResult, OutcomeLanded);
+		}
+		// The next window is the opposite stanza after the rest delay.
+		_DrillStep = (_DrillStep == DrillRun) ? DrillRest : DrillRun;
+		_FightRestCycle = now + _Config.FightRestDelay;
+		return SEvent();
+	}
+
+	// Clicked while no window was open or too late: the line takes the strain.
+	return crackLine(now, EventStrikeResult);
 }
 
 SEvent CFishingSession::enterDrill(NLMISC::TGameCycle now)
 {
 	_Phase = PhaseDrill;
 	_Outcome = OutcomeNone;
-	_FishStamina = _Config.FightPulls;
-	_InitialStamina = _Config.FightPulls;
 	_LineHealth = _Config.FightMaxMissed;
 	_PullsDone = 0;
 	_FightRestCycle = 0;
 	// The fish is hooked and starts pulling at once.
 	_PullWindowEndCycle = now + _Config.FightWindow;
 
+	if (_Config.DrillStanzas)
+	{
+		// Progress starts at FightPulls * 10 (default 2 -> 20); Give and Reel grade bricks subtract 1..10.
+		_FishStamina = _Config.FightPulls * 10;
+		_InitialStamina = _FishStamina;
+		_DrillStep = DrillRun;
+		const NLMISC::TGameCycle needed = fightBudgetTicks(_Config) + 1;
+		_EndCycle = std::max(_EndCycle, now + needed);
+		return SEvent(EventDrillRunStarted);
+	}
+
+	_FishStamina = _Config.FightPulls;
+	_InitialStamina = _Config.FightPulls;
+	_DrillStep = DrillNone;
 	// The fight must fit into the session: reserve a full pull budget on top of the hard limit.
 	const NLMISC::TGameCycle needed = (NLMISC::TGameCycle)_Config.FightPulls * (_Config.FightWindow + _Config.FightSlack + _Config.FightRestDelay) + 1;
 	_EndCycle = std::max(_EndCycle, now + needed);
@@ -211,6 +354,7 @@ SEvent CFishingSession::crackLine(NLMISC::TGameCycle now, EEvent eventType)
 	{
 		_Phase = PhaseDone;
 		_Outcome = OutcomeLost;
+		_DrillStep = DrillNone;
 		return SEvent(eventType, OutcomeLost);
 	}
 	// The fish had a moment of quiet and takes back some strength, never past its starting stamina.
@@ -226,6 +370,7 @@ void CFishingSession::abort()
 
 	_Phase = PhaseDone;
 	_Outcome = OutcomeAborted;
+	_DrillStep = DrillNone;
 }
 
 /*
@@ -344,6 +489,58 @@ bool mpFamilyAllowed(const std::string &allowlist, uint32 familyId)
 			return true;
 	}
 	return false;
+}
+
+uint16 bandMinForQualityMax(sint32 qualityMax)
+{
+	const sint32 clamped = std::min(std::max(qualityMax, (sint32)50), (sint32)250);
+	return (uint16)(((clamped - 1) / 50) * 50 + 1);
+}
+
+uint16 applyBandQuality(sint32 natural, sint32 strikeBonus, sint32 bandMin, sint32 bandMax, uint16 rodQuality)
+{
+	sint32 low = std::min(std::max(bandMin, (sint32)1), (sint32)250);
+	sint32 high = std::min(std::max(bandMax, (sint32)1), (sint32)250);
+	if (low > high)
+		std::swap(low, high);
+	sint32 quality = natural + strikeBonus;
+	quality = std::min(std::max(quality, low), high);
+	return capCatchQuality(quality, rodQuality);
+}
+
+sint32 focusDrainForTicks(sint32 budget, float methodFactor, float drainSeconds, NLMISC::TGameCycle elapsedTicks)
+{
+	if (budget <= 0 || elapsedTicks == 0 || !(methodFactor > 0.0f) || !(drainSeconds > 0.0f))
+		return 0;
+	const double drained = (double)budget * (double)methodFactor * (double)elapsedTicks / ((double)drainSeconds * 10.0);
+	if (!(drained > 0.0))
+		return 0;
+	if (drained >= (double)budget)
+		return budget;
+	return (sint32)drained;
+}
+
+sint32 focusRefundAmount(sint32 drained, float ratio)
+{
+	if (drained <= 0 || !(ratio > 0.0f))
+		return 0;
+	if (ratio > 1.0f)
+		ratio = 1.0f;
+	return (sint32)((double)drained * (double)ratio);
+}
+
+NLMISC::TGameCycle fightBudgetTicks(const SConfig &config)
+{
+	const sint32 pulls = config.FightPulls < 0 ? 0 : config.FightPulls;
+	const unsigned long long steps = config.DrillStanzas ? (unsigned long long)pulls * 10ULL : (unsigned long long)pulls;
+	if (steps == 0)
+		return 0;
+	const unsigned long long stepBudget = (unsigned long long)config.FightWindow + (unsigned long long)config.FightSlack + (unsigned long long)config.FightRestDelay;
+	const unsigned long long total = steps * stepBudget;
+	// Saturate so 'now + needed' keeps room in the 32-bit game cycle, even with extreme CVars.
+	if (total > 2000000000ULL)
+		return (NLMISC::TGameCycle)2000000000UL;
+	return (NLMISC::TGameCycle)total;
 }
 
 bool parseSpotLine(const std::string &line, SSpotLine &spot, std::string &error)

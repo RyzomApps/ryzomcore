@@ -1716,6 +1716,40 @@ bool addParam(const std::string &paramStr, std::vector<TBrickParam::IIdPtr> &Par
 		// $*STRUCT CSBrickParamConsumeItem TBrickParam::TA_CONSUME
 		Params.push_back(new CSBrickParamConsumeItem(tail));
 		break;
+
+	/************************************************************************/
+	/* Fishing Params                                                        */
+	/************************************************************************/
+	case TBrickParam::FI_QUALITY:
+		// $*STRUCT CSBrickParamFishingQuality TBrickParam::FI_QUALITY
+		// $*-i sint32 Quality // cast band max (50..250, raw-material grade ceiling)
+		Params.push_back(new CSBrickParamFishingQuality(tail));
+		break;
+	case TBrickParam::FI_STRIKE_WINDOW:
+		// $*STRUCT CSBrickParamFishingStrikeWindow TBrickParam::FI_STRIKE_WINDOW
+		// $*-f float Factor // strike window multiplier (0.65..1.5)
+		Params.push_back(new CSBrickParamFishingStrikeWindow(tail));
+		break;
+	case TBrickParam::FI_STRIKE_QUALITY:
+		// $*STRUCT CSBrickParamFishingStrikeQuality TBrickParam::FI_STRIKE_QUALITY
+		// $*-i sint32 Quality // bonus hook quality added to the landed fish
+		Params.push_back(new CSBrickParamFishingStrikeQuality(tail));
+		break;
+	case TBrickParam::FI_REEL:
+		// $*STRUCT CSBrickParamFishingReel TBrickParam::FI_REEL
+		// $*-i sint32 Progress // Reel in progress removed from the fish (1..10)
+		Params.push_back(new CSBrickParamFishingReel(tail));
+		break;
+	case TBrickParam::FI_GIVE:
+		// $*STRUCT CSBrickParamFishingGive TBrickParam::FI_GIVE
+		// $*-i sint32 Progress // Give line progress removed from the fish (1..10)
+		Params.push_back(new CSBrickParamFishingGive(tail));
+		break;
+	case TBrickParam::FI_CHUM:
+		// $*STRUCT CSBrickParamFishingChum TBrickParam::FI_CHUM
+		// $*-i sint32 Grade // Chum technique grade (1..5)
+		Params.push_back(new CSBrickParamFishingChum(tail));
+		break;
 	}
 
 	if (Params.size() == nbParamsBefore)

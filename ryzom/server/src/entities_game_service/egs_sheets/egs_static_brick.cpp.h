@@ -168,8 +168,15 @@ public:
 		TA_MOUNT,
 		TA_UNMOUNT,
 		TA_CONSUME,
+		// Fishing params (FI-56)
+		FI_QUALITY,
+		FI_STRIKE_WINDOW,
+		FI_STRIKE_QUALITY,
+		FI_REEL,
+		FI_GIVE,
+		FI_CHUM,
 		NUM_VALUES,
-		BAD_VALUE= NUM_VALUES
+		BAD_VALUE = NUM_VALUES
 	};
 
 	class IId : public NLMISC::CRefCount
@@ -347,6 +354,36 @@ public:
 		if (copyOfStr=="ta_mount") {_Value=TA_MOUNT; return *this;}
 		if (copyOfStr=="ta_unmount") {_Value=TA_UNMOUNT; return *this;}
 		if (copyOfStr=="ta_consume") {_Value=TA_CONSUME; return *this;}
+		if (copyOfStr == "fi_quality")
+		{
+			_Value = FI_QUALITY;
+			return *this;
+		}
+		if (copyOfStr == "fi_strike_window")
+		{
+			_Value = FI_STRIKE_WINDOW;
+			return *this;
+		}
+		if (copyOfStr == "fi_strike_quality")
+		{
+			_Value = FI_STRIKE_QUALITY;
+			return *this;
+		}
+		if (copyOfStr == "fi_reel")
+		{
+			_Value = FI_REEL;
+			return *this;
+		}
+		if (copyOfStr == "fi_give")
+		{
+			_Value = FI_GIVE;
+			return *this;
+		}
+		if (copyOfStr == "fi_chum")
+		{
+			_Value = FI_CHUM;
+			return *this;
+		}
 
 		_Value=BAD_VALUE;
 		return *this;
@@ -5698,6 +5735,202 @@ struct CSBrickParamModMagicProtection : public TBrickParam::IId
 		ModifierConstant=(float)atof(args[2].c_str());
 		Duration=(float)atof(args[3].c_str());
 		
+		return *this;
+	}
+};
+
+/*
+ * Fishing action parameters (FI-56, Fishing Stanzas and Credits.md section 2).
+ * One value per property; the phrase clamps out-of-range values with a warning.
+ */
+struct CSBrickParamFishingQuality : public TBrickParam::IId
+{
+	// cast band max (50..250, raw-material grade ceiling)
+	sint32 Quality;
+
+	CSBrickParamFishingQuality()
+	    : Quality(0)
+	{
+		_Id = TBrickParam::FI_QUALITY;
+	}
+
+	CSBrickParamFishingQuality(const std::string &str)
+	{
+		*this = CSBrickParamFishingQuality();
+		*this = str;
+	}
+
+	const CSBrickParamFishingQuality &operator=(const std::string &input)
+	{
+		std::vector<std::string> args;
+		convertInput(args, input);
+
+		if (args.size() != 1)
+			return *this;
+		if (!NLMISC::fromString(args[0], Quality))
+			return *this;
+
+		ParsedOk = true;
+		return *this;
+	}
+};
+
+struct CSBrickParamFishingStrikeWindow : public TBrickParam::IId
+{
+	// strike window multiplier (0.65..1.5)
+	float Factor;
+
+	CSBrickParamFishingStrikeWindow()
+	    : Factor(1.0f)
+	{
+		_Id = TBrickParam::FI_STRIKE_WINDOW;
+	}
+
+	CSBrickParamFishingStrikeWindow(const std::string &str)
+	{
+		*this = CSBrickParamFishingStrikeWindow();
+		*this = str;
+	}
+
+	const CSBrickParamFishingStrikeWindow &operator=(const std::string &input)
+	{
+		std::vector<std::string> args;
+		convertInput(args, input);
+
+		if (args.size() != 1)
+			return *this;
+		if (!NLMISC::fromString(args[0], Factor))
+			return *this;
+
+		ParsedOk = true;
+		return *this;
+	}
+};
+
+struct CSBrickParamFishingStrikeQuality : public TBrickParam::IId
+{
+	// bonus hook quality added to the landed fish
+	sint32 Quality;
+
+	CSBrickParamFishingStrikeQuality()
+	    : Quality(0)
+	{
+		_Id = TBrickParam::FI_STRIKE_QUALITY;
+	}
+
+	CSBrickParamFishingStrikeQuality(const std::string &str)
+	{
+		*this = CSBrickParamFishingStrikeQuality();
+		*this = str;
+	}
+
+	const CSBrickParamFishingStrikeQuality &operator=(const std::string &input)
+	{
+		std::vector<std::string> args;
+		convertInput(args, input);
+
+		if (args.size() != 1)
+			return *this;
+		if (!NLMISC::fromString(args[0], Quality))
+			return *this;
+
+		ParsedOk = true;
+		return *this;
+	}
+};
+
+struct CSBrickParamFishingReel : public TBrickParam::IId
+{
+	// Reel in progress removed from the fish (1..10)
+	sint32 Progress;
+
+	CSBrickParamFishingReel()
+	    : Progress(1)
+	{
+		_Id = TBrickParam::FI_REEL;
+	}
+
+	CSBrickParamFishingReel(const std::string &str)
+	{
+		*this = CSBrickParamFishingReel();
+		*this = str;
+	}
+
+	const CSBrickParamFishingReel &operator=(const std::string &input)
+	{
+		std::vector<std::string> args;
+		convertInput(args, input);
+
+		if (args.size() != 1)
+			return *this;
+		if (!NLMISC::fromString(args[0], Progress))
+			return *this;
+
+		ParsedOk = true;
+		return *this;
+	}
+};
+
+struct CSBrickParamFishingGive : public TBrickParam::IId
+{
+	// Give line progress removed from the fish (1..10)
+	sint32 Progress;
+
+	CSBrickParamFishingGive()
+	    : Progress(1)
+	{
+		_Id = TBrickParam::FI_GIVE;
+	}
+
+	CSBrickParamFishingGive(const std::string &str)
+	{
+		*this = CSBrickParamFishingGive();
+		*this = str;
+	}
+
+	const CSBrickParamFishingGive &operator=(const std::string &input)
+	{
+		std::vector<std::string> args;
+		convertInput(args, input);
+
+		if (args.size() != 1)
+			return *this;
+		if (!NLMISC::fromString(args[0], Progress))
+			return *this;
+
+		ParsedOk = true;
+		return *this;
+	}
+};
+
+struct CSBrickParamFishingChum : public TBrickParam::IId
+{
+	// Chum technique grade (1..5)
+	sint32 Grade;
+
+	CSBrickParamFishingChum()
+	    : Grade(1)
+	{
+		_Id = TBrickParam::FI_CHUM;
+	}
+
+	CSBrickParamFishingChum(const std::string &str)
+	{
+		*this = CSBrickParamFishingChum();
+		*this = str;
+	}
+
+	const CSBrickParamFishingChum &operator=(const std::string &input)
+	{
+		std::vector<std::string> args;
+		convertInput(args, input);
+
+		if (args.size() != 1)
+			return *this;
+		if (!NLMISC::fromString(args[0], Grade))
+			return *this;
+
+		ParsedOk = true;
 		return *this;
 	}
 };

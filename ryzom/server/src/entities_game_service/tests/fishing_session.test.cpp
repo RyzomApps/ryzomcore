@@ -575,3 +575,322 @@ TEST(FishingBaitAllowlist, ParsingStaysFailClosedOnJunkAndEmptyLists)
 	EXPECT_FLOAT_EQ(1.2f, baitQualityFactor(250, 0.2f));
 	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 248));
 }
+
+// FI-56: config for the Run/Rest action-stanza drill. Progress starts at FightPulls * 10.
+static SConfig makeActionDrillConfig(sint32 pulls = 2, sint32 maxMissed = 1, sint32 recovery = 0)
+{
+	SConfig config = makeDrillConfig(pulls, maxMissed, recovery);
+	config.DrillStanzas = true;
+	return config;
+}
+
+TEST(FishingActionStanzas, StrikeGradeScalesWindowAndAddsQuality)
+{
+	{
+		// Hard strike: window x0.65 of 15 ticks = 10 ticks; bite at 10 -> accepted through 23.
+		SConfig config = makeConfig();
+		config.DrillStanzas = true;
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		SActionParams hard;
+		hard.StrikeWindowFactor = 0.65f;
+		hard.StrikeQuality = 30;
+		EXPECT_EQ(OutcomeSpooked, session.onAction(ActionStrike, hard, 24).Outcome);
+	}
+	{
+		SConfig config = makeConfig();
+		config.DrillStanzas = true;
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		SActionParams hard;
+		hard.StrikeWindowFactor = 0.65f;
+		hard.StrikeQuality = 30;
+		EXPECT_EQ(OutcomeLanded, session.onAction(ActionStrike, hard, 23).Outcome);
+		EXPECT_EQ(30, session.strikeQualityBonus());
+	}
+	{
+		// Easy strike: window x1.5 of 15 = 23 ticks; the update timeout waits for it.
+		SConfig config = makeConfig();
+		config.DrillStanzas = true;
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		EXPECT_EQ(EventNone, session.update(28).Type); // past base 15+slack, inside easy window
+		EXPECT_EQ(PhaseBite, session.phase());
+		SActionParams easy;
+		easy.StrikeWindowFactor = 1.5f;
+		EXPECT_EQ(OutcomeLanded, session.onAction(ActionStrike, easy, 36).Outcome);
+	}
+	{
+		SConfig config = makeConfig();
+		config.DrillStanzas = true;
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		const SEvent spooked = session.update(37);
+		EXPECT_EQ(EventOutcome, spooked.Type);
+		EXPECT_EQ(OutcomeSpooked, spooked.Outcome);
+	}
+}
+
+TEST(FishingActionStanzas, RunRestAlternationSubtractsProgressAndLands)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeActionDrillConfig(2, 1, 0), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+
+	SActionParams params;
+	const SEvent start = session.onAction(ActionStrike, params, 20);
+	EXPECT_EQ(EventDrillRunStarted, start.Type);
+	EXPECT_EQ(PhaseDrill, session.phase());
+	EXPECT_EQ(DrillRun, session.drillStep());
+	EXPECT_EQ(20, session.fishStamina()); // FightPulls 2 * 10
+	EXPECT_EQ(0, session.pullsDone());
+	EXPECT_EQ(30u, session.pullWindowEndCycle());
+
+	// Give line answers Run: progress 5 removes 5, the next window is Rest after the rest delay.
+	params.GiveProgress = 5;
+	const SEvent give = session.onAction(ActionGive, params, 30);
+	EXPECT_EQ(EventNone, give.Type);
+	EXPECT_EQ(15, session.fishStamina());
+	EXPECT_EQ(1, session.pullsDone());
+	EXPECT_EQ(DrillRest, session.drillStep());
+	EXPECT_EQ(0u, session.pullWindowEndCycle());
+	EXPECT_EQ(EventNone, session.update(34).Type);
+
+	const SEvent rest = session.update(35);
+	EXPECT_EQ(EventDrillRestStarted, rest.Type);
+	EXPECT_EQ(DrillRest, session.drillStep());
+	EXPECT_EQ(45u, session.pullWindowEndCycle());
+
+	// Reel in answers Rest: progress 10 removes 10, the next window is Run again.
+	params.ReelProgress = 10;
+	EXPECT_EQ(EventNone, session.onAction(ActionReel, params, 40).Type);
+	EXPECT_EQ(5, session.fishStamina());
+	EXPECT_EQ(2, session.pullsDone());
+	EXPECT_EQ(DrillRun, session.drillStep());
+	const SEvent runAgain = session.update(45);
+	EXPECT_EQ(EventDrillRunStarted, runAgain.Type);
+
+	// The last Give lands the fish at progress <= 0.
+	const SEvent landed = session.onAction(ActionGive, params, 50);
+	EXPECT_EQ(EventStrikeResult, landed.Type);
+	EXPECT_EQ(OutcomeLanded, landed.Outcome);
+	EXPECT_EQ(PhaseDone, session.phase());
+	EXPECT_EQ(DrillNone, session.drillStep());
+	EXPECT_EQ(0, session.fishStamina());
+}
+
+TEST(FishingActionStanzas, WrongStanzaAndMissedWindowStrainTheLine)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeActionDrillConfig(2, 2, 0), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	SActionParams params;
+	ASSERT_EQ(EventDrillRunStarted, session.onAction(ActionStrike, params, 20).Type);
+
+	// Reel while the fish runs: wrong stanza, one line strain, no progress, window closes.
+	const SEvent wrong = session.onAction(ActionReel, params, 25);
+	EXPECT_EQ(EventDrillLineStrain, wrong.Type);
+	EXPECT_EQ(1, session.lineHealth());
+	EXPECT_EQ(20, session.fishStamina());
+	EXPECT_EQ(0, session.pullsDone());
+	EXPECT_EQ(DrillRun, session.drillStep());
+	EXPECT_EQ(0u, session.pullWindowEndCycle());
+
+	// After the rest the same Run window opens; missing it strains again and loses at health < 0.
+	EXPECT_EQ(EventDrillRunStarted, session.update(30).Type);
+	EXPECT_EQ(EventDrillLineStrain, session.update(44).Type);
+	EXPECT_EQ(0, session.lineHealth());
+	EXPECT_EQ(EventDrillRunStarted, session.update(49).Type);
+	const SEvent lost = session.update(63);
+	EXPECT_EQ(EventOutcome, lost.Type);
+	EXPECT_EQ(OutcomeLost, lost.Outcome);
+}
+
+TEST(FishingActionStanzas, StaminaRefusalGivesNoProgressAndNoToggle)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeActionDrillConfig(2, 1, 0), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	SActionParams params;
+	ASSERT_EQ(EventDrillRunStarted, session.onAction(ActionStrike, params, 20).Type);
+
+	params.StaminaAvailable = false;
+	params.GiveProgress = 5;
+	EXPECT_EQ(EventNone, session.onAction(ActionGive, params, 25).Type);
+	EXPECT_EQ(20, session.fishStamina());
+	EXPECT_EQ(0, session.pullsDone());
+	EXPECT_EQ(DrillRun, session.drillStep());
+	EXPECT_EQ(30u, session.pullWindowEndCycle());
+
+	// With stamina the same click answers the window.
+	params.StaminaAvailable = true;
+	EXPECT_EQ(EventNone, session.onAction(ActionGive, params, 26).Type);
+	EXPECT_EQ(15, session.fishStamina());
+	EXPECT_EQ(1, session.pullsDone());
+}
+
+TEST(FishingActionStanzas, ReelInWaitingCancelsWithoutProgress)
+{
+	SConfig config = makeConfig();
+	config.DrillStanzas = true;
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(config, 0, 10));
+	SActionParams params;
+	// Give line while waiting is ignored; reel cancels the cast.
+	EXPECT_EQ(EventNone, session.onAction(ActionGive, params, 5).Type);
+	EXPECT_EQ(PhaseWaiting, session.phase());
+	const SEvent cancel = session.onAction(ActionReel, params, 6);
+	EXPECT_EQ(EventOutcome, cancel.Type);
+	EXPECT_EQ(OutcomeAborted, cancel.Outcome);
+	EXPECT_EQ(PhaseDone, session.phase());
+}
+
+TEST(FishingActionStanzas, StrikeWithoutStaminaKeepsTheBiteWindowOpen)
+{
+	SConfig config = makeConfig();
+	config.DrillStanzas = true;
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(config, 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	SActionParams params;
+	params.StaminaAvailable = false;
+	params.StrikeQuality = 15;
+	EXPECT_EQ(EventNone, session.onAction(ActionStrike, params, 12).Type);
+	EXPECT_EQ(PhaseBite, session.phase());
+	EXPECT_EQ(0, session.strikeQualityBonus());
+	params.StaminaAvailable = true;
+	EXPECT_EQ(OutcomeLanded, session.onAction(ActionStrike, params, 13).Outcome);
+	EXPECT_EQ(15, session.strikeQualityBonus());
+}
+
+TEST(FishingQualityBand, BandMinFollowsRawMaterialGrades)
+{
+	EXPECT_EQ((uint16)1, bandMinForQualityMax(50));
+	EXPECT_EQ((uint16)51, bandMinForQualityMax(100));
+	EXPECT_EQ((uint16)101, bandMinForQualityMax(150));
+	EXPECT_EQ((uint16)151, bandMinForQualityMax(200));
+	EXPECT_EQ((uint16)201, bandMinForQualityMax(250));
+	EXPECT_EQ((uint16)1, bandMinForQualityMax(10)); // clamped to 50
+	EXPECT_EQ((uint16)201, bandMinForQualityMax(300)); // clamped to 250
+}
+
+TEST(FishingQualityBand, ApplyBandClampsThenCapsAtRodQuality)
+{
+	EXPECT_EQ((uint16)51, applyBandQuality(10, 0, 51, 100, 0));
+	EXPECT_EQ((uint16)100, applyBandQuality(200, 10, 51, 100, 0));
+	EXPECT_EQ((uint16)60, applyBandQuality(30, 30, 51, 100, 0));
+	EXPECT_EQ((uint16)60, applyBandQuality(30, 30, 51, 100, 80));
+	EXPECT_EQ((uint16)80, applyBandQuality(90, 0, 51, 100, 80));
+	EXPECT_EQ((uint16)51, applyBandQuality(1, 0, 51, 100, 60));
+	// Swapped or out-of-range band bounds are normalised and stay in 1..250.
+	EXPECT_EQ((uint16)51, applyBandQuality(0, 0, 100, 51, 0));
+	EXPECT_EQ((uint16)250, applyBandQuality(999, 0, 1, 999, 0));
+}
+
+TEST(FishingFocus, DrainAndRefundMath)
+{
+	EXPECT_EQ(0, focusDrainForTicks(20, 1.0f, 8.0f, 0));
+	EXPECT_EQ(0, focusDrainForTicks(0, 1.0f, 8.0f, 80));
+	EXPECT_EQ(0, focusDrainForTicks(20, 0.0f, 8.0f, 80));
+	EXPECT_EQ(0, focusDrainForTicks(20, 1.0f, 0.0f, 80));
+	EXPECT_EQ(10, focusDrainForTicks(20, 1.0f, 8.0f, 40)); // half of 8 s = 10 focus
+	EXPECT_EQ(20, focusDrainForTicks(20, 1.0f, 8.0f, 80));
+	EXPECT_EQ(20, focusDrainForTicks(20, 1.5f, 8.0f, 80)); // capped at the budget
+	EXPECT_EQ(20, focusDrainForTicks(20, 1.0f, 8.0f, 10000));
+
+	EXPECT_EQ(0, focusRefundAmount(0, 0.25f));
+	EXPECT_EQ(0, focusRefundAmount(20, 0.0f));
+	EXPECT_EQ(0, focusRefundAmount(20, -1.0f));
+	EXPECT_EQ(5, focusRefundAmount(20, 0.25f));
+	EXPECT_EQ(2, focusRefundAmount(10, 0.25f)); // floored
+	EXPECT_EQ(20, focusRefundAmount(20, 2.0f)); // ratio clamped to 1
+}
+
+TEST(FishingActionStanzas, FightBudgetCoversLegacyAndActionDrill)
+{
+	SConfig legacy = makeDrillConfig(2); // window 10 + slack 3 + rest 5 = 18 per step
+	EXPECT_FALSE(legacy.DrillStanzas);
+	EXPECT_EQ(36u, fightBudgetTicks(legacy));
+
+	SConfig action = makeActionDrillConfig(2);
+	EXPECT_TRUE(action.DrillStanzas);
+	EXPECT_EQ(360u, fightBudgetTicks(action)); // 2 * 10 progress steps * 18
+
+	SConfig huge = action;
+	huge.FightPulls = 100;
+	huge.FightWindow = 1000000;
+	huge.FightSlack = 1000000;
+	huge.FightRestDelay = 1000000;
+	EXPECT_EQ(2000000000u, fightBudgetTicks(huge)); // saturates instead of wrapping
+}
+
+TEST(FishingActionStanzas, ActionPhaseMatrixFollowsDesign)
+{
+	SActionParams params;
+	// Waiting: Give/Chum/Hold are ignored; Strike spooks.
+	{
+		SConfig config = makeConfig();
+		config.DrillStanzas = true;
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, 10));
+		EXPECT_EQ(EventNone, session.onAction(ActionGive, params, 2).Type);
+		EXPECT_EQ(EventNone, session.onAction(ActionChum, params, 3).Type);
+		EXPECT_EQ(EventNone, session.onAction(ActionHold, params, 4).Type);
+		EXPECT_EQ(PhaseWaiting, session.phase());
+		const SEvent spook = session.onAction(ActionStrike, params, 5);
+		EXPECT_EQ(EventStrikeResult, spook.Type);
+		EXPECT_EQ(OutcomeSpooked, spook.Outcome);
+	}
+	// Bite: a wrong stanza spooks.
+	{
+		SConfig config = makeConfig();
+		config.DrillStanzas = true;
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		const SEvent wrong = session.onAction(ActionGive, params, 12);
+		EXPECT_EQ(EventStrikeResult, wrong.Type);
+		EXPECT_EQ(OutcomeSpooked, wrong.Outcome);
+	}
+	// Drill Run expects Give; Reel strains the line.
+	{
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(makeActionDrillConfig(2, 2, 0), 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		ASSERT_EQ(EventDrillRunStarted, session.onAction(ActionStrike, params, 20).Type);
+		const SEvent wrong = session.onAction(ActionReel, params, 21);
+		EXPECT_EQ(EventDrillLineStrain, wrong.Type);
+		EXPECT_EQ(1, session.lineHealth());
+	}
+	// Drill Rest expects Reel; Give strains the line.
+	{
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(makeActionDrillConfig(1, 2, 0), 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		SActionParams give;
+		give.GiveProgress = 1;
+		ASSERT_EQ(EventDrillRunStarted, session.onAction(ActionStrike, params, 20).Type);
+		ASSERT_EQ(EventNone, session.onAction(ActionGive, give, 21).Type);
+		ASSERT_EQ(EventDrillRestStarted, session.update(30).Type);
+		const SEvent wrong = session.onAction(ActionGive, give, 31);
+		EXPECT_EQ(EventDrillLineStrain, wrong.Type);
+		EXPECT_EQ(1, session.lineHealth());
+	}
+}
+
+TEST(FishingActionStanzas, LegacyConfigStillUsesReClickPulls)
+{
+	// Default config (DrillStanzas false): Give/Reel stay ignored and Strike pulls still land.
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeDrillConfig(1, 1, 0), 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	ASSERT_EQ(EventDrillPullStarted, session.onAction(ActionStrike, 20).Type);
+	EXPECT_EQ(EventNone, session.onAction(ActionGive, 25).Type);
+	EXPECT_EQ(EventNone, session.onAction(ActionReel, 25).Type);
+	EXPECT_EQ(1, session.fishStamina());
+	EXPECT_EQ(OutcomeLanded, session.onAction(ActionStrike, 30).Outcome);
+}

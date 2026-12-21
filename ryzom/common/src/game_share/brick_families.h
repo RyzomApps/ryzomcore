@@ -567,9 +567,30 @@ namespace BRICK_FAMILIES
 	// *******
 	BeginFishing,
 	BeginFishingRoot = BeginFishing,
-	BFIA = BeginFishingRoot,
-	EndFishingRoot = BFIA,
-	EndFishing = EndFishingRoot,
+	BFIA = BeginFishingRoot, // Cast / wait
+	BFIS, // Strike
+	BFIR, // Reel in
+	BFIG, // Give line
+	BFIC, // Chum
+	EndFishingRoot = BFIC,
+
+	BeginFishingMandatory,
+	BFIAQ = BeginFishingMandatory, // Cast quality band
+	BFISS, // Strike grade
+	BFIRP, // Reel progress
+	BFIGT, // Give progress
+	BFICQ, // Chum grade
+	EndFishingMandatory = BFICQ,
+
+	BeginFishingCredit,
+	BFIAC = BeginFishingCredit, // FOCUS credit of a cast
+	BFISC, // STA credit of a strike
+	BFIRC, // STA credit of a reel
+	BFIGC, // STA credit of a give
+	BFICC, // FOCUS credit of a chum
+	EndFishingCredit = BFICC,
+
+	EndFishing = EndFishingCredit,
 
 		// HARVEST
 		// ********
@@ -772,6 +793,7 @@ namespace BRICK_FAMILIES
 			(family >= BeginHarvestMandatory && family <=EndHarvestMandatory) ||
 			(family >= BeginForageProspectionMandatory && family <=EndForageProspectionMandatory) ||
 			(family >= BeginForageExtractionMandatory && family <=EndForageExtractionMandatory) ||
+			(family >= BeginFishingMandatory && family <=EndFishingMandatory) ||
 			(family >= BeginPowerMandatory && family <=EndPowerMandatory)
 			);
 	}
@@ -801,6 +823,7 @@ namespace BRICK_FAMILIES
 			(family >= BeginHarvestCredit && family <=EndHarvestCredit) ||
 			(family >= BeginForageProspectionCredit && family <=EndForageProspectionCredit) ||
 			(family >= BeginForageExtractionCredit && family <=EndForageExtractionCredit) ||
+			(family >= BeginFishingCredit && family <=EndFishingCredit) ||
 			(family >= BeginMagicPowerCredit && family <=EndMagicPowerCredit)
 			);
 	}
