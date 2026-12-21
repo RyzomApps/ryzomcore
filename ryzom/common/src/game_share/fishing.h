@@ -123,6 +123,8 @@ struct SActionParams
 	sint32 GiveProgress;
 	/// Chum technique grade (1..5), used by the FI-57 chum action.
 	sint32 ChumGrade;
+	/// STA credit of the clicked action stanza (clamped >= 0 by the phrase build).
+	sint32 StaminaCost;
 	/// False refuses an otherwise accepted action without progress, toggle or strain.
 	bool StaminaAvailable;
 
@@ -132,10 +134,29 @@ struct SActionParams
 	    , ReelProgress(1)
 	    , GiveProgress(1)
 	    , ChumGrade(1)
+	    , StaminaCost(0)
 	    , StaminaAvailable(true)
 	{
 	}
 };
+
+/**
+ * True when 'action' is the expected answer in 'phase': Strike in Bite, Give/Reel in the
+ * action-stanza drill (Strike in the legacy drill), or Reel in Waiting (cancel the cast).
+ */
+bool isNominalAction(EAction action, EPhase phase, EDrillStep drillStep, bool drillStanzas);
+
+/**
+ * STA credit charged for the clicked action: the clicked SActionParams::StaminaCost for a
+ * nominal action, 0 for the free Waiting-cancel Reel and for every non-nominal action.
+ */
+sint32 actionStaminaCost(const SActionParams &params, EAction action, EPhase phase, EDrillStep drillStep, bool drillStanzas);
+
+/**
+ * Saturating game-cycle addition: 'now + ticks' clamped to the TGameCycle maximum, so an
+ * absolute deadline never wraps back into the past near the end of the 32-bit cycle.
+ */
+NLMISC::TGameCycle saturatingTickAdd(NLMISC::TGameCycle now, NLMISC::TGameCycle ticks);
 
 /// Timers of one fishing session, in game ticks (1 tick = 100 ms).
 struct SConfig
@@ -228,7 +249,7 @@ struct SChumState
 		if (active(now) && power <= Power)
 			return false;
 		Power = power;
-		EndCycle = now + durationTicks;
+		EndCycle = saturatingTickAdd(now, durationTicks);
 		return true;
 	}
 
@@ -400,7 +421,7 @@ sint32 focusRefundAmount(sint32 drained, float ratio);
 
 /**
  * FI-57: effective chum power of one chum item: item quality + 25 * (grade - 1), clamped to
- * 1..250. Grades below 1 count as 1, so a broken grade never yields a power below the range.
+ * 1..250. Grades are clamped to 1..5 before the step, so a broken grade never overflows it.
  */
 uint16 chumPowerFor(uint16 itemQuality, sint32 grade);
 

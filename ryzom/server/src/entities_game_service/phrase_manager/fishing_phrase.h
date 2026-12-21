@@ -23,6 +23,9 @@
 #include "game_share/fishing.h"
 #include "game_item_manager/game_item_ptr.h"
 
+#include <utility>
+#include <vector>
+
 namespace FISHING {
 /// True when the item counts as a fishing rod (CVar list or HARVEST_TOOL family).
 bool isAcceptableRod(const CGameItemPtr &item);
@@ -36,6 +39,7 @@ bool isAcceptableChum(const CGameItemPtr &item);
 
 class CFishingSpot;
 class CStaticLootSet;
+class CInventoryBase;
 
 /**
  * Fishing phrase: cast/wait/bite/strike/catch and the drill after a landed strike.
@@ -86,6 +90,10 @@ private:
 	/// Reset the character action/behaviour and abort the session if it is still active.
 	void cleanup();
 
+	/// Shared precondition of a running session: the caster is alive, out of the water, not in
+	/// melee, next to the spot and holding an acceptable rod. 'announce' sends the refusal.
+	bool sessionPreconditionsHold(CCharacter *player, CFishingSpot *spot, bool announce) const;
+
 	/// FI-56 focus drain while Waiting: removes the focus accumulated since cast start up to
 	/// 'now' (capped at the cast budget). Returns true once the player's focus reaches 0.
 	bool drainCastFocus(CCharacter *player, NLMISC::TGameCycle now);
@@ -106,6 +114,30 @@ private:
 	/// Used by build() to turn a re-click into the strike of the running session.
 	static CFishingPhrase *runningSession(const TDataSetRow &actorRowId);
 
+	/// Reset the phrase fields to their build defaults before parsing the clicked stanza.
+	void resetBuildState();
+	/// Map the root brick family/method to _Action/_Method and detect the legacy root-only phrase.
+	bool resolveRootAction(const CStaticBrick &root, bool singleBrick);
+	/// Sum Sabrina/FOCUS/STA credits and collect the graded FI_* effect params; false on bad balance.
+	bool collectBricks(const std::vector<const CStaticBrick *> &bricks);
+	/// Dispatch a clicked stanza to the running fishing session; true when it claimed the build.
+	bool dispatchRunningAction();
+	/// Resolve the idle cast/chum target spot and regional skill branch.
+	void resolveIdleTarget();
+
+	/// Warn when the clicked stanza is not the expected answer for the current session phase.
+	void announceWrongStanza(FISHING::EAction action, FISHING::EPhase phase, bool actionStanzas) const;
+	/// Charge the clicked stanza's STA credit for an accepted action.
+	void chargeStamina(CCharacter *player, sint32 staminaCost);
+	/// Send the mid-fight reel stroke (EXTRACTING_END + EXTRACTING level 0) for an accepted pull.
+	void sendReelStroke();
+
+	/// FI-56: refund a share of the drained cast focus on a landed catch, capped at max focus.
+	void refundCastFocus(CCharacter *player);
+	/// Roll the loot entries of a landed catch into the player's bag; returns the granted fish
+	/// (sheet, quality), sets bestQuality and bagFull; empty means nothing landed.
+	std::vector<std::pair<NLMISC::CSheetId, sint32>> grantCatch(CCharacter *player, const CInventoryBase *bag, const CStaticLootSet &lootSet, const CGameItemPtr &rod, sint32 &bestQuality, bool &bagFull);
+
 	/// Chance that a fish takes the bait on this cast: CVar base plus skill and spot richness
 	/// bonuses, multiplied by the stage-4 condition factors, clamped to 0..1.
 	float biteChance(const CFishingSpot &spot, const CCharacter *player) const;
@@ -115,8 +147,9 @@ private:
 	/// the stage-1 chance stays untouched until a shard tunes the lists.
 	float biteConditionFactor(const CCharacter &player) const;
 
-	/// A landed catch: roll the spot loot table, put the fish in the bag, take the stock,
-	/// report the XP and wear the rod. Does nothing when the bag has no free slot.
+	/// A landed catch: claim the spot stock, roll the loot set, put the fish in the bag, report
+	/// the XP and wear the rod. Refused without a catch when the stock is empty, the rod is gone
+	/// or the bag has no free slot.
 	void landCatch(CCharacter *player, CFishingSpot *spot);
 
 	/// Map one session event to its chat message, loot grant or fight message (shared by update()
@@ -150,8 +183,6 @@ private:
 	bool _HasBand;
 	sint32 _BandMin;
 	sint32 _BandMax;
-	/// STA credit of one accepted Strike/Reel/Give.
-	sint32 _StaminaCost;
 	/// Upstream FOCUS drain while Waiting (budget = BFIAC FOCUS credit; legacy casts pay upfront).
 	NLMISC::TGameCycle _FocusDrainStartCycle;
 	sint32 _FocusDrained;

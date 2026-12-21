@@ -36,6 +36,10 @@ using namespace std;
 CFishingSpotManager *CFishingSpotManager::_Instance = NULL;
 
 namespace {
+// Cap on the primitive tree walk in parsePrimitive: a deep or malformed leveldesign tree must
+// not exhaust the EGS init stack.
+const uint32 MaxPrimitiveDepth = 64;
+
 // FI-65: whitelist keys of CRyzomTime::EWeather, same names as FishingBiteWeatherModifiers.
 const char *weatherKeyName(CRyzomTime::EWeather weather)
 {
@@ -157,7 +161,7 @@ bool CFishingSpotManager::init()
 
 	const CPrimitivesParser::TPrimitivesList &primsList = CPrimitivesParser::getInstance().getPrimitives();
 	for (CPrimitivesParser::TPrimitivesList::const_iterator it = primsList.begin(); it != primsList.end(); ++it)
-		parsePrimitive(it->Primitive.RootNode);
+		parsePrimitive(it->Primitive.RootNode, 0);
 
 	// FI-64: publish the initially active spots of every region (inactive candidates stay
 	// without a mirror entity until a rotation picks them). With the default CVars (count 0)
@@ -171,10 +175,15 @@ bool CFishingSpotManager::init()
 	return !_AllSpots.empty();
 }
 
-bool CFishingSpotManager::parsePrimitive(const NLLIGO::IPrimitive *node)
+bool CFishingSpotManager::parsePrimitive(const NLLIGO::IPrimitive *node, uint32 depth)
 {
 	if (!node)
 		return false;
+	if (depth > MaxPrimitiveDepth)
+	{
+		nlwarning("<CFishingSpotManager::parsePrimitive> primitive tree deeper than %u levels, ignored", MaxPrimitiveDepth);
+		return false;
+	}
 
 	string className;
 	if (node->getPropertyByName("class", className) && className == "fishing_spot")
@@ -210,7 +219,7 @@ bool CFishingSpotManager::parsePrimitive(const NLLIGO::IPrimitive *node)
 	{
 		const NLLIGO::IPrimitive *child = NULL;
 		if (node->getChild(child, i) && child)
-			parsePrimitive(child);
+			parsePrimitive(child, depth + 1);
 	}
 	return true;
 }

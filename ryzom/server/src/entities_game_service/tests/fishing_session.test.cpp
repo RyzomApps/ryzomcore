@@ -735,6 +735,41 @@ TEST(FishingActionStanzas, StaminaRefusalGivesNoProgressAndNoToggle)
 	EXPECT_EQ(1, session.pullsDone());
 }
 
+TEST(FishingActionStanzas, ClickedStaminaCostIsChargedExceptWaitingCancel)
+{
+	// FI-56 / network review: the clicked stanza cost travels in SActionParams and every
+	// accepted nominal action pays it; only the Waiting-cancel Reel stays free.
+	SActionParams defaults;
+	EXPECT_EQ(0, defaults.StaminaCost);
+
+	SActionParams params;
+	params.StaminaCost = 15;
+	EXPECT_TRUE(isNominalAction(ActionStrike, PhaseBite, DrillNone, true));
+	EXPECT_EQ(15, actionStaminaCost(params, ActionStrike, PhaseBite, DrillNone, true));
+	EXPECT_EQ(15, actionStaminaCost(params, ActionGive, PhaseDrill, DrillRun, true));
+	EXPECT_EQ(15, actionStaminaCost(params, ActionReel, PhaseDrill, DrillRest, true));
+	EXPECT_EQ(0, actionStaminaCost(params, ActionReel, PhaseDrill, DrillRun, true));
+	EXPECT_EQ(0, actionStaminaCost(params, ActionGive, PhaseBite, DrillNone, true));
+
+	EXPECT_TRUE(isNominalAction(ActionReel, PhaseWaiting, DrillNone, true));
+	EXPECT_EQ(0, actionStaminaCost(params, ActionReel, PhaseWaiting, DrillNone, true));
+
+	// A negative cost never turns into stamina gain; the phrase clamps it to 0 in build().
+	params.StaminaCost = -5;
+	EXPECT_EQ(0, actionStaminaCost(params, ActionStrike, PhaseBite, DrillNone, true));
+
+	// Legacy root-only drill expects Strike, not Give/Reel.
+	params.StaminaCost = 15;
+	EXPECT_TRUE(isNominalAction(ActionStrike, PhaseDrill, DrillNone, false));
+	EXPECT_EQ(15, actionStaminaCost(params, ActionStrike, PhaseDrill, DrillNone, false));
+	EXPECT_EQ(0, actionStaminaCost(params, ActionGive, PhaseDrill, DrillRun, false));
+
+	// The running phrase receives the clicked cost through a copy of the action params.
+	params.StaminaCost = 30;
+	const SActionParams carried = params;
+	EXPECT_EQ(30, carried.StaminaCost);
+}
+
 TEST(FishingActionStanzas, ReelInWaitingCancelsWithoutProgress)
 {
 	SConfig config = makeConfig();
@@ -828,6 +863,20 @@ TEST(FishingActionStanzas, FightBudgetCoversLegacyAndActionDrill)
 	huge.FightSlack = 1000000;
 	huge.FightRestDelay = 1000000;
 	EXPECT_EQ(2000000000u, fightBudgetTicks(huge)); // saturates instead of wrapping
+}
+
+TEST(FishingSession, DeadlinesSaturateAtGameCycleMax)
+{
+	const TGameCycle maxCycle = std::numeric_limits<TGameCycle>::max();
+	EXPECT_EQ((TGameCycle)15, saturatingTickAdd(10, 5));
+	EXPECT_EQ(maxCycle, saturatingTickAdd(maxCycle - 5, 10)); // no wrap around the 32-bit cycle
+
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeConfig(50, 5, 300), maxCycle - 20, 10));
+	EXPECT_EQ(maxCycle - 10, session.biteCycle());
+	EXPECT_EQ(maxCycle, session.endCycle()); // now + MaxDuration saturates instead of wrapping
+	// The bite still opens at its absolute cycle instead of the session expiring via a wrapped end.
+	EXPECT_EQ(EventBiteStarted, session.update(maxCycle - 10).Type);
 }
 
 TEST(FishingActionStanzas, ActionPhaseMatrixFollowsDesign)
@@ -1062,6 +1111,7 @@ TEST(FishingChum, PowerAddsGradeStepAndClampsTo1To250)
 	EXPECT_EQ((uint16)250, chumPowerFor(200, 5)); // 200 + 100 = 300 clamps to 250
 	EXPECT_EQ((uint16)1, chumPowerFor(0, 0)); // broken grades count as 1
 	EXPECT_EQ((uint16)1, chumPowerFor(0, -4));
+	EXPECT_EQ((uint16)200, chumPowerFor(100, 2000000000)); // extreme grade clamps to 5 before scaling
 }
 
 TEST(FishingChum, BiteFactorAndQualityBonusFollowCapturedPower)
@@ -1141,6 +1191,14 @@ TEST(FishingChum, StateAppliesRefreshesReplacesAndExpires)
 	// expire() on an active buff keeps it.
 	state.expire(5500);
 	EXPECT_EQ((uint16)50, state.power(5500));
+
+	// The end cycle saturates at the game-cycle maximum instead of wrapping into the past.
+	const TGameCycle maxCycle = std::numeric_limits<TGameCycle>::max();
+	SChumState capped;
+	ASSERT_TRUE(capped.apply(100, 1000, maxCycle - 10));
+	EXPECT_EQ(maxCycle, capped.EndCycle);
+	EXPECT_TRUE(capped.active(maxCycle - 1));
+	EXPECT_FALSE(capped.active(maxCycle));
 }
 
 // Mirrors the FishingChumFamilies CVar default: the bait families plus the blood families of

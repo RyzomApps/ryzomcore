@@ -162,7 +162,8 @@ private:
 	}
 	~CFishingSpotManager();
 
-	bool parsePrimitive(const NLLIGO::IPrimitive *node);
+	/// Recursive load of a primitive tree; capped at 64 levels so malformed data cannot exhaust the stack.
+	bool parsePrimitive(const NLLIGO::IPrimitive *node, uint32 depth);
 	bool addSpot(const FISHING::SSpotDef &spot);
 
 	// FI-64: read the rotation CVars (range-checked) and re-apply the per-region selection

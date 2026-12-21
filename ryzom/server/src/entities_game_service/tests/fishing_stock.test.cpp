@@ -77,6 +77,16 @@ TEST(FishingStock, RefillHappensAfterExactlyRespawnTicks)
 	EXPECT_EQ(2, state.Stock);
 }
 
+TEST(FishingStock, TwoCastSessionsOnTheLastStockOnlyOneLanding)
+{
+	// Two sessions can be active on a one-stock spot; landCatch claims the stock before granting
+	// the fish, so the second consume returns false and that session must not land a catch.
+	SStockState state = makeStock(1, 1, 0);
+	EXPECT_TRUE(state.consume());
+	EXPECT_FALSE(state.consume());
+	EXPECT_EQ(0, state.Stock);
+}
+
 TEST(FishingStock, OnlyOnePointRefillsPerCooldownCycle)
 {
 	SStockState state = makeStock(1, 3, 4);
