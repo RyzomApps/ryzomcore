@@ -42,7 +42,7 @@ enum EAction
 	ActionReel,
 	/// FI-56: cast/wait stanza root (BFIA); starts a session when idle.
 	ActionCast,
-	/// FI-56: chum stanza root (BFIC); wired by FI-57.
+	/// FI-56: chum stanza root (BFIC); out-of-session chum, applied by FI-57.
 	ActionChum
 };
 
@@ -105,7 +105,7 @@ struct SActionParams
 	sint32 ReelProgress;
 	/// Progress removed from the fish in Run (1..10).
 	sint32 GiveProgress;
-	/// Chum technique grade (1..5); wired by FI-57.
+	/// Chum technique grade (1..5), used by the FI-57 chum action.
 	sint32 ChumGrade;
 	/// False refuses an otherwise accepted action without progress, toggle or strain.
 	bool StaminaAvailable;
@@ -178,6 +178,52 @@ struct SMethodProfile
 	    , ProgressFactor(1.0f)
 	    , QualityBias(0)
 	{
+	}
+};
+
+/// FI-57: chum state of one spot, shared by all players. Power 0 means no active chum.
+struct SChumState
+{
+	uint16 Power;
+	NLMISC::TGameCycle EndCycle;
+
+	SChumState()
+	    : Power(0)
+	    , EndCycle(0)
+	{
+	}
+
+	/// True when chum is active at 'now'.
+	bool active(NLMISC::TGameCycle now) const { return Power > 0 && now < EndCycle; }
+
+	/// Active power at 'now', 0 when inactive (captured by a cast for its effects).
+	uint16 power(NLMISC::TGameCycle now) const { return active(now) ? Power : 0; }
+
+	/**
+	 * Apply a new chum: refused (false, state untouched) when chum is active and 'power' is not
+	 * stronger than the active one. Otherwise the state takes the new power (replace if stronger,
+	 * an expired or empty state takes any power) and ends at 'now + durationTicks', so a stronger
+	 * chum also refreshes the duration. A zero power never applies.
+	 */
+	bool apply(uint16 power, NLMISC::TGameCycle durationTicks, NLMISC::TGameCycle now)
+	{
+		if (power == 0)
+			return false;
+		if (active(now) && power <= Power)
+			return false;
+		Power = power;
+		EndCycle = now + durationTicks;
+		return true;
+	}
+
+	/// Clear an expired chum so a finished buff leaves no stale state behind.
+	void expire(NLMISC::TGameCycle now)
+	{
+		if (Power > 0 && now >= EndCycle)
+		{
+			Power = 0;
+			EndCycle = 0;
+		}
 	}
 };
 
@@ -272,6 +318,25 @@ sint32 focusDrainForTicks(sint32 budget, float methodFactor, float drainSeconds,
 
 /// Focus refunded on a landed catch: floor(drained * ratio), ratio clamped to 0..1.
 sint32 focusRefundAmount(sint32 drained, float ratio);
+
+/**
+ * FI-57: effective chum power of one chum item: item quality + 25 * (grade - 1), clamped to
+ * 1..250. Grades below 1 count as 1, so a broken grade never yields a power below the range.
+ */
+uint16 chumPowerFor(uint16 itemQuality, sint32 grade);
+
+/**
+ * FI-57: relative bite chance factor of active chum power: 1.0 for a non-positive bonus,
+ * otherwise 1.0 + bonus * power / 250. Chum never lowers the chance.
+ */
+float chumBiteChanceFactor(uint16 power, float bonus);
+
+/**
+ * FI-57: catch quality bonus of active chum power: round(bonus * power / 250), 0 for a
+ * non-positive bonus. The caller adds it to the natural quality before the band clamp and
+ * caps the result at FishingChumMax and the rod quality.
+ */
+sint32 chumQualityBonus(uint16 power, float bonus);
 
 /**
  * Worst-case tick budget of a drill fight: FightPulls pull steps in the legacy drill, or

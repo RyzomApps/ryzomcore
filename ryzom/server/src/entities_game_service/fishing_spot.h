@@ -21,6 +21,7 @@
 #include "nel/misc/vector_2f.h"
 #include "nel/misc/sheet_id.h"
 #include "game_share/base_types.h"
+#include "game_share/fishing.h"
 
 #include <map>
 #include <string>
@@ -50,6 +51,17 @@ public:
 
 	/// Check the distance from a position (metres) against the spot radius plus the given range.
 	bool isInRange(const NLMISC::CVector2f &pos, float extraRange) const;
+
+	/// FI-57: apply a chum buff to this spot (shared by all players). Delegates the
+	/// apply/refresh/replace rules to the pure FISHING::SChumState. Returns false when the
+	/// active chum is not weaker than 'power'.
+	bool applyChum(uint16 power, NLMISC::TGameCycle durationTicks, NLMISC::TGameCycle now)
+	{
+		return _Chum.apply(power, durationTicks, now);
+	}
+
+	/// FI-57: active chum power on this spot at 'now' (0 when there is none).
+	uint16 chumPower(NLMISC::TGameCycle now) const { return _Chum.power(now); }
 
 	TDataSetRow rowId() const { return _RowId; }
 	const NLMISC::CVector2f &pos() const { return _Pos; }
@@ -81,6 +93,9 @@ private:
 	uint16 _MaxStock;
 	NLMISC::TGameCycle _RespawnTicks;
 	NLMISC::TGameCycle _RespawnCounter;
+
+	/// FI-57: spot-wide chum buff (power and absolute end cycle), expired in update().
+	FISHING::SChumState _Chum;
 };
 
 /**

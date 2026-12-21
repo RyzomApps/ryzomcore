@@ -88,6 +88,22 @@ CVariable<string> FishingMethodProfiles("egs", "FishingMethodProfiles",
     "float:1.0:1.0:1.0:1.0:0;bottom:1.25:1.3:0.85:1.25:15;lure:1.5:0.7:0.75:1.15:0", 0, true);
 
 /*
+ * FI-57 chum tuning. A chum click consumes one unit of a FishingChumFamilies raw material from
+ * the left hand and applies a spot-wide timed buff: bite chance x (1 + FishingChumBiteBonus *
+ * power / 250) and catch quality + FishingChumQualityBonus * power / 250 (capped at
+ * FishingChumMax). The chum default allowlist is the bait families plus the blood families of
+ * item_mp_family.typ: herbivore blood 287-294 (Mektoub..Cray), predator blood 433-452
+ * (Timari..Yetin).
+ */
+CVariable<string> FishingChumFamilies("egs", "FishingChumFamilies",
+    "Fishing: semicolon separated raw material mp family ids accepted as chum; an entry is one id or an inclusive 'from-to' range. Default: the bait families plus blood 287-294 and 433-452.",
+    "246;247;248;249;259;261;262;263-276;287-294;433-452", 0, true);
+CVariable<float> FishingChumBiteBonus("egs", "FishingChumBiteBonus", "Fishing: extra bite chance multiplier of full chum power (0 = off, 0..1)", 0.2f, 0, true);
+CVariable<float> FishingChumQualityBonus("egs", "FishingChumQualityBonus", "Fishing: catch quality bonus of full chum power (0 = off, 0..250)", 25.0f, 0, true);
+CVariable<float> FishingChumDurationSeconds("egs", "FishingChumDurationSeconds", "Fishing: duration of the spot chum buff (seconds)", 300.0f, 0, true);
+CVariable<sint32> FishingChumMax("egs", "FishingChumMax", "Fishing: upper bound of chum power and of the chum quality bonus (1..250)", 250, 0, true);
+
+/*
  * Stage-4 bite conditions (Mapping.md, section 5). Each list is 'key:factor' entries separated
  * by ';'; a key the current world state does not carry, an empty list or a malformed entry
  * yields no modifier (1.0). All four lists default to empty, so stage 1 behaviour is untouched
@@ -375,6 +391,18 @@ bool isAcceptableBait(const CGameItemPtr &item)
 		return false;
 	return FISHING::mpFamilyAllowed(FishingBaitFamilies.get(), (uint32)staticItem->Mp->Family);
 }
+
+bool isAcceptableChum(const CGameItemPtr &item)
+{
+	// FI-57: same shape as the bait rule but its own allowlist (bait families plus blood): a raw
+	// material is chum only when its mp family is on the FishingChumFamilies allowlist.
+	if (item == 0 || item->getStackSize() == 0)
+		return false;
+	const CStaticItem *staticItem = CSheets::getForm(item->getSheetId());
+	if (staticItem == 0 || staticItem->Family != ITEMFAMILY::RAW_MATERIAL || staticItem->Mp == 0)
+		return false;
+	return FISHING::mpFamilyAllowed(FishingChumFamilies.get(), (uint32)staticItem->Mp->Family);
+}
 }
 
 /*
@@ -396,6 +424,8 @@ CFishingPhrase::CFishingPhrase()
     , _FocusDrained(0)
     , _FocusDrainTarget(0)
     , _XpFactorForCatch(0.0f)
+    , _ChumPowerAtCast(0)
+    , _ChumExecuted(false)
     , _DrillStarted(false)
     , _UsedSkill(SKILLS::SFI)
     , _SkillValue(0)
@@ -433,7 +463,7 @@ CFishingPhrase *CFishingPhrase::runningSession(const TDataSetRow &actorRowId)
  * FI-56: validate grammar, parse Sabrina balance with SabrinaRelativeValue, sum FOCUS/STA credits
  * and collect the graded FI_* effect params. The root family picks the fishing action. An active
  * session receives the clicked stanza's action (legacy root-only BFIA keeps the re-click strike
- * path); idle only builds a Cast in this slice (Chum is wired by FI-57).
+ * path); idle builds a Cast or a Chum (FI-57).
  */
 bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<const CStaticBrick *> &bricks, bool buildToExecute)
 {
@@ -450,6 +480,8 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 	_LootSetId = CSheetId::Unknown;
 	_XpFactorForCatch = FishingXPFactor.get();
 	_DrillStarted = false;
+	_ChumPowerAtCast = 0;
+	_ChumExecuted = false;
 	_Action = FISHING::ActionCast;
 	_ActionParams = FISHING::SActionParams();
 	_Legacy = false;
@@ -643,8 +675,8 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 
 	if (buildToExecute)
 	{
-		if (_Action != FISHING::ActionCast)
-			return false; // only Cast starts an idle session in this slice; Chum is wired by FI-57
+		if (_Action != FISHING::ActionCast && _Action != FISHING::ActionChum)
+			return false; // idle builds a Cast (session) or a Chum (spot buff, FI-57); the other roots need a running session
 
 		CCharacter *player = dynamic_cast<CCharacter *>(CEntityBaseManager::getEntityBasePtr(_ActorRowId));
 		if (player)
@@ -727,9 +759,17 @@ bool CFishingPhrase::validate()
 		return false;
 	}
 
-	// Bait in the left hand.
+	// Bait in the left hand; a chum stanza (FI-57) takes a chum item instead.
 	CGameItemPtr bait = player->getItem(INVENTORIES::handling, INVENTORIES::left);
-	if (!FISHING::isAcceptableBait(bait))
+	if (_Action == FISHING::ActionChum)
+	{
+		if (!FISHING::isAcceptableChum(bait))
+		{
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NEED_CHUM");
+			return false;
+		}
+	}
+	else if (!FISHING::isAcceptableBait(bait))
 	{
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NEED_BAIT");
 		return false;
@@ -775,6 +815,17 @@ bool CFishingPhrase::validate()
 		return false;
 	}
 
+	// FI-57: chum does not stack - the click is refused while an equal or stronger chum is active.
+	if (_Action == FISHING::ActionChum)
+	{
+		const uint16 power = chumPowerForItem(bait);
+		if (spot->chumPower(CTickEventHandler::getGameCycle()) >= power)
+		{
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_CHUM_ACTIVE");
+			return false;
+		}
+	}
+
 	return true;
 }
 
@@ -792,6 +843,13 @@ void CFishingPhrase::execute()
 		return;
 
 	const TGameCycle time = CTickEventHandler::getGameCycle();
+
+	// FI-57: a chum click is not a session - its own short execution path.
+	if (_Action == FISHING::ActionChum)
+	{
+		executeChum(player);
+		return;
+	}
 
 	// Consume one bait from the left hand.
 	CGameItemPtr bait = player->getItem(INVENTORIES::handling, INVENTORIES::left);
@@ -836,6 +894,9 @@ void CFishingPhrase::execute()
 	// A cast is not a catch: roll whether a fish takes the bait. The cast still takes the full
 	// wait either way, so the player cannot tell a poor roll from an empty spot by timing alone.
 	const CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
+	// FI-57: capture the spot chum at cast time; the bite and quality bonus of this cast stay
+	// fixed even if the spot buff expires mid-fight.
+	_ChumPowerAtCast = (spot != NULL) ? spot->chumPower(time) : 0;
 	const bool biteWillCome = (spot != NULL) ? (RandomGenerator.frand(1.0) < biteChance(*spot, player)) : false;
 
 	// FI-56: roll the spot loot set at cast time for every cast; the fish that fights is the fish
@@ -884,6 +945,73 @@ void CFishingPhrase::execute()
 }
 
 /*
+ * Effective chum power of the left-hand item for this phrase (FI-57): item quality plus the
+ * FI_CHUM grade step, clamped 1..250 and capped at FishingChumMax.
+ */
+uint16 CFishingPhrase::chumPowerForItem(const CGameItemPtr &item) const
+{
+	const uint16 quality = (item != 0) ? item->quality() : (uint16)0;
+	const uint16 power = FISHING::chumPowerFor(quality, _ActionParams.ChumGrade);
+	const sint32 chumMax = std::min(std::max(FishingChumMax.get(), (sint32)1), (sint32)250);
+	return (uint16)std::min((sint32)power, chumMax);
+}
+
+/*
+ * FI-57: run a chum click. Apply the spot buff first (so a race with another player that lost
+ * against the validate() check costs no item), then consume one chum unit and the FOCUS credit,
+ * reuse the cast animation briefly and report FISHING_CHUMMED.
+ */
+void CFishingPhrase::executeChum(CCharacter *player)
+{
+	CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
+	if (spot == NULL)
+	{
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_SPOT");
+		return;
+	}
+
+	const TGameCycle now = CTickEventHandler::getGameCycle();
+	CGameItemPtr chum = player->getItem(INVENTORIES::handling, INVENTORIES::left);
+	const uint16 power = chumPowerForItem(chum);
+	const TGameCycle duration = ticksFromSeconds(FishingChumDurationSeconds.get());
+	if (!spot->applyChum(power, duration, now))
+	{
+		// An equal or stronger chum became active since validate(): refuse without consuming.
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_CHUM_ACTIVE");
+		return;
+	}
+
+	// Consume one chum unit from the left hand.
+	if (chum != 0)
+	{
+		if (chum->getStackSize() > 1)
+			chum->setStackSize(chum->getStackSize() - 1);
+		else
+			chum.deleteItem();
+	}
+
+	// Chum pays its FOCUS credit upfront: there is no waiting drain for a buff action.
+	SCharacteristicsAndScores &focus = player->getScores()._PhysicalScores[SCORES::focus];
+	if (focus.Current != 0)
+	{
+		focus.Current = focus.Current - _FocusCost;
+		if (focus.Current < 0)
+			focus.Current = 0;
+	}
+
+	// Brief cast action so the click is visible; update() ends the phrase after it.
+	_ChumExecuted = true;
+	_ExecutionEndDate = now + ticksFromSeconds(2.0f);
+	player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, _ExecutionEndDate);
+	player->staticActionInProgress(true, STATIC_ACT_TYPES::Forage);
+	MBEHAV::CBehaviour behav(MBEHAV::EXTRACTING);
+	behav.ForageExtraction.Level = extractionLevel(_SkillValue);
+	PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, behav);
+
+	PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_CHUMMED");
+}
+
+/*
  * Tick update from the phrase manager. Checks abort conditions and advances the session timers.
  */
 bool CFishingPhrase::update()
@@ -897,10 +1025,13 @@ bool CFishingPhrase::update()
 		return false;
 	}
 
-	if (!_Session.isActive())
-		return false;
-
 	const TGameCycle now = CTickEventHandler::getGameCycle();
+
+	if (!_Session.isActive())
+	{
+		// FI-57: a chum click has no session; the phrase stays alive for its brief action.
+		return _ChumExecuted && now < _ExecutionEndDate;
+	}
 
 	// Abort on movement away from the spot, swimming, death, melee engage or a lost spot.
 	CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
@@ -1161,6 +1292,8 @@ float CFishingPhrase::biteChance(const CFishingSpot &spot, const CCharacter *pla
 		chance += FishingBiteChanceStockBonus.get() * ((float)spot.stock() / (float)spot.maxStock());
 	if (player)
 		chance *= biteConditionFactor(*player);
+	// FI-57: the chum power captured at cast time raises the chance for this cast.
+	chance *= FISHING::chumBiteChanceFactor(_ChumPowerAtCast, clampedFloat(FishingChumBiteBonus.get(), 0.0f, 1.0f));
 	if (chance < 0.0f)
 		return 0.0f;
 	if (chance > 1.0f)
@@ -1232,6 +1365,10 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	const uint16 rodQuality = (rod != 0) ? rod->quality() : (uint16)0;
 	const sint32 methodBias = _Legacy ? 0 : _MethodProfile.QualityBias;
 
+	// FI-57: quality bonus of the chum captured at cast time, capped at FishingChumMax.
+	const sint32 chumMax = std::min(std::max(FishingChumMax.get(), (sint32)1), (sint32)250);
+	const sint32 chumBonus = std::min(FISHING::chumQualityBonus(_ChumPowerAtCast, clampedFloat(FishingChumQualityBonus.get(), 0.0f, 250.0f)), chumMax);
+
 	sint32 bestQuality = 0;
 	bool gotFish = false;
 	bool bagFull = false;
@@ -1262,7 +1399,7 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 		if (natural == 0)
 			natural = (sint32)_SkillValue;
 		natural += (sint32)(FishingQualitySkillRatio.get() * (float)_SkillValue);
-		const sint32 quality = (sint32)FISHING::applyBandQuality(natural, _Session.strikeQualityBonus() + methodBias, _BandMin, _BandMax, rodQuality);
+		const sint32 quality = (sint32)FISHING::applyBandQuality(natural + chumBonus, _Session.strikeQualityBonus() + methodBias, _BandMin, _BandMax, rodQuality);
 
 		if (bag->getFreeSlotCount() == 0)
 		{

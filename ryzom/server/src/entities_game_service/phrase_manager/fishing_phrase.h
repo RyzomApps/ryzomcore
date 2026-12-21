@@ -29,6 +29,9 @@ bool isAcceptableRod(const CGameItemPtr &item);
 /// True when the item counts as fishing bait (CVar sheet list, or RAW_MATERIAL whose mp family
 /// is on the FishingBaitFamilies allowlist, stack > 0).
 bool isAcceptableBait(const CGameItemPtr &item);
+/// FI-57: True when the item counts as chum (RAW_MATERIAL whose mp family is on the
+/// FishingChumFamilies allowlist, stack > 0).
+bool isAcceptableChum(const CGameItemPtr &item);
 }
 
 class CFishingSpot;
@@ -91,6 +94,14 @@ private:
 	/// pull for the root-only phrase). Announces the transition into Worned once.
 	void wearFightRod(CCharacter *player);
 
+	/// FI-57: effective chum power of the left-hand item for this phrase: item quality +
+	/// 25 * (grade - 1), clamped 1..250 and capped at FishingChumMax.
+	uint16 chumPowerForItem(const CGameItemPtr &item) const;
+
+	/// FI-57: run a chum click: apply the spot buff, consume one chum unit and the FOCUS credit,
+	/// play the brief cast animation and send FISHING_CHUMMED (FISHING_CHUM_ACTIVE on a race).
+	void executeChum(CCharacter *player);
+
 	/// The fishing phrase the actor is running right now, NULL when there is none.
 	/// Used by build() to turn a re-click into the strike of the running session.
 	static CFishingPhrase *runningSession(const TDataSetRow &actorRowId);
@@ -148,6 +159,13 @@ private:
 
 	/// XP factor used for the grant: the species fight profile when the drill armed, else the CVar.
 	float _XpFactorForCatch;
+
+	/// FI-57: spot chum power captured at cast time; the bite and quality bonus of this cast stay
+	/// fixed even if the spot buff expires mid-fight. 0 when the spot had no active chum.
+	uint16 _ChumPowerAtCast;
+
+	/// FI-57: True once a chum click executed; keeps the session-less phrase alive for its brief action.
+	bool _ChumExecuted;
 
 	/// True once the drill has started: a session that expires in the fight reads as a lost fish.
 	bool _DrillStarted;

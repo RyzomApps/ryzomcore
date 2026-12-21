@@ -20,6 +20,7 @@
 #include "egs_globals.h"
 #include "egs_variables.h"
 #include "game_share/fishing.h"
+#include "game_share/tick_event_handler.h"
 #include "game_share/properties.h"
 #include "game_share/mirror_prop_value.h"
 #include "server_share/r2_vision.h"
@@ -84,6 +85,9 @@ bool CFishingSpot::spawn()
 
 bool CFishingSpot::update()
 {
+	// FI-57: drop a chum buff whose end cycle has passed (the tick runs every EGS tick).
+	_Chum.expire(CTickEventHandler::getGameCycle());
+
 	if (_Stock < _MaxStock && _RespawnTicks > 0)
 	{
 		if (_RespawnCounter > 0)

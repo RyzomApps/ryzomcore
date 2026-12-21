@@ -718,6 +718,28 @@ sint32 focusRefundAmount(sint32 drained, float ratio)
 	return (sint32)((double)drained * (double)ratio);
 }
 
+uint16 chumPowerFor(uint16 itemQuality, sint32 grade)
+{
+	const sint32 g = grade < 1 ? 1 : grade;
+	const sint32 power = (sint32)itemQuality + 25 * (g - 1);
+	const sint32 clamped = std::min(std::max(power, (sint32)1), (sint32)250);
+	return (uint16)clamped;
+}
+
+float chumBiteChanceFactor(uint16 power, float bonus)
+{
+	if (!(bonus > 0.0f))
+		return 1.0f;
+	return 1.0f + bonus * (float)power / 250.0f;
+}
+
+sint32 chumQualityBonus(uint16 power, float bonus)
+{
+	if (!(bonus > 0.0f))
+		return 0;
+	return (sint32)std::round(bonus * (float)power / 250.0f);
+}
+
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config)
 {
 	const sint32 pulls = config.FightPulls < 0 ? 0 : config.FightPulls;

@@ -1050,3 +1050,93 @@ TEST(FishingMethods, QualityBiasIsAdditiveBeforeBandClampAndRodCap)
 	const SMethodProfile floatProfile = defaultMethodProfile(MethodFloat);
 	EXPECT_EQ((uint16)50, applyBandQuality(50, 0 + floatProfile.QualityBias, 1, 250, 0));
 }
+
+// FI-57: chum power, the captured-power effect math and the pure SChumState apply rules.
+
+TEST(FishingChum, PowerAddsGradeStepAndClampsTo1To250)
+{
+	EXPECT_EQ((uint16)1, chumPowerFor(0, 1)); // quality 0 clamps up to the range floor
+	EXPECT_EQ((uint16)100, chumPowerFor(100, 1));
+	EXPECT_EQ((uint16)125, chumPowerFor(100, 2)); // item quality + 25 * (grade - 1)
+	EXPECT_EQ((uint16)50, chumPowerFor(0, 3));
+	EXPECT_EQ((uint16)250, chumPowerFor(200, 5)); // 200 + 100 = 300 clamps to 250
+	EXPECT_EQ((uint16)1, chumPowerFor(0, 0)); // broken grades count as 1
+	EXPECT_EQ((uint16)1, chumPowerFor(0, -4));
+}
+
+TEST(FishingChum, BiteFactorAndQualityBonusFollowCapturedPower)
+{
+	EXPECT_FLOAT_EQ(1.0f, chumBiteChanceFactor(250, 0.0f)); // bonus 0 is neutral
+	EXPECT_FLOAT_EQ(1.0f, chumBiteChanceFactor(0, 0.2f)); // no chum is neutral
+	EXPECT_FLOAT_EQ(1.1f, chumBiteChanceFactor(125, 0.2f)); // half power, half bonus
+	EXPECT_FLOAT_EQ(1.2f, chumBiteChanceFactor(250, 0.2f)); // full power, full bonus
+	EXPECT_EQ(0, chumQualityBonus(250, 0.0f));
+	EXPECT_EQ(0, chumQualityBonus(0, 25.0f));
+	EXPECT_EQ(13, chumQualityBonus(125, 25.0f)); // 25 * 125 / 250 = 12.5 rounds to 13
+	EXPECT_EQ(25, chumQualityBonus(250, 25.0f));
+	// The phrase adds the bonus to the natural quality before the band clamp and rod cap.
+	EXPECT_EQ((uint16)75, applyBandQuality(50 + chumQualityBonus(250, 25.0f), 0, 51, 100, 0));
+	EXPECT_EQ((uint16)70, applyBandQuality(50 + chumQualityBonus(250, 25.0f), 0, 51, 100, 70));
+}
+
+TEST(FishingChum, StateAppliesRefreshesReplacesAndExpires)
+{
+	SChumState state;
+	EXPECT_FALSE(state.active(1000));
+	EXPECT_EQ((uint16)0, state.power(1000));
+
+	// A zero power never applies.
+	EXPECT_FALSE(state.apply(0, 100, 1000));
+
+	// First chum applies with its power and duration.
+	ASSERT_TRUE(state.apply(100, 3000, 1000));
+	EXPECT_TRUE(state.active(1000));
+	EXPECT_EQ((uint16)100, state.power(4000 - 1));
+	EXPECT_FALSE(state.active(4000));
+
+	// While active: an equal or weaker chum is refused, the state stays untouched.
+	EXPECT_FALSE(state.apply(100, 3000, 2000));
+	EXPECT_FALSE(state.apply(50, 3000, 2000));
+	EXPECT_EQ((uint16)100, state.power(2000));
+	EXPECT_EQ((uint16)100, state.power(3999));
+
+	// A stronger chum replaces the power and refreshes the duration from its own tick.
+	ASSERT_TRUE(state.apply(150, 3000, 2000));
+	EXPECT_EQ((uint16)150, state.power(2000));
+	EXPECT_EQ((uint16)150, state.power(5000 - 1));
+	EXPECT_FALSE(state.active(5000));
+
+	// Expired: expire() clears the state, and an expired slot accepts any power.
+	state.expire(5000);
+	EXPECT_FALSE(state.active(5000));
+	EXPECT_EQ((uint16)0, state.power(5000));
+	ASSERT_TRUE(state.apply(50, 1000, 5000)); // weaker is fine once the old buff is gone
+	EXPECT_EQ((uint16)50, state.power(5000));
+	// expire() on an active buff keeps it.
+	state.expire(5500);
+	EXPECT_EQ((uint16)50, state.power(5500));
+}
+
+// Mirrors the FishingChumFamilies CVar default: the bait families plus the blood families of
+// item_mp_family.typ - herbivore blood 287-294 (Mektoub..Cray), predator blood 433-452 (Timari..Yetin).
+static const char *const DefaultChumFamilies = "246;247;248;249;259;261;262;263-276;287-294;433-452";
+
+TEST(FishingChumAllowlist, DefaultListAcceptsBaitFamiliesAndBloodOnly)
+{
+	// The bait families are chum as well.
+	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 248)); // Living Insect Larva
+	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 263)); // Mektoub Meat
+	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 276)); // Timari Meat
+	// Blood families of item_mp_family.typ.
+	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 287)); // Mektoub Blood
+	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 294)); // Cray Blood
+	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 433)); // Timari Blood
+	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 452)); // Yetin Blood
+	// Neighbours outside the ranges stay refused (fail closed).
+	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 285)); // Gibbai Skull
+	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 295)); // Gibbai Hairs
+	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 432)); // Yetin Skull
+	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 453)); // Gnoof Hairs
+	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 1)); // Abhaya Wood
+	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 0)); // RM_FAMILY::Unknown
+}
