@@ -68,6 +68,8 @@ public:
 	float radius() const { return _Radius; }
 	const NLMISC::CSheetId &visualSheet() const { return _VisualSheet; }
 	const NLMISC::CSheetId &lootTable() const { return _LootTable; }
+	/// FI-59: region of the spot, selects the regional fishing skill branch.
+	FISHING::ESpotRegion region() const { return _Region; }
 	uint16 stock() const { return _Stock; }
 	uint16 maxStock() const { return _MaxStock; }
 
@@ -82,6 +84,7 @@ public:
 	}
 	void setRespawnTicks(NLMISC::TGameCycle ticks) { _RespawnTicks = ticks; }
 	void setLootTable(const NLMISC::CSheetId &table) { _LootTable = table; }
+	void setRegion(FISHING::ESpotRegion region) { _Region = region; }
 
 private:
 	TDataSetRow _RowId;
@@ -96,6 +99,9 @@ private:
 
 	/// FI-57: spot-wide chum buff (power and absolute end cycle), expired in update().
 	FISHING::SChumState _Chum;
+
+	/// FI-59: region of the spot (default desert for old spot lines).
+	FISHING::ESpotRegion _Region;
 };
 
 /**
@@ -128,7 +134,7 @@ private:
 	~CFishingSpotManager();
 
 	bool parseLine(const std::string &line);
-	bool addSpot(const std::string &visualSheet, float x, float y, float radius, uint16 stock, uint32 respawnSeconds, const std::string &lootTable);
+	bool addSpot(const std::string &visualSheet, float x, float y, float radius, uint16 stock, uint32 respawnSeconds, const std::string &lootTable, FISHING::ESpotRegion region);
 
 	static CFishingSpotManager *_Instance;
 

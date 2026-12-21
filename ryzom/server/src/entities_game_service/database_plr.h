@@ -8441,7 +8441,7 @@ inline void _getProp(const CCDBSynchronised &db, ICDBStructNode *node, NLMISC::C
 	private:
 		ICDBStructNode	*_BranchNode;
 
-		TArray _Array[226];
+		TArray _Array[247];
 		
 
 	public:
@@ -8455,7 +8455,7 @@ inline void _getProp(const CCDBSynchronised &db, ICDBStructNode *node, NLMISC::C
 
 		TArray &getArray(uint32 index)
 		{
-			nlassert(index < 226);
+			nlassert(index < 247);
 			return _Array[index];
 		}
 		

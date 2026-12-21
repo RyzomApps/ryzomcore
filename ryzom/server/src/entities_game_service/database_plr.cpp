@@ -2920,7 +2920,7 @@ void CBankAccessor_PLR::TCHARACTER_INFO::TSKILLS::init(ICDBStructNode *parent)
 
 	// branch init
 	
-	for (uint i = 0; i < 226; ++i)
+	for (uint i = 0; i < 247; ++i)
 	{
 		node  = parent->getNode( ICDBStructNode::CTextId(NLMISC::toString("%u", i)), false );
 		nlassert(node != NULL);

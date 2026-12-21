@@ -1,5 +1,5 @@
 <database_description>
-  <!-- deployed_signature content="0a957036d622c760bd01b32debeb6142" md5="506fd0e2a5301da582106fa65f7c1c58" (what this file says, and the MD5 of the file as it is deployed: CGenericXmlMsgHeaderManager::findDeployedSignature) -->
+  <!-- deployed_signature content="9563d2c1ebcc6cab36e48c19e863558e" md5="ee8704e42b6f4143ce6a77a400795f8b" (what this file says, and the MD5 of the file as it is deployed: CGenericXmlMsgHeaderManager::findDeployedSignature) -->
   <!-- 2014-09-12: Now possible to use nullable="1" in leafs. This will
   add 1 additional bit to the field, which will be the only bit sent
   when the value of the field is 0. Use only for fields which are 
@@ -939,7 +939,7 @@
       <leaf name="Current" type="I9" />
     </branch>
     <branch name="SKILLS">
-      <branch name="" count="226">
+      <branch name="" count="247">
         <leaf name="SKILL" type="I12" />
         <leaf name="BaseSKILL" type="I12" />
         <leaf name="PROGRESS_BAR" type="I8" />

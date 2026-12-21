@@ -24,7 +24,7 @@
 
 #include <string.h>
 
-// NbSkills in enum : 226 Report this in database.xls
+// NbSkills in enum : 247 Report this in database.xml
 // BRIANCODE - adding an "any" enum AFTER NUM_SKILLS so I can check if "any" skill is level X or higher (for example)
 
 namespace SKILLS
@@ -262,6 +262,29 @@ namespace SKILLS
 
 	// FISHING
 	SFI,
+	// FI-59: regional fishing tree appended after SFI: shared discipline SFIF, then five
+	// region chains (forest, desert, jungle, lake, roots) at max 100/150/200/250.
+	SFIF,
+	SFIFF,
+	SFIFFA,
+	SFIFFAE,
+	SFIFFAEM,
+	SFIFD,
+	SFIFDA,
+	SFIFDAE,
+	SFIFDAEM,
+	SFIFJ,
+	SFIFJA,
+	SFIFJAE,
+	SFIFJAEM,
+	SFIFL,
+	SFIFLA,
+	SFIFLAE,
+	SFIFLAEM,
+	SFIFP,
+	SFIFPA,
+	SFIFPAE,
+	SFIFPAEM,
 
 		NUM_SKILLS,
 		unknown,

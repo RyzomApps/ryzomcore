@@ -176,11 +176,11 @@ TEST(MsgXmlStreams, SignatureLeavesTheClassesOut)
 	writeFile(dir + "/repository_crlf.xml", repositoryCrlf);
 	CHECK(CGenericXmlMsgHeaderManager::getSignature(dir + "/repository_crlf.xml", false) == md5Of(old));
 	// and so does database.xml: the MD5 of the file as it is, without the comment that names it (its record was
-	// written again for what this branch's database.xml says, the SKILLS array of 226 among it)
+	// written again for what this branch's database.xml says, the SKILLS array of 247 among it)
 	const std::string database = readFile(RYZOM_DATABASE_XML);
 	CHECK(withoutDeployedSignature(database) != database);
-	CHECK(CGenericXmlMsgHeaderManager::getDatabaseSignature(RYZOM_DATABASE_XML, false).toString() == "506fd0e2a5301da582106fa65f7c1c58");
-	CHECK(CGenericXmlMsgHeaderManager::getDatabaseSignature(RYZOM_DATABASE_XML, true).toString() == "506fd0e2a5301da582106fa65f7c1c58");
+	CHECK(CGenericXmlMsgHeaderManager::getDatabaseSignature(RYZOM_DATABASE_XML, false).toString() == "ee8704e42b6f4143ce6a77a400795f8b");
+	CHECK(CGenericXmlMsgHeaderManager::getDatabaseSignature(RYZOM_DATABASE_XML, true).toString() == "ee8704e42b6f4143ce6a77a400795f8b");
 
 	// More classes, more attributes, tabs, several attributes on a line, a class on the last line without a line end
 	const std::string plain = "<client_messages_description>\n\t<branch name=\"A\">\n\t\t<leaf name=\"X\" description=\"a stream=of words\"/>\n\t\t<leaf name=\"Y\" format=\"u8\"/>\n\t</branch>\n  <leaf name=\"C\"/>\n</client_messages_description>\n";

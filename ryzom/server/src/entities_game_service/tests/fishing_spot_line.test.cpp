@@ -103,3 +103,70 @@ TEST(FishingSpotLine, RadiusDefaultAndClamp)
 	ASSERT_TRUE(parse("spot s 0 0 5000 5 60 l.loot", spot));
 	EXPECT_FLOAT_EQ(100.0f, spot.Radius);
 }
+
+// FI-59: optional trailing region field of a spot line.
+
+TEST(FishingSpotLine, RegionDefaultsToDesert)
+{
+	SSpotLine spot;
+	ASSERT_TRUE(parse("spot s 0 0 7.0 5 60 l.loot", spot));
+	EXPECT_EQ(SpotRegionDesert, spot.Region);
+}
+
+TEST(FishingSpotLine, RegionParsesEachName)
+{
+	const struct
+	{
+		const char *Name;
+		ESpotRegion Region;
+	} cases[] = {
+		{"forest", SpotRegionForest},
+		{"desert", SpotRegionDesert},
+		{"jungle", SpotRegionJungle},
+		{"lake", SpotRegionLake},
+		{"roots", SpotRegionRoots},
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+	{
+		SSpotLine spot;
+		std::string line = std::string("spot s 0 0 7.0 5 60 l.loot ") + cases[i].Name;
+		ASSERT_TRUE(parse(line, spot)) << cases[i].Name;
+		EXPECT_EQ(cases[i].Region, spot.Region) << cases[i].Name;
+	}
+}
+
+TEST(FishingSpotLine, UnknownRegionRefused)
+{
+	SSpotLine spot;
+	EXPECT_FALSE(parse("spot s 0 0 7.0 5 60 l.loot swamp", spot));
+	EXPECT_NE("", errorOf("spot s 0 0 7.0 5 60 l.loot swamp"));
+	EXPECT_FALSE(parse("spot s 0 0 7.0 5 60 l.loot FOREST", spot));
+	EXPECT_FALSE(parse("spot s 0 0 7.0 5 60 l.loot forest extra", spot));
+}
+
+TEST(FishingSpotLine, RegionParserBounds)
+{
+	ESpotRegion region = SpotRegionForest;
+	EXPECT_TRUE(parseSpotRegion("roots", region));
+	EXPECT_EQ(SpotRegionRoots, region);
+	EXPECT_FALSE(parseSpotRegion("", region));
+	EXPECT_FALSE(parseSpotRegion("forests", region));
+	EXPECT_EQ(SpotRegionRoots, region); // a refused name leaves the output untouched
+}
+
+// FI-59: region -> master skill branch and the SFI fallback.
+
+TEST(FishingRegionSkill, MapsEachRegionToMasterBranch)
+{
+	EXPECT_EQ(SKILLS::SFIFFAEM, regionSkill(SpotRegionForest));
+	EXPECT_EQ(SKILLS::SFIFDAEM, regionSkill(SpotRegionDesert));
+	EXPECT_EQ(SKILLS::SFIFJAEM, regionSkill(SpotRegionJungle));
+	EXPECT_EQ(SKILLS::SFIFLAEM, regionSkill(SpotRegionLake));
+	EXPECT_EQ(SKILLS::SFIFPAEM, regionSkill(SpotRegionRoots));
+}
+
+TEST(FishingRegionSkill, InvalidRegionFallsBackToSFI)
+{
+	EXPECT_EQ(SKILLS::SFI, regionSkill((ESpotRegion)-1));
+	EXPECT_EQ(SKILLS::SFI, regionSkill((ESpotRegion)99));
+}

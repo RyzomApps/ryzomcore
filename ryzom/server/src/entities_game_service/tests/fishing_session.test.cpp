@@ -1140,3 +1140,18 @@ TEST(FishingChumAllowlist, DefaultListAcceptsBaitFamiliesAndBloodOnly)
 	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 1)); // Abhaya Wood
 	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 0)); // RM_FAMILY::Unknown
 }
+
+// FI-59: the regional tree is appended after SFI without renumbering existing skills.
+
+TEST(FishingRegionSkill, AppendedSkillsStayAfterSFI)
+{
+	EXPECT_EQ((uint8)225, (uint8)SKILLS::SFI);
+	EXPECT_EQ((uint8)226, (uint8)SKILLS::SFIF);
+	EXPECT_EQ((uint8)227, (uint8)SKILLS::SFIFF);
+	EXPECT_EQ((uint8)230, (uint8)SKILLS::SFIFFAEM);
+	EXPECT_EQ((uint8)231, (uint8)SKILLS::SFIFD);
+	EXPECT_EQ((uint8)246, (uint8)SKILLS::SFIFPAEM);
+	EXPECT_EQ((uint8)247, (uint8)SKILLS::NUM_SKILLS);
+	EXPECT_EQ((uint8)248, (uint8)SKILLS::unknown);
+	EXPECT_EQ((uint8)249, (uint8)SKILLS::any);
+}

@@ -681,10 +681,20 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 		CCharacter *player = dynamic_cast<CCharacter *>(CEntityBaseManager::getEntityBasePtr(_ActorRowId));
 		if (player)
 		{
+			_SpotRowId = player->getTargetDataSetRow();
+			// FI-59: the spot region picks the regional skill branch (AEM node like forage);
+			// an unresolved branch falls back to the SFI root with a warning.
+			_UsedSkill = SKILLS::SFI;
+			const CFishingSpot *targetSpot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
+			if (targetSpot)
+			{
+				_UsedSkill = FISHING::regionSkill(targetSpot->region());
+				if (_UsedSkill == SKILLS::SFI)
+					nlwarning("<CFishingPhrase::build> spot E%u has invalid region %d, using SFI", _SpotRowId.getIndex(), (sint32)targetSpot->region());
+			}
 			const sint32 skillValue = player->getSkillValue(_UsedSkill);
 			_SkillValue = (uint8)std::min(std::max(skillValue, (sint32)0), (sint32)250);
 			_DeltaLvlAction = 0;
-			_SpotRowId = player->getTargetDataSetRow();
 			// A missing spot is reported in validate(); build must still succeed for the
 			// client to get the system message instead of a silent rejection.
 		}

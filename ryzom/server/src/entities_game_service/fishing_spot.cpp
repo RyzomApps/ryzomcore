@@ -44,6 +44,7 @@ CFishingSpot::CFishingSpot()
     , _MaxStock(0)
     , _RespawnTicks(0)
     , _RespawnCounter(0)
+    , _Region(FISHING::SpotRegionDesert)
 {
 }
 
@@ -192,10 +193,10 @@ bool CFishingSpotManager::parseLine(const string &line)
 			nlwarning("<CFishingSpotManager::parseLine> %s: '%s'", error.c_str(), line.c_str());
 		return false;
 	}
-	return addSpot(spot.VisualSheet, spot.X, spot.Y, spot.Radius, spot.Stock, spot.RespawnSeconds, spot.LootTable);
+	return addSpot(spot.VisualSheet, spot.X, spot.Y, spot.Radius, spot.Stock, spot.RespawnSeconds, spot.LootTable, spot.Region);
 }
 
-bool CFishingSpotManager::addSpot(const string &visualSheet, float x, float y, float radius, uint16 stock, uint32 respawnSeconds, const string &lootTable)
+bool CFishingSpotManager::addSpot(const string &visualSheet, float x, float y, float radius, uint16 stock, uint32 respawnSeconds, const string &lootTable, FISHING::ESpotRegion region)
 {
 	CFishingSpot *spot = new CFishingSpot();
 	spot->setVisualSheet(CSheetId(visualSheet));
@@ -204,6 +205,7 @@ bool CFishingSpotManager::addSpot(const string &visualSheet, float x, float y, f
 	spot->setStock(stock, stock);
 	spot->setRespawnTicks((TGameCycle)(respawnSeconds * 10));
 	spot->setLootTable(CSheetId(lootTable));
+	spot->setRegion(region);
 	if (spot->lootTable() == CSheetId::Unknown)
 		nlwarning("<CFishingSpotManager::addSpot> spot at (%.2f, %.2f) has no loot table: casting there is refused", x, y);
 

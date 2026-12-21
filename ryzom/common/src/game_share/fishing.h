@@ -19,6 +19,7 @@
 
 #include "nel/misc/types_nl.h"
 #include "nel/misc/time_nl.h"
+#include "game_share/skills.h"
 
 #include <string>
 
@@ -52,6 +53,16 @@ enum EMethod
 	MethodFloat = 0,
 	MethodBottom,
 	MethodLure
+};
+
+/// FI-59: region of a fishing spot; selects the regional fishing skill branch.
+enum ESpotRegion
+{
+	SpotRegionForest = 0,
+	SpotRegionDesert,
+	SpotRegionJungle,
+	SpotRegionLake,
+	SpotRegionRoots
 };
 
 /// FI-56: Run/Rest alternation of the action-stanza drill. Run answers with Give line,
@@ -354,8 +365,20 @@ NLMISC::TGameCycle fightBudgetTicks(const SConfig &config);
 bool mpFamilyAllowed(const std::string &allowlist, uint32 familyId);
 
 /**
+ * Parse a fishing spot region name (forest|desert|jungle|lake|roots, exact lowercase).
+ * Returns false for any other text and leaves 'region' unchanged.
+ */
+bool parseSpotRegion(const std::string &text, ESpotRegion &region);
+
+/**
+ * FI-59: master skill branch of a region (the AEM node, like CForagePhrase::getForageSkillByEcotype).
+ * Any value outside ESpotRegion falls back to SKILLS::SFI, the fishing root.
+ */
+SKILLS::ESkills regionSkill(ESpotRegion region);
+
+/**
  * One line of the fishing spots file (FishingSpotsFile): the validated fields of a
- * `spot <visualSheet> <x> <y> <radius> <stock> <respawnSeconds> <lootTable>` entry.
+ * `spot <visualSheet> <x> <y> <radius> <stock> <respawnSeconds> <lootTable> [region]` entry.
  */
 struct SSpotLine
 {
@@ -366,6 +389,8 @@ struct SSpotLine
 	uint16 Stock;
 	uint32 RespawnSeconds;
 	std::string LootTable;
+	/// FI-59: optional trailing region; old lines without one default to desert.
+	ESpotRegion Region;
 };
 
 /**
@@ -374,7 +399,8 @@ struct SSpotLine
  * line or an out-of-range field yields false with a short reason in 'error'. Bounds (FI-52):
  * |x|,|y| <= 100000 m and non-finite numbers are refused; radius <= 0 means the 2 m default,
  * above 100 m is clamped to 100; stock is clamped to 0..65535, negative is refused;
- * respawnSeconds is clamped to 604800 (7 days), negative is refused.
+ * respawnSeconds is clamped to 604800 (7 days), negative is refused. The optional trailing
+ * region (FI-59) must be forest|desert|jungle|lake|roots; an unknown name is refused.
  */
 bool parseSpotLine(const std::string &line, SSpotLine &spot, std::string &error);
 

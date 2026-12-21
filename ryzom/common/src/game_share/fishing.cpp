@@ -756,6 +756,36 @@ NLMISC::TGameCycle fightBudgetTicks(const SConfig &config)
 	return (NLMISC::TGameCycle)total;
 }
 
+bool parseSpotRegion(const std::string &text, ESpotRegion &region)
+{
+	if (text == "forest")
+		region = SpotRegionForest;
+	else if (text == "desert")
+		region = SpotRegionDesert;
+	else if (text == "jungle")
+		region = SpotRegionJungle;
+	else if (text == "lake")
+		region = SpotRegionLake;
+	else if (text == "roots")
+		region = SpotRegionRoots;
+	else
+		return false;
+	return true;
+}
+
+SKILLS::ESkills regionSkill(ESpotRegion region)
+{
+	switch (region)
+	{
+	case SpotRegionForest: return SKILLS::SFIFFAEM;
+	case SpotRegionDesert: return SKILLS::SFIFDAEM;
+	case SpotRegionJungle: return SKILLS::SFIFJAEM;
+	case SpotRegionLake: return SKILLS::SFIFLAEM;
+	case SpotRegionRoots: return SKILLS::SFIFPAEM;
+	default: return SKILLS::SFI;
+	}
+}
+
 bool parseSpotLine(const std::string &line, SSpotLine &spot, std::string &error)
 {
 	// '#' starts a comment; only the part before it carries fields.
@@ -772,7 +802,24 @@ bool parseSpotLine(const std::string &line, SSpotLine &spot, std::string &error)
 	sint64 stock = 0, respawnSeconds = 0;
 	if (!(fields >> visualSheet >> x >> y >> radius >> stock >> respawnSeconds >> lootTable))
 	{
-		error = "malformed spot line (want: spot <visualSheet> <x> <y> <radius> <stock> <respawnSeconds> <lootTable>)";
+		error = "malformed spot line (want: spot <visualSheet> <x> <y> <radius> <stock> <respawnSeconds> <lootTable> [region])";
+		return false;
+	}
+	// FI-59: optional trailing region; old lines without one default to desert.
+	ESpotRegion region = SpotRegionDesert;
+	std::string regionText;
+	if (fields >> regionText)
+	{
+		if (!parseSpotRegion(regionText, region))
+		{
+			error = "unknown fishing spot region (want: forest|desert|jungle|lake|roots)";
+			return false;
+		}
+	}
+	std::string trailing;
+	if (fields >> trailing)
+	{
+		error = "spot line has extra fields after the region";
 		return false;
 	}
 	// 'nan' and 'inf' parse as numbers; neither can ever be a position or a radius.
@@ -815,6 +862,7 @@ bool parseSpotLine(const std::string &line, SSpotLine &spot, std::string &error)
 	spot.Stock = (uint16)stock;
 	spot.RespawnSeconds = (uint32)respawnSeconds;
 	spot.LootTable = lootTable;
+	spot.Region = region;
 	return true;
 }
 }
