@@ -47,10 +47,13 @@ public:
 	bool update();
 
 	/// Remove one fish from the stock. Returns false when the spot is empty.
-	bool consumeStock();
+	bool consumeStock() { return _StockState.consume(); }
 
 	/// Check the distance from a position (metres) against the spot radius plus the given range.
-	bool isInRange(const NLMISC::CVector2f &pos, float extraRange) const;
+	bool isInRange(const NLMISC::CVector2f &pos, float extraRange) const
+	{
+		return FISHING::SStockState::inRange(pos, _Pos, _Radius, extraRange);
+	}
 
 	/// FI-57: apply a chum buff to this spot (shared by all players). Delegates the
 	/// apply/refresh/replace rules to the pure FISHING::SChumState. Returns false when the
@@ -70,8 +73,8 @@ public:
 	const NLMISC::CSheetId &lootTable() const { return _LootTable; }
 	/// FI-59: region of the spot, selects the regional fishing skill branch.
 	FISHING::ESpotRegion region() const { return _Region; }
-	uint16 stock() const { return _Stock; }
-	uint16 maxStock() const { return _MaxStock; }
+	uint16 stock() const { return _StockState.Stock; }
+	uint16 maxStock() const { return _StockState.MaxStock; }
 
 	/// Fields set by CFishingSpotManager before spawn().
 	void setVisualSheet(const NLMISC::CSheetId &sheet) { _VisualSheet = sheet; }
@@ -79,10 +82,10 @@ public:
 	void setRadius(float radius) { _Radius = radius; }
 	void setStock(uint16 stock, uint16 maxStock)
 	{
-		_Stock = stock;
-		_MaxStock = maxStock;
+		_StockState.Stock = stock;
+		_StockState.MaxStock = maxStock;
 	}
-	void setRespawnTicks(NLMISC::TGameCycle ticks) { _RespawnTicks = ticks; }
+	void setRespawnTicks(NLMISC::TGameCycle ticks) { _StockState.RespawnTicks = ticks; }
 	void setLootTable(const NLMISC::CSheetId &table) { _LootTable = table; }
 	void setRegion(FISHING::ESpotRegion region) { _Region = region; }
 
@@ -92,10 +95,10 @@ private:
 	float _Radius;
 	NLMISC::CSheetId _VisualSheet;
 	NLMISC::CSheetId _LootTable;
-	uint16 _Stock;
-	uint16 _MaxStock;
-	NLMISC::TGameCycle _RespawnTicks;
-	NLMISC::TGameCycle _RespawnCounter;
+
+	/// FI-62: stock and respawn cooldown, kept as the pure FISHING::SStockState so the rules
+	/// are unit-tested in ryzom_fishing_test.
+	FISHING::SStockState _StockState;
 
 	/// FI-57: spot-wide chum buff (power and absolute end cycle), expired in update().
 	FISHING::SChumState _Chum;

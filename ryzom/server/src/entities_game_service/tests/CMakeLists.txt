@@ -4,6 +4,7 @@
 add_test_executable(ryzom_fishing_test
         fishing_session.test.cpp
         fishing_spot_line.test.cpp
+        fishing_stock.test.cpp
 )
 target_link_libraries(ryzom_fishing_test
         PRIVATE

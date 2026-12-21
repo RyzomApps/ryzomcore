@@ -40,10 +40,6 @@ CFishingSpot::CFishingSpot()
     : _RowId(TDataSetRow::createFromRawIndex(INVALID_DATASET_ROW))
     , _Pos(0.0f, 0.0f)
     , _Radius(2.0f)
-    , _Stock(0)
-    , _MaxStock(0)
-    , _RespawnTicks(0)
-    , _RespawnCounter(0)
     , _Region(FISHING::SpotRegionDesert)
 {
 }
@@ -89,36 +85,9 @@ bool CFishingSpot::update()
 	// FI-57: drop a chum buff whose end cycle has passed (the tick runs every EGS tick).
 	_Chum.expire(CTickEventHandler::getGameCycle());
 
-	if (_Stock < _MaxStock && _RespawnTicks > 0)
-	{
-		if (_RespawnCounter > 0)
-		{
-			--_RespawnCounter;
-			if (_RespawnCounter == 0)
-				++_Stock;
-		}
-		if (_Stock < _MaxStock && _RespawnCounter == 0)
-			_RespawnCounter = _RespawnTicks;
-	}
+	// FI-62: the pure SStockState carries the refill rule (unit-tested in ryzom_fishing_test).
+	_StockState.update();
 	return true;
-}
-
-bool CFishingSpot::consumeStock()
-{
-	if (_Stock == 0)
-		return false;
-
-	--_Stock;
-	if (_Stock < _MaxStock && _RespawnCounter == 0)
-		_RespawnCounter = _RespawnTicks;
-	return true;
-}
-
-bool CFishingSpot::isInRange(const CVector2f &pos, float extraRange) const
-{
-	const CVector2f delta = pos - _Pos;
-	const float maxDist = _Radius + extraRange;
-	return delta.sqrnorm() <= maxDist * maxDist;
 }
 
 CFishingSpotManager *CFishingSpotManager::getInstance()

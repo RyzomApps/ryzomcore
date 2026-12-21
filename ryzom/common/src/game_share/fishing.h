@@ -19,6 +19,7 @@
 
 #include "nel/misc/types_nl.h"
 #include "nel/misc/time_nl.h"
+#include "nel/misc/vector_2f.h"
 #include "game_share/skills.h"
 
 #include <string>
@@ -235,6 +236,63 @@ struct SChumState
 			Power = 0;
 			EndCycle = 0;
 		}
+	}
+};
+
+/// FI-62: stock state of one spot (consume/cooldown/refill), kept free of EGS so the spot
+/// exhaustion and respawn rules are unit-testable in ryzom_fishing_test.
+struct SStockState
+{
+	uint16 Stock;
+	uint16 MaxStock;
+	NLMISC::TGameCycle RespawnTicks;
+	NLMISC::TGameCycle RespawnCounter;
+
+	SStockState()
+	    : Stock(0)
+	    , MaxStock(0)
+	    , RespawnTicks(0)
+	    , RespawnCounter(0)
+	{
+	}
+
+	/// Remove one fish from the stock. Returns false when the spot is empty. A consumed
+	/// point below max stock arms the respawn cooldown if none is already running.
+	bool consume()
+	{
+		if (Stock == 0)
+			return false;
+
+		--Stock;
+		if (Stock < MaxStock && RespawnCounter == 0)
+			RespawnCounter = RespawnTicks;
+		return true;
+	}
+
+	/// One EGS tick: count the cooldown down and refill one point when it ends. A spot at
+	/// max stock or with RespawnTicks 0 never refills.
+	void update()
+	{
+		if (Stock < MaxStock && RespawnTicks > 0)
+		{
+			if (RespawnCounter > 0)
+			{
+				--RespawnCounter;
+				if (RespawnCounter == 0)
+					++Stock;
+			}
+			if (Stock < MaxStock && RespawnCounter == 0)
+				RespawnCounter = RespawnTicks;
+		}
+	}
+
+	/// Check the distance from a position (metres) against the spot radius plus the given
+	/// range; the boundary itself counts as in range.
+	static bool inRange(const NLMISC::CVector2f &pos, const NLMISC::CVector2f &center, float radius, float extraRange)
+	{
+		const NLMISC::CVector2f delta = pos - center;
+		const float maxDist = radius + extraRange;
+		return delta.sqrnorm() <= maxDist * maxDist;
 	}
 };
 
