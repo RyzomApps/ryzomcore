@@ -45,6 +45,9 @@ extern NLMISC::CVariable<bool> FishingEnabled;
 // FI-65: season/weather refill gate for fishing spots (defined in phrase_manager/fishing_phrase.cpp)
 extern NLMISC::CVariable<std::string> FishingRespawnSeasons;
 extern NLMISC::CVariable<std::string> FishingRespawnWeathers;
+// FI-64: rotating active fishing spots per region (defined in phrase_manager/fishing_phrase.cpp)
+extern NLMISC::CVariable<sint32> FishingActiveSpotCount;
+extern NLMISC::CVariable<sint32> FishingActiveSpotMinutes;
 
 /// MISC
 extern NLMISC::CVariable<uint32>				DelayBeforeItemTP;

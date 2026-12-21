@@ -128,6 +128,16 @@ CVariable<string> FishingRespawnSeasons("egs", "FishingRespawnSeasons", "Fishing
 CVariable<string> FishingRespawnWeathers("egs", "FishingRespawnWeathers", "Fishing: weathers whose spots refill, ';'-separated best|good|bad|worst (empty = all weathers)", string(), 0, true);
 
 /*
+ * FI-64: rotating active fishing spots per region (CFishingSpotManager). FishingActiveSpotCount
+ * 0 keeps every candidate spot active (shipped behaviour); above 0 the manager activates that
+ * many candidates per region and re-picks them every FishingActiveSpotMinutes minutes (0 = no
+ * rotation). The selection math is FISHING::selectActiveSpots (game_share/fishing.h, unit-tested);
+ * a spot with a running fishing session never rotates out.
+ */
+CVariable<sint32> FishingActiveSpotCount("egs", "FishingActiveSpotCount", "Fishing: active fishing spot entities per region (0 = all candidate spots active)", 0, 0, true);
+CVariable<sint32> FishingActiveSpotMinutes("egs", "FishingActiveSpotMinutes", "Fishing: minutes between active spot re-picks per region (0 = no rotation)", 0, 0, true);
+
+/*
  * Stage-2 drill tuning (Mapping.md, section 4). The drill is part of the skill: with FishingEnabled
  * on, a landed strike enters it. The fish pulls in bursts and every burst must be answered with a
  * re-click of the stanza inside the pull window; FishingFightPulls 0 lands a species at once
@@ -439,6 +449,7 @@ CFishingPhrase::CFishingPhrase()
     , _ChumPowerAtCast(0)
     , _BaitQualityAtCast(0)
     , _ChumExecuted(false)
+    , _SpotSessionRegistered(false)
     , _DrillStarted(false)
     , _UsedSkill(SKILLS::SFI)
     , _SkillValue(0)
@@ -954,6 +965,11 @@ void CFishingPhrase::execute()
 	}
 
 	_Session.begin(config, time, biteDelay, biteWillCome);
+
+	// FI-64: count this session on the target spot so the active spot rotation keeps the spot
+	// published until cleanup() releases it (mid-cast a rotation must never rotate it out).
+	CFishingSpotManager::getInstance()->registerFishingSession(_SpotRowId);
+	_SpotSessionRegistered = true;
 
 	// Keep the phrase alive until the session finishes; update() ends it earlier. The drill needs
 	// its full answer budget on top of the wait, or the phrase would stop mid-fight.
@@ -1554,6 +1570,14 @@ void CFishingPhrase::stop()
 
 void CFishingPhrase::cleanup()
 {
+	// FI-64: release the spot session registration taken in execute() (chum-only and failed
+	// phrases never registered, the flag keeps the pair balanced).
+	if (_SpotSessionRegistered)
+	{
+		CFishingSpotManager::getInstance()->unregisterFishingSession(_SpotRowId);
+		_SpotSessionRegistered = false;
+	}
+
 	CCharacter *player = dynamic_cast<CCharacter *>(CEntityBaseManager::getEntityBasePtr(_ActorRowId));
 	if (player)
 	{

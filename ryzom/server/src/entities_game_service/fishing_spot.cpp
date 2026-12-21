@@ -99,6 +99,17 @@ bool CFishingSpot::spawn()
 	return true;
 }
 
+void CFishingSpot::despawn()
+{
+	if (_RowId.isNull())
+		return;
+
+	// Same removal as a harvest source (CHarvestSource::despawn): the row is unlinked from all
+	// datasets, so clients drop the entity. spawn() can publish the spot again later.
+	Mirror.removeEntity(TheDataset.getEntityId(_RowId));
+	_RowId = TDataSetRow::createFromRawIndex(INVALID_DATASET_ROW);
+}
+
 void CFishingSpot::update(bool refillAllowed)
 {
 	// FI-57: drop a chum buff whose end cycle has passed (the tick runs every EGS tick).
@@ -119,8 +130,11 @@ CFishingSpotManager *CFishingSpotManager::getInstance()
 
 CFishingSpotManager::~CFishingSpotManager()
 {
-	for (map<uint32, CFishingSpot *>::iterator it = _Spots.begin(); it != _Spots.end(); ++it)
-		delete it->second;
+	// FI-64: the spots are owned by _AllSpots (inactive candidates included); their mirror
+	// entities are dropped by the mirror shutdown.
+	for (size_t i = 0; i < _AllSpots.size(); ++i)
+		delete _AllSpots[i];
+	_AllSpots.clear();
 	_Spots.clear();
 }
 
@@ -145,11 +159,16 @@ bool CFishingSpotManager::init()
 	for (CPrimitivesParser::TPrimitivesList::const_iterator it = primsList.begin(); it != primsList.end(); ++it)
 		parsePrimitive(it->Primitive.RootNode);
 
-	if (_Spots.empty())
+	// FI-64: publish the initially active spots of every region (inactive candidates stay
+	// without a mirror entity until a rotation picks them). With the default CVars (count 0)
+	// this activates every candidate, the shipped behaviour.
+	updateActiveSpots();
+
+	if (_AllSpots.empty())
 		nlwarning("<CFishingSpotManager::init> no fishing_spot primitive found, fishing has no spots");
 	else
-		nlinfo("<CFishingSpotManager::init> loaded %u fishing spot(s) from primitives", (uint32)_Spots.size());
-	return !_Spots.empty();
+		nlinfo("<CFishingSpotManager::init> loaded %u fishing spot(s) from primitives, %u active", (uint32)_AllSpots.size(), (uint32)_Spots.size());
+	return !_AllSpots.empty();
 }
 
 bool CFishingSpotManager::parsePrimitive(const NLLIGO::IPrimitive *node)
@@ -201,7 +220,6 @@ bool CFishingSpotManager::addSpot(const FISHING::SSpotDef &def)
 	CFishingSpot *spot = new CFishingSpot();
 	spot->setVisualSheet(CSheetId(def.VisualSheet));
 	spot->setPosition(CVector2f(def.X, def.Y));
-	spot->setRadius(def.Radius);
 	spot->setStock(def.Stock, def.Stock);
 	spot->setRespawnTicks((TGameCycle)(def.RespawnSeconds * 10));
 	spot->setLootTable(CSheetId(def.LootTable));
@@ -211,19 +229,21 @@ bool CFishingSpotManager::addSpot(const FISHING::SSpotDef &def)
 	if (spot->lootTable() == CSheetId::Unknown)
 		nlwarning("<CFishingSpotManager::addSpot> spot at (%.2f, %.2f) has no loot table: casting there is refused", def.X, def.Y);
 
-	if (!spot->spawn())
-	{
-		nlwarning("<CFishingSpotManager::addSpot> cannot spawn fishing spot at (%.2f, %.2f)", def.X, def.Y);
-		delete spot;
-		return false;
-	}
-
-	_Spots[spot->rowId().getIndex()] = spot;
+	// FI-64: the definition joins its region's candidate pool in load order (the stable order
+	// FISHING::selectActiveSpots rotates over); the mirror entity is created by applyActiveRotation.
+	spot->setRadius(def.Radius);
+	_AllSpots.push_back(spot);
+	_RegionCandidates[(uint32)def.Region].push_back(spot);
 	return true;
 }
 
 void CFishingSpotManager::tickUpdate()
 {
+	// FI-64: re-pick the active spots of every region when the rotation period passed. The
+	// CVars are read once per tick and applyActiveRotation is a guarded no-op while the
+	// selection is unchanged, so this never blocks the tick (arithmetic over candidate rows).
+	updateActiveSpots();
+
 	// FI-65: refill gate in the style of the forage deposit filters (CDeposit::matchSeason/
 	// matchWeather): empty whitelist = always refill (shipped behaviour). The CVar strings are
 	// read once per tick, the weather once per spot position; both lists empty skip both.
@@ -231,22 +251,24 @@ void CFishingSpotManager::tickUpdate()
 	string weatherList = FishingRespawnWeathers.get();
 	if (seasonList.empty() && weatherList.empty())
 	{
-		for (map<uint32, CFishingSpot *>::iterator it = _Spots.begin(); it != _Spots.end(); ++it)
-			it->second->update(true);
+		// FI-64: stock ticks run over all candidates, active or not: the rotation stays
+		// independent from the stock system (a rotated-out spot keeps refilling).
+		for (size_t i = 0; i < _AllSpots.size(); ++i)
+			_AllSpots[i]->update(true);
 		return;
 	}
 
 	const CRyzomTime &ryzomTime = CTimeDateSeasonManager::getRyzomTimeReference();
 	const bool seasonOk = FISHING::nameListAllows(seasonList, EGSPD::CSeason::toString(ryzomTime.getRyzomSeason()));
-	for (map<uint32, CFishingSpot *>::iterator it = _Spots.begin(); it != _Spots.end(); ++it)
+	for (size_t i = 0; i < _AllSpots.size(); ++i)
 	{
 		bool refill = seasonOk;
 		if (refill && !weatherList.empty())
 		{
-			const NLMISC::CVector2f &pos = it->second->pos();
+			const NLMISC::CVector2f &pos = _AllSpots[i]->pos();
 			refill = FISHING::nameListAllows(weatherList, weatherKeyName(WeatherEverywhere.getWeather(CVector(pos.x, pos.y, 0.0f), ryzomTime)));
 		}
-		it->second->update(refill);
+		_AllSpots[i]->update(refill);
 	}
 }
 
@@ -259,6 +281,92 @@ CFishingSpot *CFishingSpotManager::getSpot(const TDataSetRow &row)
 	if (it == _Spots.end())
 		return NULL;
 	return it->second;
+}
+
+void CFishingSpotManager::registerFishingSession(const TDataSetRow &spotRow)
+{
+	// FI-64: CFishingPhrase calls this when a cast session starts on the spot.
+	if (!spotRow.isNull())
+		++_ActiveSessionCounts[(uint32)spotRow.getIndex()];
+}
+
+void CFishingSpotManager::unregisterFishingSession(const TDataSetRow &spotRow)
+{
+	if (spotRow.isNull())
+		return;
+	map<uint32, uint32>::iterator it = _ActiveSessionCounts.find((uint32)spotRow.getIndex());
+	if (it != _ActiveSessionCounts.end() && --it->second == 0)
+		_ActiveSessionCounts.erase(it);
+}
+
+bool CFishingSpotManager::hasActiveSession(const CFishingSpot *spot) const
+{
+	if (!spot || spot->rowId().isNull())
+		return false;
+	return _ActiveSessionCounts.find((uint32)spot->rowId().getIndex()) != _ActiveSessionCounts.end();
+}
+
+void CFishingSpotManager::updateActiveSpots()
+{
+	// FI-64: the CVars are range-checked here (CVariable itself has no bounds concept):
+	// count clamped 0..4096, minutes clamped 0..1440 (one day). Negative reads clamp to 0.
+	const sint32 rawCount = FishingActiveSpotCount.get();
+	const sint32 rawMinutes = FishingActiveSpotMinutes.get();
+	const uint32 activeCount = (rawCount < 0) ? 0 : (uint32)std::min(rawCount, 4096);
+	const uint32 minutes = (rawMinutes < 0) ? 0 : (uint32)std::min(rawMinutes, 1440);
+
+	// Rotation index from the game cycle (600 TGameCycle ticks per minute). minutes 0 keeps
+	// the index 0: no rotation ever, the selection applied at init stays.
+	const uint64 rotationIndex = (minutes > 0) ? (uint64)CTickEventHandler::getGameCycle() / (uint64)(minutes * 600) : 0;
+	applyActiveRotation(activeCount, rotationIndex);
+}
+
+void CFishingSpotManager::applyActiveRotation(uint32 activeCount, uint64 rotationIndex)
+{
+	if (_AppliedActiveCount == activeCount && _AppliedRotationIndex == rotationIndex)
+		return; // selection unchanged since the last apply (tickUpdate calls this every tick)
+	_AppliedActiveCount = activeCount;
+	_AppliedRotationIndex = rotationIndex;
+
+	for (uint32 r = 0; r < FISHING::SpotRegionCount; ++r)
+	{
+		const std::vector<CFishingSpot *> &cands = _RegionCandidates[r];
+		if (cands.empty())
+			continue;
+
+		const std::vector<uint32> selection = FISHING::selectActiveSpots((uint32)cands.size(), activeCount, rotationIndex);
+
+		// Selected positions become active. A candidate with a live fishing session is pinned
+		// on top of the selection: FishingActiveSpotCount is a target, it may be exceeded for
+		// the minutes a cast runs - a spot with an active session never rotates out.
+		std::vector<bool> want(cands.size(), false);
+		for (size_t i = 0; i < selection.size(); ++i)
+			want[selection[i]] = true;
+		for (uint32 i = 0; i < (uint32)cands.size(); ++i)
+		{
+			if (hasActiveSession(cands[i]))
+				want[i] = true;
+		}
+
+		for (uint32 i = 0; i < (uint32)cands.size(); ++i)
+		{
+			CFishingSpot *spot = cands[i];
+			if (want[i] && !spot->active())
+			{
+				if (!spot->spawn())
+					nlwarning("<CFishingSpotManager::applyActiveRotation> cannot spawn fishing spot at (%.2f, %.2f)", spot->pos().x, spot->pos().y);
+				else
+					_Spots[(uint32)spot->rowId().getIndex()] = spot;
+			}
+			else if (!want[i] && spot->active())
+			{
+				_Spots.erase((uint32)spot->rowId().getIndex());
+				spot->despawn();
+			}
+		}
+	}
+	nlinfo("<CFishingSpotManager::applyActiveRotation> rotation index %u: %u of %u fishing spot(s) active",
+	    (uint32)(rotationIndex & 0xFFFFFFFF), (uint32)_Spots.size(), (uint32)_AllSpots.size());
 }
 
 /* End of fishing_spot.cpp */

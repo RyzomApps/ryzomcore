@@ -171,6 +171,10 @@ private:
 	/// FI-57: True once a chum click executed; keeps the session-less phrase alive for its brief action.
 	bool _ChumExecuted;
 
+	/// FI-64: True while this phrase's cast session is counted on _SpotRowId in the spot
+	/// manager, so the active spot rotation never rotates that spot out mid-cast.
+	bool _SpotSessionRegistered;
+
 	/// True once the drill has started: a session that expires in the fight reads as a lost fish.
 	bool _DrillStarted;
 

@@ -913,6 +913,28 @@ bool parseSpotDef(const std::string &visualSheet, const std::string &lootTable, 
 	spot.Region = region;
 	return true;
 }
+
+std::vector<uint32> selectActiveSpots(uint32 candidateCount, uint32 activeCount, uint64 rotationIndex)
+{
+	// FI-64: the candidate ring rotates by one position per rotationIndex, so every candidate is
+	// active for the same number of consecutive rotation periods (equal share) and the selection
+	// is periodic with candidateCount.
+	std::vector<uint32> selected;
+	if (candidateCount == 0)
+		return selected;
+	if (activeCount == 0 || activeCount >= candidateCount)
+	{
+		for (uint32 i = 0; i < candidateCount; ++i)
+			selected.push_back(i);
+		return selected;
+	}
+
+	const uint32 start = (uint32)(rotationIndex % candidateCount);
+	for (uint32 i = 0; i < activeCount; ++i)
+		selected.push_back((start + i) % candidateCount);
+	std::sort(selected.begin(), selected.end());
+	return selected;
+}
 }
 
 /* End of fishing.cpp */

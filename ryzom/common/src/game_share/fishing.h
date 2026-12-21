@@ -23,6 +23,7 @@
 #include "game_share/skills.h"
 
 #include <string>
+#include <vector>
 
 namespace FISHING {
 /// Phase of a fishing session. Stage 1 uses Waiting, Bite and Done; the stage-2 fight uses Drill.
@@ -65,6 +66,9 @@ enum ESpotRegion
 	SpotRegionLake,
 	SpotRegionRoots
 };
+
+/// FI-64: number of fishing regions; sizes the candidate pools of the EGS spot manager.
+static const uint32 SpotRegionCount = SpotRegionRoots + 1;
 
 /// FI-56: Run/Rest alternation of the action-stanza drill. Run answers with Give line,
 /// Rest answers with Reel in; DrillNone is the legacy pull drill and idle sessions.
@@ -475,6 +479,22 @@ struct SSpotDef
  * forest|desert|jungle|lake|roots; an empty region defaults to desert, an unknown name is refused.
  */
 bool parseSpotDef(const std::string &visualSheet, const std::string &lootTable, double x, double y, const std::string &radius, const std::string &stock, const std::string &respawnSeconds, const std::string &region, SSpotDef &spot, std::string &error);
+
+/**
+ * FI-64: active set of one region's fishing spot candidate pool (rotating active spots).
+ * Pure math over a stable candidate order (the EGS spot manager keeps the primitive load
+ * order); returns the selected candidate positions, sorted ascending, deterministic for
+ * equal inputs.
+ *
+ * activeCount 0 or >= candidateCount selects every candidate (the shipped behaviour: all
+ * spots active). candidateCount 0 yields an empty selection. Otherwise exactly activeCount
+ * positions are selected: a window of activeCount positions rotating by one per rotationIndex
+ * over the candidate ring, (rotationIndex + i) % candidateCount for i = 0..activeCount-1.
+ * Every candidate is therefore active for the same number of consecutive rotation periods,
+ * rotationIndex values that differ by a multiple of candidateCount select the same set, and
+ * rotationIndex 0 is the initial window.
+ */
+std::vector<uint32> selectActiveSpots(uint32 candidateCount, uint32 activeCount, uint64 rotationIndex);
 
 /**
  * Server-side state machine of one fishing session.

@@ -25,6 +25,7 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 namespace NLLIGO {
 class IPrimitive;
@@ -46,6 +47,13 @@ public:
 
 	/// Create the mirror entity for this spot. Returns false if the entity cannot be created.
 	bool spawn();
+
+	/// FI-64: remove the mirror entity of this spot (deactivation by the active spot rotation).
+	/// The spot keeps its definition and stock state; spawn() can publish it again later.
+	void despawn();
+
+	/// FI-64: True while the spot is active, i.e. its mirror entity exists.
+	bool active() const { return !_RowId.isNull(); }
 
 	/// Tick update: expire chum buffs; refill stock after the respawn delay only when
 	/// 'refillAllowed' (FI-65 season/weather gate - a closed gate freezes the cooldown).
@@ -116,6 +124,8 @@ private:
  * Loads the fishing spots from the `fishing_spot` primitives of the loaded leveldesign maps
  * (primitives/fishing_spots.primitive via primitives.cfg), publishes them in the mirror and
  * ticks their stock. Singleton in the style of CHarvestSourceManager.
+ * FI-64: every loaded spot is a candidate of its region's pool; FishingActiveSpotCount picks
+ * the active candidates per region and FishingActiveSpotMinutes re-picks them in tickUpdate.
  */
 class CFishingSpotManager
 {
@@ -124,20 +134,30 @@ public:
 	static void release();
 
 	/// Load the spot definitions and publish the spots when fishing is enabled. Idempotent:
-	/// a later call never loads or publishes the spots again.
+	/// a later call never loads or publishes the spots again. With the FI-64 CVars only the
+	/// initially active spots get their mirror entity; inactive candidates keep definition and
+	/// stock state without one.
 	bool init();
 
 	/// Tick respawn of all spots. Called from the EGS update after the harvest sources.
+	/// FI-64: also re-picks the active spots of every region when the rotation period passes.
 	void tickUpdate();
 
 	/// Look up a spot by its mirror row. Returns NULL for rows that are not fishing spots.
 	CFishingSpot *getSpot(const TDataSetRow &row);
 
-	uint32 nbSpots() const { return (uint32)_Spots.size(); }
+	/// FI-64: count a live fishing session on the spot so the active spot rotation never
+	/// rotates that spot out while the cast runs (CFishingPhrase register/unregister).
+	void registerFishingSession(const TDataSetRow &spotRow);
+	void unregisterFishingSession(const TDataSetRow &spotRow);
+
+	uint32 nbSpots() const { return (uint32)_AllSpots.size(); }
 
 private:
 	CFishingSpotManager()
 	    : _Initialized(false)
+	    , _AppliedActiveCount(0xFFFFFFFF)
+	    , _AppliedRotationIndex(0)
 	{
 	}
 	~CFishingSpotManager();
@@ -145,13 +165,37 @@ private:
 	bool parsePrimitive(const NLLIGO::IPrimitive *node);
 	bool addSpot(const FISHING::SSpotDef &spot);
 
+	// FI-64: read the rotation CVars (range-checked) and re-apply the per-region selection
+	// when activeCount or rotationIndex changed. Arithmetic over the candidate rows only, so
+	// calling it every tick never blocks the tick; unchanged selection re-applies nothing.
+	void updateActiveSpots();
+	void applyActiveRotation(uint32 activeCount, uint64 rotationIndex);
+
+	// FI-64: is a live fishing session counting this spot's current mirror row?
+	bool hasActiveSession(const CFishingSpot *spot) const;
+
 	static CFishingSpotManager *_Instance;
 
 	// init() guard: the spots are loaded and published at most once per process.
 	bool _Initialized;
 
-	/// Key: mirror row index (TDataSetRow::getIndex()).
+	/// All loaded spot candidates in load order (owns the spots).
+	std::vector<CFishingSpot *> _AllSpots;
+
+	/// FI-64: candidate pool per region, load order; FISHING::selectActiveSpots picks over the
+	/// candidate positions of each pool.
+	std::vector<CFishingSpot *> _RegionCandidates[FISHING::SpotRegionCount];
+
+	/// Active spots only: Key: mirror row index (TDataSetRow::getIndex()). Inactive spots have
+	/// no mirror row and are not lookupable, like any despawned entity.
 	std::map<uint32, CFishingSpot *> _Spots;
+
+	/// FI-64: Key: spot mirror row index, Value: live fishing sessions on that spot.
+	std::map<uint32, uint32> _ActiveSessionCounts;
+
+	/// FI-64: last applied selection parameters (0xFFFFFFFF sentinel: never applied yet).
+	uint32 _AppliedActiveCount;
+	uint64 _AppliedRotationIndex;
 };
 
 #endif // RY_FISHING_SPOT_H

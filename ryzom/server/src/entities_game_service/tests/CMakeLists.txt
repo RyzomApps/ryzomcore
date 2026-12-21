@@ -6,6 +6,7 @@ add_test_executable(ryzom_fishing_test
         fishing_spot_def.test.cpp
         fishing_stock.test.cpp
         fishing_weather_gate.test.cpp
+        fishing_active_spots.test.cpp
 )
 target_link_libraries(ryzom_fishing_test
         PRIVATE
