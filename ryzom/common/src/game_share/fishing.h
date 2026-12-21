@@ -343,6 +343,12 @@ struct SEvent
 /// clamped to 0.. and the caller clamps the resulting chance.
 float lookupModifierFactor(const std::string &list, const std::string &key);
 
+/// FI-65: deposit-style whitelist check (the forage deposits gate availability with
+/// CDeposit::matchSeason/matchWeather/matchTimeOfDay): an empty list allows every key (shipped
+/// behaviour), a non-empty ';' separated list allows only the listed keys. Keys match
+/// case-insensitively and tolerate surrounding spaces; blank entries are ignored.
+bool nameListAllows(const std::string &list, const std::string &key);
+
 /**
  * Look up the entry of a stage-4 condition list that belongs to one item sheet (the bait list).
  * The server asks with CSheetId::toString(), which is the registry name **with** its extension

@@ -19,6 +19,7 @@
 #include "egs_mirror.h"
 #include "egs_globals.h"
 #include "egs_variables.h"
+#include "weather_everywhere.h"
 #include "game_share/fishing.h"
 #include "game_share/tick_event_handler.h"
 #include "game_share/properties.h"
@@ -33,6 +34,26 @@ using namespace NLMISC;
 using namespace std;
 
 CFishingSpotManager *CFishingSpotManager::_Instance = NULL;
+
+namespace {
+// FI-65: whitelist keys of CRyzomTime::EWeather, same names as FishingBiteWeatherModifiers.
+const char *weatherKeyName(CRyzomTime::EWeather weather)
+{
+	switch (weather)
+	{
+	case CRyzomTime::best:
+		return "best";
+	case CRyzomTime::good:
+		return "good";
+	case CRyzomTime::bad:
+		return "bad";
+	case CRyzomTime::worst:
+		return "worst";
+	default:
+		return "unknown"; // matches no listed key: a closed whitelist stays closed
+	}
+}
+}
 
 CFishingSpot::CFishingSpot()
     : _RowId(TDataSetRow::createFromRawIndex(INVALID_DATASET_ROW))
@@ -78,14 +99,15 @@ bool CFishingSpot::spawn()
 	return true;
 }
 
-bool CFishingSpot::update()
+void CFishingSpot::update(bool refillAllowed)
 {
 	// FI-57: drop a chum buff whose end cycle has passed (the tick runs every EGS tick).
 	_Chum.expire(CTickEventHandler::getGameCycle());
 
 	// FI-62: the pure SStockState carries the refill rule (unit-tested in ryzom_fishing_test).
-	_StockState.update();
-	return true;
+	// FI-65: a closed season/weather gate freezes the cooldown instead of refilling.
+	if (refillAllowed)
+		_StockState.update();
 }
 
 CFishingSpotManager *CFishingSpotManager::getInstance()
@@ -202,8 +224,30 @@ bool CFishingSpotManager::addSpot(const FISHING::SSpotDef &def)
 
 void CFishingSpotManager::tickUpdate()
 {
+	// FI-65: refill gate in the style of the forage deposit filters (CDeposit::matchSeason/
+	// matchWeather): empty whitelist = always refill (shipped behaviour). The CVar strings are
+	// read once per tick, the weather once per spot position; both lists empty skip both.
+	string seasonList = FishingRespawnSeasons.get();
+	string weatherList = FishingRespawnWeathers.get();
+	if (seasonList.empty() && weatherList.empty())
+	{
+		for (map<uint32, CFishingSpot *>::iterator it = _Spots.begin(); it != _Spots.end(); ++it)
+			it->second->update(true);
+		return;
+	}
+
+	const CRyzomTime &ryzomTime = CTimeDateSeasonManager::getRyzomTimeReference();
+	const bool seasonOk = FISHING::nameListAllows(seasonList, EGSPD::CSeason::toString(ryzomTime.getRyzomSeason()));
 	for (map<uint32, CFishingSpot *>::iterator it = _Spots.begin(); it != _Spots.end(); ++it)
-		it->second->update();
+	{
+		bool refill = seasonOk;
+		if (refill && !weatherList.empty())
+		{
+			const NLMISC::CVector2f &pos = it->second->pos();
+			refill = FISHING::nameListAllows(weatherList, weatherKeyName(WeatherEverywhere.getWeather(CVector(pos.x, pos.y, 0.0f), ryzomTime)));
+		}
+		it->second->update(refill);
+	}
 }
 
 CFishingSpot *CFishingSpotManager::getSpot(const TDataSetRow &row)

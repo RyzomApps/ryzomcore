@@ -47,8 +47,9 @@ public:
 	/// Create the mirror entity for this spot. Returns false if the entity cannot be created.
 	bool spawn();
 
-	/// Tick update: refill one point of stock after the respawn delay. Always returns true.
-	bool update();
+	/// Tick update: expire chum buffs; refill stock after the respawn delay only when
+	/// 'refillAllowed' (FI-65 season/weather gate - a closed gate freezes the cooldown).
+	void update(bool refillAllowed);
 
 	/// Remove one fish from the stock. Returns false when the spot is empty.
 	bool consumeStock() { return _StockState.consume(); }

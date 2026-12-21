@@ -609,6 +609,30 @@ float lookupModifierFactor(const std::string &list, const std::string &key)
 	return factor;
 }
 
+bool nameListAllows(const std::string &list, const std::string &key)
+{
+	if (list.empty())
+		return true; // empty whitelist: allow all (deposit match* semantics, shipped behaviour)
+
+	std::string want = key;
+	std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+
+	std::istringstream entries(list);
+	std::string entry;
+	while (std::getline(entries, entry, ';'))
+	{
+		const std::string::size_type first = entry.find_first_not_of(" \t");
+		if (first == std::string::npos)
+			continue; // blank entry
+		const std::string::size_type last = entry.find_last_not_of(" \t");
+		std::string name = entry.substr(first, last - first + 1);
+		std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+		if (name == want)
+			return true;
+	}
+	return false;
+}
+
 float lookupSheetModifierFactor(const std::string &list, const std::string &sheetName, uint32 sheetId)
 {
 	if (list.empty())

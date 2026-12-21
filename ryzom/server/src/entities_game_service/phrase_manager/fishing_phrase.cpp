@@ -116,6 +116,15 @@ CVariable<string> FishingBiteWeatherModifiers("egs", "FishingBiteWeatherModifier
 CVariable<string> FishingBiteBaitModifiers("egs", "FishingBiteBaitModifiers", "Fishing: bite chance factors per bait item sheet as 'key:factor' entries separated by ';'; the key is the bait sheet as numeric sheet id, name with extension or bare name", string(), 0, true);
 
 /*
+ * FI-65: spot refill gate in the style of the forage deposit filters (deposit.h matchSeason/
+ * matchWeather): an empty whitelist always allows the refill (shipped behaviour), a non-empty
+ * one refills only when the shard season or the weather at the spot position is listed;
+ * otherwise the respawn cooldown is frozen (deposit unavailable semantics).
+ */
+CVariable<string> FishingRespawnSeasons("egs", "FishingRespawnSeasons", "Fishing: seasons whose spots refill, ';'-separated spring|summer|autumn|winter (empty = all seasons)", string(), 0, true);
+CVariable<string> FishingRespawnWeathers("egs", "FishingRespawnWeathers", "Fishing: weathers whose spots refill, ';'-separated best|good|bad|worst (empty = all weathers)", string(), 0, true);
+
+/*
  * Stage-2 drill tuning (Mapping.md, section 4). The drill is part of the skill: with FishingEnabled
  * on, a landed strike enters it. The fish pulls in bursts and every burst must be answered with a
  * re-click of the stanza inside the pull window; FishingFightPulls 0 lands a species at once
