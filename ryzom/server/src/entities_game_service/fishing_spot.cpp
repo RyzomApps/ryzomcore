@@ -24,11 +24,9 @@
 #include "game_share/mirror_prop_value.h"
 #include "server_share/r2_vision.h"
 #include "server_share/r2_variables.h"
+#include "primitives_parser.h"
 
-#include "nel/misc/file.h"
-#include "nel/misc/path.h"
-
-#include <sstream>
+#include "nel/ligo/primitive.h"
 
 using namespace NLMISC;
 using namespace std;
@@ -147,65 +145,77 @@ bool CFishingSpotManager::init()
 		return !_Spots.empty();
 	_Initialized = true;
 
-	const string file = FishingSpotsFile.get();
-	const string path = file.empty() ? string() : CPath::lookup(file, false, false);
-	if (path.empty())
-	{
-		nlwarning("<CFishingSpotManager::init> fishing spots file '%s' not found, fishing has no spots", file.c_str());
-		return false;
-	}
+	const CPrimitivesParser::TPrimitivesList &primsList = CPrimitivesParser::getInstance().getPrimitives();
+	for (CPrimitivesParser::TPrimitivesList::const_iterator it = primsList.begin(); it != primsList.end(); ++it)
+		parsePrimitive(it->Primitive.RootNode);
 
-	string text;
+	if (_Spots.empty())
+		nlwarning("<CFishingSpotManager::init> no fishing_spot primitive found, fishing has no spots");
+	else
+		nlinfo("<CFishingSpotManager::init> loaded %u fishing spot(s) from primitives", (uint32)_Spots.size());
+	return !_Spots.empty();
+}
+
+bool CFishingSpotManager::parsePrimitive(const NLLIGO::IPrimitive *node)
+{
+	if (!node)
+		return false;
+
+	string className;
+	if (node->getPropertyByName("class", className) && className == "fishing_spot")
 	{
-		CIFile in;
-		if (!in.open(path))
+		const NLLIGO::CPrimPoint *point = dynamic_cast<const NLLIGO::CPrimPoint *>(node);
+		if (!point)
 		{
-			nlwarning("<CFishingSpotManager::init> cannot open '%s', fishing has no spots", path.c_str());
+			nlwarning("<CFishingSpotManager::parsePrimitive> fishing_spot node is not a point, ignored");
 			return false;
 		}
-		text.resize(in.getFileSize());
-		if (!text.empty())
-			in.serialBuffer((uint8 *)&text[0], (uint)text.size());
+
+		string name, visualSheet, lootTable, radius, stock, respawnSeconds;
+		node->getPropertyByName("name", name);
+		node->getPropertyByName("visual_sheet", visualSheet);
+		node->getPropertyByName("loot_table", lootTable);
+		node->getPropertyByName("radius", radius);
+		node->getPropertyByName("stock", stock);
+		node->getPropertyByName("respawn_seconds", respawnSeconds);
+
+		FISHING::SSpotDef def;
+		string error;
+		if (!FISHING::parseSpotDef(visualSheet, lootTable, point->Point.x, point->Point.y, radius, stock, respawnSeconds, def, error))
+		{
+			nlwarning("<CFishingSpotManager::parsePrimitive> %s: '%s' at (%.2f, %.2f)", error.c_str(), name.c_str(), point->Point.x, point->Point.y);
+			return false;
+		}
+		return addSpot(def);
 	}
 
-	istringstream lines(text);
-	string line;
-	while (std::getline(lines, line))
-		parseLine(line);
-
-	nlinfo("<CFishingSpotManager::init> loaded %u fishing spot(s) from '%s'", (uint32)_Spots.size(), path.c_str());
+	const uint childCount = node->getNumChildren();
+	for (uint i = 0; i < childCount; ++i)
+	{
+		const NLLIGO::IPrimitive *child = NULL;
+		if (node->getChild(child, i) && child)
+			parsePrimitive(child);
+	}
 	return true;
 }
 
-bool CFishingSpotManager::parseLine(const string &line)
-{
-	FISHING::SSpotLine spot;
-	string error;
-	if (!FISHING::parseSpotLine(line, spot, error))
-	{
-		// The pure parser warns only on real errors; comment and foreign lines pass silently.
-		if (!error.empty())
-			nlwarning("<CFishingSpotManager::parseLine> %s: '%s'", error.c_str(), line.c_str());
-		return false;
-	}
-	return addSpot(spot.VisualSheet, spot.X, spot.Y, spot.Radius, spot.Stock, spot.RespawnSeconds, spot.LootTable);
-}
-
-bool CFishingSpotManager::addSpot(const string &visualSheet, float x, float y, float radius, uint16 stock, uint32 respawnSeconds, const string &lootTable)
+bool CFishingSpotManager::addSpot(const FISHING::SSpotDef &def)
 {
 	CFishingSpot *spot = new CFishingSpot();
-	spot->setVisualSheet(CSheetId(visualSheet));
-	spot->setPosition(CVector2f(x, y));
-	spot->setRadius(radius > 0.0f ? radius : 2.0f);
-	spot->setStock(stock, stock);
-	spot->setRespawnTicks((TGameCycle)(respawnSeconds * 10));
-	spot->setLootTable(CSheetId(lootTable));
+	spot->setVisualSheet(CSheetId(def.VisualSheet));
+	spot->setPosition(CVector2f(def.X, def.Y));
+	spot->setRadius(def.Radius);
+	spot->setStock(def.Stock, def.Stock);
+	spot->setRespawnTicks((TGameCycle)(def.RespawnSeconds * 10));
+	spot->setLootTable(CSheetId(def.LootTable));
+	if (spot->visualSheet() == CSheetId::Unknown)
+		nlwarning("<CFishingSpotManager::addSpot> spot at (%.2f, %.2f) has no visual sheet: it stays invisible", def.X, def.Y);
 	if (spot->lootTable() == CSheetId::Unknown)
-		nlwarning("<CFishingSpotManager::addSpot> spot at (%.2f, %.2f) has no loot table: casting there is refused", x, y);
+		nlwarning("<CFishingSpotManager::addSpot> spot at (%.2f, %.2f) has no loot table: casting there is refused", def.X, def.Y);
 
 	if (!spot->spawn())
 	{
-		nlwarning("<CFishingSpotManager::addSpot> cannot spawn fishing spot at (%.2f, %.2f)", x, y);
+		nlwarning("<CFishingSpotManager::addSpot> cannot spawn fishing spot at (%.2f, %.2f)", def.X, def.Y);
 		delete spot;
 		return false;
 	}
