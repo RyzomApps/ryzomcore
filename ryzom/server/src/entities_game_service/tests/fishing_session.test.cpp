@@ -1079,6 +1079,32 @@ TEST(FishingChum, BiteFactorAndQualityBonusFollowCapturedPower)
 	EXPECT_EQ((uint16)70, applyBandQuality(50 + chumQualityBonus(250, 25.0f), 0, 51, 100, 70));
 }
 
+TEST(FishingBaitQualityBias, ZeroBonusAndEmptyBaitAreNeutral)
+{
+	// FI-63: bonus 0 (the CVar default) keeps the shipped quality path identical.
+	EXPECT_EQ(0, baitQualityBias(250, 0.0f));
+	EXPECT_EQ(0, baitQualityBias(250, -1.0f));
+	// An empty left hand (quality 0) adds nothing even with a bonus set.
+	EXPECT_EQ(0, baitQualityBias(0, 25.0f));
+}
+
+TEST(FishingBaitQualityBias, BiasScalesWithBaitQuality)
+{
+	EXPECT_EQ(13, baitQualityBias(125, 25.0f)); // 25 * 125 / 250 = 12.5 rounds to 13
+	EXPECT_EQ(25, baitQualityBias(250, 25.0f));
+	// A quality above the game range is capped, like baitQualityFactor caps it.
+	EXPECT_EQ(25, baitQualityBias(400, 25.0f));
+}
+
+TEST(FishingBaitQualityBias, BiasRaisesTheBandOnTheMethodRoute)
+{
+	// The phrase adds the bias to the strike grade bonus and the method bias before band and cap.
+	EXPECT_EQ((uint16)75, applyBandQuality(50, 0 + baitQualityBias(250, 25.0f), 51, 100, 0));
+	EXPECT_EQ((uint16)70, applyBandQuality(50, 0 + baitQualityBias(250, 25.0f), 51, 100, 70));
+	// Below the band min the bias cannot lift the fish out of the cast band.
+	EXPECT_EQ((uint16)51, applyBandQuality(1, 0 + baitQualityBias(250, 25.0f), 51, 100, 0));
+}
+
 TEST(FishingChum, StateAppliesRefreshesReplacesAndExpires)
 {
 	SChumState state;

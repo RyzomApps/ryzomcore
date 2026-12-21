@@ -764,6 +764,14 @@ sint32 chumQualityBonus(uint16 power, float bonus)
 	return (sint32)std::round(bonus * (float)power / 250.0f);
 }
 
+sint32 baitQualityBias(uint16 baitQuality, float bonus)
+{
+	// FI-63: same shape as chumQualityBonus, on the bait item quality (capped at the range 250).
+	if (!(bonus > 0.0f))
+		return 0;
+	return (sint32)std::round(bonus * (float)std::min((uint16)250, baitQuality) / 250.0f);
+}
+
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config)
 {
 	const sint32 pulls = config.FightPulls < 0 ? 0 : config.FightPulls;

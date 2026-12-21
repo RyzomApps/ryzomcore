@@ -103,6 +103,9 @@ CVariable<float> FishingChumQualityBonus("egs", "FishingChumQualityBonus", "Fish
 CVariable<float> FishingChumDurationSeconds("egs", "FishingChumDurationSeconds", "Fishing: duration of the spot chum buff (seconds)", 300.0f, 0, true);
 CVariable<sint32> FishingChumMax("egs", "FishingChumMax", "Fishing: upper bound of chum power and of the chum quality bonus (1..250)", 250, 0, true);
 
+// FI-63: catch quality bias of the bait item quality, on the method QualityBias route (0 = off).
+CVariable<float> FishingBaitQualityBias("egs", "FishingBaitQualityBias", "Fishing: catch quality bias of full bait quality (0 = off, 0..250)", 0.0f, 0, true);
+
 /*
  * Stage-4 bite conditions (Mapping.md, section 5). Each list is 'key:factor' entries separated
  * by ';'; a key the current world state does not carry, an empty list or a malformed entry
@@ -434,6 +437,7 @@ CFishingPhrase::CFishingPhrase()
     , _FocusDrainTarget(0)
     , _XpFactorForCatch(0.0f)
     , _ChumPowerAtCast(0)
+    , _BaitQualityAtCast(0)
     , _ChumExecuted(false)
     , _DrillStarted(false)
     , _UsedSkill(SKILLS::SFI)
@@ -490,6 +494,7 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 	_XpFactorForCatch = FishingXPFactor.get();
 	_DrillStarted = false;
 	_ChumPowerAtCast = 0;
+	_BaitQualityAtCast = 0;
 	_ChumExecuted = false;
 	_Action = FISHING::ActionCast;
 	_ActionParams = FISHING::SActionParams();
@@ -870,8 +875,10 @@ void CFishingPhrase::execute()
 		return;
 	}
 
-	// Consume one bait from the left hand.
+	// Consume one bait from the left hand. FI-63: capture its quality at cast time for the
+	// catch quality bias before the item (or the last one of the stack) goes away.
 	CGameItemPtr bait = player->getItem(INVENTORIES::handling, INVENTORIES::left);
+	_BaitQualityAtCast = (bait != 0) ? bait->quality() : (uint16)0;
 	if (bait != 0)
 	{
 		if (bait->getStackSize() > 1)
@@ -1388,6 +1395,9 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	const sint32 chumMax = std::min(std::max(FishingChumMax.get(), (sint32)1), (sint32)250);
 	const sint32 chumBonus = std::min(FISHING::chumQualityBonus(_ChumPowerAtCast, clampedFloat(FishingChumQualityBonus.get(), 0.0f, 250.0f)), chumMax);
 
+	// FI-63: quality bias of the bait captured at cast time, on the method QualityBias route.
+	const sint32 baitBias = FISHING::baitQualityBias(_BaitQualityAtCast, clampedFloat(FishingBaitQualityBias.get(), 0.0f, 250.0f));
+
 	sint32 bestQuality = 0;
 	bool gotFish = false;
 	bool bagFull = false;
@@ -1412,13 +1422,13 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 
 		// Quality: the quality written on the spot, or the angler's skill when the spot leaves it
 		// open, plus the skill bonus; then the strike grade bonus, the method quality bias (FI-58),
-		// the cast band clamp and the rod cap (FI-56). Landing a better fish than your skill is
-		// what pays, as in foraging.
+		// the bait quality bias (FI-63), the cast band clamp and the rod cap (FI-56). Landing a
+		// better fish than your skill is what pays, as in foraging.
 		sint32 natural = (sint32)entry.Level;
 		if (natural == 0)
 			natural = (sint32)_SkillValue;
 		natural += (sint32)(FishingQualitySkillRatio.get() * (float)_SkillValue);
-		const sint32 quality = (sint32)FISHING::applyBandQuality(natural + chumBonus, _Session.strikeQualityBonus() + methodBias, _BandMin, _BandMax, rodQuality);
+		const sint32 quality = (sint32)FISHING::applyBandQuality(natural + chumBonus, _Session.strikeQualityBonus() + methodBias + baitBias, _BandMin, _BandMax, rodQuality);
 
 		if (bag->getFreeSlotCount() == 0)
 		{

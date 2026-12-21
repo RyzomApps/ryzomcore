@@ -164,6 +164,10 @@ private:
 	/// fixed even if the spot buff expires mid-fight. 0 when the spot had no active chum.
 	uint16 _ChumPowerAtCast;
 
+	/// FI-63: quality of the bait item captured at cast time; the catch quality bias of this
+	/// cast stays fixed even if the player swaps the bait mid-fight. 0 when the left hand is empty.
+	uint16 _BaitQualityAtCast;
+
 	/// FI-57: True once a chum click executed; keeps the session-less phrase alive for its brief action.
 	bool _ChumExecuted;
 

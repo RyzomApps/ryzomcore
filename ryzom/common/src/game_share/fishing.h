@@ -414,6 +414,13 @@ float chumBiteChanceFactor(uint16 power, float bonus);
 sint32 chumQualityBonus(uint16 power, float bonus);
 
 /**
+ * FI-63: catch quality bias of the bait item quality, on the same route as the method QualityBias:
+ * round(bonus * min(quality, 250) / 250), 0 for a non-positive bonus. The caller adds it to the
+ * strike grade bonus and the method bias before the band clamp and the rod cap.
+ */
+sint32 baitQualityBias(uint16 baitQuality, float bonus);
+
+/**
  * Worst-case tick budget of a drill fight: FightPulls pull steps in the legacy drill, or
  * FightPulls * 10 progress steps in the action-stanza drill, each with window + slack + rest delay.
  * Saturating arithmetic so extreme CVar values cannot wrap.
