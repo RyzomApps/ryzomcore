@@ -57,7 +57,7 @@ struct CResult
 		Disabled, // CNullProvider
 		NotInitialised,
 		Unsupported, // target language outside the whitelist
-		Unparsed, // answer is not one JSON object with both strings, or the source is not a whitelist code
+		Unparsed, // answer is not one JSON object with both strings
 		Empty, // empty request, or an empty translation in the JSON answer
 		TooLong, // over capabilities().MaxTextLength
 		Transport, // connect/send/receive failed
@@ -210,8 +210,9 @@ bool isSupportedLanguageCode(const std::string &code);
 
 /// Parses the JSON model answer ({"source":"DE","translation":"..."}) into result: Ok with
 /// SourceLanguage/Text, or Skipped with Unparsed/Empty. Anything that is not exactly one object
-/// with both string fields is Unparsed; the text is never repaired, quoted or guessed at. An
-/// empty or unknown source stays empty, so the translator can apply the sender-language fallback.
+/// with both string fields is Unparsed. The code-fence wrapper around the object is stripped
+/// (PLAN); the text inside it is never repaired, quoted or guessed at. An empty or unknown
+/// source stays empty, so the translator can apply the sender-language fallback.
 void parseTranslationContent(const std::string &content, CResult &result);
 
 } // namespace TRANSLATION
