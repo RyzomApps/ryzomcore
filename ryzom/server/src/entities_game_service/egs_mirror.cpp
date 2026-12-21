@@ -218,7 +218,7 @@ void cbMirrorReadyForAddEntity( CMirror *mirror )
 		const TDeclaredEntityRange& range = GET_ENTITY_TYPE_RANGE(it);
 		(new CHarvestSourceManager())->init( range.baseIndex(), range.size() );
 	}
-	// Classic+: fishing spots reuse the forage source rows, loaded from FishingSpotsFile
+	// Classic+: fishing spots reuse the forage source rows, loaded from the fishing_spot primitives
 	CFishingSpotManager::getInstance()->init();
 	{
 		/************************************************************************/

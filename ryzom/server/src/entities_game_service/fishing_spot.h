@@ -26,6 +26,10 @@
 #include <map>
 #include <string>
 
+namespace NLLIGO {
+class IPrimitive;
+}
+
 /**
  * A fishing spot: a finite stock node inside the water, near the coast, modelled after
  * CHarvestSource. The player stays on land and casts into the water; the server rejects
@@ -108,8 +112,9 @@ private:
 };
 
 /**
- * Loads the fishing spots from FishingSpotsFile (CPath::lookup), publishes them in the mirror
- * and ticks their stock. Singleton in the style of CHarvestSourceManager.
+ * Loads the fishing spots from the `fishing_spot` primitives of the loaded leveldesign maps
+ * (primitives/fishing_spots.primitive via primitives.cfg), publishes them in the mirror and
+ * ticks their stock. Singleton in the style of CHarvestSourceManager.
  */
 class CFishingSpotManager
 {
@@ -136,8 +141,8 @@ private:
 	}
 	~CFishingSpotManager();
 
-	bool parseLine(const std::string &line);
-	bool addSpot(const std::string &visualSheet, float x, float y, float radius, uint16 stock, uint32 respawnSeconds, const std::string &lootTable, FISHING::ESpotRegion region);
+	bool parsePrimitive(const NLLIGO::IPrimitive *node);
+	bool addSpot(const FISHING::SSpotDef &spot);
 
 	static CFishingSpotManager *_Instance;
 

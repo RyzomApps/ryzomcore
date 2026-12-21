@@ -38,7 +38,6 @@ CVariable<bool>	ForageSystemEnabled("egs","ForageSystemEnabled","bool enabling /
 CVariable<bool>	CraftSystemEnabled("egs","CraftSystemEnabled","bool enabling /disabling the CraftSystem",true,0,true);
 CVariable<bool>	HarvestSystemEnabled("egs","HarvestSystemEnabled","bool enabling /disabling the HarvestSystem",true,0,true);
 CVariable<bool> FishingEnabled("egs", "FishingEnabled", "Classic+: enable the fishing skill (cast, bite, strike; stage 1)", false, 0, true);
-CVariable<std::string> FishingSpotsFile("egs", "FishingSpotsFile", "Classic+: file of the fishing spots (found with CPath::lookup)", std::string("fishing_spots.txt"), 0, true);
 
 CVariable<uint32>	DelayBeforeItemTP("egs","DelayBeforeItemTP","delay between item use and teleportation",150,0,true);
 

@@ -5075,6 +5075,17 @@
 		</PARAMETER>
 	</PRIMITIVE>
 
+	<!-- fishing spot (Classic+): point in the water, loaded by CFishingSpotManager from primitives/fishing_spots.primitive -->
+	<PRIMITIVE CLASS_NAME="fishing_spot" TYPE="point" R="0" G="160" B="255" A="160" AUTO_INIT="false" DELETABLE="true" NUMBERIZE="false">
+		<PARAMETER NAME="name" TYPE="string" VISIBLE="true"/>
+		<PARAMETER NAME="visual_sheet" TYPE="string" VISIBLE="true"/>
+		<PARAMETER NAME="loot_table" TYPE="string" VISIBLE="true"/>
+		<PARAMETER NAME="region" TYPE="string" VISIBLE="true"/>
+		<PARAMETER NAME="radius" TYPE="string" VISIBLE="true"/>
+		<PARAMETER NAME="stock" TYPE="string" VISIBLE="true"/>
+		<PARAMETER NAME="respawn_seconds" TYPE="string" VISIBLE="true"/>
+	</PRIMITIVE>
+
 </NEL_LIGO_PRIMITIVE_CLASS>
 
 

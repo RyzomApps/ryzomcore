@@ -435,10 +435,11 @@ bool parseSpotRegion(const std::string &text, ESpotRegion &region);
 SKILLS::ESkills regionSkill(ESpotRegion region);
 
 /**
- * One line of the fishing spots file (FishingSpotsFile): the validated fields of a
- * `spot <visualSheet> <x> <y> <radius> <stock> <respawnSeconds> <lootTable> [region]` entry.
+ * One fishing spot definition: the validated fields of a `fishing_spot` primitive node (point
+ * position plus the visual_sheet, loot_table, radius, stock, respawn_seconds and region string
+ * properties; see leveldesign primitives/fishing_spots.primitive).
  */
-struct SSpotLine
+struct SSpotDef
 {
 	std::string VisualSheet;
 	float X;
@@ -447,20 +448,20 @@ struct SSpotLine
 	uint16 Stock;
 	uint32 RespawnSeconds;
 	std::string LootTable;
-	/// FI-59: optional trailing region; old lines without one default to desert.
+	/// FI-59: region of the spot; an empty region text defaults to desert.
 	ESpotRegion Region;
 };
 
 /**
- * Parse and validate one line of the fishing spots file. Pure: no file, no entities, no logging.
- * Comment-only, empty and foreign-keyword lines yield false with an empty 'error'. A malformed
- * line or an out-of-range field yields false with a short reason in 'error'. Bounds (FI-52):
- * |x|,|y| <= 100000 m and non-finite numbers are refused; radius <= 0 means the 2 m default,
- * above 100 m is clamped to 100; stock is clamped to 0..65535, negative is refused;
- * respawnSeconds is clamped to 604800 (7 days), negative is refused. The optional trailing
- * region (FI-59) must be forest|desert|jungle|lake|roots; an unknown name is refused.
+ * Parse and validate the data fields of one fishing spot. Pure: no file, no entities, no logging.
+ * Numeric fields are strict decimal text, no trailing characters; a malformed field or an
+ * out-of-range value yields false with a short reason in 'error'. Bounds (FI-52): |x|,|y| <=
+ * 100000 m and non-finite numbers are refused; radius <= 0 means the 2 m default, above 100 m
+ * is clamped to 100; stock is clamped to 0..65535, negative is refused; respawnSeconds is
+ * clamped to 604800 (7 days), negative is refused. The region (FI-59) must be
+ * forest|desert|jungle|lake|roots; an empty region defaults to desert, an unknown name is refused.
  */
-bool parseSpotLine(const std::string &line, SSpotLine &spot, std::string &error);
+bool parseSpotDef(const std::string &visualSheet, const std::string &lootTable, double x, double y, const std::string &radius, const std::string &stock, const std::string &respawnSeconds, const std::string &region, SSpotDef &spot, std::string &error);
 
 /**
  * Server-side state machine of one fishing session.

@@ -786,46 +786,62 @@ SKILLS::ESkills regionSkill(ESpotRegion region)
 	}
 }
 
-bool parseSpotLine(const std::string &line, SSpotLine &spot, std::string &error)
+namespace {
+// Strict decimal field readers: a field must hold one number and nothing else.
+bool parseSpotDouble(const std::string &text, double &value)
 {
-	// '#' starts a comment; only the part before it carries fields.
-	const std::string::size_type comment = line.find('#');
-	const std::string text = (comment == std::string::npos) ? line : line.substr(0, comment);
-
-	std::istringstream fields(text);
-	std::string keyword;
-	if (!(fields >> keyword) || keyword != "spot")
-		return false; // comment-only, empty and foreign lines stay silent
-
-	std::string visualSheet, lootTable;
-	double x = 0.0, y = 0.0, radius = 2.0;
-	sint64 stock = 0, respawnSeconds = 0;
-	if (!(fields >> visualSheet >> x >> y >> radius >> stock >> respawnSeconds >> lootTable))
-	{
-		error = "malformed spot line (want: spot <visualSheet> <x> <y> <radius> <stock> <respawnSeconds> <lootTable> [region])";
+	std::istringstream in(text);
+	in >> value;
+	if (in.fail())
 		return false;
-	}
-	// FI-59: optional trailing region; old lines without one default to desert.
-	ESpotRegion region = SpotRegionDesert;
-	std::string regionText;
-	if (fields >> regionText)
-	{
-		if (!parseSpotRegion(regionText, region))
-		{
-			error = "unknown fishing spot region (want: forest|desert|jungle|lake|roots)";
-			return false;
-		}
-	}
 	std::string trailing;
-	if (fields >> trailing)
+	return !(in >> trailing);
+}
+
+bool parseSpotSInt64(const std::string &text, sint64 &value)
+{
+	std::istringstream in(text);
+	in >> value;
+	if (in.fail())
+		return false;
+	std::string trailing;
+	return !(in >> trailing);
+}
+}
+
+bool parseSpotDef(const std::string &visualSheet, const std::string &lootTable, double x, double y, const std::string &radiusText, const std::string &stockText, const std::string &respawnText, const std::string &regionText, SSpotDef &spot, std::string &error)
+{
+	if (visualSheet.empty())
 	{
-		error = "spot line has extra fields after the region";
+		error = "spot has no visual sheet";
 		return false;
 	}
+	if (lootTable.empty())
+	{
+		error = "spot has no loot table";
+		return false;
+	}
+
+	double radius = 0.0;
+	sint64 stock = 0, respawnSeconds = 0;
+	if (!parseSpotDouble(radiusText, radius) || !parseSpotSInt64(stockText, stock) || !parseSpotSInt64(respawnText, respawnSeconds))
+	{
+		error = "malformed spot field (radius, stock and respawn_seconds must be numbers)";
+		return false;
+	}
+
+	// FI-59: an empty region defaults to desert.
+	ESpotRegion region = SpotRegionDesert;
+	if (!regionText.empty() && !parseSpotRegion(regionText, region))
+	{
+		error = "unknown fishing spot region (want: forest|desert|jungle|lake|roots)";
+		return false;
+	}
+
 	// 'nan' and 'inf' parse as numbers; neither can ever be a position or a radius.
 	if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(radius))
 	{
-		error = "spot line has a non-finite number";
+		error = "spot has a non-finite number";
 		return false;
 	}
 	// The mirror stores positions in millimetres; a coordinate near the map border is a data error.
@@ -841,7 +857,7 @@ bool parseSpotLine(const std::string &line, SSpotLine &spot, std::string &error)
 	}
 	if (respawnSeconds < 0)
 	{
-		error = "spot respawnSeconds is negative";
+		error = "spot respawn_seconds is negative";
 		return false;
 	}
 
