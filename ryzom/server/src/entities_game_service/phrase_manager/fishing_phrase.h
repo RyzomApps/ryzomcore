@@ -129,8 +129,11 @@ private:
 	void announceWrongStanza(FISHING::EAction action, FISHING::EPhase phase, bool actionStanzas) const;
 	/// Charge the clicked stanza's STA credit for an accepted action.
 	void chargeStamina(CCharacter *player, sint32 staminaCost);
-	/// Send the mid-fight reel stroke (EXTRACTING_END + EXTRACTING level 0) for an accepted pull.
+	/// Send the mid-fight reel stroke (EXTRACTING_END now, EXTRACTING level 0 on its own tick) for
+	/// an accepted pull; see FI-76 and sendPendingReelStroke().
 	void sendReelStroke();
+	/// FI-76: write the EXTRACTING half of a pending reel stroke once its tick has arrived.
+	void sendPendingReelStroke(NLMISC::TGameCycle now);
 
 	/// FI-71: rearm the action bar on the first drill event: the fight gets its own bar from the
 	/// expected fight duration (FISHING::fightBarEstimateTicks) instead of the cast wait bar.
@@ -215,6 +218,10 @@ private:
 
 	/// True once the drill has started: a session that expires in the fight reads as a lost fish.
 	bool _DrillStarted;
+
+	/// FI-76: tick on which the EXTRACTING half of the last reel stroke goes out, 0 when none is
+	/// pending. Non-zero means the EXTRACTING_END half has already been sent this tick.
+	NLMISC::TGameCycle _PendingReelStrokeCycle;
 
 	/// Skill used and its clamped value (0..250).
 	SKILLS::ESkills _UsedSkill;

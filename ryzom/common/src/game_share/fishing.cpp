@@ -842,6 +842,20 @@ NLMISC::TGameCycle fightBarEstimateTicks(const SConfig &config, sint32 remaining
 	return (estimate > maxBudget) ? budget : (NLMISC::TGameCycle)estimate;
 }
 
+/*
+ * FI-76: the tick the EXTRACTING half of a reel stroke goes out on. The EGS packs the behaviour
+ * property once per tick, so the two halves need two ticks or the client only sees the last one.
+ * The gap shrinks when the drill pause is shorter than it, but never below one tick: with a 0 or
+ * 1 tick rest delay the shard accepts an answer almost immediately and no gap is collision free.
+ */
+NLMISC::TGameCycle reelStrokeFollowUpTick(NLMISC::TGameCycle endTick, NLMISC::TGameCycle restDelay)
+{
+	NLMISC::TGameCycle gap = ReelStrokeGapTicks;
+	if (gap >= restDelay)
+		gap = (restDelay > 1) ? (restDelay - 1) : 1;
+	return saturatingTickAdd(endTick, gap);
+}
+
 bool parseSpotRegion(const std::string &text, ESpotRegion &region)
 {
 	if (text == "forest")

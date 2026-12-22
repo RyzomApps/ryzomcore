@@ -473,6 +473,7 @@ CFishingPhrase::CFishingPhrase()
     , _ChumExecuted(false)
     , _SpotSessionRegistered(false)
     , _DrillStarted(false)
+    , _PendingReelStrokeCycle(0)
     , _UsedSkill(SKILLS::SFI)
     , _SkillValue(0)
     , _DeltaLvlAction(0)
@@ -519,6 +520,7 @@ void CFishingPhrase::resetBuildState()
 	_LootSetId = CSheetId::Unknown;
 	_XpFactorForCatch = FishingXPFactor.get();
 	_DrillStarted = false;
+	_PendingReelStrokeCycle = 0;
 	_ChumPowerAtCast = 0;
 	_BaitQualityAtCast = 0;
 	_ChumExecuted = false;
@@ -1139,6 +1141,10 @@ bool CFishingPhrase::update()
 
 	const TGameCycle now = CTickEventHandler::getGameCycle();
 
+	// FI-76: the queued EXTRACTING half of a reel stroke goes out on its own tick, before anything
+	// else in this tick can change the behaviour.
+	sendPendingReelStroke(now);
+
 	if (!_Session.isActive())
 	{
 		// FI-57: a chum click has no session; the phrase stays alive for its brief action.
@@ -1252,10 +1258,26 @@ void CFishingPhrase::chargeStamina(CCharacter *player, sint32 staminaCost)
  * is skipped here - cleanup() sends the closing EXTRACTING_END.
  * Level 0 marks the stroke as mid-fight (a real cast is always level 1..15), so the client can
  * tell a reel stroke from a recast after a landed fish (FI-55 cast ripple).
+ * FI-76: the two halves go out on separate ticks. _Behaviour is a mirror value the EGS packs once
+ * per tick, so writing both here collapsed them: the client received one EXTRACTING with no enum
+ * change and played no stroke (measured 2026-12-22, data/REEL-IN-ANIMATION.md 5). The follow-up
+ * tick is held here and written by update().
  */
 void CFishingPhrase::sendReelStroke()
 {
 	PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, MBEHAV::EXTRACTING_END);
+	_PendingReelStrokeCycle = FISHING::reelStrokeFollowUpTick(CTickEventHandler::getGameCycle(), _Session.fightRestDelay());
+}
+
+/*
+ * FI-76: write the EXTRACTING half of the stroke queued by sendReelStroke(), one tick after the
+ * EXTRACTING_END half so the mirror packs both updates. 0 means nothing is pending.
+ */
+void CFishingPhrase::sendPendingReelStroke(NLMISC::TGameCycle now)
+{
+	if (_PendingReelStrokeCycle == 0 || now < _PendingReelStrokeCycle)
+		return;
+	_PendingReelStrokeCycle = 0;
 	MBEHAV::CBehaviour behav(MBEHAV::EXTRACTING);
 	behav.ForageExtraction.Level = 0;
 	PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, behav);
@@ -1710,6 +1732,10 @@ void CFishingPhrase::stop()
 
 void CFishingPhrase::cleanup()
 {
+	// FI-76: a stroke whose follow-up tick never arrived is dropped - the closing EXTRACTING_END
+	// below is what must reach the client when the phrase ends.
+	_PendingReelStrokeCycle = 0;
+
 	// FI-64: release the spot session registration taken in execute() (chum-only and failed
 	// phrases never registered, the flag keeps the pair balanced).
 	if (_SpotSessionRegistered)

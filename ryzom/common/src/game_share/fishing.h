@@ -461,6 +461,21 @@ NLMISC::TGameCycle fightBudgetTicks(const SConfig &config);
 NLMISC::TGameCycle fightBarEstimateTicks(const SConfig &config, sint32 remainingStamina);
 
 /**
+ * FI-76: ticks between the two halves of a mid-fight reel stroke. _Behaviour is a mirror value the
+ * EGS packs once per tick, so EXTRACTING_END and EXTRACTING written in the same tick collapse into
+ * the last one and the client never sees the enum change (no stroke per pull). The end clip needs a
+ * few ticks to read as a pull, the drill window is far longer (>= 1.3 s measured).
+ */
+const NLMISC::TGameCycle ReelStrokeGapTicks = 2;
+
+/**
+ * FI-76: tick on which the EXTRACTING half of a reel stroke goes out, after the EXTRACTING_END
+ * write on 'endTick'. The gap shrinks to the drill pause 'restDelay' when that leaves room, so the
+ * follow-up never waits past the tick the next pull can be accepted from; 1 tick is the floor.
+ */
+NLMISC::TGameCycle reelStrokeFollowUpTick(NLMISC::TGameCycle endTick, NLMISC::TGameCycle restDelay);
+
+/**
  * True when a raw material mp family id is on a bait allowlist (FishingBaitFamilies CVar, FI-48).
  * The list is ';' separated; an entry is one id ("248") or an inclusive range ("263-276"), blanks
  * and spaces are ignored and malformed entries are skipped. An empty list allows nothing, and the
@@ -596,6 +611,10 @@ public:
 
 	/// Rod wear the phrase applies for one answered pull (0 keeps the rod untouched during a fight).
 	float fightWear() const { return _Config.FightWear; }
+
+	/// FI-76: pause the drill forces between two accepted pulls, in ticks (the reel-stroke follow-up
+	/// has to land inside it).
+	NLMISC::TGameCycle fightRestDelay() const { return _Config.FightRestDelay; }
 
 private:
 	/// A landed strike when the config arms the drill: enter PhaseDrill and open the first window.

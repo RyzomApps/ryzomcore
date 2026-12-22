@@ -1244,6 +1244,36 @@ TEST(FishingChumAllowlist, DefaultListAcceptsBaitFamiliesAndBloodOnly)
 
 // FI-59: the regional tree is appended after SFI without renumbering existing skills.
 
+// FI-76: the two halves of a mid-fight reel stroke need two ticks or the EGS mirror packs them
+// into one value and the client plays no stroke.
+
+TEST(FishingReelStroke, FollowUpGoesOutOnALaterTick)
+{
+	// Default gap: the EXTRACTING half lands two ticks after the EXTRACTING_END write.
+	EXPECT_EQ(102u, reelStrokeFollowUpTick(100, 10));
+	EXPECT_EQ(102u, reelStrokeFollowUpTick(100, 3));
+	EXPECT_EQ(2u, ReelStrokeGapTicks);
+}
+
+TEST(FishingReelStroke, FollowUpStaysBeforeTheNextPullCanBeAnswered)
+{
+	// A pause shorter than the gap: the follow-up moves inside it, never onto the tick the next
+	// answer is accepted from (that tick would pack it together with the next stroke).
+	EXPECT_EQ(101u, reelStrokeFollowUpTick(100, 2));
+	// A 0 or 1 tick pause: one tick is the floor, the halves still never share a tick.
+	EXPECT_EQ(101u, reelStrokeFollowUpTick(100, 1));
+	EXPECT_EQ(101u, reelStrokeFollowUpTick(100, 0));
+	// Saturating: an extreme end cycle never wraps around into the past.
+	const NLMISC::TGameCycle maxTick = std::numeric_limits<NLMISC::TGameCycle>::max();
+	EXPECT_EQ(maxTick, reelStrokeFollowUpTick(maxTick, 10));
+
+	// The drill pause the phrase reads is the configured one.
+	SConfig config = makeDrillConfig(2);
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(config, 0, 10));
+	EXPECT_EQ(config.FightRestDelay, session.fightRestDelay());
+}
+
 TEST(FishingRegionSkill, AppendedSkillsStayAfterSFI)
 {
 	EXPECT_EQ((uint8)225, (uint8)SKILLS::SFI);
