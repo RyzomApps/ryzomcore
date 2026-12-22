@@ -75,6 +75,16 @@ NLMISC::CVariable<std::string> FishingCastSplashFxName("client", "FishingCastSpl
 NLMISC::CVariable<float> FishingCastSplashFxSeconds("client", "FishingCastSplashFxSeconds",
     "Fishing: how long the cast splash burst lasts (seconds)", 2.0f, 0, true);
 
+// Owner finding 2026-12-22: the burst is authored for a big creature splash, far too large for a
+// fishing cast, and it must start after the cast swing has thrown the line. Scale the spawned
+// instance and delay its start; the FX asset itself stays untouched.
+NLMISC::CVariable<float> FishingCastSplashScale("client", "FishingCastSplashScale",
+    "Fishing: uniform scale of the cast splash burst (1 = as authored)", 0.35f, 0, true);
+
+NLMISC::CVariable<float> FishingCastSplashDelay("client", "FishingCastSplashDelay",
+    "Fishing: delay before the cast splash burst starts, seconds after the cast (0 = with the ripple)",
+    0.6f, 0, true);
+
 /// Half size of the selection box of a fishing spot (FI-39).
 const float CFishingSpotVisual::SelectionHalfSize = 1.0f;
 
@@ -263,8 +273,43 @@ void CFishingSpotVisual::playSplash(CEntityCL *entity)
 	// FI-74: the ring (surface) and the burst (vertical) are two layers, each cfg-switchable.
 	playSurfaceFx(FishingSplashFxName.get(), FishingSplashFxSeconds.get(), "FI-55: cast ripple", entity,
 	    waterHeight);
-	playSurfaceFx(FishingCastSplashFxName.get(), FishingCastSplashFxSeconds.get(), "FI-74: cast splash",
-	    entity, waterHeight);
+
+	if (burstName.empty())
+		return;
+
+	float scale = FishingCastSplashScale.get();
+	if (scale < 0.01f)
+		scale = 0.01f;
+	float delay = FishingCastSplashDelay.get();
+	if (delay < 0.f)
+		delay = 0.f;
+
+	// RingZBias is lifted into the position because deferFX has no z-bias parameter.
+	const CVector burstPos((float)entity->pos().x, (float)entity->pos().y, waterHeight + RingZBias);
+	if (delay > 0.f)
+	{
+		NLMISC::CMatrix matrix;
+		matrix.identity();
+		matrix.setScale(scale);
+		matrix.setPos(burstPos);
+		FXMngr.deferFX(burstName, matrix, delay, FishingCastSplashFxSeconds.get());
+	}
+	else
+	{
+		NL3D::UParticleSystemInstance fx = FXMngr.instantFX(burstName, FishingCastSplashFxSeconds.get());
+		if (fx.empty())
+		{
+			nlwarning("Fishing spot: FI-74: cast splash FX '%s' not found.", burstName.c_str());
+			return;
+		}
+		fx.setZBias(RingZBias);
+		fx.setScale(scale, scale, scale);
+		fx.setPos(burstPos);
+		fx.setClusterSystem(entity->getClusterSystem());
+	}
+
+	nlinfo("FI-74: cast splash at the fishing spot (%.1f, %.1f), water z %.2f, FX '%s', scale %.2f, delay %.2f s",
+	    entity->pos().x, entity->pos().y, waterHeight, burstName.c_str(), scale, delay);
 }
 
 /*
