@@ -630,8 +630,8 @@ namespace BRICK_FAMILIES
 			return BRICK_TYPE::FORAGE_PROSPECTION;
 		else if(rootFamily>=BeginForageExtraction && rootFamily<=EndForageExtraction)
 			return BRICK_TYPE::FORAGE_EXTRACTION;
-		else if (rootFamily >= BeginFishing && rootFamily <= EndFishing ||
-			(rootFamily >= BFIX && rootFamily <= BFIGQ))
+		else if(rootFamily>=BeginFishing && rootFamily<=EndFishing ||
+			(rootFamily>=BFIX && rootFamily<=BFIGQ))
 			return BRICK_TYPE::FISHING;
 		else if(rootFamily>=BeginSpecialPowers && rootFamily<=EndSpecialPowers)
 			return BRICK_TYPE::SPECIAL_POWER;
