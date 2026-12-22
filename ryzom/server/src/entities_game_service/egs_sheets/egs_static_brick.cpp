@@ -1722,7 +1722,7 @@ bool addParam(const std::string &paramStr, std::vector<TBrickParam::IIdPtr> &Par
 	/************************************************************************/
 	case TBrickParam::FI_QUALITY:
 		// $*STRUCT CSBrickParamFishingQuality TBrickParam::FI_QUALITY
-		// $*-i sint32 Quality // cast band max (50..250, raw-material grade ceiling)
+		// $*-i sint32 Quality // cast quality ceiling (10..250, quality ladder stage FI-73)
 		Params.push_back(new CSBrickParamFishingQuality(tail));
 		break;
 	case TBrickParam::FI_STRIKE_WINDOW:
@@ -1732,22 +1732,22 @@ bool addParam(const std::string &paramStr, std::vector<TBrickParam::IIdPtr> &Par
 		break;
 	case TBrickParam::FI_STRIKE_QUALITY:
 		// $*STRUCT CSBrickParamFishingStrikeQuality TBrickParam::FI_STRIKE_QUALITY
-		// $*-i sint32 Quality // bonus hook quality added to the landed fish
+		// $*-i sint32 Quality // strike quality grade (0..30, bonus hook quality on the landed fish)
 		Params.push_back(new CSBrickParamFishingStrikeQuality(tail));
 		break;
 	case TBrickParam::FI_REEL:
 		// $*STRUCT CSBrickParamFishingReel TBrickParam::FI_REEL
-		// $*-i sint32 Progress // Reel in progress removed from the fish (1..10)
+		// $*-i sint32 Progress // Reel tension step gained on an accepted reel stroke (1..25, FI-73 drill)
 		Params.push_back(new CSBrickParamFishingReel(tail));
 		break;
 	case TBrickParam::FI_GIVE:
 		// $*STRUCT CSBrickParamFishingGive TBrickParam::FI_GIVE
-		// $*-i sint32 Progress // Give line progress removed from the fish (1..10)
+		// $*-i sint32 Progress // Give slack step lost on an accepted give stroke (1..25, FI-73 drill)
 		Params.push_back(new CSBrickParamFishingGive(tail));
 		break;
 	case TBrickParam::FI_CHUM:
 		// $*STRUCT CSBrickParamFishingChum TBrickParam::FI_CHUM
-		// $*-i sint32 Grade // Chum technique grade (1..5)
+		// $*-i sint32 Grade // Chum quality grade (1..25, ladder stage of the technique)
 		Params.push_back(new CSBrickParamFishingChum(tail));
 		break;
 	}
