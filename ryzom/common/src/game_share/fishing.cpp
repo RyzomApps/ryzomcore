@@ -823,6 +823,25 @@ NLMISC::TGameCycle fightBudgetTicks(const SConfig &config)
 	return (NLMISC::TGameCycle)(steps * stepBudget);
 }
 
+NLMISC::TGameCycle fightBarEstimateTicks(const SConfig &config, sint32 remainingStamina)
+{
+	if (remainingStamina <= 0)
+		return 0;
+	// Expected answers: progress midpoint 5 of 1..10 in the action-stanza drill; the legacy drill
+	// tires one stamina step per accepted pull.
+	const unsigned long long steps = config.DrillStanzas
+	    ? (unsigned long long)((remainingStamina + 4) / 5)
+	    : (unsigned long long)remainingStamina;
+	// Expected time per step: the answer near the window midpoint plus the fish's rest.
+	const unsigned long long stepTicks = (unsigned long long)(config.FightWindow / 2) + (unsigned long long)config.FightRestDelay;
+	const NLMISC::TGameCycle budget = fightBudgetTicks(config);
+	const unsigned long long maxBudget = (unsigned long long)budget;
+	if (stepTicks == 0 || steps > maxBudget / stepTicks)
+		return budget; // saturating and clamped: the bar never promises more than the worst case
+	const unsigned long long estimate = steps * stepTicks;
+	return (estimate > maxBudget) ? budget : (NLMISC::TGameCycle)estimate;
+}
+
 bool parseSpotRegion(const std::string &text, ESpotRegion &region)
 {
 	if (text == "forest")

@@ -991,7 +991,16 @@ void CFishingPhrase::execute()
 	const NLMISC::TGameCycle sessionBudget = FISHING::saturatingTickAdd(waitBudget, drillBudget);
 	_ExecutionEndDate = FISHING::saturatingTickAdd(FISHING::saturatingTickAdd(time, std::max(config.MaxDuration, sessionBudget)), 10);
 
-	player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, _ExecutionEndDate);
+	// FI-71: the action bar shows the expected end of the cast, not the phrase keep-alive: a
+	// no-bite cast ends at the rolled bite cycle, a bite cast at the strike window end plus slack.
+	// The drill rearms the bar on entry (onSessionEvent); the hard session cap stays unchanged.
+	_FightConfig = config;
+	NLMISC::TGameCycle barEnd;
+	if (biteWillCome)
+		barEnd = FISHING::saturatingTickAdd(time, waitBudget);
+	else
+		barEnd = FISHING::saturatingTickAdd(_Session.biteCycle(), 1);
+	player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, barEnd);
 	player->staticActionInProgress(true, STATIC_ACT_TYPES::Forage);
 
 	// Reuse the existing extracting behaviour and level encoding until an own fishing animation exists.
@@ -1253,6 +1262,24 @@ void CFishingPhrase::sendReelStroke()
 }
 
 /*
+ * FI-71: rearm the action bar on the first drill event. The cast bar ends at the wait-phase
+ * expected end; a fight would keep that bar full while the player answers pulls. The bar restarts
+ * with the expected fight duration (fightBarEstimateTicks, clamped at the worst-case budget).
+ * Later drill window events must not reset it: _DrillStarted is already set, so the bar keeps
+ * running from its drill-entry start.
+ */
+void CFishingPhrase::rearmFightBar(CCharacter *player)
+{
+	if (player == NULL || _DrillStarted || _Session.phase() != FISHING::PhaseDrill)
+		return;
+	const NLMISC::TGameCycle estimate = FISHING::fightBarEstimateTicks(_FightConfig, _Session.fishStamina());
+	if (estimate == 0)
+		return;
+	const NLMISC::TGameCycle now = CTickEventHandler::getGameCycle();
+	player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, FISHING::saturatingTickAdd(now, estimate));
+}
+
+/*
  * A fishing action arrived on the server tick 'now'. The pure session validates timing, phase and
  * Run/Rest step; the phrase spends STA and rod wear for accepted actions, sends the wrong-action
  * and stamina messages and maps the session events to messages, loot and progression.
@@ -1340,12 +1367,14 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 		break;
 
 	case FISHING::EventDrillPullStarted:
+		rearmFightBar(player); // FI-71: only this first drill event rearms (guarded on _DrillStarted)
 		_DrillStarted = true;
 		// Legacy root-only drill: last stamina step tells the player the next pull lands the fish.
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, _Session.weakFish() ? "FISHING_FIGHT_WEAK" : "FISHING_FIGHT_PULL");
 		break;
 
 	case FISHING::EventDrillRunStarted:
+		rearmFightBar(player); // FI-71: the fight gets its own bar (guarded on _DrillStarted)
 		_DrillStarted = true;
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_RUN");
 		break;

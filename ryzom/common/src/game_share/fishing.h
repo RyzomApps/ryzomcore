@@ -453,6 +453,14 @@ sint32 baitQualityBias(uint16 baitQuality, float bonus);
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config);
 
 /**
+ * FI-71: expected drill fight duration in ticks for the action bar. Assumes the player answers
+ * each window near its midpoint with the average progress (5 of 1..10 in the action-stanza
+ * drill, one pull per remaining stamina in the legacy drill). The estimate never exceeds
+ * fightBudgetTicks (the worst case) and is 0 when no stamina remains.
+ */
+NLMISC::TGameCycle fightBarEstimateTicks(const SConfig &config, sint32 remainingStamina);
+
+/**
  * True when a raw material mp family id is on a bait allowlist (FishingBaitFamilies CVar, FI-48).
  * The list is ';' separated; an entry is one id ("248") or an inclusive range ("263-276"), blanks
  * and spaces are ignored and malformed entries are skipped. An empty list allows nothing, and the

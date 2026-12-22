@@ -132,6 +132,10 @@ private:
 	/// Send the mid-fight reel stroke (EXTRACTING_END + EXTRACTING level 0) for an accepted pull.
 	void sendReelStroke();
 
+	/// FI-71: rearm the action bar on the first drill event: the fight gets its own bar from the
+	/// expected fight duration (FISHING::fightBarEstimateTicks) instead of the cast wait bar.
+	void rearmFightBar(CCharacter *player);
+
 	/// FI-56: refund a share of the drained cast focus on a landed catch, capped at max focus.
 	void refundCastFocus(CCharacter *player);
 	/// Roll the loot entries of a landed catch into the player's bag; returns the granted fish
@@ -190,6 +194,9 @@ private:
 
 	/// XP factor used for the grant: the species fight profile when the drill armed, else the CVar.
 	float _XpFactorForCatch;
+
+	/// FI-71: the session config cached at cast time; rearmFightBar() reads its fight timers.
+	FISHING::SConfig _FightConfig;
 
 	/// FI-57: spot chum power captured at cast time; the bite and quality bonus of this cast stay
 	/// fixed even if the spot buff expires mid-fight. 0 when the spot had no active chum.

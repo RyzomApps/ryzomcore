@@ -865,6 +865,23 @@ TEST(FishingActionStanzas, FightBudgetCoversLegacyAndActionDrill)
 	EXPECT_EQ(2000000000u, fightBudgetTicks(huge)); // saturates instead of wrapping
 }
 
+TEST(FishingActionStanzas, FightBarEstimateUsesMidpointsAndClampsToBudget)
+{
+	// FI-71: expected answer near the window midpoint (10 / 2) plus the rest (5) = 10 ticks per step.
+	SConfig legacy = makeDrillConfig(2);
+	EXPECT_EQ(20u, fightBarEstimateTicks(legacy, 2)); // legacy drill: one click per remaining pull
+	EXPECT_EQ(0u, fightBarEstimateTicks(legacy, 0));
+	EXPECT_EQ(0u, fightBarEstimateTicks(legacy, -1));
+
+	SConfig action = makeActionDrillConfig(2); // starting progress 2 * 10 = 20
+	EXPECT_EQ(40u, fightBarEstimateTicks(action, 20)); // midpoint progress 5 -> 4 expected clicks
+	EXPECT_EQ(10u, fightBarEstimateTicks(action, 5)); // last expected click
+
+	// A hopeless request clamps to the worst-case budget instead of promising more.
+	EXPECT_EQ(36u, fightBarEstimateTicks(legacy, 1000000));
+	EXPECT_EQ(360u, fightBarEstimateTicks(action, 1000000));
+}
+
 TEST(FishingSession, DeadlinesSaturateAtGameCycleMax)
 {
 	const TGameCycle maxCycle = std::numeric_limits<TGameCycle>::max();
