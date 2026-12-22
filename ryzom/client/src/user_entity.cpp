@@ -2546,17 +2546,30 @@ void CUserEntity::snapToGround()
 
 	// FI-36: stand height captured outside a stationary action (the fishing stanza reuses
 	// EXTRACTING/EXTRACTING_END). Measured on the live client at a fishing spot: the height
-	// arriving here is 1.00 while the snap answers the idle terrain height (-0.69 / -0.88), and
-	// pacs, final and terrain mean all say 1.00 - neither the incoming height nor the snap
-	// explains the stand. For the whole action keep the ground the character stood on before
-	// the action started: the incoming height during behaviour 9 is lifted (FI-41 midair), the
-	// shore snap sinks below the visible floor (FI-36). The hold lasts only for the action
-	// behaviour and the place.
+	// arriving here is 1.00 while the snap answers the idle terrain height (-0.69 / -0.88) -
+	// neither the incoming height nor the snap explains the stand. For the whole action keep the
+	// ground the character stood on before the action started: the incoming height during
+	// behaviour 9 is lifted (FI-41 midair), the shore snap sinks below the visible floor (FI-36).
+	// FI-79 (owner report 2026-12-22: "sometimes char stand in the air again but when start
+	// walking it is okay again"): behaviour 9 is never reset to IDLE, so the guard also covers
+	// the session tail, and its arm branch re-armed there on the lifted height. The terrain mean
+	// it consulted echoed the height the guard had itself written one frame earlier:
+	// CLocalRetriever::getHeight answers the quad-leaf mean of the surface PACS picked from the
+	// 3D position, and that position is the guarded one (entity_cl.cpp:1445 and :1545 write
+	// _FinalPacsPos back into pos()). Proof, client.log 2026-12-22 14:56-15:29 at
+	// (16593,-24625): 914 guard lines, 910 held at 1.00 while the collision snap answered
+	// -0.78..-0.85, mean 1.00, onWater 0. The arm now takes the height the character really
+	// stood on in idle frames (incoming height and snap agreeing) and the hold is bounded to the
+	// action window, so a stale value expires instead of waiting for the next step.
 	static float guardZ = 0.0f;
 	static CVectorD guardPos;
 	static TTime guardArmedAt = 0;
 	static bool guardValid = false;
 	static TTime lastGuardLog = 0;
+	static float settledZ = 0.0f;
+	static CVectorD settledPos;
+	static TTime settledAt = 0;
+	static bool settledValid = false;
 
 	// FI-70: the guard must never act while the user moves. The behaviour of a character stays
 	// EXTRACTING_END after a fishing session (forage extraction ends the same way and nothing
@@ -2574,39 +2587,44 @@ void CUserEntity::snapToGround()
 	    && UserControls.mode() != UserControls.DeathMode;
 	const bool stationaryAction = ClientCfg.FishingStandGuard && !moving && actionBehaviour;
 	const TTime now = ryzomGetLocalTime();
-	// A fishing stanza lasts seconds. A guard older than this window cannot belong to a running
-	// action any more (behaviour 9 is never reset to IDLE), so it is dropped.
-	const bool samePlace = guardValid && now - guardArmedAt <= 120000
+	// A cast with bite, wait and drill measures at most 31 s of client action (FI-71). A hold
+	// older than this window cannot belong to a running action any more (behaviour 9 is never
+	// reset to IDLE), so it is dropped and the guard re-arms on the ground of the current place.
+	const bool samePlace = guardValid && now - guardArmedAt <= 45000
 	    && CVectorD(pos().x - guardPos.x, pos().y - guardPos.y, 0.0).norm() < 1.0;
 
 	if (!stationaryAction || !samePlace)
 	{
-		// Outside the action or on another place: the snap answer is the stand height to trust.
-		guardZ = snapZ;
-		if (std::fabs(snapZ - standZ) > 0.3f && _Primitive && GR)
+		// FI-79: an idle frame in which the incoming height and the snap answer agree is the
+		// character visibly standing at that place. Only such a height may arm the guard: the
+		// snap alone is bistable at a fishing shore (FI-70 measured -0.53 and 1.65 at one place)
+		// and the terrain mean answers the surface sheet PACS picked, not the ground (above).
+		if (!moving && !actionBehaviour && std::fabs(standZ - snapZ) <= 0.3f)
 		{
-			// FI-70: the shore snap is bistable at a fishing spot (measured -0.53 and 1.65 at one
-			// place while pacs, final and the terrain mean all said 1.00). Arm on the candidate
-			// that matches the terrain mean instead of blindly on the snap answer.
-			UGlobalPosition gPos;
-			_Primitive->getGlobalPosition(gPos, dynamicWI);
-			const float meanZ = GR->getMeanHeight(gPos);
-			if (std::fabs(standZ - meanZ) < std::fabs(snapZ - meanZ))
-				guardZ = standZ;
+			settledZ = standZ;
+			settledPos = pos();
+			settledAt = now;
+			settledValid = true;
 		}
+		guardZ = snapZ;
+		if (settledValid && now - settledAt <= 30000
+		    && CVectorD(pos().x - settledPos.x, pos().y - settledPos.y, 0.0).norm() < 1.0)
+			guardZ = settledZ;
 		guardPos = pos();
 		guardArmedAt = now;
 		guardValid = true;
 
-		// FI-70 proof line: the action behaviour is still set but the guard is disarmed. Throttled
-		// like the held line; the owner log of 2026-12-21 had held lines instead of these.
-		if (VerboseAnimUser && actionBehaviour && (moving || !ClientCfg.FishingStandGuard)
-		    && now - lastGuardLog > 2000)
+		// FI-70 proof line: the action behaviour is still set but the guard does not hold - it
+		// disarmed (moving, key 0) or re-armed on the current ground (window expired, other
+		// place). Throttled like the held line; the owner log of 2026-12-21 had held lines
+		// instead of these.
+		if (VerboseAnimUser && actionBehaviour && now - lastGuardLog > 2000)
 		{
 			lastGuardLog = now;
-			nlinfo("UE:snapToGround: FI-36 stand guard disarmed (moving %.2f, key %d, behaviour %d, z %.2f, snap %.2f)",
-			    speed(), ClientCfg.FishingStandGuard ? 1 : 0, (int)_CurrentBehaviour.Behaviour,
-			    standZ, snapZ);
+			nlinfo("UE:snapToGround: FI-36 stand guard %s (moving %.2f, key %d, behaviour %d, in %.2f, snap %.2f, settled %.2f age %lds, guard %.2f)",
+			    moving || !ClientCfg.FishingStandGuard ? "disarmed" : "rearmed", speed(),
+			    ClientCfg.FishingStandGuard ? 1 : 0, (int)_CurrentBehaviour.Behaviour, standZ, snapZ,
+			    settledZ, settledValid ? (long)((now - settledAt) / 1000) : -1L, guardZ);
 		}
 	}
 	else
