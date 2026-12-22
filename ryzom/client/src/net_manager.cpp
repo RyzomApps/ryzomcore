@@ -51,6 +51,8 @@
 #include "teleporter_altars.h"
 #include "achievements.h"
 #include "fishing_bite_fx.h"
+#include "fishing_cast_fx.h"
+#include "fishing_drill_window.h"
 #include "client_chat_manager.h"
 #include "world_database_manager.h"
 #include "continent_manager.h"
@@ -3999,6 +4001,9 @@ void initializeNetwork()
 	GenericMsgHeaderMngr.setCallback("TARGET_WEAKNESS:SET",		impulseTargetWeaknessSet);
 	GenericMsgHeaderMngr.setCallback("BUILDER:STATE",			impulseBuilderState);
 	GenericMsgHeaderMngr.setCallback("FISHING:BITE", impulseFishingBiteFx);
+	GenericMsgHeaderMngr.setCallback("FISHING:CAST", impulseFishingCastFx);
+	GenericMsgHeaderMngr.setCallback("FISHING:DRILL", impulseFishingDrillFx);
+	GenericMsgHeaderMngr.setCallback("FISHING:LANDED", impulseFishingLandedFx);
 
 	GenericMsgHeaderMngr.setCallback("EXCHANGE:INVITATION",		impulseExchangeInvitation);
 	GenericMsgHeaderMngr.setCallback("EXCHANGE:CLOSE_INVITATION", impulseExchangeCloseInvitation);
