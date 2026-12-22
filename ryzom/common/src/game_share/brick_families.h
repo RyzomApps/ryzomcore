@@ -730,6 +730,14 @@ namespace BRICK_FAMILIES
 		// Fish dish craft plans (Faber mandatory); cooked from fished fish (FI-66).
 		BCCTFA,
 
+		// Fishing stanza regroup (FI-73, Fishing Stanzas and Credits.md). Appended after all
+		// existing families so the saved BRICK_FAMILY ids stay stable. The drill grades join the
+		// old labelled families, which stay in the block above unchanged.
+		BFIX, // fishing action root; index 1 Strike, 2 Reel, 3 Give
+		BFISQ, // drill: strike quality (0..30)
+		BFIRQ, // drill: reel tension step (1..25)
+		BFIGQ, // drill: give slack step (1..25)
+
 		NbFamilies,
 		Unknown,
 
@@ -781,6 +789,7 @@ namespace BRICK_FAMILIES
 			(family >= BeginForageProspectionRoot && family <=EndForageProspectionRoot) ||
 			(family >= BeginForageExtractionRoot && family <=EndForageExtractionRoot) ||
 			(family >= BeginFishingRoot && family <= EndFishingRoot) ||
+			family == BFIX ||
 			(family >= BeginPowerRoot && family <=EndPowerRoot) ||
 			(family >= BeginProcEnchantement && family <=EndProcEnchantement)
 			) ;
@@ -808,6 +817,7 @@ namespace BRICK_FAMILIES
 			(family >= BeginForageProspectionMandatory && family <=EndForageProspectionMandatory) ||
 			(family >= BeginForageExtractionMandatory && family <=EndForageExtractionMandatory) ||
 			(family >= BeginFishingMandatory && family <=EndFishingMandatory) ||
+			family == BFISQ || family == BFIRQ || family == BFIGQ ||
 			(family >= BeginPowerMandatory && family <=EndPowerMandatory)
 			);
 	}

@@ -5745,7 +5745,7 @@ struct CSBrickParamModMagicProtection : public TBrickParam::IId
  */
 struct CSBrickParamFishingQuality : public TBrickParam::IId
 {
-	// cast band max (50..250, raw-material grade ceiling)
+	// cast quality ceiling (10..250, quality ladder stage FI-73)
 	sint32 Quality;
 
 	CSBrickParamFishingQuality()
@@ -5809,7 +5809,7 @@ struct CSBrickParamFishingStrikeWindow : public TBrickParam::IId
 
 struct CSBrickParamFishingStrikeQuality : public TBrickParam::IId
 {
-	// bonus hook quality added to the landed fish
+	// strike quality grade (0..30, bonus hook quality on the landed fish)
 	sint32 Quality;
 
 	CSBrickParamFishingStrikeQuality()
@@ -5841,7 +5841,7 @@ struct CSBrickParamFishingStrikeQuality : public TBrickParam::IId
 
 struct CSBrickParamFishingReel : public TBrickParam::IId
 {
-	// Reel in progress removed from the fish (1..10)
+	// Reel tension step gained on an accepted reel stroke (1..25, FI-73 drill)
 	sint32 Progress;
 
 	CSBrickParamFishingReel()
@@ -5873,7 +5873,7 @@ struct CSBrickParamFishingReel : public TBrickParam::IId
 
 struct CSBrickParamFishingGive : public TBrickParam::IId
 {
-	// Give line progress removed from the fish (1..10)
+	// Give slack step lost on an accepted give stroke (1..25, FI-73 drill)
 	sint32 Progress;
 
 	CSBrickParamFishingGive()
@@ -5905,7 +5905,7 @@ struct CSBrickParamFishingGive : public TBrickParam::IId
 
 struct CSBrickParamFishingChum : public TBrickParam::IId
 {
-	// Chum technique grade (1..5)
+	// Chum quality grade (1..25, ladder stage of the technique)
 	sint32 Grade;
 
 	CSBrickParamFishingChum()

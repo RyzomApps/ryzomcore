@@ -164,17 +164,23 @@ bool	isPlayerAllowedToGetAllBricksFromPhrase( const CEntityId& eid,
 			return false;
 #endif
 
-		if ( ! staticBrick->LearnRequiresOneOfSkills.empty() )
+		// FI-73: a credit brick inherits the skill gate of the effect root it is added to (the
+		// fishing and combat credits carry FOCUS/STA, not their own skill requirement), so its own
+		// LearnRequiresOneOfSkills is not an extra gate.
+		if (!BRICK_FAMILIES::isCreditFamily(staticBrick->Family))
 		{
-			//nldebug( "  -> Requires one of %u skills", staticBrick->LearnRequiresOneOfSkills.size() );
+			if ( ! staticBrick->LearnRequiresOneOfSkills.empty() )
+			{
+				//nldebug( "  -> Requires one of %u skills", staticBrick->LearnRequiresOneOfSkills.size() );
 
-			// Check if the brick is below or equal the skill value limit
-			if ( ! skillRequiredAreBelowSkillValueLimit( skillValueLimit, staticBrick->LearnRequiresOneOfSkills ) )
-				return false;
+				// Check if the brick is below or equal the skill value limit
+				if ( ! skillRequiredAreBelowSkillValueLimit( skillValueLimit, staticBrick->LearnRequiresOneOfSkills ) )
+					return false;
 
-			// Check if one of the skills match one of the player's
-			if ( ! skillRequiredMatchPlayerSkills( playerSkills, staticBrick->LearnRequiresOneOfSkills ) )
-				return false;
+				// Check if one of the skills match one of the player's
+				if ( ! skillRequiredMatchPlayerSkills( playerSkills, staticBrick->LearnRequiresOneOfSkills ) )
+					return false;
+			}
 		}
 
 		// Check if one of the fame required doesn't match with brick min fame value

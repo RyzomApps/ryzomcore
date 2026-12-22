@@ -153,6 +153,37 @@ CVariable<float> FishingFightXPFactor("egs", "FishingFightXPFactor", "Fishing: X
 CVariable<string> FishingFightProfiles("egs", "FishingFightProfiles", "Fishing: per-species fight overrides as 'sheet:pulls:windowSeconds:maxMissed:xpFactor' entries separated by ';'", string(), 0, true);
 CVariable<float> FishingFightRodWearPerPull("egs", "FishingFightRodWearPerPull", "Fishing: wear of the rod for every pull answered in a drill fight", 0.1f, 0, true);
 
+/*
+ * FI-73 tension drill tuning (Fishing Fight Window Sketch.md, "Server model"). The action-stanza
+ * drill (BFIX roots) replaces the pull/answer window with line tension and fish tiredness, both
+ * 0..100. Tension drifts with the fish dart (a run pushes toward the rod side, a sulk toward the
+ * sea side) and tiredness rises only while tension stays inside the green band. Rates are per
+ * second; FishingDrillDartSeconds and FishingDrillSlackGrace are seconds on the 100 ms tick.
+ * The legacy root-only pull drill ignores all of these.
+ */
+CVariable<float> FishingDrillTensionStart("egs", "FishingDrillTensionStart", "Fishing: line tension when the tension drill opens (0..100)", 50.0f, 0, true);
+CVariable<float> FishingDrillDartSeconds("egs", "FishingDrillDartSeconds", "Fishing: seconds a fish dart direction lasts before the next roll (seconds)", 2.0f, 0, true);
+CVariable<float> FishingDrillRunRate("egs", "FishingDrillRunRate", "Fishing: line tension gained per second while the fish runs (points/s)", 8.0f, 0, true);
+CVariable<float> FishingDrillSulkRate("egs", "FishingDrillSulkRate", "Fishing: line tension lost per second while the fish sulks (points/s)", 6.0f, 0, true);
+CVariable<float> FishingDrillTiredPerSecond("egs", "FishingDrillTiredPerSecond", "Fishing: fish tiredness gained per second inside the green band (points/s)", 4.0f, 0, true);
+CVariable<float> FishingDrillTiredEnough("egs", "FishingDrillTiredEnough", "Fishing: tiredness needed before the fish can be reeled in (0..100)", 100.0f, 0, true);
+CVariable<float> FishingDrillGreenStart("egs", "FishingDrillGreenStart", "Fishing: green band half-width around the bar centre while the fish is not tired (0..100)", 15.0f, 0, true);
+CVariable<float> FishingDrillGreenFull("egs", "FishingDrillGreenFull", "Fishing: green band half-width once the fish is tired enough (0..100, 100 = whole bar)", 100.0f, 0, true);
+CVariable<sint32> FishingDrillSnapTension("egs", "FishingDrillSnapTension", "Fishing: line tension that snaps the line while the fish is not tired enough (1..100)", 100, 0, true);
+CVariable<sint32> FishingDrillSlackTension("egs", "FishingDrillSlackTension", "Fishing: at or below this line tension the fish throws the hook (0..100)", 5, 0, true);
+CVariable<float> FishingDrillSlackGrace("egs", "FishingDrillSlackGrace", "Fishing: seconds at or below the slack tension before the fish escapes (seconds)", 5.0f, 0, true);
+CVariable<sint32> FishingDrillLandTension("egs", "FishingDrillLandTension", "Fishing: a tired fish lands when a reel stroke brings the tension here (1..100)", 95, 0, true);
+
+// FI-73: master switch of the tension drill; false falls back to the FI-56 Run/Rest pull drill
+// (the legacy root-only phrase always uses the pull path regardless).
+CVariable<bool> FishingDrillStanzas("egs", "FishingDrillStanzas", "Fishing: action-stanza casts fight with the FI-73 tension drill; false keeps the Run/Rest pull drill", true, 0, true);
+
+// FI-73 FX impulses (msg.xml FISHING:BITE/CAST/DRILL/LANDED) go to the casting client only. Off
+// sends no fishing impulse at all. FishingDrillImpulseTicks is the snapshot period on the 100 ms
+// game tick (0 = only the drill entry and the final snapshot).
+CVariable<bool> FishingFightFx("egs", "FishingFightFx", "Fishing: send the FX impulses (bite, cast, drill snapshots, landed) to the casting client", true, 0, true);
+CVariable<sint32> FishingDrillImpulseTicks("egs", "FishingDrillImpulseTicks", "Fishing: ticks between FISHING:DRILL FX snapshots (0 = entry and final only)", 5, 0, true);
+
 namespace {
 // Upper bound on every CVar-derived timer: 100000 s = 1'000'000 ticks. A mistyped value like
 // FishingFightWindow 1e9 can then no longer overflow the derived sums (drillBudget, end cycles).
@@ -218,7 +249,7 @@ uint8 extractionLevel(sint32 skillValue)
 // one "no valid sequence found" per bite and does nothing else.
 void sendBiteFx(const CCharacter *player, const CFishingSpot *spot)
 {
-	if (player == NULL || spot == NULL)
+	if (player == NULL || spot == NULL || !FishingFightFx.get())
 		return;
 
 	CBitMemStream bms;
@@ -231,6 +262,21 @@ void sendBiteFx(const CCharacter *player, const CFishingSpot *spot)
 	sint32 y = (sint32)(spot->pos().y * 1000.0f);
 	bms.serial(x);
 	bms.serial(y);
+
+	CEntityId id = player->getId();
+	NLNET::CMessage msgout("IMPULSION_ID");
+	msgout.serial(id);
+	msgout.serialBufferWithSize((uint8 *)bms.buffer(), bms.length());
+	NLNET::CUnifiedNetwork::getInstance()->send(NLNET::TServiceId(id.getDynamicId()), msgout);
+}
+
+// FI-73: send a fully built fishing FX impulse stream (name already pushed, fields serialized
+// with bit serial like msg.xml defines them). The IMPULSION_ID message routes by entity id, so
+// only the casting client receives it (owner-only); nothing goes out while FishingFightFx is off.
+void sendFishingFx(const CCharacter *player, const CBitMemStream &bms)
+{
+	if (player == NULL || !FishingFightFx.get())
+		return;
 
 	CEntityId id = player->getId();
 	NLNET::CMessage msgout("IMPULSION_ID");
@@ -323,13 +369,26 @@ FISHING::SConfig buildSessionConfig(const FISHING::SMethodProfile &profile)
 
 	// Upper bounds (FI-52): the pulls and misses feed the 32-bit drillBudget and timer sums.
 	config.FightPulls = clampedSint(FishingFightPulls.get(), 0, 100);
-	config.FightProgressFactor = profile.ProgressFactor;
 	config.FightWindow = FISHING::scaleByMethodFactor(ticksFromSeconds(FishingFightWindow.get()), profile.WindowFactor);
 	config.FightSlack = ticksFromSeconds(FishingStrikeSlack.get()); // the slack is a network property
 	config.FightRestDelay = ticksFromSeconds(FishingFightRestDelay.get());
 	config.FightMaxMissed = clampedSint(FishingFightMaxMissed.get(), 0, 100);
 	config.FightRecovery = clampedSint(FishingFightRecovery.get(), 0, 250);
 	config.FightWear = clampedFloat(FishingFightRodWearPerPull.get(), 0.0f, 250.0f);
+
+	// FI-73: tension drill values for the action-stanza drill (the legacy pull drill ignores them).
+	config.DrillTensionStart = clampedFloat(FishingDrillTensionStart.get(), 0.0f, 100.0f);
+	config.DrillDartTicks = ticksFromSeconds(FishingDrillDartSeconds.get());
+	config.DrillRunRate = clampedFloat(FishingDrillRunRate.get(), 0.0f, 100.0f);
+	config.DrillSulkRate = clampedFloat(FishingDrillSulkRate.get(), 0.0f, 100.0f);
+	config.DrillTiredRate = clampedFloat(FishingDrillTiredPerSecond.get(), 0.0f, 100.0f);
+	config.DrillTiredEnough = clampedFloat(FishingDrillTiredEnough.get(), 1.0f, 100.0f);
+	config.DrillGreenStart = clampedFloat(FishingDrillGreenStart.get(), 0.0f, 100.0f);
+	config.DrillGreenFull = clampedFloat(FishingDrillGreenFull.get(), config.DrillGreenStart, 100.0f);
+	config.DrillSnapTension = clampedSint(FishingDrillSnapTension.get(), 1, 100);
+	config.DrillSlackTension = clampedSint(FishingDrillSlackTension.get(), 0, 100);
+	config.DrillSlackGrace = ticksFromSeconds(FishingDrillSlackGrace.get());
+	config.DrillLandTension = clampedSint(FishingDrillLandTension.get(), 1, 100);
 	return config;
 }
 
@@ -535,6 +594,11 @@ void CFishingPhrase::resetBuildState()
 	_FocusDrainTarget = 0;
 	_Method = FISHING::MethodFloat;
 	_MethodProfile = FISHING::SMethodProfile();
+	// FI-73: drill impulse and STA weight-factor state belong to one clicked stanza / one fight.
+	_FightFishSheet = NLMISC::CSheetId::Unknown;
+	_StaWeightFactor = 0.0f;
+	_StaWeightConst = 0;
+	_LastDrillImpulseCycle = 0;
 }
 
 /*
@@ -553,6 +617,18 @@ bool CFishingPhrase::resolveRootAction(const CStaticBrick &root, bool singleBric
 		_Action = FISHING::ActionGive;
 	else if (root.Family == BRICK_FAMILIES::BFIC)
 		_Action = FISHING::ActionChum;
+	else if (root.Family == BRICK_FAMILIES::BFIX)
+	{
+		// FI-73: one action root for the three drill actions: index 1 Strike, 2 Reel, 3 Give.
+		if (root.IndexInFamily == 1)
+			_Action = FISHING::ActionStrike;
+		else if (root.IndexInFamily == 2)
+			_Action = FISHING::ActionReel;
+		else if (root.IndexInFamily == 3)
+			_Action = FISHING::ActionGive;
+		else
+			return false;
+	}
 	else
 		return false;
 
@@ -605,8 +681,17 @@ bool CFishingPhrase::collectBricks(const std::vector<const CStaticBrick *> &bric
 			case TBrickParam::STA:
 				_ActionParams.StaminaCost += (sint32)((CSBrickParamSta *)param)->Sta;
 				break;
+			case TBrickParam::STA_WEIGHT_FACTOR: {
+				// FI-73: BFCA standard credit: cost = factor * rod weight (mm) + const, applied
+				// per accepted drill action in effectiveStaminaCost().
+				const CSBrickParamStaWeightFactor *p = (const CSBrickParamStaWeightFactor *)param;
+				_StaWeightFactor += std::max(p->StaFactor, 0.0f);
+				_StaWeightConst += p->StaConst;
+				break;
+			}
 			case TBrickParam::FI_QUALITY: {
-				const sint32 bandMax = clampedBrickValue(brick, "FI_QUALITY", ((CSBrickParamFishingQuality *)param)->Quality, 50, 250);
+				// FI-73 quality ladder: cast Q 10..250 in 10-step bands (10..20 .. 240..250).
+				const sint32 bandMax = clampedBrickValue(brick, "FI_QUALITY", ((CSBrickParamFishingQuality *)param)->Quality, 10, 250);
 				_HasBand = true;
 				_BandMax = bandMax;
 				_BandMin = (sint32)FISHING::bandMinForQualityMax(bandMax);
@@ -616,16 +701,19 @@ bool CFishingPhrase::collectBricks(const std::vector<const CStaticBrick *> &bric
 				_ActionParams.StrikeWindowFactor = clampedBrickFactor(brick, "FI_STRIKE_WINDOW", ((CSBrickParamFishingStrikeWindow *)param)->Factor, 0.65f, 1.5f);
 				break;
 			case TBrickParam::FI_STRIKE_QUALITY:
-				_ActionParams.StrikeQuality = clampedBrickValue(brick, "FI_STRIKE_QUALITY", ((CSBrickParamFishingStrikeQuality *)param)->Quality, 0, 250);
+				// FI-73: the strike bonus is 0..30 quality points on the ladder.
+				_ActionParams.StrikeQuality = clampedBrickValue(brick, "FI_STRIKE_QUALITY", ((CSBrickParamFishingStrikeQuality *)param)->Quality, 0, 30);
 				break;
 			case TBrickParam::FI_REEL:
-				_ActionParams.ReelProgress = clampedBrickValue(brick, "FI_REEL", ((CSBrickParamFishingReel *)param)->Progress, 1, 10);
+				// FI-73: reel stroke tension step 1..25 (10-step drill ladder).
+				_ActionParams.ReelProgress = clampedBrickValue(brick, "FI_REEL", ((CSBrickParamFishingReel *)param)->Progress, 1, 25);
 				break;
 			case TBrickParam::FI_GIVE:
-				_ActionParams.GiveProgress = clampedBrickValue(brick, "FI_GIVE", ((CSBrickParamFishingGive *)param)->Progress, 1, 10);
+				_ActionParams.GiveProgress = clampedBrickValue(brick, "FI_GIVE", ((CSBrickParamFishingGive *)param)->Progress, 1, 25);
 				break;
 			case TBrickParam::FI_CHUM:
-				_ActionParams.ChumGrade = clampedBrickValue(brick, "FI_CHUM", ((CSBrickParamFishingChum *)param)->Grade, 1, 5);
+				// FI-73: chum grade 1..25 adds 10 quality points per step above 1.
+				_ActionParams.ChumGrade = clampedBrickValue(brick, "FI_CHUM", ((CSBrickParamFishingChum *)param)->Grade, 1, 25);
 				break;
 			default:
 				break;
@@ -801,7 +889,9 @@ bool CFishingPhrase::validate()
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_ROD_WORNED");
 		return false;
 	}
-	if (_HasBand && rod->quality() > 0 && (sint32)rod->quality() < _BandMin)
+	// FI-73: the cast band's Q is the quality goal of this cast; a rod below it cannot land that
+	// fish and the cast is refused (the band cap in grantCatch keeps the rod ceiling too).
+	if (_HasBand && rod->quality() > 0 && (sint32)rod->quality() < _BandMax)
 	{
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_ROD_QUALITY_LOW");
 		return false;
@@ -939,7 +1029,8 @@ void CFishingPhrase::execute()
 	const TGameCycle biteDelay = minBite + ((maxBite > minBite) ? (TGameCycle)RandomGenerator.rand((uint32)(maxBite - minBite)) : 0);
 	const FISHING::SMethodProfile profile = _Legacy ? FISHING::defaultMethodProfile(FISHING::MethodFloat) : _MethodProfile;
 	FISHING::SConfig config = buildSessionConfig(profile);
-	config.DrillStanzas = !_Legacy;
+	config.DrillStanzas = !_Legacy && FishingDrillStanzas.get();
+	config.FightDartSeed = RandomGenerator.rand(); // FI-73: dart rolls of this session start here
 
 	// A cast is not a catch: roll whether a fish takes the bait. The cast still takes the full
 	// wait either way, so the player cannot tell a poor roll from an empty spot by timing alone.
@@ -962,6 +1053,8 @@ void CFishingPhrase::execute()
 		if (lootSet != NULL)
 		{
 			const CSheetId fishSheet = firstFishSheet(*lootSet);
+			// FI-73: the species of the fight drives the DRILL and LANDED title class.
+			_FightFishSheet = fishSheet;
 			SFightProfile profile = defaultFightProfile();
 			fightProfileForSheet(FishingFightProfiles.get(), fishSheet, profile);
 			config.FightPulls = profile.Pulls; // 0 lands this species at once (an easy fish)
@@ -1009,6 +1102,9 @@ void CFishingPhrase::execute()
 	MBEHAV::CBehaviour behav(MBEHAV::EXTRACTING);
 	behav.ForageExtraction.Level = extractionLevel(_SkillValue);
 	PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, behav);
+
+	// FI-73: the cast FX impulse (method + spot position) so the client plays the cast ripple.
+	sendCastFx(player);
 }
 
 /*
@@ -1172,6 +1268,15 @@ bool CFishingPhrase::update()
 	if (event.Type != FISHING::EventNone)
 		onSessionEvent(event, player, spot);
 
+	// FI-73: periodic DRILL FX snapshot while the tension drill runs (entry and outcome snapshots
+	// come from onSessionEvent). A period of 0 keeps only those two.
+	if (_Session.phase() == FISHING::PhaseDrill && _Session.usesActionStanzas())
+	{
+		const sint32 period = std::max(FishingDrillImpulseTicks.get(), (sint32)0);
+		if (period > 0 && _LastDrillImpulseCycle != 0 && now >= _LastDrillImpulseCycle + (TGameCycle)period)
+			sendDrillImpulse(player, false);
+	}
+
 	return _Session.isActive();
 }
 
@@ -1233,8 +1338,12 @@ void CFishingPhrase::announceWrongStanza(FISHING::EAction action, FISHING::EPhas
 	}
 	else if (phase == FISHING::PhaseDrill)
 	{
-		const FISHING::EAction expected = (_Session.drillStep() == FISHING::DrillRun) ? FISHING::ActionGive : FISHING::ActionReel;
-		if (action != expected)
+		// FI-73 tension drill: Reel and Give answer, anything else is wrong. The legacy pull drill
+		// expects the Strike click; Give and Reel there are wrong too.
+		const bool wrong = actionStanzas
+		    ? (action != FISHING::ActionReel && action != FISHING::ActionGive)
+		    : (action != FISHING::ActionStrike);
+		if (wrong)
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_WRONG_ACTION");
 	}
 }
@@ -1284,6 +1393,135 @@ void CFishingPhrase::sendPendingReelStroke(NLMISC::TGameCycle now)
 }
 
 /*
+ * FI-73: STA cost of a nominal stanza action: the BFCA STA credit plus the STA_WEIGHT_FACTOR term
+ * (factor * rod weight in grams / 1000, the same scaling as the combat phrase), plus the const.
+ */
+sint32 CFishingPhrase::effectiveStaminaCost(const FISHING::SActionParams &params, const CGameItemPtr &rod) const
+{
+	sint32 cost = std::max(params.StaminaCost, (sint32)0);
+	if (rod != 0 && _StaWeightFactor > 0.0f)
+		cost += (sint32)(_StaWeightFactor * (float)rod->weight() / 1000.0f);
+	cost += (sint32)_StaWeightConst;
+	return std::max(cost, (sint32)0);
+}
+
+// FI-73: msg.xml FISHING:CAST - spot position in millimetres and the cast method (0 Float,
+// 1 Bottom, 2 Lure), so the client plays the cast ripple with the method's shape.
+void CFishingPhrase::sendCastFx(CCharacter *player)
+{
+	if (player == NULL)
+		return;
+	const CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
+	if (spot == NULL)
+		return;
+
+	CBitMemStream bms;
+	if (!GenericMsgManager.pushNameToStream("FISHING:CAST", bms))
+	{
+		nlwarning("<CFishingPhrase::sendCastFx> msg name FISHING:CAST not found");
+		return;
+	}
+	sint32 x = (sint32)(spot->pos().x * 1000.0f);
+	sint32 y = (sint32)(spot->pos().y * 1000.0f);
+	bms.serial(x);
+	bms.serial(y);
+	uint8 method = (uint8)_Method;
+	bms.serial(method);
+	sendFishingFx(player, bms);
+}
+
+/*
+ * FI-73: msg.xml FISHING:DRILL snapshot - tension, tiredness and the green band edges as x10
+ * (0..1000), state flags (bit0 tired enough, bit1 dart running shore side, bit2 dart sulking sea
+ * side, bit3 snap warning) and the fish title class. 'finalSnapshot' sends the last state when the
+ * fight ends; otherwise it stamps _LastDrillImpulseCycle for the update() cadence.
+ */
+void CFishingPhrase::sendDrillImpulse(CCharacter *player, bool finalSnapshot)
+{
+	if (player == NULL || !_Session.usesActionStanzas())
+		return;
+
+	CBitMemStream bms;
+	if (!GenericMsgManager.pushNameToStream("FISHING:DRILL", bms))
+	{
+		nlwarning("<CFishingPhrase::sendDrillImpulse> msg name FISHING:DRILL not found");
+		return;
+	}
+
+	float lo = 0.0f;
+	float hi = 0.0f;
+	_Session.greenBand(lo, hi);
+	uint16 tension = (uint16)std::min(std::max(_Session.tension() * 10.0f, 0.0f), 1000.0f);
+	uint16 tiredness = (uint16)std::min(std::max(_Session.tiredness() * 10.0f, 0.0f), 1000.0f);
+	uint16 greenLo = (uint16)std::min(std::max(lo * 10.0f, 0.0f), 1000.0f);
+	uint16 greenHi = (uint16)std::min(std::max(hi * 10.0f, 0.0f), 1000.0f);
+	uint8 flags = 0;
+	if (_Session.tiredEnough())
+		flags |= 1;
+	if (_Session.dart() == FISHING::DartShore)
+		flags |= 2;
+	if (_Session.dart() == FISHING::DartSea)
+		flags |= 4;
+	if (_Session.snapWarning())
+		flags |= 8;
+	uint8 titleClass = titleClassForCatch(_FightFishSheet);
+
+	bms.serial(tension);
+	bms.serial(tiredness);
+	bms.serial(greenLo);
+	bms.serial(greenHi);
+	bms.serial(flags);
+	bms.serial(titleClass);
+	sendFishingFx(player, bms);
+
+	if (!finalSnapshot)
+		_LastDrillImpulseCycle = CTickEventHandler::getGameCycle();
+}
+
+// FI-73: msg.xml FISHING:LANDED - catch quality (1..250) and the fish title class.
+void CFishingPhrase::sendLandedFx(CCharacter *player, const NLMISC::CSheetId &fishSheet, sint32 quality)
+{
+	if (player == NULL)
+		return;
+
+	CBitMemStream bms;
+	if (!GenericMsgManager.pushNameToStream("FISHING:LANDED", bms))
+	{
+		nlwarning("<CFishingPhrase::sendLandedFx> msg name FISHING:LANDED not found");
+		return;
+	}
+	uint16 q = (uint16)std::min(std::max(quality, (sint32)1), (sint32)250);
+	uint8 titleClass = titleClassForCatch(fishSheet);
+	bms.serial(q);
+	bms.serial(titleClass);
+	sendFishingFx(player, bms);
+}
+
+/*
+ * FI-73: fish title class 0..8 for the FX impulses: size class from the fish sheet weight
+ * (<200 g small, <400 g medium, else large) times 3 plus the behaviour class derived from the
+ * species fight window (a tight window is a strong fish).
+ */
+uint8 CFishingPhrase::titleClassForCatch(const NLMISC::CSheetId &fishSheet) const
+{
+	uint8 sizeClass = 0;
+	const CStaticItem *form = (fishSheet != NLMISC::CSheetId::Unknown) ? CSheets::getForm(fishSheet) : NULL;
+	if (form != NULL)
+	{
+		if (form->Weight >= 400)
+			sizeClass = 2;
+		else if (form->Weight >= 200)
+			sizeClass = 1;
+	}
+	uint8 behaviourClass = 0;
+	if (_FightConfig.FightWindow <= 8)
+		behaviourClass = 2;
+	else if (_FightConfig.FightWindow <= 14)
+		behaviourClass = 1;
+	return (uint8)(sizeClass * 3u + behaviourClass);
+}
+
+/*
  * FI-71: rearm the action bar on the first drill event. The cast bar ends at the wait-phase
  * expected end; a fight would keep that bar full while the player answers pulls. The bar restarts
  * with the expected fight duration (fightBarEstimateTicks, clamped at the worst-case budget).
@@ -1294,7 +1532,9 @@ void CFishingPhrase::rearmFightBar(CCharacter *player)
 {
 	if (player == NULL || _DrillStarted || _Session.phase() != FISHING::PhaseDrill)
 		return;
-	const NLMISC::TGameCycle estimate = FISHING::fightBarEstimateTicks(_FightConfig, _Session.fishStamina());
+	const NLMISC::TGameCycle estimate = _FightConfig.DrillStanzas
+	    ? FISHING::drillFightBarEstimateTicks(_FightConfig, _Session.tiredness(), _Session.tension())
+	    : FISHING::fightBarEstimateTicks(_FightConfig, _Session.fishStamina());
 	if (estimate == 0)
 		return;
 	const NLMISC::TGameCycle now = CTickEventHandler::getGameCycle();
@@ -1327,9 +1567,10 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 
 	// Nominal valid actions pay the clicked stanza's STA credit only when accepted; stamina
 	// refusal gives no progress and does not toggle the drill window. Only the Waiting-cancel
-	// Reel is free.
-	const bool nominal = FISHING::isNominalAction(action, phase, _Session.drillStep(), actionStanzas);
-	const sint32 staminaCost = FISHING::actionStaminaCost(params, action, phase, _Session.drillStep(), actionStanzas);
+	// Reel is free. FI-73: the STA_WEIGHT_FACTOR credit adds the rod-weight term.
+	const bool nominal = FISHING::isNominalAction(action, phase, actionStanzas);
+	const CGameItemPtr rod = (player != NULL) ? player->getItem(INVENTORIES::handling, INVENTORIES::right) : CGameItemPtr(0);
+	const sint32 staminaCost = nominal ? effectiveStaminaCost(params, rod) : 0;
 	bool staminaAvailable = true;
 	if (staminaCost > 0)
 	{
@@ -1342,12 +1583,17 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 	effective.StaminaAvailable = staminaAvailable;
 
 	const sint32 pullsBefore = _Session.pullsDone();
+	const float tensionBefore = _Session.tension();
 	const FISHING::SEvent event = _Session.onAction(action, effective, now);
 	const bool pullAccepted = _Session.pullsDone() > pullsBefore;
-	const bool drillStarted = (event.Type == FISHING::EventDrillRunStarted || event.Type == FISHING::EventDrillPullStarted);
+	const bool drillStarted = (event.Type == FISHING::EventDrillPullStarted || event.Type == FISHING::EventDrillDartChanged);
 	const bool landedFromStrike = (action == FISHING::ActionStrike && phase == FISHING::PhaseBite
 	    && event.Type == FISHING::EventStrikeResult && event.Outcome == FISHING::OutcomeLanded);
-	const bool accepted = pullAccepted || drillStarted || landedFromStrike;
+	// FI-73 tension drill: an accepted Reel or Give stroke moves the tension (or lands / snaps the
+	// fight); the session returns no event for a plain stroke, so the movement is the accept mark.
+	const bool strokeAccepted = actionStanzas && phase == FISHING::PhaseDrill && nominal && staminaAvailable
+	    && event.Type == FISHING::EventNone && _Session.isActive() && _Session.tension() != tensionBefore;
+	const bool accepted = pullAccepted || strokeAccepted || drillStarted || landedFromStrike;
 
 	if (!staminaAvailable && nominal && event.Type == FISHING::EventNone)
 	{
@@ -1365,9 +1611,9 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 	if (wear && player != NULL)
 		wearFightRod(player);
 
-	if (event.Type != FISHING::EventNone || pullAccepted)
+	if (event.Type != FISHING::EventNone || pullAccepted || strokeAccepted)
 	{
-		if (pullAccepted && event.Type == FISHING::EventNone && _Session.isActive())
+		if ((pullAccepted || strokeAccepted) && event.Type == FISHING::EventNone && _Session.isActive())
 			sendReelStroke();
 		if (event.Type != FISHING::EventNone)
 			onSessionEvent(event, player, spot);
@@ -1395,23 +1641,35 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, _Session.weakFish() ? "FISHING_FIGHT_WEAK" : "FISHING_FIGHT_PULL");
 		break;
 
-	case FISHING::EventDrillRunStarted:
-		rearmFightBar(player); // FI-71: the fight gets its own bar (guarded on _DrillStarted)
-		_DrillStarted = true;
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_RUN");
-		break;
-
-	case FISHING::EventDrillRestStarted:
-		_DrillStarted = true;
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_TIRE");
-		break;
-
 	case FISHING::EventDrillLineStrain:
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_LINE");
 		break;
 
+	case FISHING::EventDrillDartChanged:
+		rearmFightBar(player); // FI-71: the fight gets its own bar (guarded on _DrillStarted)
+		_DrillStarted = true;
+		// FI-73 chat flavor names the stanza the dart needs: a fish running toward the rod side
+		// raises the tension (Give), sulking toward the sea lowers it (Reel keeps the band).
+		if (_Session.dart() == FISHING::DartShore)
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_RUN");
+		else if (_Session.dart() == FISHING::DartSea)
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_TIRE");
+		else
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_PULL");
+		sendDrillImpulse(player, false);
+		break;
+
+	case FISHING::EventDrillTiredReached:
+		_DrillStarted = true;
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_WEAK");
+		sendDrillImpulse(player, false);
+		break;
+
 	case FISHING::EventStrikeResult:
 	case FISHING::EventOutcome:
+		// FI-73: the fight's last snapshot goes out before the outcome is reported.
+		if (_Session.usesActionStanzas())
+			sendDrillImpulse(player, true);
 		switch (event.Outcome)
 		{
 		case FISHING::OutcomeLanded:
@@ -1655,6 +1913,9 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	}
 
 	refundCastFocus(player);
+
+	// FI-73: the LANDED impulse carries the quality of the first granted fish and its title class.
+	sendLandedFx(player, landedFish[0].first, landedFish[0].second);
 
 	// The achievements: one count per fish landed, a flag per species, the best quality ever landed.
 	for (uint i = 0; i < landedFish.size(); ++i)

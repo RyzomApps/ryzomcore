@@ -48,6 +48,12 @@ namespace BRICK_FAMILIES
         NL_STRING_CONVERSION_TABLE_ENTRY(BFIGC)
         NL_STRING_CONVERSION_TABLE_ENTRY(BFICC)
 
+		// FI-73 stanza regroup (appended after BCCTFA so saved ids stay stable)
+		NL_STRING_CONVERSION_TABLE_ENTRY(BFIX)
+		NL_STRING_CONVERSION_TABLE_ENTRY(BFISQ)
+		NL_STRING_CONVERSION_TABLE_ENTRY(BFIRQ)
+		NL_STRING_CONVERSION_TABLE_ENTRY(BFIGQ)
+
 		NL_STRING_CONVERSION_TABLE_ENTRY(BMPA)
 
 		// combat options
@@ -624,7 +630,8 @@ namespace BRICK_FAMILIES
 			return BRICK_TYPE::FORAGE_PROSPECTION;
 		else if(rootFamily>=BeginForageExtraction && rootFamily<=EndForageExtraction)
 			return BRICK_TYPE::FORAGE_EXTRACTION;
-		else if (rootFamily >= BeginFishing && rootFamily <= EndFishing)
+		else if (rootFamily >= BeginFishing && rootFamily <= EndFishing ||
+			(rootFamily >= BFIX && rootFamily <= BFIGQ))
 			return BRICK_TYPE::FISHING;
 		else if(rootFamily>=BeginSpecialPowers && rootFamily<=EndSpecialPowers)
 			return BRICK_TYPE::SPECIAL_POWER;

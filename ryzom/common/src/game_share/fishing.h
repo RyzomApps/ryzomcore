@@ -70,13 +70,13 @@ enum ESpotRegion
 /// FI-64: number of fishing regions; sizes the candidate pools of the EGS spot manager.
 static const uint32 SpotRegionCount = SpotRegionRoots + 1;
 
-/// FI-56: Run/Rest alternation of the action-stanza drill. Run answers with Give line,
-/// Rest answers with Reel in; DrillNone is the legacy pull drill and idle sessions.
-enum EDrillStep
+/// FI-73: dart direction of the tension drill. Shore drifts the line tension toward the rod
+/// (100), Sea lets the fish sulk toward the slack end (0), Neutral holds it.
+enum EDartDirection
 {
-	DrillNone = 0,
-	DrillRun,
-	DrillRest
+	DartNeutral = 0,
+	DartSea = -1,
+	DartShore = 1
 };
 
 /// Result of a fishing session.
@@ -103,10 +103,10 @@ enum EEvent
 	EventDrillPullStarted,
 	/// Stage-2 drill: a missed pull window or an early click cracked the line, the fish is still on.
 	EventDrillLineStrain,
-	/// FI-56: a landed strike opened the Run window; Give line is due.
-	EventDrillRunStarted,
-	/// FI-56: the next drill window is Rest; Reel in is due.
-	EventDrillRestStarted
+	/// FI-73 tension drill: the fish changed its dart direction (shore, neutral or sea).
+	EventDrillDartChanged,
+	/// FI-73 tension drill: the fish is tired enough to land with a reel stroke to the land tension.
+	EventDrillTiredReached
 };
 
 /// FI-56: effect values collected from the graded action stanzas. Defaults keep the legacy
@@ -115,13 +115,13 @@ struct SActionParams
 {
 	/// Multiplier of the bite strike window (0.65..1.5).
 	float StrikeWindowFactor;
-	/// Hook quality bonus of the strike grade (clamped to 0..250).
+	/// Hook quality bonus of the strike grade (clamped to 0..30, FI-73 quality ladder).
 	sint32 StrikeQuality;
-	/// Progress removed from the fish in Rest (1..10).
+	/// FI-73: line tension gained by an accepted Reel stroke (1..25, tension points of 0..100).
 	sint32 ReelProgress;
-	/// Progress removed from the fish in Run (1..10).
+	/// FI-73: line tension lost by an accepted Give stroke (1..25).
 	sint32 GiveProgress;
-	/// Chum technique grade (1..5), used by the FI-57 chum action.
+	/// Chum quality grade (1..25), used by the FI-57 chum action.
 	sint32 ChumGrade;
 	/// STA credit of the clicked action stanza (clamped >= 0 by the phrase build).
 	sint32 StaminaCost;
@@ -141,16 +141,16 @@ struct SActionParams
 };
 
 /**
- * True when 'action' is the expected answer in 'phase': Strike in Bite, Give/Reel in the
- * action-stanza drill (Strike in the legacy drill), or Reel in Waiting (cancel the cast).
+ * True when 'action' is the expected answer in 'phase': Strike in Bite, Reel or Give in the
+ * FI-73 tension drill, Strike in the legacy pull drill, or Reel in Waiting (cancel the cast).
  */
-bool isNominalAction(EAction action, EPhase phase, EDrillStep drillStep, bool drillStanzas);
+bool isNominalAction(EAction action, EPhase phase, bool drillStanzas);
 
 /**
  * STA credit charged for the clicked action: the clicked SActionParams::StaminaCost for a
  * nominal action, 0 for the free Waiting-cancel Reel and for every non-nominal action.
  */
-sint32 actionStaminaCost(const SActionParams &params, EAction action, EPhase phase, EDrillStep drillStep, bool drillStanzas);
+sint32 actionStaminaCost(const SActionParams &params, EAction action, EPhase phase, bool drillStanzas);
 
 /**
  * Saturating game-cycle addition: 'now + ticks' clamped to the TGameCycle maximum, so an
@@ -169,8 +169,6 @@ struct SConfig
 	/// player must answer every pull with a click inside the pull window. FightPulls == 0 keeps the
 	/// stage-1 behaviour: the landed strike lands the fish at once.
 	sint32 FightPulls;
-	/// FI-58: factor applied to the action-stanza drill progress budget (FightPulls * 10 * factor).
-	float FightProgressFactor;
 	sint32 FightMaxMissed;
 	NLMISC::TGameCycle FightWindow;
 	NLMISC::TGameCycle FightSlack;
@@ -178,16 +176,34 @@ struct SConfig
 	sint32 FightRecovery;
 	/// Rod wear the phrase applies for one answered pull (0 keeps the rod untouched during a fight).
 	float FightWear;
-	/// FI-56: true runs the Run/Rest action-stanza drill; false keeps the legacy re-click pull
-	/// drill for a root-only BFIA phrase. Existing profiles and tests stay valid either way.
+	/// FI-56: true runs the FI-73 tension drill; false keeps the legacy re-click pull drill for a
+	/// root-only BFIA phrase. Existing profiles and tests stay valid either way.
 	bool DrillStanzas;
+	/// FI-73: seed of the deterministic dart LCG (0 = default roll), set per rolled fish so tests
+	/// and shard logs reproduce the dart sequence.
+	uint32 FightDartSeed;
+
+	/// FI-73 tension drill (Fishing Fight Window Sketch.md): line tension 0..100 (100 rod side,
+	/// 0 sea side) and tiredness 0..100. Tension drifts with the fish dart; tiredness rises only
+	/// while the tension stays inside the green band. Rates are per second (1 tick = 100 ms).
+	float DrillTensionStart; // tension when the fight opens (50)
+	NLMISC::TGameCycle DrillDartTicks; // ticks between dart re-rolls (20 = 2.0 s)
+	float DrillRunRate; // tension per second toward the rod side (8)
+	float DrillSulkRate; // tension per second toward the sea side (6)
+	float DrillTiredRate; // tiredness per second inside the green band (4)
+	float DrillTiredEnough; // tiredness needed before the fish can land (100)
+	float DrillGreenStart; // green band half-width while not tired enough (15)
+	float DrillGreenFull; // green band half-width once tired enough (100 = full band)
+	sint32 DrillSnapTension; // the line snaps at this tension while not tired enough (100)
+	sint32 DrillSlackTension; // the fish escapes at or below this tension (5)
+	NLMISC::TGameCycle DrillSlackGrace; // ticks at or below the slack tension before escape (5)
+	sint32 DrillLandTension; // a tired fish lands when a reel stroke brings tension here (95)
 
 	SConfig()
 	    : StrikeWindow(15)
 	    , StrikeSlack(3)
 	    , MaxDuration(300)
 	    , FightPulls(0)
-	    , FightProgressFactor(1.0f)
 	    , FightMaxMissed(1)
 	    , FightWindow(15)
 	    , FightSlack(4)
@@ -195,6 +211,19 @@ struct SConfig
 	    , FightRecovery(0)
 	    , FightWear(0.0f)
 	    , DrillStanzas(false)
+	    , FightDartSeed(0)
+	    , DrillTensionStart(50.0f)
+	    , DrillDartTicks(20)
+	    , DrillRunRate(8.0f)
+	    , DrillSulkRate(6.0f)
+	    , DrillTiredRate(4.0f)
+	    , DrillTiredEnough(100.0f)
+	    , DrillGreenStart(15.0f)
+	    , DrillGreenFull(100.0f)
+	    , DrillSnapTension(100)
+	    , DrillSlackTension(5)
+	    , DrillSlackGrace(5)
+	    , DrillLandTension(95)
 	{
 	}
 };
@@ -339,10 +368,6 @@ SMethodProfile lookupMethodProfile(const std::string &list, EMethod method);
 /// A non-positive or non-finite factor keeps the base ticks unchanged.
 NLMISC::TGameCycle scaleByMethodFactor(NLMISC::TGameCycle ticks, float factor);
 
-/// FI-58: starting drill progress of the action-stanza drill. pulls <= 0 yields 0; otherwise
-/// round(pulls * 10 * progressFactor), factor clamped to 0.25..4 and result at least 1.
-sint32 drillProgress(sint32 pulls, float progressFactor);
-
 /// Event with the outcome of the session when there is one.
 struct SEvent
 {
@@ -420,8 +445,9 @@ sint32 focusDrainForTicks(sint32 budget, float methodFactor, float drainSeconds,
 sint32 focusRefundAmount(sint32 drained, float ratio);
 
 /**
- * FI-57: effective chum power of one chum item: item quality + 25 * (grade - 1), clamped to
- * 1..250. Grades are clamped to 1..5 before the step, so a broken grade never overflows it.
+ * FI-57: effective chum power of one chum item: item quality + 10 * (grade - 1), clamped to
+ * 1..250 (FI-73 quality ladder). Grades are clamped to 1..25 before the step, so a broken grade
+ * never overflows it.
  */
 uint16 chumPowerFor(uint16 itemQuality, sint32 grade);
 
@@ -446,19 +472,34 @@ sint32 chumQualityBonus(uint16 power, float bonus);
 sint32 baitQualityBias(uint16 baitQuality, float bonus);
 
 /**
- * Worst-case tick budget of a drill fight: FightPulls pull steps in the legacy drill, or
- * FightPulls * 10 progress steps in the action-stanza drill, each with window + slack + rest delay.
- * Saturating arithmetic so extreme CVar values cannot wrap.
+ * Worst-case tick budget of a drill fight: the legacy drill counts FightPulls pull steps, each
+ * with window + slack + rest delay; the FI-73 tension drill counts the ticks to tire the fish
+ * plus two dart turns and the slack grace tail. Saturating arithmetic so extreme CVar values
+ * cannot wrap.
  */
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config);
 
 /**
- * FI-71: expected drill fight duration in ticks for the action bar. Assumes the player answers
- * each window near its midpoint with the average progress (5 of 1..10 in the action-stanza
- * drill, one pull per remaining stamina in the legacy drill). The estimate never exceeds
- * fightBudgetTicks (the worst case) and is 0 when no stamina remains.
+ * FI-71: expected legacy drill fight duration in ticks for the action bar. Assumes the player
+ * answers each window near its midpoint with one pull per remaining stamina. The estimate never
+ * exceeds fightBudgetTicks (the worst case) and is 0 when no stamina remains. Unused by the
+ * FI-73 tension drill; use drillFightBarEstimateTicks there.
  */
 NLMISC::TGameCycle fightBarEstimateTicks(const SConfig &config, sint32 remainingStamina);
+
+/// FI-73: green band half-width at 'tiredness': DrillGreenStart widened to DrillGreenFull as the
+/// tiredness reaches DrillTiredEnough; both clamped to 0..100.
+float drillGreenHalfWidth(const SConfig &config, float tiredness);
+
+/// FI-73: green band edges at 'tiredness': centre 50 +/- the half width, clamped to 0..100.
+void drillGreenBand(const SConfig &config, float tiredness, float &lo, float &hi);
+
+/**
+ * FI-73: expected tension-drill ticks remaining at (tiredness, tension): the ticks to tire the
+ * fish (assuming it stays in the green band) plus one reel stroke of pacing when it is tired but
+ * not yet at the land tension. 0 when the fish is tired and landable.
+ */
+NLMISC::TGameCycle drillFightBarEstimateTicks(const SConfig &config, float tiredness, float tension);
 
 /**
  * FI-76: ticks between the two halves of a mid-fight reel stroke. _Behaviour is a mirror value the
@@ -570,9 +611,10 @@ public:
 	/// the bite spooks the fish.
 	SEvent onAction(EAction action, NLMISC::TGameCycle now);
 
-	/// FI-56 action overload: carries the stanza effect values (strike window/quality, Give/Reel
-	/// progress, chum grade) and the stamina gate. With DrillStanzas the bite strike opens Run,
-	/// Give answers Run and Reel answers Rest; progress starts at FightPulls * 10.
+	/// FI-56 action overload: carries the stanza effect values (strike window/quality, tension
+	/// steps, chum grade) and the stamina gate. With DrillStanzas the bite strike opens the FI-73
+	/// tension drill: Reel raises tension, Give lowers it, both pay the stanza STA, and a tired
+	/// fish lands when Reel brings tension to DrillLandTension.
 	SEvent onAction(EAction action, const SActionParams &params, NLMISC::TGameCycle now);
 
 	/// Abort an active session (movement, death, logout, source lost).
@@ -599,12 +641,22 @@ public:
 	sint32 lineHealth() const { return _LineHealth; }
 	/// End of the open pull window, 0 while the fish rests between pulls.
 	NLMISC::TGameCycle pullWindowEndCycle() const { return _PullWindowEndCycle; }
-	/// The fish is in its last stamina step: the flavor prompt tells the player to land it.
-	bool weakFish() const { return _Phase == PhaseDrill && _FishStamina <= 1; }
+	/// The fish is in its last stamina step (legacy drill) or tired enough to land (tension drill):
+	/// the flavor prompt tells the player to land it.
+	bool weakFish() const { return _Phase == PhaseDrill && (usesActionStanzas() ? tiredEnough() : _FishStamina <= 1); }
 
-	/// FI-56: Run or Rest while the action-stanza drill runs, DrillNone otherwise.
-	EDrillStep drillStep() const { return _DrillStep; }
-	/// FI-56: true when the session uses the Run/Rest action-stanza drill.
+	/// FI-73 tension drill: line tension 0..100 (100 rod side, 0 sea side), tiredness 0..100 and
+	/// the current dart direction. Neutral values outside a tension drill.
+	float tension() const { return _Tension; }
+	float tiredness() const { return _Tiredness; }
+	EDartDirection dart() const { return _Dart; }
+	/// FI-73: true once the fish is tired enough to land with a reel stroke to the land tension.
+	bool tiredEnough() const { return _Config.DrillStanzas && _Tiredness >= _Config.DrillTiredEnough; }
+	/// FI-73: green band edges at the current tiredness, for the DRILL impulse snapshot.
+	void greenBand(float &lo, float &hi) const { drillGreenBand(_Config, _Tiredness, lo, hi); }
+	/// FI-73: tension near the snap limit while the fish is not tired enough yet (impulse warning).
+	bool snapWarning() const { return _Config.DrillStanzas && !tiredEnough() && _Tension >= (float)(_Config.DrillSnapTension - 10); }
+	/// FI-73: true when the session runs the FI-73 tension drill (false = legacy pull drill).
 	bool usesActionStanzas() const { return _Config.DrillStanzas; }
 	/// FI-56: hook quality bonus of the strike grade that started this fight (0 for none).
 	sint32 strikeQualityBonus() const { return _StrikeQualityBonus; }
@@ -623,8 +675,16 @@ private:
 	/// Legacy drill click: accepted pull inside the window, line strain outside it.
 	SEvent onDrillClick(NLMISC::TGameCycle now);
 
-	/// FI-56 Run/Rest drill action: validates the expected stanza, applies its progress and toggles.
+	/// FI-73 tension drill click: Reel raises tension, Give lowers it; a tired fish at the land
+	/// tension lands, a not-yet-tired fish reeled to the snap tension is lost.
 	SEvent onDrillAction(EAction action, const SActionParams &params, NLMISC::TGameCycle now);
+
+	/// FI-73 tension drill tick: drift with the dart, tire inside the green band, then the snap,
+	/// slack and auto-land checks. Returns an event when the fight changes state.
+	SEvent advanceDrill(NLMISC::TGameCycle ticks, NLMISC::TGameCycle now);
+
+	/// FI-73: re-roll the dart direction (deterministic LCG) and set the next dart end cycle.
+	void rollDart(NLMISC::TGameCycle now);
 
 	/// The line took one missed pull or early click; lost the fish when no health is left.
 	SEvent crackLine(NLMISC::TGameCycle now, EEvent eventType);
@@ -645,8 +705,16 @@ private:
 	sint32 _PullsDone;
 	NLMISC::TGameCycle _PullWindowEndCycle;
 	NLMISC::TGameCycle _FightRestCycle;
-	EDrillStep _DrillStep;
 	sint32 _StrikeQualityBonus;
+
+	// FI-73 tension drill state.
+	float _Tension;
+	float _Tiredness;
+	EDartDirection _Dart;
+	NLMISC::TGameCycle _DartEndCycle;
+	uint32 _DartRoll;
+	NLMISC::TGameCycle _DrillTickCycle;
+	NLMISC::TGameCycle _SlackCycle;
 };
 }
 

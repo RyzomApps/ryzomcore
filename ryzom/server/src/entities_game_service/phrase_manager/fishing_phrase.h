@@ -48,9 +48,11 @@ class CInventoryBase;
  * Give, Chum) to the session that is already running.
  *
  * FI-56 action stanzas: the root family picks the action, the mandatory effect brick carries the
- * graded FI_* values and the credit brick its FOCUS/STA cost; the drill alternates Run (Give line)
- * and Rest (Reel in). A legacy root-only BFIA phrase (old abfia01 without mandatory/credit) keeps
- * the old re-click strike/pull path unchanged.
+ * graded FI_* values and the credit brick its FOCUS/STA cost. FI-73 tension drill: Reel raises
+ * the line tension, Give releases it, the fish tires inside the green band and darts between
+ * shore and sea; a tired fish lands at the land tension, the line snaps above the snap tension
+ * and a long slack loses the fish. The old BFIX-less shapes (root-only BFIA legacy, and the
+ * FI-56 Run/Rest drill with FishingDrillStanzas off) keep their alternating pull path.
  */
 class CFishingPhrase : public CForagePhrase
 {
@@ -136,8 +138,24 @@ private:
 	void sendPendingReelStroke(NLMISC::TGameCycle now);
 
 	/// FI-71: rearm the action bar on the first drill event: the fight gets its own bar from the
-	/// expected fight duration (FISHING::fightBarEstimateTicks) instead of the cast wait bar.
+	/// expected fight duration (FISHING::fightBarEstimateTicks, or the tension estimate in the
+	/// FI-73 tension drill) instead of the cast wait bar.
 	void rearmFightBar(CCharacter *player);
+
+	/// FI-73: STA cost of the clicked stanza: the BFCA STA credit plus the STA_WEIGHT_FACTOR term
+	/// (factor * rod weight + const). A stanza carrying neither pays nothing.
+	sint32 effectiveStaminaCost(const FISHING::SActionParams &params, const CGameItemPtr &rod) const;
+
+	/// FI-73: FX impulses (msg.xml FISHING:CAST / FISHING:DRILL / FISHING:LANDED), owner-only and
+	/// only sent while FishingFightFx is on. The DRILL snapshot carries tension, tiredness, green
+	/// band edges (x10), state flags and the fish title class about every FishingDrillImpulseTicks.
+	void sendCastFx(CCharacter *player);
+	void sendDrillImpulse(CCharacter *player, bool finalSnapshot);
+	void sendLandedFx(CCharacter *player, const NLMISC::CSheetId &fishSheet, sint32 quality);
+
+	/// FI-73: fish title class 0..8 for the FX impulses: size class (from the fish sheet weight)
+	/// times 3 plus behaviour class (from the species fight tier).
+	uint8 titleClassForCatch(const NLMISC::CSheetId &fishSheet) const;
 
 	/// FI-56: refund a share of the drained cast focus on a landed catch, capped at max focus.
 	void refundCastFocus(CCharacter *player);
@@ -200,6 +218,17 @@ private:
 
 	/// FI-71: the session config cached at cast time; rearmFightBar() reads its fight timers.
 	FISHING::SConfig _FightConfig;
+
+	/// FI-73: species fish sheet rolled at cast time (CSheetId::Unknown when no drill armed); the
+	/// title class of the DRILL and LANDED impulses derives from it.
+	NLMISC::CSheetId _FightFishSheet;
+
+	/// FI-73: BFCA STA_WEIGHT_FACTOR summed over the clicked stanza (factor * rod weight + const).
+	float _StaWeightFactor;
+	uint32 _StaWeightConst;
+
+	/// FI-73: tick of the last FISHING:DRILL impulse; 0 when none was sent for this fight.
+	NLMISC::TGameCycle _LastDrillImpulseCycle;
 
 	/// FI-57: spot chum power captured at cast time; the bite and quality bonus of this cast stay
 	/// fixed even if the spot buff expires mid-fight. 0 when the spot had no active chum.
