@@ -63,11 +63,6 @@ public:
 	/// Remove the ripple ring of a fishing spot (called from the entity destructor).
 	void removeRing(const CEntityCL *entity);
 
-	/// Play one short ripple burst at the water surface of a fishing spot (FI-55: the cast
-	/// ripple), plus the cast splash burst on top of it (FI-74). Does nothing when the entity
-	/// is not a fishing spot or is not on water.
-	void playSplash(CEntityCL *entity);
-
 	/// Water surface height of the ripple ring of the fishing spot nearest to a world position
 	/// in metres, false when no ring is near (FI-55: position of the bite ripple).
 	bool surfaceZNear(float x, float y, float &waterHeight);
@@ -75,11 +70,6 @@ public:
 private:
 	/// Water surface height at the position of an entity, false when the entity is not on water.
 	static bool waterHeightAt(const CEntityCL *entity, float &waterHeight);
-
-	/// Play one short FX instance at the water surface of a fishing spot and log it with the
-	/// given proof-line tag; an empty FX name turns that layer off.
-	static void playSurfaceFx(const std::string &fxName, float seconds, const char *tag,
-	    CEntityCL *entity, float waterHeight);
 
 	/// One ring instance per fishing spot entity, keyed by the entity pointer.
 	typedef std::map<const CEntityCL *, NL3D::UInstance> TRings;

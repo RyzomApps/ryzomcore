@@ -51,10 +51,6 @@ public:
 	/// Main loop tick: redraw the drill window, move the cast travel FX, close and catch.
 	void update();
 
-	/// True while this presentation played the cast splash: the EXTRACTING fallback in
-	/// CUserEntity::applyBehaviour must not splash again for the same cast (FI-74 de-dup).
-	bool castPresentationHandled() const;
-
 private:
 	/// Fetch the UI elements of fishing_drill.xml once; false while the window is not loaded.
 	bool findWindow();
@@ -72,7 +68,9 @@ private:
 	void updateLanded();
 
 	/// Play one short particle FX at a world position; empty name turns the layer off.
-	static void playFx(const std::string &fxName, float seconds, const NLMISC::CVector &pos, const char *tag);
+	/// scale 1 keeps the authored size.
+	static void playFx(const std::string &fxName, float seconds, const NLMISC::CVector &pos,
+	    const char *tag, float scale = 1.f);
 
 	// UI elements, null until fishing_drill.xml is loaded
 	NLGUI::CInterfaceGroup *_Window;
@@ -92,9 +90,7 @@ private:
 	bool _TravelWaterZKnown;
 	float _TravelElapsed;
 	NL3D::UParticleSystemInstance _TravelFx;
-	bool _SplashPlayed; // cast impact splash actually played: suppress the EXTRACTING fallback
 	bool _CastSpotKnown; // a cast spot was accepted: the landed splash uses it
-	NLMISC::TTime _SplashStamp;
 
 	// landed display
 	bool _CatchPlayed;

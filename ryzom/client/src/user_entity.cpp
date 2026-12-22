@@ -70,8 +70,6 @@
 #include "interface_v3/skill_manager.h"
 #include "far_tp.h"
 #include "npc_icon.h"
-#include "fishing_spot_visual.h"
-#include "fishing_presentation.h"
 #include "shore_water.h"
 // game share
 #include "game_share/slot_types.h"
@@ -2249,26 +2247,6 @@ void CUserEntity::applyBehaviour(const CBehaviourContext &behaviourContext)	// v
 		    (sint32)_CurrentBehaviour.Behaviour, (sint32)behaviour.ForageExtraction.Level, (sint32)targetSlot(),
 		    tgt ? tgt->getEntityName().c_str() : "none",
 		    (sint32)selection(), sel ? sel->getEntityName().c_str() : "none");
-	}
-
-	// FI-55: the cast ripple. Fishing reuses the forage behaviour EXTRACTING; when the action
-	// starts with a fishing spot targeted, play one ripple burst at the spot water surface, right
-	// after the cast. Two cases must not splash: an EXTRACTING resent mid-action (previous
-	// behaviour EXTRACTING, e.g. the bite-window lockout) and a mid-fight reel stroke
-	// (a drill pull answer sends EXTRACTING_END + EXTRACTING): the server marks those behaviours
-	// with ForageExtraction.Level 0, while a real cast is always level 1..15. A regular forage on
-	// a plant is filtered by playSplash checking the spot sheet. FI-74: while the cast presentation
-	// plays its own travel and impact FX this fallback stays quiet, so a cast splashes exactly once.
-	const bool midActionResend = _CurrentBehaviour.Behaviour == MBEHAV::EXTRACTING;
-	const bool reelStroke = _CurrentBehaviour.Behaviour == MBEHAV::EXTRACTING_END && behaviour.ForageExtraction.Level == 0;
-	const bool presentationPlayed = FishingPresentation.castPresentationHandled();
-	if (behaviour.Behaviour == MBEHAV::EXTRACTING && !midActionResend && !reelStroke && !presentationPlayed)
-	{
-		CEntityCL *spot = EntitiesMngr.entity(targetSlot());
-		if (spot == nullptr)
-			spot = EntitiesMngr.entity(selection());
-		if (spot != nullptr)
-			FishingSpotVisual.playSplash(spot);
 	}
 
 	// Special code for the First Person View

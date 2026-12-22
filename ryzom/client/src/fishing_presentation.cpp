@@ -42,8 +42,37 @@ CVariable<std::string> FishingCastTravelFxName("client", "FishingCastTravelFxNam
     "", 0, true);
 
 CVariable<float> FishingCastTravelSeconds("client", "FishingCastTravelSeconds",
-    "Fishing: duration of the cast travel FX (seconds)",
+    "Fishing: duration of the cast travel FX (seconds), the cast impact plays on arrival",
     0.7f, 0, true);
+
+// FI-55: the cast ripple. The owner asked to reuse the surface ripple FX for it, so the ring
+// particle system is played once for a short time at the spot instead of permanently.
+CVariable<std::string> FishingSplashFxName("client", "FishingSplashFxName",
+    "Fishing: particle system played once at the spot when a cast lands",
+    "eauripple.ps", 0, true);
+
+CVariable<float> FishingSplashFxSeconds("client", "FishingSplashFxSeconds",
+    "Fishing: how long the cast ripple lasts (seconds)",
+    2.5f, 0, true);
+
+// FI-74: the cast splash burst. The flat ripple plane alone reads as a surface wiggle, not as
+// something entering the water (owner finding: no splash on a cast). clapclapsplash.ps is the
+// vertical burst shipped in the same sfx.bnp (graphics sfx/moving/clapclapsplash.ps); it was
+// never referenced by any code. An empty name turns the burst off and keeps the ripple.
+CVariable<std::string> FishingCastSplashFxName("client", "FishingCastSplashFxName",
+    "Fishing: particle system for the cast splash burst at the spot water surface",
+    "clapclapsplash.ps", 0, true);
+
+CVariable<float> FishingCastSplashFxSeconds("client", "FishingCastSplashFxSeconds",
+    "Fishing: how long the cast splash burst lasts (seconds)",
+    2.0f, 0, true);
+
+// Owner finding 2026-12-22: the burst is authored for a big creature splash, far too large for a
+// fishing cast. Scale the spawned instance; the FX asset itself stays untouched. The timing is
+// the cast travel duration above (impact on arrival).
+CVariable<float> FishingCastSplashScale("client", "FishingCastSplashScale",
+    "Fishing: uniform scale of the cast splash burst (1 = as authored)",
+    0.35f, 0, true);
 
 CVariable<std::string> FishingCatchSplashFxName("client", "FishingCatchSplashFxName",
     "Fishing: particle FX played at the spot when the fish is landed",
@@ -62,19 +91,13 @@ CVariable<std::string> FishingDrillFishIconSea("client", "FishingDrillFishIconSe
     "Fishing: fish marker texture while the fish sulks sea side",
     "", 0, true);
 
-// The cast impact layers reuse the keys of the spot visual (FI-55 ripple, FI-74 part 1 splash).
-extern CVariable<std::string> FishingCastSplashFxName;
-extern CVariable<float> FishingCastSplashFxSeconds;
-extern CVariable<std::string> FishingSplashFxName;
-extern CVariable<float> FishingSplashFxSeconds;
-
 namespace {
 
 // Geometry of fishing_drill.xml. Keep in sync with the template.
 const sint32 GaugeWidth = 180;
 const sint32 FightBarWidth = 320;
 
-// Ripple and splash layers of the cast impact reuse the spot visual keys (FI-55/FI-74 part 1).
+// Ripple and splash layers of the cast impact ride the water surface (same z bias as the spot ring).
 const float ImpactZBias = 0.2f;
 
 // Redraw period of the drill window while a fight runs.
@@ -127,9 +150,7 @@ CFishingPresentation::CFishingPresentation()
 	_TravelWaterZ = 0.f;
 	_TravelWaterZKnown = false;
 	_TravelElapsed = 0.f;
-	_SplashPlayed = false;
 	_CastSpotKnown = false;
-	_SplashStamp = 0;
 	_CatchPlayed = false;
 	_ShownLandedQuality = 0;
 	_ShownLandedTitleClass = 0;
@@ -137,7 +158,8 @@ CFishingPresentation::CFishingPresentation()
 	_RedrawDelay = 0.f;
 }
 
-void CFishingPresentation::playFx(const std::string &fxName, float seconds, const CVector &pos, const char *tag)
+void CFishingPresentation::playFx(const std::string &fxName, float seconds, const CVector &pos,
+    const char *tag, float scale)
 {
 	if (fxName.empty())
 		return;
@@ -150,6 +172,8 @@ void CFishingPresentation::playFx(const std::string &fxName, float seconds, cons
 	}
 	fx.setPos(pos);
 	fx.setZBias(ImpactZBias);
+	if (scale != 1.f)
+		fx.setScale(scale, scale, scale);
 }
 
 void CFishingPresentation::onCast(float x, float y, uint8 method)
@@ -168,8 +192,7 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 	_TravelElapsed = 0.f;
 	_CatchPlayed = false;
 
-	// the layers are cfg switches: with travel, splash and ripple all empty nothing plays and
-	// the EXTRACTING fallback keeps splashing as before
+	// the layers are cfg switches: with travel, splash and ripple all empty nothing plays
 	const bool splash = !FishingCastSplashFxName.get().empty();
 	const bool ripple = _TravelWaterZKnown && !FishingSplashFxName.get().empty();
 	_TravelActive = !FishingCastTravelFxName.get().empty() || splash || ripple;
@@ -180,17 +203,6 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 		if (_TravelFx.empty())
 			nlwarning("Fishing presentation: cast travel FX '%s' not found.", FishingCastTravelFxName.get().c_str());
 	}
-}
-
-bool CFishingPresentation::castPresentationHandled() const
-{
-	if (_TravelActive && !FishingCastSplashFxName.get().empty())
-		return true; // the impact splash replaces the fallback
-	if (!_SplashPlayed)
-		return false;
-	// keep the EXTRACTING fallback quiet for one splash duration after the impact
-	const float since = (float)(CTime::getLocalTime() - _SplashStamp) / 1000.0f;
-	return since < FishingCastSplashFxSeconds.get() + 1.0f;
 }
 
 bool CFishingPresentation::findWindow()
@@ -321,17 +333,16 @@ void CFishingPresentation::updateCastTravel(float dt)
 	// impact: splash burst and ripple at the spot water surface, once per cast
 	_TravelActive = false;
 	_TravelFx = UParticleSystemInstance();
+	float scale = FishingCastSplashScale.get();
+	if (scale < 0.01f)
+		scale = 0.01f;
 	if (!FishingCastSplashFxName.get().empty())
-	{
 		playFx(FishingCastSplashFxName.get(), FishingCastSplashFxSeconds.get(),
-		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z + ImpactZBias), "cast impact");
-		_SplashPlayed = true;
-		_SplashStamp = CTime::getLocalTime();
-	}
+		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z + ImpactZBias), "cast impact", scale);
 	if (_TravelWaterZKnown)
 		playFx(FishingSplashFxName.get(), FishingSplashFxSeconds.get(),
 		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z), "cast impact ripple");
-	nlinfo("FI-74: cast FX impact at (%.1f, %.1f)", _TravelTo.x, _TravelTo.y);
+	nlinfo("FI-74: cast FX impact at (%.1f, %.1f), scale %.2f", _TravelTo.x, _TravelTo.y, scale);
 }
 
 void CFishingPresentation::updateLanded()
