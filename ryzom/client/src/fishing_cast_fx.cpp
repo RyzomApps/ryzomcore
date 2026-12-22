@@ -49,7 +49,7 @@ void impulseFishingCastFx(NLMISC::CBitMemStream &impulse)
 		if (x < -maxMM || x > maxMM || y < -maxMM || y > maxMM || method > 2)
 			return;
 
-		static const char *const methodNames[] = {"Float", "Bottom", "Lure"};
+		static const char *const methodNames[] = { "Float", "Bottom", "Lure" };
 		nlinfo("FI-74: cast impulse at the fishing spot (%.1f, %.1f), method %s",
 		    (float)x / 1000.0f, (float)y / 1000.0f, methodNames[method]);
 
