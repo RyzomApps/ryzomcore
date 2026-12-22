@@ -53,6 +53,7 @@
 #include "fishing_bite_fx.h"
 #include "fishing_cast_fx.h"
 #include "fishing_drill_window.h"
+#include "fishing_strike_fx.h"
 #include "client_chat_manager.h"
 #include "world_database_manager.h"
 #include "continent_manager.h"
@@ -4004,6 +4005,7 @@ void initializeNetwork()
 	GenericMsgHeaderMngr.setCallback("FISHING:CAST", impulseFishingCastFx);
 	GenericMsgHeaderMngr.setCallback("FISHING:DRILL", impulseFishingDrillFx);
 	GenericMsgHeaderMngr.setCallback("FISHING:LANDED", impulseFishingLandedFx);
+	GenericMsgHeaderMngr.setCallback("FISHING:STRIKE", impulseFishingStrikeFx);
 
 	GenericMsgHeaderMngr.setCallback("EXCHANGE:INVITATION",		impulseExchangeInvitation);
 	GenericMsgHeaderMngr.setCallback("EXCHANGE:CLOSE_INVITATION", impulseExchangeCloseInvitation);

@@ -178,10 +178,10 @@ CVariable<sint32> FishingDrillLandTension("egs", "FishingDrillLandTension", "Fis
 // (the legacy root-only phrase always uses the pull path regardless).
 CVariable<bool> FishingDrillStanzas("egs", "FishingDrillStanzas", "Fishing: action-stanza casts fight with the FI-73 tension drill; false keeps the Run/Rest pull drill", true, 0, true);
 
-// FI-73 FX impulses (msg.xml FISHING:BITE/CAST/DRILL/LANDED) go to the casting client only. Off
-// sends no fishing impulse at all. FishingDrillImpulseTicks is the snapshot period on the 100 ms
-// game tick (0 = only the drill entry and the final snapshot).
-CVariable<bool> FishingFightFx("egs", "FishingFightFx", "Fishing: send the FX impulses (bite, cast, drill snapshots, landed) to the casting client", true, 0, true);
+// FI-73/FI-80 FX impulses (msg.xml FISHING:BITE/CAST/STRIKE/DRILL/LANDED) go to the casting
+// client only. Off sends no fishing impulse at all. FishingDrillImpulseTicks is the snapshot
+// period on the 100 ms game tick (0 = only the drill entry and the final snapshot).
+CVariable<bool> FishingFightFx("egs", "FishingFightFx", "Fishing: send the FX impulses (bite, cast, strike, drill snapshots, landed) to the casting client", true, 0, true);
 CVariable<sint32> FishingDrillImpulseTicks("egs", "FishingDrillImpulseTicks", "Fishing: ticks between FISHING:DRILL FX snapshots (0 = entry and final only)", 5, 0, true);
 
 namespace {
@@ -467,6 +467,10 @@ CSheetId firstFishSheet(const CStaticLootSet &lootSet)
 	}
 	return CSheetId::Unknown;
 }
+
+// FI-80: outcome byte of msg.xml FISHING:STRIKE (client fishing_strike_fx.cpp).
+const uint8 StrikeOutcomeHooked = 0;
+const uint8 StrikeOutcomeSpooked = 1;
 }
 
 namespace FISHING {
@@ -1431,6 +1435,29 @@ void CFishingPhrase::sendCastFx(CCharacter *player)
 }
 
 /*
+ * FI-80: msg.xml FISHING:STRIKE - spot position in millimetres and the strike outcome
+ * (0 hooked, 1 spooked), so the client can play a hook confirmation or a spook cue at the spot.
+ */
+void CFishingPhrase::sendStrikeFx(CCharacter *player, const CFishingSpot *spot, uint8 outcome)
+{
+	if (player == NULL || spot == NULL || outcome > StrikeOutcomeSpooked)
+		return;
+
+	CBitMemStream bms;
+	if (!GenericMsgManager.pushNameToStream("FISHING:STRIKE", bms))
+	{
+		nlwarning("<CFishingPhrase::sendStrikeFx> msg name FISHING:STRIKE not found");
+		return;
+	}
+	sint32 x = (sint32)(spot->pos().x * 1000.0f);
+	sint32 y = (sint32)(spot->pos().y * 1000.0f);
+	bms.serial(x);
+	bms.serial(y);
+	bms.serial(outcome);
+	sendFishingFx(player, bms);
+}
+
+/*
  * FI-73: msg.xml FISHING:DRILL snapshot - tension, tiredness and the green band edges as x10
  * (0..1000), state flags (bit0 tired enough, bit1 dart running shore side, bit2 dart sulking sea
  * side, bit3 snap warning) and the fish title class. 'finalSnapshot' sends the last state when the
@@ -1589,6 +1616,10 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 	const bool drillStarted = (event.Type == FISHING::EventDrillPullStarted || event.Type == FISHING::EventDrillDartChanged);
 	const bool landedFromStrike = (action == FISHING::ActionStrike && phase == FISHING::PhaseBite
 	    && event.Type == FISHING::EventStrikeResult && event.Outcome == FISHING::OutcomeLanded);
+	// FI-80: the accepted strike sets the hook (drill opens or the fish lands at once); a spook
+	// outcome is sent from onSessionEvent so that an expired bite window is covered as well.
+	const bool strikeHooked = action == FISHING::ActionStrike && phase == FISHING::PhaseBite
+	    && (event.Type == FISHING::EventDrillPullStarted || event.Type == FISHING::EventDrillDartChanged || landedFromStrike);
 	// FI-73 tension drill: an accepted Reel or Give stroke moves the tension (or lands / snaps the
 	// fight); the session returns no event for a plain stroke, so the movement is the accept mark.
 	const bool strokeAccepted = actionStanzas && phase == FISHING::PhaseDrill && nominal && staminaAvailable
@@ -1616,7 +1647,11 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 		if ((pullAccepted || strokeAccepted) && event.Type == FISHING::EventNone && _Session.isActive())
 			sendReelStroke();
 		if (event.Type != FISHING::EventNone)
+		{
+			if (strikeHooked)
+				sendStrikeFx(player, spot, StrikeOutcomeHooked);
 			onSessionEvent(event, player, spot);
+		}
 	}
 	return event;
 }
@@ -1667,8 +1702,12 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 
 	case FISHING::EventStrikeResult:
 	case FISHING::EventOutcome:
-		// FI-73: the fight's last snapshot goes out before the outcome is reported.
-		if (_Session.usesActionStanzas())
+		// FI-80: spook cue at the spot for a bad/early/late strike or a missed bite window.
+		if (event.Outcome == FISHING::OutcomeSpooked)
+			sendStrikeFx(player, spot, StrikeOutcomeSpooked);
+		// FI-73: the fight's last snapshot goes out before the outcome is reported. Only a
+		// started drill has window state to close; a spook or no-bite never opened the window.
+		if (_Session.usesActionStanzas() && _DrillStarted)
 			sendDrillImpulse(player, true);
 		switch (event.Outcome)
 		{

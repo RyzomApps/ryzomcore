@@ -146,10 +146,13 @@ private:
 	/// (factor * rod weight + const). A stanza carrying neither pays nothing.
 	sint32 effectiveStaminaCost(const FISHING::SActionParams &params, const CGameItemPtr &rod) const;
 
-	/// FI-73: FX impulses (msg.xml FISHING:CAST / FISHING:DRILL / FISHING:LANDED), owner-only and
-	/// only sent while FishingFightFx is on. The DRILL snapshot carries tension, tiredness, green
-	/// band edges (x10), state flags and the fish title class about every FishingDrillImpulseTicks.
+	/// FI-73/FI-80: FX impulses (msg.xml FISHING:CAST / FISHING:STRIKE / FISHING:DRILL /
+	/// FISHING:LANDED), owner-only and only sent while FishingFightFx is on. The STRIKE impulse
+	/// carries the spot position in millimetres and the outcome (0 hooked, 1 spooked). The DRILL
+	/// snapshot carries tension, tiredness, green band edges (x10), state flags and the fish
+	/// title class about every FishingDrillImpulseTicks.
 	void sendCastFx(CCharacter *player);
+	void sendStrikeFx(CCharacter *player, const CFishingSpot *spot, uint8 outcome);
 	void sendDrillImpulse(CCharacter *player, bool finalSnapshot);
 	void sendLandedFx(CCharacter *player, const NLMISC::CSheetId &fishSheet, sint32 quality);
 
