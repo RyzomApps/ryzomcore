@@ -64,6 +64,17 @@ NLMISC::CVariable<std::string> FishingSplashFxName("client", "FishingSplashFxNam
 NLMISC::CVariable<float> FishingSplashFxSeconds("client", "FishingSplashFxSeconds",
     "Fishing: how long the cast ripple lasts (seconds)", 2.5f, 0, true);
 
+// FI-74: the cast splash burst. The flat ripple plane alone reads as a surface wiggle, not as
+// something entering the water (owner finding: no splash on a cast). clapclapsplash.ps is the
+// vertical burst shipped in the same sfx.bnp (graphics sfx/moving/clapclapsplash.ps); it was
+// never referenced by any code. An empty name turns the burst off and keeps the ripple.
+NLMISC::CVariable<std::string> FishingCastSplashFxName("client", "FishingCastSplashFxName",
+    "Fishing: particle system for the cast splash burst at the spot water surface",
+    "clapclapsplash.ps", 0, true);
+
+NLMISC::CVariable<float> FishingCastSplashFxSeconds("client", "FishingCastSplashFxSeconds",
+    "Fishing: how long the cast splash burst lasts (seconds)", 2.0f, 0, true);
+
 /// Half size of the selection box of a fishing spot (FI-39).
 const float CFishingSpotVisual::SelectionHalfSize = 1.0f;
 
@@ -199,6 +210,32 @@ void CFishingSpotVisual::removeRing(const CEntityCL *entity)
 }
 
 /*
+ * Play one short FX instance at the water surface of a fishing spot and write its proof line.
+ * tag is the log prefix naming the effect, so the cast ripple and the cast splash stay
+ * distinguishable in client.log. An empty name turns that one layer off.
+ */
+void CFishingSpotVisual::playSurfaceFx(const std::string &fxName, float seconds, const char *tag,
+    CEntityCL *entity, float waterHeight)
+{
+	if (fxName.empty())
+		return;
+
+	NL3D::UParticleSystemInstance fx = FXMngr.instantFX(fxName, seconds);
+	if (fx.empty())
+	{
+		nlwarning("Fishing spot: %s FX '%s' not found.", tag, fxName.c_str());
+		return;
+	}
+
+	fx.setZBias(RingZBias);
+	fx.setPos(CVector((float)entity->pos().x, (float)entity->pos().y, waterHeight));
+	fx.setClusterSystem(entity->getClusterSystem());
+
+	nlinfo("%s at the fishing spot (%.1f, %.1f), water z %.2f, FX '%s'",
+	    tag, entity->pos().x, entity->pos().y, waterHeight, fxName.c_str());
+}
+
+/*
  * Play one short ripple burst at the water surface of a fishing spot (FI-55: the cast ripple).
  * FXMngr removes the instance after FishingSplashFxSeconds; the spot's permanent ring is not
  * touched. The proof line is the FI-55 log evidence.
@@ -211,7 +248,8 @@ void CFishingSpotVisual::playSplash(CEntityCL *entity)
 		return;
 
 	const std::string &fxName = FishingSplashFxName.get();
-	if (fxName.empty())
+	const std::string &burstName = FishingCastSplashFxName.get();
+	if (fxName.empty() && burstName.empty())
 		return;
 
 	float waterHeight = 0.f;
@@ -222,19 +260,11 @@ void CFishingSpotVisual::playSplash(CEntityCL *entity)
 		return;
 	}
 
-	NL3D::UParticleSystemInstance fx = FXMngr.instantFX(fxName, FishingSplashFxSeconds.get());
-	if (fx.empty())
-	{
-		nlwarning("Fishing spot: cast ripple FX '%s' not found.", fxName.c_str());
-		return;
-	}
-
-	fx.setZBias(RingZBias);
-	fx.setPos(CVector((float)entity->pos().x, (float)entity->pos().y, waterHeight));
-	fx.setClusterSystem(entity->getClusterSystem());
-
-	nlinfo("FI-55: cast ripple at the fishing spot (%.1f, %.1f), water z %.2f, FX '%s'",
-	    entity->pos().x, entity->pos().y, waterHeight, fxName.c_str());
+	// FI-74: the ring (surface) and the burst (vertical) are two layers, each cfg-switchable.
+	playSurfaceFx(FishingSplashFxName.get(), FishingSplashFxSeconds.get(), "FI-55: cast ripple", entity,
+	    waterHeight);
+	playSurfaceFx(FishingCastSplashFxName.get(), FishingCastSplashFxSeconds.get(), "FI-74: cast splash",
+	    entity, waterHeight);
 }
 
 /*
