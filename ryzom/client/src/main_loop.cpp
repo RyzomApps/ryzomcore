@@ -103,6 +103,7 @@
 #include "interface_v3/action_handler_misc.h"
 #include "interface_v3/action_handler_item.h"
 #include "fx_manager.h"
+#include "fishing_presentation.h"
 #include "ground_fx_manager.h"
 #include "string_manager_client.h"
 #include "interface_v3/group_in_scene_bubble.h"
@@ -1233,6 +1234,8 @@ bool mainLoop()
 			// update outpost stuff
 			OutpostManager.update();
 
+			// FI-74: fishing fight presentation (drill window, cast travel, catch)
+			FishingPresentation.update();
 
 			// flush observers
 			IngameDbMngr.flushObserverCalls();

@@ -21,6 +21,8 @@
 #include "stdpch.h"
 #include "fishing_cast_fx.h"
 
+#include "fishing_presentation.h"
+
 /*
  * msg.xml FISHING:CAST (EGS CFishingPhrase::sendCastFx): two sint32, the spot position in
  * millimetres, and a uint8 cast method (0 Float, 1 Bottom, 2 Lure). Only the casting client
@@ -47,9 +49,12 @@ void impulseFishingCastFx(NLMISC::CBitMemStream &impulse)
 		if (x < -maxMM || x > maxMM || y < -maxMM || y > maxMM || method > 2)
 			return;
 
-		static const char *const methodNames[] = { "Float", "Bottom", "Lure" };
+		static const char *const methodNames[] = {"Float", "Bottom", "Lure"};
 		nlinfo("FI-74: cast impulse at the fishing spot (%.1f, %.1f), method %s",
 		    (float)x / 1000.0f, (float)y / 1000.0f, methodNames[method]);
+
+		// FI-74 task 4: one cast travel FX towards the spot, splash and ripple on arrival
+		FishingPresentation.onCast((float)x / 1000.0f, (float)y / 1000.0f, method);
 	}
 	catch (const NLMISC::Exception &e)
 	{

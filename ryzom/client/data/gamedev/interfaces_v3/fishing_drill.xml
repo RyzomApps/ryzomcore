@@ -1,0 +1,40 @@
+<interface_config>
+<!-- Classic+ fishing fight (drill) window, FI-74 (design/Fishing Fight Window Sketch.md).
+     No buttons: the controls are the Action top-group sub-stanzas in the action bar. The
+     fishing_presentation C++ module opens and closes the window and draws every value from the
+     FISHING:DRILL / FISHING:LANDED impulses; the texts are set from C++ (plain English, no CI18N
+     keys). Fixed size, the gauges and the fight bar have fixed widths (180 and 320). -->
+
+<group id="fishing_drill" w="360" h="112" posref="BR BR" x="-360" y="-120" movable="false"
+	active="false" opened="true" openable="false" resizer="false" global_color="false">
+	<!-- dark panel behind the window -->
+	<view type="bitmap" id="bg" posref="TL TL" x="0" y="0" sizeref="wh" w="0" h="0" scale="true" texture="blank.tga" color="0 0 0 120" global_color="false" />
+
+	<!-- fish classification, unknown name and quality until landed -->
+	<view type="text" id="fishing_drill_title" posref="TL TL" x="12" y="-14" fontsize="11" fontweight="bold" shadow="true" color="214 170 40 255" global_color="false" hardtext="" />
+
+	<!-- the two gauges in the style of the source-info bar (slot_jauge.tga with jauge.tga),
+	     fishing_presentation sets the width of the fill and its colour -->
+	<view type="text" id="tension_label" posref="TL TL" x="12" y="-34" fontsize="9" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
+	<view type="bitmap" id="tension_slot" posref="TL TL" x="120" y="-34" w="180" h="14" scale="true" texture="slot_jauge.tga" inherit_gc_alpha="false" />
+	<view type="bitmap" id="fishing_drill_tension_fill" posparent="tension_slot" posref="TL TL" x="0" y="0" w="0" h="14" scale="true" texture="jauge.tga" color="255 255 255 255" global_color="false" />
+	<view type="text" id="tired_label" posref="TL TL" x="12" y="-52" fontsize="9" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
+	<view type="bitmap" id="tired_slot" posref="TL TL" x="120" y="-52" w="180" h="14" scale="true" texture="slot_jauge.tga" inherit_gc_alpha="false" />
+	<view type="bitmap" id="fishing_drill_tired_fill" posparent="tired_slot" posref="TL TL" x="0" y="0" w="0" h="14" scale="true" texture="jauge.tga" color="255 255 255 255" global_color="false" />
+
+	<!-- fight bar: left edge shore (high tension), right edge sea (slack), red edges -->
+	<view type="text" id="shore_label" posref="TL TL" x="12" y="-74" fontsize="9" shadow="true" color="255 255 255 200" global_color="false" hardtext="" />
+	<view type="text" id="sea_label" posref="TR TR" x="-12" y="-74" fontsize="9" shadow="true" color="255 255 255 200" global_color="false" hardtext="" />
+	<view type="bitmap" id="fight_slot" posref="TL TL" x="12" y="-66" w="320" h="16" scale="true" texture="slot_jauge.tga" inherit_gc_alpha="false" />
+	<view type="bitmap" id="fight_left" posparent="fight_slot" posref="TL TL" x="0" y="0" w="32" h="16" scale="true" texture="blank.tga" color="190 60 50 120" global_color="false" />
+	<view type="bitmap" id="fight_right" posparent="fight_slot" posref="TR TR" x="0" y="0" w="32" h="16" scale="true" texture="blank.tga" color="190 60 50 120" global_color="false" />
+	<!-- green safe band, fishing_presentation sets x and w from the snapshot -->
+	<view type="bitmap" id="fishing_drill_green" posparent="fight_slot" posref="TL TL" x="0" y="0" w="0" h="16" scale="true" texture="blank.tga" color="70 180 70 180" global_color="false" />
+	<!-- fish marker on the bar, fishing_presentation sets x and flips the texture by dart direction -->
+	<view type="bitmap" id="fishing_drill_fish" posparent="fight_slot" posref="TL TL" x="0" y="1" w="12" h="14" scale="true" texture="blank.tga" color="255 230 180 255" global_color="false" />
+
+	<!-- state cue under the bar -->
+	<view type="text" id="fishing_drill_cue" posref="TL TL" x="12" y="-6" fontsize="10" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
+</group>
+
+</interface_config>

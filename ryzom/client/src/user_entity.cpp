@@ -71,6 +71,7 @@
 #include "far_tp.h"
 #include "npc_icon.h"
 #include "fishing_spot_visual.h"
+#include "fishing_presentation.h"
 #include "shore_water.h"
 // game share
 #include "game_share/slot_types.h"
@@ -2256,10 +2257,12 @@ void CUserEntity::applyBehaviour(const CBehaviourContext &behaviourContext)	// v
 	// behaviour EXTRACTING, e.g. the bite-window lockout) and a mid-fight reel stroke
 	// (a drill pull answer sends EXTRACTING_END + EXTRACTING): the server marks those behaviours
 	// with ForageExtraction.Level 0, while a real cast is always level 1..15. A regular forage on
-	// a plant is filtered by playSplash checking the spot sheet.
+	// a plant is filtered by playSplash checking the spot sheet. FI-74: while the cast presentation
+	// plays its own travel and impact FX this fallback stays quiet, so a cast splashes exactly once.
 	const bool midActionResend = _CurrentBehaviour.Behaviour == MBEHAV::EXTRACTING;
 	const bool reelStroke = _CurrentBehaviour.Behaviour == MBEHAV::EXTRACTING_END && behaviour.ForageExtraction.Level == 0;
-	if (behaviour.Behaviour == MBEHAV::EXTRACTING && !midActionResend && !reelStroke)
+	const bool presentationPlayed = FishingPresentation.castPresentationHandled();
+	if (behaviour.Behaviour == MBEHAV::EXTRACTING && !midActionResend && !reelStroke && !presentationPlayed)
 	{
 		CEntityCL *spot = EntitiesMngr.entity(targetSlot());
 		if (spot == nullptr)
