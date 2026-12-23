@@ -1126,7 +1126,7 @@ uint16 CFishingPhrase::chumPowerForItem(const CGameItemPtr &item) const
 /*
  * FI-57: run a chum click. Apply the spot buff first (so a race with another player that lost
  * against the validate() check costs no item), then consume one chum unit and the FOCUS credit,
- * reuse the cast animation briefly and report FISHING_CHUMMED.
+ * play the brief forage search animation and report FISHING_CHUMMED.
  */
 void CFishingPhrase::executeChum(CCharacter *player)
 {
@@ -1166,13 +1166,14 @@ void CFishingPhrase::executeChum(CCharacter *player)
 			focus.Current = 0;
 	}
 
-	// Brief cast action so the click is visible; update() ends the phrase after it.
+	// FI-83: brief forage search (prospecting) pose so the click is visible without the rod
+	// EXTRACTING animation; update() ends the phrase after it. The prospection fields stay
+	// zero (the CBehaviour constructor clears Data) so the client FX has no range or level.
 	_ChumExecuted = true;
 	_ExecutionEndDate = FISHING::saturatingTickAdd(now, ticksFromSeconds(2.0f));
 	player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, _ExecutionEndDate);
 	player->staticActionInProgress(true, STATIC_ACT_TYPES::Forage);
-	MBEHAV::CBehaviour behav(MBEHAV::EXTRACTING);
-	behav.ForageExtraction.Level = extractionLevel(_SkillValue);
+	MBEHAV::CBehaviour behav(MBEHAV::PROSPECTING);
 	PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, behav);
 
 	PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_CHUMMED");
@@ -2050,9 +2051,15 @@ void CFishingPhrase::cleanup()
 		player->clearCurrentAction();
 		player->staticActionInProgress(false);
 
-		// Same behaviour shutdown as forage extraction.
+		// FI-83: a started chum click ends the forage search pose with PROSPECTING_END; casts and
+		// drill strokes keep the rod use shutdown (EXTRACTING_END).
 		const MBEHAV::EBehaviour behav = player->getBehaviour().Behaviour;
-		if (_ExecutionEndDate != 0 || behav == MBEHAV::EXTRACTING)
+		if (_ChumExecuted)
+		{
+			if (_ExecutionEndDate != 0 || behav == MBEHAV::PROSPECTING)
+				PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, MBEHAV::PROSPECTING_END);
+		}
+		else if (_ExecutionEndDate != 0 || behav == MBEHAV::EXTRACTING)
 			PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, MBEHAV::EXTRACTING_END);
 	}
 

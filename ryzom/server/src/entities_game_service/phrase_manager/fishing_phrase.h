@@ -109,7 +109,7 @@ private:
 	uint16 chumPowerForItem(const CGameItemPtr &item) const;
 
 	/// FI-57: run a chum click: apply the spot buff, consume one chum unit and the FOCUS credit,
-	/// play the brief cast animation and send FISHING_CHUMMED (FISHING_CHUM_ACTIVE on a race).
+	/// play the brief forage search pose (FI-83) and send FISHING_CHUMMED (FISHING_CHUM_ACTIVE on a race).
 	void executeChum(CCharacter *player);
 
 	/// The fishing phrase the actor is running right now, NULL when there is none.
