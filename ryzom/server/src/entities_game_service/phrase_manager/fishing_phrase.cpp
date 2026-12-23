@@ -860,6 +860,17 @@ bool CFishingPhrase::validate()
 		return false;
 	}
 
+	// FI-107: a non-cyclic fishing phrase never renews. If the framework reaches its execution
+	// deadline while the session is still active, resolve the normal expiry outcome here instead
+	// of running the idle cast checks (the bait is already consumed). Returning false makes the
+	// framework call stop()/cleanup(), which releases the spot registration, bar and behaviour.
+	if (_ExecutionEndDate != 0 && _Session.isActive())
+	{
+		CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
+		onSessionEvent(FISHING::SEvent(FISHING::EventOutcome, FISHING::OutcomeExpired), player, spot);
+		return false;
+	}
+
 	if (!player->canEntityUseAction())
 		return false;
 
@@ -1091,8 +1102,10 @@ void CFishingPhrase::execute()
 	_SpotSessionRegistered = true;
 
 	// Keep the phrase alive until the session finishes; update() ends it earlier. The drill needs
-	// its full answer budget on top of the wait, or the phrase would stop mid-fight.
-	const NLMISC::TGameCycle drillBudget = FISHING::fightBudgetTicks(config);
+	// its full answer budget on top of the wait, or the phrase would stop mid-fight. FI-107: include
+	// the drill hard deadline too, so the phrase deadline stays strictly after the session expiry
+	// and the validate() guard is only a last-resort safety net.
+	const NLMISC::TGameCycle drillBudget = std::max(FISHING::fightBudgetTicks(config), config.DrillTimeLimitTicks);
 	NLMISC::TGameCycle waitBudget = FISHING::saturatingTickAdd(biteDelay, config.StrikeWindow);
 	waitBudget = FISHING::saturatingTickAdd(waitBudget, config.StrikeSlack);
 	waitBudget = FISHING::saturatingTickAdd(waitBudget, 1);
