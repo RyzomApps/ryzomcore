@@ -1700,13 +1700,22 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 		else if (_Session.dart() == FISHING::DartSea)
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_TIRE");
 		else
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_PULL");
+		{
+			// FI-95 (FI-89 R2): a neutral dart needs no click - the advice is to hold the line
+			// in the green. FIGHT_PULL's "Strike again!" is wrong in the stanza drill, so this
+			// uses the new FISHING_FIGHT_HOLD key; until FI-81 stage 26 lands it the send is a
+			// no-op and the client window cue already says "hold". FIGHT_PULL stays for legacy.
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_HOLD");
+		}
 		sendDrillImpulse(player, false);
 		break;
 
 	case FISHING::EventDrillTiredReached:
 		_DrillStarted = true;
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_WEAK");
+		// FI-95 (FI-89 R1): a tired fish lands on one accepted Reel and Strike is refused in
+		// the stanza drill, so FIGHT_WEAK's "Strike now!" is the wrong cue here. FIGHT_TIRE
+		// names the right stanza; FIGHT_WEAK stays for the legacy pull drill (EventDrillPullStarted).
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_TIRE");
 		sendDrillImpulse(player, false);
 		break;
 
