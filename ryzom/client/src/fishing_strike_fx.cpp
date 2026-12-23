@@ -29,12 +29,13 @@
 
 /*
  * FI-80: the two strike FX at the fishing spot. An empty name turns that outcome's layer off
- * client side too. The hook burst reuses the cast splash asset at a small scale; the spook cue
- * is the surface ripple, weaker than the bite ripple.
+ * client side too. Owner finding 2026-12-23: a hooked strike must not cause a splash, so the
+ * hook cue is off by default (the FI-80 hooked line is still logged without an FX); a cfg key
+ * can re-enable a burst. The spook cue is the surface ripple, weaker than the bite ripple.
  */
 NLMISC::CVariable<std::string> FishingStrikeHookFxName("client", "FishingStrikeHookFxName",
-    "Fishing: particle FX played at the spot when a strike hooks a fish",
-    "clapclapsplash.ps", 0, true);
+    "Fishing: particle FX played at the spot when a strike hooks a fish (empty = no FX)",
+    "", 0, true);
 
 NLMISC::CVariable<float> FishingStrikeHookFxSeconds("client", "FishingStrikeHookFxSeconds",
     "Fishing: how long the hook confirmation FX lasts (seconds)",
@@ -79,7 +80,16 @@ void impulseFishingStrikeFx(NLMISC::CBitMemStream &impulse)
 
 		const bool hooked = (outcome == 0);
 		const std::string &fxName = hooked ? FishingStrikeHookFxName.get() : FishingStrikeSpookFxName.get();
-		if (fxName.empty() || UserEntity == nullptr)
+		if (fxName.empty())
+		{
+			// the hook cue is off by default (owner finding: strike must not splash); the
+			// outcome is still proven in the log so a hooked strike remains verifiable.
+			if (hooked)
+				nlinfo("FI-80: strike hooked at the fishing spot (%.1f, %.1f), no hook FX (FishingStrikeHookFxName empty)",
+				    (float)x / 1000.0f, (float)y / 1000.0f);
+			return;
+		}
+		if (UserEntity == nullptr)
 			return;
 
 		const float seconds = hooked ? FishingStrikeHookFxSeconds.get() : FishingStrikeSpookFxSeconds.get();

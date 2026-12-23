@@ -69,21 +69,22 @@ CVariable<float> FishingCastSplashFxSeconds("client", "FishingCastSplashFxSecond
     "Fishing: how long the cast splash burst lasts (seconds)",
     2.0f, 0, true);
 
-// Owner finding 2026-12-22: the burst is authored for a big creature splash, far too large for a
-// fishing cast. Scale the spawned instance; the FX asset itself stays untouched. The timing is
-// the cast travel duration above (impact on arrival).
+// Owner finding 2026-12-23: scale 0.35 still reads far too large for a fishing cast. Scale the
+// spawned instance down; the FX asset itself stays untouched. The timing is the cast travel
+// duration above (impact on arrival).
 CVariable<float> FishingCastSplashScale("client", "FishingCastSplashScale",
     "Fishing: uniform scale of the cast splash burst (1 = as authored)",
-    0.35f, 0, true);
+    0.12f, 0, true);
 
 // FI-84: the cast splash sound, played once at the spot on the impact tick together with the splash
-// burst (clapclapsplash.ps has no sound). frog_splash is an existing shipped logical sound
-// (sound_live sounds.packed_sheets: frog_splash.sound, sample _ps.sample_bank frog_splash.wav;
-// prospect_splash is the forage splash alternative). Empty name turns the sound off; it is
+// burst (clapclapsplash.ps has no sound). Owner finding 2026-12-23: frog_splash is not in the
+// sound sheets the client loads ("Sound 'frog_splash' not found !"), so use prospect_splash, the
+// shipped forage splash (sound_live sounds.packed_sheets: prospect_splash.sound, sample
+// _ps.sample_bank prospect_splash.wav). Empty name turns the sound off; it is
 // independent of the particle FX names.
 CVariable<std::string> FishingCastSplashSound("client", "FishingCastSplashSound",
     "Fishing: one-shot splash sound played at the spot on the cast impact (empty = off)",
-    "frog_splash", 0, true);
+    "prospect_splash", 0, true);
 
 CVariable<std::string> FishingCatchSplashFxName("client", "FishingCatchSplashFxName",
     "Fishing: particle FX played at the spot when the fish is landed",
