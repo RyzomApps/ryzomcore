@@ -81,6 +81,7 @@ CVariable<float> FishingBiteChanceStockBonus("egs", "FishingBiteChanceStockBonus
 CVariable<float> FishingBiteChanceBaitQualityBonus("egs", "FishingBiteChanceBaitQualityBonus", "Fishing: extra bite chance multiplier at full bait quality (0 = off, 0..1)", 0.0f, 0, true);
 CVariable<float> FishingQualitySkillRatio("egs", "FishingQualitySkillRatio", "Fishing: fish quality bonus as a ratio of the fishing skill value", 0.2f, 0, true);
 CVariable<float> FishingXPFactor("egs", "FishingXPFactor", "Fishing: XP factor of one landed catch", 5.0f, 0, true);
+CVariable<float> FishingNoBiteXPFactor("egs", "FishingNoBiteXPFactor", "Fishing: XP factor of one completed cast without a bite (0 = off, 0..100)", 1.0f, 0, true);
 CVariable<float> FishingRodWearFactor("egs", "FishingRodWearFactor", "Fishing: wear of the rod per landed catch (legacy root-only phrase)", 1.0f, 0, true);
 CVariable<float> FishingFocusDrainSeconds("egs", "FishingFocusDrainSeconds", "Fishing: seconds a cast's FOCUS budget takes to drain while waiting", 40.0f, 0, true);
 CVariable<float> FishingFocusRefundRatio("egs", "FishingFocusRefundRatio", "Fishing: share of the drained cast FOCUS refunded on a landed catch (0..1)", 0.25f, 0, true);
@@ -1763,9 +1764,24 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 				PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_LOST");
 			break;
 		}
-		case FISHING::OutcomeNoBite:
+		case FISHING::OutcomeNoBite: {
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
+			// FI-104: a completed phase-1 wait still gives a small skill report (target quality 0),
+			// with its own factor instead of the catch factor. No loot, stock, wear or focus refund.
+			if (player != NULL)
+			{
+				TReportAction report;
+				report.ActorRowId = _ActorRowId;
+				report.ActionNature = ACTNATURE::HARVEST;
+				report.DeltaLvl = player->getSkillBaseValue(_UsedSkill);
+				report.factor = clampedFloat(FishingNoBiteXPFactor.get(), 0.0f, 100.0f);
+				report.Skill = _UsedSkill;
+				_DeltaLvlAction = report.DeltaLvl;
+				PROGRESSIONPVE::CCharacterProgressionPVE::getInstance()->actionReport(report, true, false);
+				PROGRESSIONPVP::CCharacterProgressionPVP::getInstance()->reportAction(report);
+			}
 			break;
+		}
 		case FISHING::OutcomeAborted:
 			// Reel in while waiting cancels the cast.
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_REELED_IN");
