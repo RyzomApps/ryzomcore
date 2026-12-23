@@ -134,6 +134,25 @@ TEST(FishingStock, ZeroRespawnTicksNeverRefills)
 	EXPECT_EQ(0, state.Stock);
 }
 
+TEST(FishingStock, CanRefillOnlyWhenDepletedWithPositiveRespawn)
+{
+	SStockState full = makeStock(3, 3, 4);
+	EXPECT_FALSE(full.canRefill());
+
+	SStockState noRespawn = makeStock(1, 3, 0);
+	EXPECT_FALSE(noRespawn.canRefill());
+
+	SStockState depleted = makeStock(1, 3, 4);
+	EXPECT_TRUE(depleted.canRefill());
+
+	// Refill one point at a time up to max stock; then no more refill is possible.
+	SStockState refilling = makeStock(2, 3, 2);
+	for (uint32 i = 0; i < 10 && refilling.canRefill(); ++i)
+		refilling.update();
+	EXPECT_EQ(3, refilling.Stock);
+	EXPECT_FALSE(refilling.canRefill());
+}
+
 TEST(FishingStockInRange, BoundaryCountsAsInRange)
 {
 	const NLMISC::CVector2f center(10.0f, 20.0f);

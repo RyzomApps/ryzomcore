@@ -88,6 +88,8 @@ public:
 	FISHING::ESpotRegion region() const { return _Region; }
 	uint16 stock() const { return _StockState.Stock; }
 	uint16 maxStock() const { return _StockState.MaxStock; }
+	/// FI-108: true only when the stock can still change (delegates to SStockState::canRefill()).
+	bool canRefill() const { return _StockState.canRefill(); }
 
 	/// Fields set by CFishingSpotManager before spawn().
 	void setVisualSheet(const NLMISC::CSheetId &sheet) { _VisualSheet = sheet; }

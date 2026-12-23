@@ -337,11 +337,18 @@ struct SStockState
 		return true;
 	}
 
+	/// FI-108: true only when update() can change the stock: below max stock and a positive
+	/// respawn delay. Spots that return false skip the per-tick weather lookup in tickUpdate().
+	bool canRefill() const
+	{
+		return Stock < MaxStock && RespawnTicks > 0;
+	}
+
 	/// One EGS tick: count the cooldown down and refill one point when it ends. A spot at
 	/// max stock or with RespawnTicks 0 never refills.
 	void update()
 	{
-		if (Stock < MaxStock && RespawnTicks > 0)
+		if (canRefill())
 		{
 			if (RespawnCounter > 0)
 			{

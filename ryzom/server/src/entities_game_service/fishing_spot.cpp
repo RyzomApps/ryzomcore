@@ -271,13 +271,20 @@ void CFishingSpotManager::tickUpdate()
 	const bool seasonOk = FISHING::nameListAllows(seasonList, EGSPD::CSeason::toString(ryzomTime.getRyzomSeason()));
 	for (size_t i = 0; i < _AllSpots.size(); ++i)
 	{
+		CFishingSpot *spot = _AllSpots[i];
+		if (!spot->canRefill())
+		{
+			// FI-108: stock cannot change; skip the weather lookup but still expire the chum buff.
+			spot->update(false);
+			continue;
+		}
 		bool refill = seasonOk;
 		if (refill && !weatherList.empty())
 		{
-			const NLMISC::CVector2f &pos = _AllSpots[i]->pos();
+			const NLMISC::CVector2f &pos = spot->pos();
 			refill = FISHING::nameListAllows(weatherList, weatherKeyName(WeatherEverywhere.getWeather(CVector(pos.x, pos.y, 0.0f), ryzomTime)));
 		}
-		_AllSpots[i]->update(refill);
+		spot->update(refill);
 	}
 }
 
