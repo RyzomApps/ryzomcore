@@ -261,6 +261,9 @@ void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse)
  */
 void impulseFishingLandedFx(NLMISC::CBitMemStream &impulse)
 {
+	// the client gate also turns off the landed catch display (no window opens while disabled)
+	if (!FishingDrillWindowEnabled.get())
+		return;
 	try
 	{
 		uint16 quality = 0;

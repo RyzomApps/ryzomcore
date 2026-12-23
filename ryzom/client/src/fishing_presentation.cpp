@@ -223,6 +223,11 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 	// a new cast ends any stale drill state and dismisses a still visible landed catch display
 	FishingDrillWindow.onCast();
 
+	// a new cast also invalidates a travel still running from the previous cast
+	_TravelActive = false;
+	_TravelFx = UParticleSystemInstance();
+	_CastSpotKnown = false;
+
 	// travel from the caster to the accepted spot
 	if (UserEntity == nullptr)
 		return;
@@ -239,7 +244,7 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 	const bool ripple = _TravelWaterZKnown && !FishingSplashFxName.get().empty();
 	const bool sound = !FishingCastSplashSound.get().empty();
 	_TravelActive = !FishingCastTravelFxName.get().empty() || splash || ripple || sound;
-	_CastSpotKnown = _TravelActive;
+	_CastSpotKnown = true;
 	if (!FishingCastTravelFxName.get().empty())
 	{
 		_TravelFx = FXMngr.instantFX(FishingCastTravelFxName.get(), FishingCastTravelSeconds.get());
