@@ -61,7 +61,7 @@ private:
 	/// Open or close the window according to CFishingDrillWindow state; write the proof lines.
 	void updateWindowVisibility();
 
-	/// Move the cast travel FX and play the impact when it reaches the spot.
+	/// Move the cast travel FX and play the impact (FX and the FI-84 splash sound) at the spot.
 	void updateCastTravel(float dt);
 
 	/// Rod-up and catch splash on FISHING:LANDED, proof line; once per landed result.

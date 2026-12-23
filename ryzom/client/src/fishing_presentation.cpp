@@ -25,11 +25,13 @@
 #include "fishing_drill_window.h"
 #include "fishing_spot_visual.h"
 #include "fx_manager.h"
+#include "sound_manager.h"
 
 #include "nel/gui/interface_group.h"
 #include "nel/gui/view_bitmap.h"
 #include "nel/gui/view_text.h"
 #include "nel/gui/widget_manager.h"
+#include "nel/misc/string_mapper.h"
 #include "nel/misc/variable.h"
 
 using namespace NLMISC;
@@ -73,6 +75,15 @@ CVariable<float> FishingCastSplashFxSeconds("client", "FishingCastSplashFxSecond
 CVariable<float> FishingCastSplashScale("client", "FishingCastSplashScale",
     "Fishing: uniform scale of the cast splash burst (1 = as authored)",
     0.35f, 0, true);
+
+// FI-84: the cast splash sound, played once at the spot on the impact tick together with the splash
+// burst (clapclapsplash.ps has no sound). frog_splash is an existing shipped logical sound
+// (sound_live sounds.packed_sheets: frog_splash.sound, sample _ps.sample_bank frog_splash.wav;
+// prospect_splash is the forage splash alternative). Empty name turns the sound off; it is
+// independent of the particle FX names.
+CVariable<std::string> FishingCastSplashSound("client", "FishingCastSplashSound",
+    "Fishing: one-shot splash sound played at the spot on the cast impact (empty = off)",
+    "frog_splash", 0, true);
 
 CVariable<std::string> FishingCatchSplashFxName("client", "FishingCatchSplashFxName",
     "Fishing: particle FX played at the spot when the fish is landed",
@@ -192,10 +203,11 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 	_TravelElapsed = 0.f;
 	_CatchPlayed = false;
 
-	// the layers are cfg switches: with travel, splash and ripple all empty nothing plays
+	// the layers are cfg switches: with travel, splash, ripple and sound all empty nothing plays
 	const bool splash = !FishingCastSplashFxName.get().empty();
 	const bool ripple = _TravelWaterZKnown && !FishingSplashFxName.get().empty();
-	_TravelActive = !FishingCastTravelFxName.get().empty() || splash || ripple;
+	const bool sound = !FishingCastSplashSound.get().empty();
+	_TravelActive = !FishingCastTravelFxName.get().empty() || splash || ripple || sound;
 	_CastSpotKnown = _TravelActive;
 	if (!FishingCastTravelFxName.get().empty())
 	{
@@ -342,6 +354,16 @@ void CFishingPresentation::updateCastTravel(float dt)
 	if (_TravelWaterZKnown)
 		playFx(FishingSplashFxName.get(), FishingSplashFxSeconds.get(),
 		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z), "cast impact ripple");
+	// FI-84: the splash sound on the same impact tick, once per accepted cast
+	const std::string soundName = FishingCastSplashSound.get();
+	if (!soundName.empty())
+	{
+		const NLMISC::TStringId soundId = NLMISC::CStringMapper::map(soundName);
+		if (SoundMngr != nullptr && SoundMngr->spawnSource(soundId, _TravelTo))
+			nlinfo("FI-84: cast splash sound '%s' at (%.1f, %.1f)", soundName.c_str(), _TravelTo.x, _TravelTo.y);
+		else
+			nlwarning("Fishing presentation: cast splash sound '%s' not played.", soundName.c_str());
+	}
 	nlinfo("FI-74: cast FX impact at (%.1f, %.1f), scale %.2f", _TravelTo.x, _TravelTo.y, scale);
 }
 
