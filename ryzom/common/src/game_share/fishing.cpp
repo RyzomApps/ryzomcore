@@ -239,7 +239,7 @@ float drillGreenHalfWidth(const SConfig &config, float tiredness)
 	// FI-90: the band is static until the fish tires; a tired fish has the whole bar.
 	if (tiredness >= config.DrillTiredEnough)
 		return 100.0f;
-	return std::min(std::max(config.DrillGreenStart, 0.0f), 100.0f);
+	return std::min(std::max(config.DrillGreenHalfWidth, 0.0f), 100.0f);
 }
 
 void drillGreenBand(const SConfig &config, float tiredness, float &lo, float &hi)

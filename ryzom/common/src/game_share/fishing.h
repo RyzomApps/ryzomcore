@@ -202,7 +202,7 @@ struct SConfig
 	float DrillSulkRate; // tension per second toward the sea side (6)
 	float DrillTiredRate; // tiredness per second inside the green band (4)
 	float DrillTiredEnough; // tiredness needed before the fish can land (100)
-	float DrillGreenStart; // FI-90: static green band half-width around 50 while not tired (15)
+	float DrillGreenHalfWidth; // FI-90/FI-109: static green band half-width around 50 while not tired (15)
 	sint32 DrillSnapTension; // the line snaps at this tension while not tired enough (100)
 	sint32 DrillSlackTension; // the fish escapes at or below this tension (5)
 	NLMISC::TGameCycle DrillSlackGrace; // ticks at or below the slack tension before escape (5)
@@ -232,7 +232,7 @@ struct SConfig
 	    , DrillSulkRate(6.0f)
 	    , DrillTiredRate(4.0f)
 	    , DrillTiredEnough(100.0f)
-	    , DrillGreenStart(15.0f)
+	    , DrillGreenHalfWidth(15.0f)
 	    , DrillSnapTension(100)
 	    , DrillSlackTension(5)
 	    , DrillSlackGrace(5)
@@ -509,7 +509,7 @@ NLMISC::TGameCycle fightBudgetTicks(const SConfig &config);
  */
 NLMISC::TGameCycle fightBarEstimateTicks(const SConfig &config, sint32 remainingStamina);
 
-/// FI-90: green band half-width at 'tiredness': static DrillGreenStart while the fish is not
+/// FI-90/FI-109: green band half-width at 'tiredness': static DrillGreenHalfWidth while the fish is not
 /// tired enough, 100 (whole bar) once it is; clamped to 0..100.
 float drillGreenHalfWidth(const SConfig &config, float tiredness);
 

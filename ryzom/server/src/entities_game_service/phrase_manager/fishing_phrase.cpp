@@ -384,7 +384,7 @@ FISHING::SConfig buildSessionConfig(const FISHING::SMethodProfile &profile)
 	config.DrillSulkRate = clampedFloat(FishingDrillSulkRate.get(), 0.0f, 100.0f);
 	config.DrillTiredRate = clampedFloat(FishingDrillTiredPerSecond.get(), 0.0f, 100.0f);
 	config.DrillTiredEnough = clampedFloat(FishingDrillTiredEnough.get(), 1.0f, 100.0f);
-	config.DrillGreenStart = clampedFloat(FishingDrillGreenStart.get(), 0.0f, 100.0f);
+	config.DrillGreenHalfWidth = clampedFloat(FishingDrillGreenStart.get(), 0.0f, 100.0f);
 	config.DrillSnapTension = clampedSint(FishingDrillSnapTension.get(), 1, 100);
 	config.DrillSlackTension = clampedSint(FishingDrillSlackTension.get(), 0, 100);
 	config.DrillSlackGrace = ticksFromSeconds(FishingDrillSlackGrace.get());
