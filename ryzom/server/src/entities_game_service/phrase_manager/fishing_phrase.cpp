@@ -48,6 +48,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <set>
 #include <sstream>
 #include <string>
 
@@ -725,6 +726,17 @@ bool CFishingPhrase::collectBricks(const std::vector<const CStaticBrick *> &bric
 				break;
 			}
 		}
+	}
+
+	// FI-110: FOCUS credits are paid only by Cast and Chum; Strike/Reel/Give dispatch through
+	// the clicked phrase and discard _FocusCost. Warn once per brick sheet, not once per click.
+	if (focusFromBricks > 0 && !_Legacy && _Action != FISHING::ActionCast && _Action != FISHING::ActionChum)
+	{
+		const CSheetId firstSheet = bricks.front()->SheetId;
+		static std::set<CSheetId> warnedSheets;
+		if (warnedSheets.insert(firstSheet).second)
+			nlwarning("<CFishingPhrase::collectBricks> stanza %s carries FOCUS %d on a non-cast action; FOCUS is paid only by Cast and Chum and is ignored here",
+			    firstSheet.toString().c_str(), focusFromBricks);
 	}
 
 	if (_ActionParams.StaminaCost < 0)
