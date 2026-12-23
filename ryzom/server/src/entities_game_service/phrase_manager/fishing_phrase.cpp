@@ -75,7 +75,7 @@ CVariable<string> FishingBaitFamilies("egs", "FishingBaitFamilies",
     "Fishing: semicolon separated raw material mp family ids accepted as bait; an entry is one id or an inclusive 'from-to' range. Default: mushroom 246-247, insect larva 248, "
     "cereal 249, wild berry 259, fruit 261-262, meat 263-276. An empty list accepts no raw material at all.",
     "246;247;248;249;259;261;262;263-276", 0, true);
-CVariable<float> FishingBiteChance("egs", "FishingBiteChance", "Fishing: base chance that a fish takes the bait (0..1)", 0.5f, 0, true);
+CVariable<float> FishingBiteChance("egs", "FishingBiteChance", "Fishing: base chance that a fish takes the bait (0..1)", 0.75f, 0, true);
 CVariable<float> FishingBiteChanceSkillBonus("egs", "FishingBiteChanceSkillBonus", "Fishing: extra bite chance at full fishing skill (added to the base, 0..1)", 0.4f, 0, true);
 CVariable<float> FishingBiteChanceStockBonus("egs", "FishingBiteChanceStockBonus", "Fishing: extra bite chance on a full spot (added to the base, 0..1)", 0.1f, 0, true);
 CVariable<float> FishingBiteChanceBaitQualityBonus("egs", "FishingBiteChanceBaitQualityBonus", "Fishing: extra bite chance multiplier at full bait quality (0 = off, 0..1)", 0.0f, 0, true);
@@ -1044,7 +1044,13 @@ void CFishingPhrase::execute()
 	// FI-57: capture the spot chum at cast time; the bite and quality bonus of this cast stay
 	// fixed even if the spot buff expires mid-fight.
 	_ChumPowerAtCast = (spot != NULL) ? spot->chumPower(time) : 0;
-	const bool biteWillCome = (spot != NULL) ? (RandomGenerator.frand(1.0) < biteChance(*spot, player)) : false;
+	float biteRollChance = 0.0f;
+	bool biteWillCome = false;
+	if (spot != NULL)
+	{
+		biteRollChance = biteChance(*spot, player);
+		biteWillCome = RandomGenerator.frand(1.0) < biteRollChance;
+	}
 
 	// FI-56: roll the spot loot set at cast time for every cast; the fish that fights is the fish
 	// that lands and the cast band applies to its quality.
@@ -1077,6 +1083,7 @@ void CFishingPhrase::execute()
 	}
 
 	_Session.begin(config, time, biteDelay, biteWillCome);
+	nlinfo("FI-105: cast bite roll chance %.2f bite %u, bite delay %u ticks", (double)biteRollChance, biteWillCome ? 1u : 0u, (uint32)biteDelay);
 
 	// FI-64: count this session on the target spot so the active spot rotation keeps the spot
 	// published until cleanup() releases it (mid-cast a rotation must never rotate it out).
