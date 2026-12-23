@@ -93,6 +93,11 @@ CVariable<float> FishingCatchSplashSeconds("client", "FishingCatchSplashSeconds"
     "Fishing: duration of the landed catch splash (seconds)",
     1.2f, 0, true);
 
+// FI-91: the drill timer turns red at or below this many seconds left (clamped >= 0).
+CVariable<float> FishingDrillTimeWarnSeconds("client", "FishingDrillTimeWarnSeconds",
+    "Fishing: show the drill timer red at or below this many seconds left",
+    10.0f, 0, true);
+
 // Fish marker textures, chosen by the dart direction. Empty keeps the plain marker.
 CVariable<std::string> FishingDrillFishIconShore("client", "FishingDrillFishIconShore",
     "Fishing: fish marker texture while the fish runs rod side (shore)",
@@ -129,18 +134,18 @@ std::string drillTitle(uint8 titleClass)
 	return std::string("Fishing fight: ") + SizeNames[size] + " " + BehaviourNames[behaviour] + " fish";
 }
 
-// State cue under the fight bar (design/Fishing Fight Window Sketch.md).
+// State cue under the fight bar (FI-91 position logic, design/Fishing Fight Window Sketch.md).
 const char *drillCue(const SFishingDrillSnapshot &s)
 {
-	if (s.SnapWarning)
-		return "The line snaps!";
 	if (s.TiredEnough)
-		return "The fish is tired: reel it in";
-	if (s.DartShore)
-		return "The fish runs: give line";
-	if (s.DartSea)
+		return "The fish is tired: reel in to land";
+	if (s.SnapWarning)
+		return "The line is about to snap - give line!";
+	if (s.Tension > s.GreenHi)
+		return "The fish pulls left: give line";
+	if (s.Tension < s.GreenLo)
 		return "Reel in";
-	return "Keep the tension in the green";
+	return "Hold the fish in the green";
 }
 
 } // namespace
@@ -151,10 +156,13 @@ CFishingPresentation::CFishingPresentation()
 {
 	_Window = nullptr;
 	_Title = nullptr;
+	_Time = nullptr;
 	_Cue = nullptr;
 	_TensionFill = nullptr;
 	_TiredFill = nullptr;
 	_GreenBand = nullptr;
+	_FightLeft = nullptr;
+	_FightRight = nullptr;
 	_Fish = nullptr;
 	_TravelActive = false;
 	_TravelTickStamp = 0;
@@ -166,6 +174,7 @@ CFishingPresentation::CFishingPresentation()
 	_ShownLandedQuality = 0;
 	_ShownLandedTitleClass = 0;
 	_WindowShown = false;
+	_EdgesShown = true;
 	_RedrawDelay = 0.f;
 }
 
@@ -231,10 +240,13 @@ bool CFishingPresentation::findWindow()
 
 	// ids of the template fishing_drill.xml, all under ui:interface:fishing_drill
 	_Title = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_title"));
+	_Time = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_time"));
 	_Cue = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_cue"));
 	_TensionFill = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_tension_fill"));
 	_TiredFill = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_tired_fill"));
 	_GreenBand = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_green"));
+	_FightLeft = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fight_left"));
+	_FightRight = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fight_right"));
 	_Fish = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_fish"));
 
 	// fixed labels, plain English (no CI18N keys, ADR 018)
@@ -265,6 +277,41 @@ void CFishingPresentation::drawDrill()
 	if (_Cue != nullptr)
 		_Cue->setText(drillCue(s));
 
+	// FI-91: countdown from server timeLeftDs; hidden only for a legacy body without the field
+	if (_Time != nullptr)
+	{
+		if (s.TimeLeftKnown)
+		{
+			const uint16 totalSeconds = (uint16)(s.TimeLeftDs / 10);
+			_Time->setText(toString("%02d:%02d", (sint)(totalSeconds / 60), (sint)(totalSeconds % 60)));
+			float warn = FishingDrillTimeWarnSeconds.get();
+			if (warn < 0.f)
+				warn = 0.f;
+			_Time->setColor(s.TimeLeftDs <= warn * 10.f ? CRGBA(210, 70, 60, 255) : CRGBA(255, 255, 255, 255));
+			_Time->setActive(true);
+		}
+		else
+		{
+			_Time->setText("");
+			_Time->setActive(false);
+		}
+	}
+
+	// FI-91: static red edges are hidden once the fish is tired; green becomes the full bar
+	const bool showEdges = !s.TiredEnough;
+	if (_FightLeft != nullptr)
+		_FightLeft->setActive(showEdges);
+	if (_FightRight != nullptr)
+		_FightRight->setActive(showEdges);
+	if (_EdgesShown != showEdges)
+	{
+		_EdgesShown = showEdges;
+		if (!showEdges)
+			nlinfo("FI-91: red edges hidden (fish tired enough)");
+		else
+			nlinfo("FI-91: red edges shown (fish not tired)");
+	}
+
 	if (_TensionFill != nullptr)
 	{
 		_TensionFill->setW((sint32)(s.Tension / 100.0f * GaugeWidth));
@@ -277,8 +324,16 @@ void CFishingPresentation::drawDrill()
 	}
 	if (_GreenBand != nullptr)
 	{
-		_GreenBand->setX((sint32)(s.GreenLo / 100.0f * FightBarWidth));
-		_GreenBand->setW((sint32)((s.GreenHi - s.GreenLo) / 100.0f * FightBarWidth));
+		if (s.TiredEnough)
+		{
+			_GreenBand->setX(0);
+			_GreenBand->setW(FightBarWidth);
+		}
+		else
+		{
+			_GreenBand->setX((sint32)(s.GreenLo / 100.0f * FightBarWidth));
+			_GreenBand->setW((sint32)((s.GreenHi - s.GreenLo) / 100.0f * FightBarWidth));
+		}
 	}
 	if (_Fish != nullptr)
 	{

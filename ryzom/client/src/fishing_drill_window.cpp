@@ -81,6 +81,13 @@ void CFishingDrillWindow::onDrillSnapshot(const SFishingDrillSnapshot &snapshot)
 		_ShownSnap = snapshot.SnapWarning;
 		nlinfo("FI-74: drill proof - window opened, fish title class %u",
 		    (uint32)snapshot.TitleClass);
+		if (snapshot.TimeLeftKnown)
+			nlinfo("FI-91: drill time left %u.%u s at open, title class %u",
+			    (uint32)(snapshot.TimeLeftDs / 10), (uint32)(snapshot.TimeLeftDs % 10),
+			    (uint32)snapshot.TitleClass);
+		else
+			nlinfo("FI-91: drill time left unknown (legacy DRILL body), title class %u",
+			    (uint32)snapshot.TitleClass);
 		return;
 	}
 
@@ -90,12 +97,22 @@ void CFishingDrillWindow::onDrillSnapshot(const SFishingDrillSnapshot &snapshot)
 	_PrevStamp = _Stamp;
 	_Stamp = now;
 
+	// FI-91: every later snapshot redraws the window (short stroke snapshots arrive extra)
+	nlinfo("FI-91: stroke snapshot tension %.1f, tiredness %.1f, green %.1f..%.1f, "
+	       "flags tired %u shore %u sea %u snap %u, timeLeftDs %u",
+	    snapshot.Tension, snapshot.Tiredness, snapshot.GreenLo, snapshot.GreenHi,
+	    (uint32)snapshot.TiredEnough, (uint32)snapshot.DartShore, (uint32)snapshot.DartSea,
+	    (uint32)snapshot.SnapWarning, (uint32)snapshot.TimeLeftDs);
+
 	// proof lines fire on state transitions, not on every snapshot
 	if (snapshot.TiredEnough && !_ShownTired)
 	{
 		_ShownTired = true;
 		nlinfo("FI-74: drill proof - fish tired enough to land (tension %.1f)",
 		    snapshot.Tension);
+		if (snapshot.TimeLeftKnown)
+			nlinfo("FI-91: drill time left %u.%u s, fish tired enough to land",
+			    (uint32)(snapshot.TimeLeftDs / 10), (uint32)(snapshot.TimeLeftDs % 10));
 	}
 	if (snapshot.SnapWarning && !_ShownSnap)
 	{
@@ -155,9 +172,10 @@ bool CFishingDrillWindow::landedResult(uint16 &quality, uint8 &titleClass) const
 /*
  * msg.xml FISHING:DRILL (EGS CFishingPhrase::sendDrillImpulse), only to the casting client:
  * four uint16 gauges as x10 (tension, tiredness, green band left and right, 0..1000), a uint8
- * flags byte (bit0 tired enough, bit1 dart shore side, bit2 dart sea side, bit3 snap warning)
- * and the uint8 fish title class. The body is untrusted: out-of-range fields ignore the
- * snapshot, a short or malformed impulse is caught and skipped.
+ * flags byte (bit0 tired enough, bit1 dart shore side, bit2 dart sea side, bit3 snap warning),
+ * the uint8 fish title class and (FI-90, appended) uint16 timeLeftDs in tenths (0..6000). The
+ * body is untrusted: out-of-range fields ignore the snapshot, a short or malformed impulse is
+ * caught and skipped.
  */
 void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse)
 {
@@ -178,6 +196,22 @@ void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse)
 		impulse.serial(flags);
 		impulse.serial(titleClass);
 
+		// FI-90 appends uint16 timeLeftDs (tenths, 0..6000). Bodies without any trailing bits are
+		// the old 10-byte DRILL body and stay readable with an unknown timer; a partial trailing
+		// field is malformed and rejected.
+		uint16 timeLeftDs = 0;
+		bool timeLeftKnown = false;
+		const sint32 remainingBits = (sint32)impulse.length() * 8 - impulse.getPosInBit();
+		if (remainingBits >= 16)
+		{
+			impulse.serial(timeLeftDs);
+			if (timeLeftDs > 6000)
+				return;
+			timeLeftKnown = true;
+		}
+		else if (remainingBits != 0)
+			return;
+
 		if (tension > 1000 || tiredness > 1000 || greenLo > 1000 || greenHi > 1000 || titleClass > 8)
 			return;
 
@@ -186,6 +220,8 @@ void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse)
 		snapshot.Tiredness = (float)tiredness / 10.0f;
 		snapshot.GreenLo = (float)greenLo / 10.0f;
 		snapshot.GreenHi = (float)greenHi / 10.0f;
+		snapshot.TimeLeftDs = timeLeftDs;
+		snapshot.TimeLeftKnown = timeLeftKnown;
 		if (snapshot.GreenHi < snapshot.GreenLo)
 			std::swap(snapshot.GreenLo, snapshot.GreenHi);
 		snapshot.TitleClass = titleClass;

@@ -13,6 +13,9 @@
 	<!-- fish classification, unknown name and quality until landed -->
 	<view type="text" id="fishing_drill_title" posref="TL TL" x="12" y="-14" fontsize="11" fontweight="bold" shadow="true" color="214 170 40 255" global_color="false" hardtext="" />
 
+	<!-- FI-91: server drill countdown (MM:SS), turned red at low time -->
+	<view type="text" id="fishing_drill_time" posref="TR TR" x="-12" y="-14" fontsize="11" fontweight="bold" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
+
 	<!-- the two gauges in the style of the source-info bar (slot_jauge.tga with jauge.tga),
 	     fishing_presentation sets the width of the fill and its colour -->
 	<view type="text" id="tension_label" posref="TL TL" x="12" y="-34" fontsize="9" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />

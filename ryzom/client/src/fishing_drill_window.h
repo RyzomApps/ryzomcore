@@ -26,8 +26,8 @@
 #include "nel/misc/time_nl.h"
 
 /*
- * FI-74: one FISHING:DRILL snapshot of the tension drill (design/Fishing Fight Window
- * Sketch.md), validated and clamped: gauges 0..100, title class 0..8.
+ * FI-74/FI-91: one FISHING:DRILL snapshot of the tension drill (design/Fishing Fight Window
+ * Sketch.md), validated and clamped: gauges 0..100, title class 0..8, time left 0..6000 ds.
  */
 struct SFishingDrillSnapshot
 {
@@ -35,6 +35,8 @@ struct SFishingDrillSnapshot
 	float Tiredness; // fish tiredness 0..100
 	float GreenLo; // green band left edge 0..100
 	float GreenHi; // green band right edge 0..100
+	uint16 TimeLeftDs; // remaining drill time in tenths of a second, 0..6000 (FI-91)
+	bool TimeLeftKnown; // false for a legacy body without the trailing timeLeftDs field
 	uint8 TitleClass; // size class * 3 + behaviour class, 0..8
 	bool TiredEnough; // the fish can be landed now
 	bool DartShore; // fish runs rod side: give line
@@ -87,7 +89,7 @@ private:
 
 extern CFishingDrillWindow FishingDrillWindow;
 
-/// msg.xml FISHING:DRILL: tension, tiredness, green band edges (uint16 x10), flags, title class.
+/// msg.xml FISHING:DRILL: tension, tiredness, green band edges (uint16 x10), flags, title class, time left (FI-90 field, tenths).
 void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse);
 
 /// msg.xml FISHING:LANDED: catch quality (uint16 1..250) and title class (uint8 0..8).

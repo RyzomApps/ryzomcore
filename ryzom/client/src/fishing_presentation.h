@@ -75,10 +75,13 @@ private:
 	// UI elements, null until fishing_drill.xml is loaded
 	NLGUI::CInterfaceGroup *_Window;
 	NLGUI::CViewText *_Title;
+	NLGUI::CViewText *_Time;
 	NLGUI::CViewText *_Cue;
 	NLGUI::CViewBitmap *_TensionFill;
 	NLGUI::CViewBitmap *_TiredFill;
 	NLGUI::CViewBitmap *_GreenBand;
+	NLGUI::CViewBitmap *_FightLeft;
+	NLGUI::CViewBitmap *_FightRight;
 	NLGUI::CViewBitmap *_Fish;
 
 	// cast travel
@@ -99,6 +102,7 @@ private:
 
 	// window state
 	bool _WindowShown;
+	bool _EdgesShown; // FI-91: red edge views are visible (hidden when the fish is tired)
 	float _RedrawDelay;
 };
 
