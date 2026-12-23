@@ -63,7 +63,10 @@ public:
 	// FISHING:LANDED: remember the result for a short catch display, then close
 	void onLanded(uint16 quality, uint8 titleClass);
 
-	// a new cast starts: dismiss a still visible landed catch display
+	// a new cast starts: end a stale drill state and dismiss a still visible landed catch display
+	void onCast();
+
+	// dismiss a still visible landed catch display
 	void clearLanded();
 
 	// true while a fight is in progress and snapshots stay fresh

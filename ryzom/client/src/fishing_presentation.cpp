@@ -169,6 +169,13 @@ CFishingPresentation::CFishingPresentation()
 	_Title = nullptr;
 	_Time = nullptr;
 	_Cue = nullptr;
+	_TensionLabel = nullptr;
+	_TiredLabel = nullptr;
+	_ShoreLabel = nullptr;
+	_SeaLabel = nullptr;
+	_TensionSlot = nullptr;
+	_TiredSlot = nullptr;
+	_FightSlot = nullptr;
 	_TensionFill = nullptr;
 	_TiredFill = nullptr;
 	_GreenBand = nullptr;
@@ -201,6 +208,8 @@ void CFishingPresentation::playFx(const std::string &fxName, float seconds, cons
 		nlwarning("Fishing presentation: %s FX '%s' not found.", tag, fxName.c_str());
 		return;
 	}
+	if (UserEntity != nullptr)
+		fx.setClusterSystem(UserEntity->getClusterSystem());
 	fx.setPos(pos);
 	fx.setZBias(ImpactZBias);
 	if (scale != 1.f)
@@ -211,8 +220,8 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 {
 	(void)method;
 
-	// a new cast dismisses a still visible landed catch display
-	FishingDrillWindow.clearLanded();
+	// a new cast ends any stale drill state and dismisses a still visible landed catch display
+	FishingDrillWindow.onCast();
 
 	// travel from the caster to the accepted spot
 	if (UserEntity == nullptr)
@@ -236,6 +245,8 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 		_TravelFx = FXMngr.instantFX(FishingCastTravelFxName.get(), FishingCastTravelSeconds.get());
 		if (_TravelFx.empty())
 			nlwarning("Fishing presentation: cast travel FX '%s' not found.", FishingCastTravelFxName.get().c_str());
+		else
+			_TravelFx.setClusterSystem(UserEntity->getClusterSystem());
 	}
 }
 
@@ -262,20 +273,43 @@ bool CFishingPresentation::findWindow()
 	_FightRight = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fight_right"));
 	_Fish = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_fish"));
 
+	_TensionSlot = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tension_slot"));
+	_TiredSlot = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tired_slot"));
+	_FightSlot = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fight_slot"));
+
 	// fixed labels, plain English (no CI18N keys, ADR 018)
-	CViewText *tensionLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tension_label"));
-	if (tensionLabel != nullptr)
-		tensionLabel->setText("Line tension");
-	CViewText *tiredLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tired_label"));
-	if (tiredLabel != nullptr)
-		tiredLabel->setText("Fish tiredness");
-	CViewText *shoreLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:shore_label"));
-	if (shoreLabel != nullptr)
-		shoreLabel->setText("SHORE");
-	CViewText *seaLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:sea_label"));
-	if (seaLabel != nullptr)
-		seaLabel->setText("SEA");
+	_TensionLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tension_label"));
+	if (_TensionLabel != nullptr)
+		_TensionLabel->setText("Line tension");
+	_TiredLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tired_label"));
+	if (_TiredLabel != nullptr)
+		_TiredLabel->setText("Fish tiredness");
+	_ShoreLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:shore_label"));
+	if (_ShoreLabel != nullptr)
+		_ShoreLabel->setText("SHORE");
+	_SeaLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:sea_label"));
+	if (_SeaLabel != nullptr)
+		_SeaLabel->setText("SEA");
 	return true;
+}
+
+void CFishingPresentation::setDrillControlsVisible(bool visible)
+{
+	CViewText *const labels[] = { _TensionLabel, _TiredLabel, _ShoreLabel, _SeaLabel };
+	for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); ++i)
+	{
+		if (labels[i] != nullptr)
+			labels[i]->setActive(visible);
+	}
+	CViewBitmap *const views[] = { _TensionSlot, _TiredSlot, _FightSlot, _TensionFill, _TiredFill,
+		_GreenBand, _FightLeft, _FightRight, _Fish };
+	for (size_t i = 0; i < sizeof(views) / sizeof(views[0]); ++i)
+	{
+		if (views[i] != nullptr)
+			views[i]->setActive(visible);
+	}
+	if (!visible && _Time != nullptr)
+		_Time->setActive(false);
 }
 
 void CFishingPresentation::drawDrill()
@@ -283,6 +317,7 @@ void CFishingPresentation::drawDrill()
 	if (!findWindow())
 		return;
 
+	setDrillControlsVisible(true);
 	const SFishingDrillSnapshot s = FishingDrillWindow.displaySnapshot();
 
 	if (_Title != nullptr)
@@ -484,6 +519,8 @@ void CFishingPresentation::updateLanded()
 
 	if (findWindow())
 	{
+		// keep the panel, title and cue for the catch result; hide stale drill gauges, timer and bar
+		setDrillControlsVisible(false);
 		if (_Title != nullptr)
 			_Title->setText(drillTitle(titleClass));
 		if (_Cue != nullptr)

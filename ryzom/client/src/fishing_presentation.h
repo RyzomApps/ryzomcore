@@ -58,6 +58,9 @@ private:
 	/// Draw one interpolated drill snapshot into the window (gauges, band, fish, cue).
 	void drawDrill();
 
+	/// Show or hide the drill-only controls; the landed catch display keeps the panel, title and cue.
+	void setDrillControlsVisible(bool visible);
+
 	/// Open or close the window according to CFishingDrillWindow state; write the proof lines.
 	void updateWindowVisibility();
 
@@ -77,6 +80,13 @@ private:
 	NLGUI::CViewText *_Title;
 	NLGUI::CViewText *_Time;
 	NLGUI::CViewText *_Cue;
+	NLGUI::CViewText *_TensionLabel;
+	NLGUI::CViewText *_TiredLabel;
+	NLGUI::CViewText *_ShoreLabel;
+	NLGUI::CViewText *_SeaLabel;
+	NLGUI::CViewBitmap *_TensionSlot;
+	NLGUI::CViewBitmap *_TiredSlot;
+	NLGUI::CViewBitmap *_FightSlot;
 	NLGUI::CViewBitmap *_TensionFill;
 	NLGUI::CViewBitmap *_TiredFill;
 	NLGUI::CViewBitmap *_GreenBand;

@@ -133,6 +133,15 @@ void CFishingDrillWindow::onLanded(uint16 quality, uint8 titleClass)
 	_LandedStamp = NLMISC::CTime::getLocalTime();
 }
 
+void CFishingDrillWindow::onCast()
+{
+	// a new cast starts a fresh session: a drill state left over from the previous fight must not keep the window open
+	_Active = false;
+	_ShownTired = false;
+	_ShownSnap = false;
+	clearLanded();
+}
+
 void CFishingDrillWindow::clearLanded()
 {
 	_LandedQuality = 0;

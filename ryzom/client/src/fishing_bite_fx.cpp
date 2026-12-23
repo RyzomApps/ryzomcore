@@ -53,42 +53,49 @@ NLMISC::CVariable<float> FishingBiteFxScale("client", "FishingBiteFxScale",
  */
 void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 {
-	sint32 x = 0;
-	sint32 y = 0;
-	impulse.serial(x);
-	impulse.serial(y);
-
-	// the body is untrusted: a spot is far inside this box, ignore anything else
-	const sint32 maxMM = 100000000;
-	if (x < -maxMM || x > maxMM || y < -maxMM || y > maxMM)
-		return;
-
-	const std::string &fxName = FishingBiteFxName.get();
-	if (fxName.empty() || UserEntity == nullptr)
-		return;
-
-	NL3D::UParticleSystemInstance fx = FXMngr.instantFX(fxName, FishingBiteFxSeconds.get());
-	if (fx.empty())
+	try
 	{
-		nlwarning("<impulseFishingBiteFx> can't create the bite FX '%s'", fxName.c_str());
-		return;
+		sint32 x = 0;
+		sint32 y = 0;
+		impulse.serial(x);
+		impulse.serial(y);
+
+		// the body is untrusted: a spot is far inside this box, ignore anything else
+		const sint32 maxMM = 100000000;
+		if (x < -maxMM || x > maxMM || y < -maxMM || y > maxMM)
+			return;
+
+		const std::string &fxName = FishingBiteFxName.get();
+		if (fxName.empty() || UserEntity == nullptr)
+			return;
+
+		NL3D::UParticleSystemInstance fx = FXMngr.instantFX(fxName, FishingBiteFxSeconds.get());
+		if (fx.empty())
+		{
+			nlwarning("<impulseFishingBiteFx> can't create the bite FX '%s'", fxName.c_str());
+			return;
+		}
+
+		// FI-55: the ripple rides the water surface. The ring of the spot at that position is the live
+		// water height; without a ring (spot off screen) fall back to the user's own height.
+		float waterZ = 0.f;
+		if (FishingSpotVisual.surfaceZNear((float)x / 1000.0f, (float)y / 1000.0f, waterZ))
+			fx.setZBias(0.2f);
+		else
+			waterZ = UserEntity->pos().z;
+
+		float scale = FishingBiteFxScale.get();
+		if (scale < 0.01f)
+			scale = 0.01f;
+		fx.setScale(scale, scale, scale);
+		fx.setClusterSystem(UserEntity->getClusterSystem());
+		fx.setPos(CVector((float)x / 1000.0f, (float)y / 1000.0f, waterZ));
+
+		nlinfo("FI-55: bite ripple at the fishing spot (%.1f, %.1f), z %.2f, FX '%s', scale %.2f",
+		    (float)x / 1000.0f, (float)y / 1000.0f, waterZ, fxName.c_str(), scale);
 	}
-
-	// FI-55: the ripple rides the water surface. The ring of the spot at that position is the live
-	// water height; without a ring (spot off screen) fall back to the user's own height.
-	float waterZ = 0.f;
-	if (FishingSpotVisual.surfaceZNear((float)x / 1000.0f, (float)y / 1000.0f, waterZ))
-		fx.setZBias(0.2f);
-	else
-		waterZ = UserEntity->pos().z;
-
-	float scale = FishingBiteFxScale.get();
-	if (scale < 0.01f)
-		scale = 0.01f;
-	fx.setScale(scale, scale, scale);
-	fx.setClusterSystem(UserEntity->getClusterSystem());
-	fx.setPos(CVector((float)x / 1000.0f, (float)y / 1000.0f, waterZ));
-
-	nlinfo("FI-55: bite ripple at the fishing spot (%.1f, %.1f), z %.2f, FX '%s', scale %.2f",
-	    (float)x / 1000.0f, (float)y / 1000.0f, waterZ, fxName.c_str(), scale);
+	catch (const NLMISC::Exception &e)
+	{
+		nlwarning("<impulseFishingBiteFx> bad FISHING:BITE body, skipped: %s", e.what());
+	}
 }
