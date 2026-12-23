@@ -646,15 +646,16 @@ TEST(FishingActionStanzas, StrikeGradeScalesWindowAndAddsQuality)
 	}
 }
 
-// FI-73 tension drill: Reel raises tension, Give lowers it, drift is switched off in these
-// tests so only the strokes move the bar.
+// FI-73 / FI-90 tension drill: Reel and Give start a short stroke bar whose tension step applies
+// at the bar end; drift is switched off in these tests so only the strokes move the bar.
 
-TEST(FishingActionStanzas, TensionDrillReelRaisesAndGiveLowersTension)
+TEST(FishingActionStanzas, TensionDrillStrokeLockAppliesStepAtBarEnd)
 {
 	SConfig config = makeActionDrillConfig(1, 2, 0);
 	config.DrillRunRate = 0.0f;
 	config.DrillSulkRate = 0.0f;
 	config.DrillDartTicks = 1000;
+	config.DrillTiredRate = 0.0f; // the fish never tires in this test
 	CFishingSession session;
 	ASSERT_TRUE(session.begin(config, 0, 10));
 	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
@@ -671,25 +672,38 @@ TEST(FishingActionStanzas, TensionDrillReelRaisesAndGiveLowersTension)
 	EXPECT_EQ(EventNone, session.onAction(ActionStrike, params, 21).Type);
 	EXPECT_FLOAT_EQ(50.0f, session.tension());
 
+	// FI-90: a Reel click starts the bar (tension stays) and locks further drill clicks until
+	// the bar ends; the step applies at the bar end, reported by EventDrillStrokeCompleted.
 	SActionParams reel;
 	reel.ReelProgress = 10;
-	EXPECT_EQ(EventNone, session.onAction(ActionReel, reel, 21).Type);
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 21).Type);
+	EXPECT_TRUE(session.drillStrokeRunning(22));
+	EXPECT_FLOAT_EQ(50.0f, session.tension());
+	EXPECT_EQ(EventNone, session.onAction(ActionGive, params, 22).Type); // locked: no state change
+	EXPECT_FLOAT_EQ(50.0f, session.tension());
+	const SEvent done = session.update(36); // bar 21..36 (DrillActionTicks 15)
+	EXPECT_EQ(EventDrillStrokeCompleted, done.Type);
+	EXPECT_FALSE(session.drillStrokeRunning(36));
 	EXPECT_FLOAT_EQ(60.0f, session.tension());
 
+	// Give lowers only at its own bar end.
 	SActionParams give;
 	give.GiveProgress = 25;
-	EXPECT_EQ(EventNone, session.onAction(ActionGive, give, 22).Type);
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionGive, give, 37).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(52).Type);
 	EXPECT_FLOAT_EQ(35.0f, session.tension());
 
 	// Steps clamp to 1..25 before touching the tension (untrusted impulse values).
 	reel.ReelProgress = 100;
-	EXPECT_EQ(EventNone, session.onAction(ActionReel, reel, 23).Type);
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 53).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(68).Type);
 	EXPECT_FLOAT_EQ(60.0f, session.tension()); // 35 + 25
 	give.GiveProgress = -5;
-	EXPECT_EQ(EventNone, session.onAction(ActionGive, give, 24).Type);
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionGive, give, 69).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(84).Type);
 	EXPECT_FLOAT_EQ(59.0f, session.tension()); // 60 - 1
 
-	// Green band at tiredness 0: 35..65; tension near 90 warns about the snap.
+	// FI-90 static green band while not tired: 35..65; tension near 90 warns about the snap.
 	float lo = 0.0f;
 	float hi = 0.0f;
 	session.greenBand(lo, hi);
@@ -697,9 +711,11 @@ TEST(FishingActionStanzas, TensionDrillReelRaisesAndGiveLowersTension)
 	EXPECT_FLOAT_EQ(65.0f, hi);
 	EXPECT_FALSE(session.snapWarning());
 	reel.ReelProgress = 25;
-	EXPECT_EQ(EventNone, session.onAction(ActionReel, reel, 25).Type); // 59 -> 84
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 85).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(100).Type); // 59 -> 84
 	reel.ReelProgress = 6;
-	EXPECT_EQ(EventNone, session.onAction(ActionReel, reel, 26).Type); // 84 -> 90
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 101).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(116).Type); // 84 -> 90
 	EXPECT_TRUE(session.snapWarning());
 	EXPECT_EQ(PhaseDrill, session.phase()); // the snap only fires at the snap tension itself
 }
@@ -713,21 +729,26 @@ TEST(FishingActionStanzas, TensionDrillSnapsWhileNotTiredAndEscapesWhenSlack)
 	config.DrillTiredRate = 0.0f; // the fish never tires in this test
 	SActionParams params;
 
-	// Reeling a fish that is not tired yet to the snap tension loses the line at once.
+	// FI-90: reeling a fish that is not tired yet to the snap tension loses the line at the
+	// stroke's bar end, not at the click.
 	CFishingSession snapped;
 	ASSERT_TRUE(snapped.begin(config, 0, 10));
 	ASSERT_EQ(EventBiteStarted, snapped.update(10).Type);
 	ASSERT_EQ(EventDrillDartChanged, snapped.onAction(ActionStrike, params, 20).Type);
 	SActionParams reel;
 	reel.ReelProgress = 25;
-	EXPECT_EQ(EventNone, snapped.onAction(ActionReel, reel, 21).Type); // 50 -> 75
-	const SEvent snapEvent = snapped.onAction(ActionReel, reel, 22); // 75 -> 100
+	EXPECT_EQ(EventDrillStrokeStarted, snapped.onAction(ActionReel, reel, 21).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, snapped.update(36).Type); // 50 -> 75
+	EXPECT_EQ(PhaseDrill, snapped.phase());
+	EXPECT_EQ(EventDrillStrokeStarted, snapped.onAction(ActionReel, reel, 37).Type);
+	const SEvent snapEvent = snapped.update(52); // 75 -> 100 at the bar end
 	EXPECT_EQ(EventOutcome, snapEvent.Type);
 	EXPECT_EQ(OutcomeLost, snapEvent.Outcome);
 	EXPECT_EQ(PhaseDone, snapped.phase());
 
-	// Slack: the fish escapes only after the line stays at or below the limit for the grace ticks.
-	// Start low: a clamped 25 step from tension 50 cannot reach the slack limit.
+	// Slack: the fish escapes only after the line stays at or below the limit for the grace
+	// ticks; the grace opens when the stroke's step lands. Start low: a clamped 25 step from
+	// tension 50 cannot reach the slack limit.
 	config.DrillTensionStart = 25.0f;
 	CFishingSession escaper;
 	ASSERT_TRUE(escaper.begin(config, 0, 10));
@@ -735,11 +756,12 @@ TEST(FishingActionStanzas, TensionDrillSnapsWhileNotTiredAndEscapesWhenSlack)
 	ASSERT_EQ(EventDrillDartChanged, escaper.onAction(ActionStrike, params, 20).Type);
 	SActionParams give;
 	give.GiveProgress = 25;
-	EXPECT_EQ(EventNone, escaper.onAction(ActionGive, give, 21).Type); // 25 -> 0, below the slack limit
+	EXPECT_EQ(EventDrillStrokeStarted, escaper.onAction(ActionGive, give, 21).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, escaper.update(36).Type); // 25 -> 0, below the slack limit
 	EXPECT_EQ(PhaseDrill, escaper.phase());
-	EXPECT_EQ(EventNone, escaper.update(22).Type); // grace opened at 21, ends at 26
-	EXPECT_EQ(EventNone, escaper.update(25).Type);
-	const SEvent escaped = escaper.update(26);
+	EXPECT_EQ(EventNone, escaper.update(37).Type); // grace opened at 36, ends at 41
+	EXPECT_EQ(EventNone, escaper.update(40).Type);
+	const SEvent escaped = escaper.update(41);
 	EXPECT_EQ(EventOutcome, escaped.Type);
 	EXPECT_EQ(OutcomeLost, escaped.Outcome);
 
@@ -748,59 +770,159 @@ TEST(FishingActionStanzas, TensionDrillSnapsWhileNotTiredAndEscapesWhenSlack)
 	ASSERT_TRUE(saver.begin(config, 0, 10));
 	ASSERT_EQ(EventBiteStarted, saver.update(10).Type);
 	ASSERT_EQ(EventDrillDartChanged, saver.onAction(ActionStrike, params, 20).Type);
-	EXPECT_EQ(EventNone, saver.onAction(ActionGive, give, 21).Type); // tension 0, grace opens
-	EXPECT_EQ(EventNone, saver.update(25).Type);
-	EXPECT_EQ(EventNone, saver.onAction(ActionReel, reel, 25).Type); // tension 25
-	EXPECT_EQ(EventNone, saver.update(26).Type);
-	EXPECT_EQ(EventNone, saver.update(31).Type);
+	EXPECT_EQ(EventDrillStrokeStarted, saver.onAction(ActionGive, give, 21).Type); // tension 0 at 36, grace opens
+	EXPECT_EQ(EventNone, saver.update(35).Type);
+	const SEvent saved = saver.onAction(ActionReel, reel, 37); // new bar, applies at 52
+	EXPECT_EQ(EventDrillStrokeStarted, saved.Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, saver.update(52).Type); // tension 25, grace reset
+	EXPECT_EQ(EventNone, saver.update(53).Type);
+	EXPECT_EQ(EventNone, saver.update(58).Type);
 	EXPECT_EQ(PhaseDrill, saver.phase());
 }
 
-TEST(FishingActionStanzas, TensionDrillTiresInsideTheBandAndLandsOnReel)
+TEST(FishingActionStanzas, TensionDrillTiresInsideTheBandAndLandsOnOneReel)
 {
 	SConfig config = makeActionDrillConfig(1, 2, 0);
 	config.DrillRunRate = 0.0f;
 	config.DrillSulkRate = 0.0f;
 	config.DrillDartTicks = 1000;
 	config.DrillTiredRate = 10.0f; // 1 tiredness per tick
-	config.DrillGreenFull = 25.0f; // band 35..65 at tiredness 0, 25..75 when fully tired
 	CFishingSession session;
 	ASSERT_TRUE(session.begin(config, 0, 10));
 	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
 	SActionParams params;
 	ASSERT_EQ(EventDrillDartChanged, session.onAction(ActionStrike, params, 20).Type);
 
-	// Inside the band the fish tires; outside it (tension 75 at tiredness 50) it freezes.
+	// Inside the static band the fish tires; outside it (tension 75) it freezes.
 	EXPECT_EQ(EventNone, session.update(70).Type); // 50 ticks: tiredness 50
 	EXPECT_FLOAT_EQ(50.0f, session.tiredness());
 	SActionParams reel;
 	reel.ReelProgress = 25;
-	EXPECT_EQ(EventNone, session.onAction(ActionReel, reel, 71).Type); // tension 75, outside 30..70
-	EXPECT_EQ(EventNone, session.update(76).Type);
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 71).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(86).Type); // tension 75, outside 35..65
+	EXPECT_EQ(EventNone, session.update(91).Type);
 	EXPECT_FLOAT_EQ(50.0f, session.tiredness());
 
-	// Back inside the band the fish tires to the threshold and reports it once.
+	// Back inside the band the fish tires to the threshold and reports it once. The FI-90 band
+	// is static until tired, then the whole bar.
 	SActionParams give;
 	give.GiveProgress = 25;
-	EXPECT_EQ(EventNone, session.onAction(ActionGive, give, 77).Type); // tension 50
-	const SEvent tired = session.update(127); // tiredness reaches 100 at tick 127
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionGive, give, 92).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(107).Type); // tension 50
+	const SEvent tired = session.update(157); // 66 more ticks inside the band: tiredness 100
 	EXPECT_EQ(EventDrillTiredReached, tired.Type);
 	EXPECT_TRUE(session.tiredEnough());
 	EXPECT_TRUE(session.weakFish());
 	float lo = 0.0f;
 	float hi = 0.0f;
 	session.greenBand(lo, hi);
-	EXPECT_FLOAT_EQ(25.0f, lo);
-	EXPECT_FLOAT_EQ(75.0f, hi);
+	EXPECT_FLOAT_EQ(0.0f, lo);
+	EXPECT_FLOAT_EQ(100.0f, hi);
 
-	// A tired fish lands when a Reel stroke reaches the land tension.
-	reel.ReelProgress = 25;
-	EXPECT_EQ(EventNone, session.onAction(ActionReel, reel, 128).Type); // 50 -> 75
-	reel.ReelProgress = 20;
-	const SEvent landed = session.onAction(ActionReel, reel, 129); // 75 -> 95
+	// FI-90 autocatch: one tired Reel lands at its bar end, no land tension needed.
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 158).Type);
+	const SEvent landed = session.update(173);
 	EXPECT_EQ(EventStrikeResult, landed.Type);
 	EXPECT_EQ(OutcomeLanded, landed.Outcome);
 	EXPECT_EQ(PhaseDone, session.phase());
+}
+
+// FI-90: once the fish is tired enough the snap and slack checks stop; Give cannot lose it.
+TEST(FishingActionStanzas, TensionDrillTiredFishCannotSnapOrEscape)
+{
+	SConfig config = makeActionDrillConfig(1, 2, 0);
+	config.DrillRunRate = 0.0f;
+	config.DrillSulkRate = 0.0f;
+	config.DrillDartTicks = 1000;
+	config.DrillTiredRate = 100.0f; // tired after ten ticks inside the band (10 per tick)
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(config, 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	SActionParams params;
+	ASSERT_EQ(EventDrillDartChanged, session.onAction(ActionStrike, params, 20).Type);
+	EXPECT_EQ(EventDrillTiredReached, session.update(30).Type);
+	EXPECT_TRUE(session.tiredEnough());
+
+	SActionParams give;
+	give.GiveProgress = 25;
+	// Two Give strokes bring the line to tension 0, under the slack limit; a tired fish
+	// escapes neither there nor at the snap edge.
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionGive, give, 31).Type); // 50 -> 25 at bar end
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(46).Type);
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionGive, give, 47).Type); // 25 -> 0 at bar end
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(62).Type);
+	EXPECT_FLOAT_EQ(0.0f, session.tension());
+	EXPECT_EQ(EventNone, session.update(63).Type); // slack grace does not apply while tired
+	EXPECT_EQ(EventNone, session.update(69).Type);
+	EXPECT_EQ(PhaseDrill, session.phase());
+}
+
+// FI-90: the hard drill deadline ends a tired fight with the distinct timeout outcome; the
+// timeLeftDs of the snapshot counts down from the limit and a stroke ending on the deadline
+// tick resolves before the timeout.
+TEST(FishingActionStanzas, DrillTimeLimitEndsTiredFightWithTimeoutOutcome)
+{
+	SConfig config = makeActionDrillConfig(1, 2, 0);
+	config.DrillRunRate = 0.0f;
+	config.DrillSulkRate = 0.0f;
+	config.DrillDartTicks = 1000;
+	config.DrillTiredRate = 0.0f; // the fish never tires in this test
+	config.DrillTimeLimitTicks = 30;
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(config, 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	SActionParams params;
+	ASSERT_EQ(EventDrillDartChanged, session.onAction(ActionStrike, params, 20).Type);
+
+	EXPECT_EQ((uint16)30, session.drillTimeLeftDs(20));
+	EXPECT_EQ((uint16)10, session.drillTimeLeftDs(40));
+	EXPECT_EQ((uint16)1, session.drillTimeLeftDs(49));
+	// A stroke that is still running when the deadline hits is cancelled, not resolved.
+	SActionParams reel;
+	reel.ReelProgress = 10;
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 45).Type); // bar 45..60
+	const SEvent timedOut = session.update(50);
+	EXPECT_EQ(EventOutcome, timedOut.Type);
+	EXPECT_EQ(OutcomeTimeout, timedOut.Outcome); // distinct from OutcomeExpired (idle cast reel-in)
+	EXPECT_EQ(PhaseDone, session.phase());
+	EXPECT_FALSE(session.drillStrokeRunning(50));
+	EXPECT_EQ((uint16)0, session.drillTimeLeftDs(50));
+
+	// No limit: the snapshot reports the field maximum 6000; outside the drill it reports 0.
+	SConfig unlimited = config;
+	unlimited.DrillTimeLimitTicks = 0;
+	CFishingSession idle;
+	ASSERT_TRUE(idle.begin(unlimited, 0, 10));
+	EXPECT_EQ((uint16)0, idle.drillTimeLeftDs(5)); // waiting: no drill yet
+	ASSERT_EQ(EventBiteStarted, idle.update(10).Type);
+	ASSERT_EQ(EventDrillDartChanged, idle.onAction(ActionStrike, params, 20).Type);
+	EXPECT_EQ((uint16)6000, idle.drillTimeLeftDs(25));
+
+	// A limit longer than the field saturates at 6000 instead of wrapping: the client rejects
+	// anything above it.
+	SConfig huge = config;
+	huge.DrillTimeLimitTicks = 100000;
+	CFishingSession longFight;
+	ASSERT_TRUE(longFight.begin(huge, 0, 10));
+	ASSERT_EQ(EventBiteStarted, longFight.update(10).Type);
+	ASSERT_EQ(EventDrillDartChanged, longFight.onAction(ActionStrike, params, 20).Type);
+	EXPECT_EQ((uint16)6000, longFight.drillTimeLeftDs(20));
+
+	// A landing stroke that ends exactly on the deadline tick wins over the timeout.
+	SConfig tired = config;
+	tired.DrillTiredRate = 100.0f; // tired after ten ticks inside the band
+	tired.DrillTimeLimitTicks = 15;
+	tired.DrillActionTicks = 5;
+	CFishingSession lander;
+	ASSERT_TRUE(lander.begin(tired, 0, 10));
+	ASSERT_EQ(EventBiteStarted, lander.update(10).Type);
+	ASSERT_EQ(EventDrillDartChanged, lander.onAction(ActionStrike, params, 20).Type);
+	EXPECT_EQ(EventDrillTiredReached, lander.update(30).Type); // deadline at 35, tired at 30
+	reel.ReelProgress = 10;
+	EXPECT_EQ(EventDrillStrokeStarted, lander.onAction(ActionReel, reel, 30).Type); // bar 30..35
+	const SEvent landed = lander.update(35); // stroke resolves before the deadline
+	EXPECT_EQ(EventStrikeResult, landed.Type);
+	EXPECT_EQ(OutcomeLanded, landed.Outcome);
 }
 
 TEST(FishingActionStanzas, StaminaRefusalMovesNoTension)
@@ -823,9 +945,11 @@ TEST(FishingActionStanzas, StaminaRefusalMovesNoTension)
 	EXPECT_FLOAT_EQ(50.0f, session.tension());
 	EXPECT_EQ(PhaseDrill, session.phase());
 
-	// With stamina the same strokes move the tension.
+	// With stamina the same strokes move the tension, at the bar end (FI-90).
 	params.StaminaAvailable = true;
-	EXPECT_EQ(EventNone, session.onAction(ActionReel, params, 23).Type);
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, params, 23).Type);
+	EXPECT_FLOAT_EQ(50.0f, session.tension());
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(38).Type);
 	EXPECT_FLOAT_EQ(60.0f, session.tension());
 }
 
@@ -958,24 +1082,18 @@ TEST(FishingActionStanzas, FightBudgetCoversLegacyAndTensionDrill)
 	EXPECT_EQ(2000000000u, fightBudgetTicks(huge)); // saturates instead of wrapping
 }
 
-TEST(FishingActionStanzas, FightBarEstimatesTiringAndLandDistance)
+TEST(FishingActionStanzas, FightBarEstimatesLegacyPullsOnly)
 {
 	// FI-71 legacy path unchanged: one click per remaining pull near the window midpoint.
+	// FI-90: the tension drill arms a short bar per stroke instead of estimating a fight bar,
+	// so it has no estimate anymore (drillFightBarEstimateTicks was retired).
 	SConfig legacy = makeDrillConfig(2);
 	EXPECT_EQ(20u, fightBarEstimateTicks(legacy, 2));
 	EXPECT_EQ(0u, fightBarEstimateTicks(legacy, 0));
 	EXPECT_EQ(0u, fightBarEstimateTicks(legacy, -1));
 
-	// FI-73: the estimate counts the ticks until the fish tires inside the band.
-	SConfig action = makeActionDrillConfig(2);
-	EXPECT_EQ(250u, drillFightBarEstimateTicks(action, 0.0f, 50.0f)); // 100 tiredness at rate 4
-	EXPECT_EQ(25u, drillFightBarEstimateTicks(action, 90.0f, 50.0f)); // 10 left -> 25 ticks
-	EXPECT_EQ(0u, drillFightBarEstimateTicks(action, 100.0f, 95.0f)); // tired and landable
-	EXPECT_EQ(20u, drillFightBarEstimateTicks(action, 100.0f, 50.0f)); // tired: one dart turn away
-
 	// A hopeless request clamps to the worst-case budget instead of promising more.
 	EXPECT_EQ(36u, fightBarEstimateTicks(legacy, 1000000));
-	EXPECT_EQ(296u, drillFightBarEstimateTicks(action, -1000.0f, 0.0f)); // negative tiredness: full budget
 }
 
 TEST(FishingSession, DeadlinesSaturateAtGameCycleMax)

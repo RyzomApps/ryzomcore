@@ -168,11 +168,11 @@ CVariable<float> FishingDrillSulkRate("egs", "FishingDrillSulkRate", "Fishing: l
 CVariable<float> FishingDrillTiredPerSecond("egs", "FishingDrillTiredPerSecond", "Fishing: fish tiredness gained per second inside the green band (points/s)", 4.0f, 0, true);
 CVariable<float> FishingDrillTiredEnough("egs", "FishingDrillTiredEnough", "Fishing: tiredness needed before the fish can be reeled in (0..100)", 100.0f, 0, true);
 CVariable<float> FishingDrillGreenStart("egs", "FishingDrillGreenStart", "Fishing: green band half-width around the bar centre while the fish is not tired (0..100)", 15.0f, 0, true);
-CVariable<float> FishingDrillGreenFull("egs", "FishingDrillGreenFull", "Fishing: green band half-width once the fish is tired enough (0..100, 100 = whole bar)", 100.0f, 0, true);
 CVariable<sint32> FishingDrillSnapTension("egs", "FishingDrillSnapTension", "Fishing: line tension that snaps the line while the fish is not tired enough (1..100)", 100, 0, true);
 CVariable<sint32> FishingDrillSlackTension("egs", "FishingDrillSlackTension", "Fishing: at or below this line tension the fish throws the hook (0..100)", 5, 0, true);
 CVariable<float> FishingDrillSlackGrace("egs", "FishingDrillSlackGrace", "Fishing: seconds at or below the slack tension before the fish escapes (seconds)", 5.0f, 0, true);
-CVariable<sint32> FishingDrillLandTension("egs", "FishingDrillLandTension", "Fishing: a tired fish lands when a reel stroke brings the tension here (1..100)", 95, 0, true);
+CVariable<float> FishingDrillActionSeconds("egs", "FishingDrillActionSeconds", "Fishing: duration of one drill stroke action bar; the tension step lands at its end and further clicks are locked while it runs (seconds)", 1.5f, 0, true);
+CVariable<float> FishingDrillTimeLimitSeconds("egs", "FishingDrillTimeLimitSeconds", "Fishing: hard drill fight limit before the fish runs out of time (seconds)", 120.0f, 0, true);
 
 // FI-73: master switch of the tension drill; false falls back to the FI-56 Run/Rest pull drill
 // (the legacy root-only phrase always uses the pull path regardless).
@@ -384,11 +384,12 @@ FISHING::SConfig buildSessionConfig(const FISHING::SMethodProfile &profile)
 	config.DrillTiredRate = clampedFloat(FishingDrillTiredPerSecond.get(), 0.0f, 100.0f);
 	config.DrillTiredEnough = clampedFloat(FishingDrillTiredEnough.get(), 1.0f, 100.0f);
 	config.DrillGreenStart = clampedFloat(FishingDrillGreenStart.get(), 0.0f, 100.0f);
-	config.DrillGreenFull = clampedFloat(FishingDrillGreenFull.get(), config.DrillGreenStart, 100.0f);
 	config.DrillSnapTension = clampedSint(FishingDrillSnapTension.get(), 1, 100);
 	config.DrillSlackTension = clampedSint(FishingDrillSlackTension.get(), 0, 100);
 	config.DrillSlackGrace = ticksFromSeconds(FishingDrillSlackGrace.get());
-	config.DrillLandTension = clampedSint(FishingDrillLandTension.get(), 1, 100);
+	// FI-90: one short stroke bar per accepted click, hard drill deadline; CVars clamp in seconds.
+	config.DrillActionTicks = ticksFromSeconds(clampedFloat(FishingDrillActionSeconds.get(), 0.2f, 10.0f));
+	config.DrillTimeLimitTicks = ticksFromSeconds(clampedFloat(FishingDrillTimeLimitSeconds.get(), 10.0f, 600.0f));
 	return config;
 }
 
@@ -1493,6 +1494,8 @@ void CFishingPhrase::sendDrillImpulse(CCharacter *player, bool finalSnapshot)
 	if (_Session.snapWarning())
 		flags |= 8;
 	uint8 titleClass = titleClassForCatch(_FightFishSheet);
+	// FI-90: ticks left on the drill deadline (tenths of a second); 65535 = no limit.
+	uint16 timeLeftDs = _Session.drillTimeLeftDs(CTickEventHandler::getGameCycle());
 
 	bms.serial(tension);
 	bms.serial(tiredness);
@@ -1500,6 +1503,7 @@ void CFishingPhrase::sendDrillImpulse(CCharacter *player, bool finalSnapshot)
 	bms.serial(greenHi);
 	bms.serial(flags);
 	bms.serial(titleClass);
+	bms.serial(timeLeftDs);
 	sendFishingFx(player, bms);
 
 	if (!finalSnapshot)
@@ -1550,19 +1554,18 @@ uint8 CFishingPhrase::titleClassForCatch(const NLMISC::CSheetId &fishSheet) cons
 }
 
 /*
- * FI-71: rearm the action bar on the first drill event. The cast bar ends at the wait-phase
- * expected end; a fight would keep that bar full while the player answers pulls. The bar restarts
- * with the expected fight duration (fightBarEstimateTicks, clamped at the worst-case budget).
- * Later drill window events must not reset it: _DrillStarted is already set, so the bar keeps
- * running from its drill-entry start.
+ * FI-71: rearm the action bar on the first drill event, legacy pull drill only. The cast bar
+ * ends at the wait-phase expected end; a fight would keep that bar full while the player answers
+ * pulls. The bar restarts with the expected fight duration (fightBarEstimateTicks, clamped at the
+ * worst-case budget). Later drill window events must not reset it: _DrillStarted is already set,
+ * so the bar keeps running from its drill-entry start. The FI-90 tension drill instead arms a
+ * short bar per stroke in onPlayerAction() and stays idle between strokes.
  */
 void CFishingPhrase::rearmFightBar(CCharacter *player)
 {
-	if (player == NULL || _DrillStarted || _Session.phase() != FISHING::PhaseDrill)
+	if (player == NULL || _DrillStarted || _Session.phase() != FISHING::PhaseDrill || _Session.usesActionStanzas())
 		return;
-	const NLMISC::TGameCycle estimate = _FightConfig.DrillStanzas
-	    ? FISHING::drillFightBarEstimateTicks(_FightConfig, _Session.tiredness(), _Session.tension())
-	    : FISHING::fightBarEstimateTicks(_FightConfig, _Session.fishStamina());
+	const NLMISC::TGameCycle estimate = FISHING::fightBarEstimateTicks(_FightConfig, _Session.fishStamina());
 	if (estimate == 0)
 		return;
 	const NLMISC::TGameCycle now = CTickEventHandler::getGameCycle();
@@ -1611,7 +1614,6 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 	effective.StaminaAvailable = staminaAvailable;
 
 	const sint32 pullsBefore = _Session.pullsDone();
-	const float tensionBefore = _Session.tension();
 	const FISHING::SEvent event = _Session.onAction(action, effective, now);
 	const bool pullAccepted = _Session.pullsDone() > pullsBefore;
 	const bool drillStarted = (event.Type == FISHING::EventDrillPullStarted || event.Type == FISHING::EventDrillDartChanged);
@@ -1621,10 +1623,11 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 	// outcome is sent from onSessionEvent so that an expired bite window is covered as well.
 	const bool strikeHooked = action == FISHING::ActionStrike && phase == FISHING::PhaseBite
 	    && (event.Type == FISHING::EventDrillPullStarted || event.Type == FISHING::EventDrillDartChanged || landedFromStrike);
-	// FI-73 tension drill: an accepted Reel or Give stroke moves the tension (or lands / snaps the
-	// fight); the session returns no event for a plain stroke, so the movement is the accept mark.
+	// FI-90 tension drill: an accepted Reel or Give click starts a short stroke bar; the session
+	// reports EventDrillStrokeStarted and applies the tension step at the bar end. A click while
+	// a bar runs is refused with no event, no STA and no state change.
 	const bool strokeAccepted = actionStanzas && phase == FISHING::PhaseDrill && nominal && staminaAvailable
-	    && event.Type == FISHING::EventNone && _Session.isActive() && _Session.tension() != tensionBefore;
+	    && event.Type == FISHING::EventDrillStrokeStarted && _Session.isActive();
 	const bool accepted = pullAccepted || strokeAccepted || drillStarted || landedFromStrike;
 
 	if (!staminaAvailable && nominal && event.Type == FISHING::EventNone)
@@ -1643,10 +1646,16 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 	if (wear && player != NULL)
 		wearFightRod(player);
 
-	if (event.Type != FISHING::EventNone || pullAccepted || strokeAccepted)
+	if (event.Type != FISHING::EventNone || pullAccepted)
 	{
-		if ((pullAccepted || strokeAccepted) && event.Type == FISHING::EventNone && _Session.isActive())
+		if ((pullAccepted || strokeAccepted) && _Session.isActive())
+		{
 			sendReelStroke();
+			// FI-90: the tension drill arms a short forage-like bar per stroke; the session
+			// applies the tension step at its end. Idle between strokes.
+			if (strokeAccepted && player != NULL)
+				player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, FISHING::saturatingTickAdd(now, _FightConfig.DrillActionTicks));
+		}
 		if (event.Type != FISHING::EventNone)
 		{
 			if (strikeHooked)
@@ -1701,6 +1710,11 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 		sendDrillImpulse(player, false);
 		break;
 
+	case FISHING::EventDrillStrokeCompleted:
+		// FI-90: the stroke bar ended and the tension step applied; send the fresh snapshot.
+		sendDrillImpulse(player, false);
+		break;
+
 	case FISHING::EventStrikeResult:
 	case FISHING::EventOutcome:
 		// FI-80: spook cue at the spot for a bad/early/late strike or a missed bite window.
@@ -1729,6 +1743,16 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 			// A fight that runs out of time loses the fish; an idle cast is just reeled in.
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, _DrillStarted ? "FISHING_FIGHT_LOST" : "FISHING_REELED_IN");
 			break;
+		case FISHING::OutcomeTimeout: {
+			// FI-90: the drill hit its hard limit with the fish still hooked. Pick one of the
+			// three timeout flavors at random; while FI-81 has not added them the generic
+			// fight-loss message is the fallback.
+			static const char *flavors[3] = { "FISHING_FIGHT_TIMEOUT_HOOK", "FISHING_FIGHT_TIMEOUT_KNOT", "FISHING_FIGHT_TIMEOUT_FREE" };
+			const uint32 flavorId = PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, flavors[RandomGenerator.rand(3)]);
+			if (flavorId == 0)
+				PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_LOST");
+			break;
+		}
 		case FISHING::OutcomeNoBite:
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
 			break;

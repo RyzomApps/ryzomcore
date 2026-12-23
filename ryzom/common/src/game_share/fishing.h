@@ -89,7 +89,10 @@ enum EOutcome
 	OutcomeAborted,
 	OutcomeExpired,
 	/// The cast was valid but no fish took the bait. The session ends at the rolled bite cycle.
-	OutcomeNoBite
+	OutcomeNoBite,
+	/// FI-90: the drill reached its hard time limit with the fish still hooked: a distinct
+	/// timeout loss, appended after OutcomeNoBite (protocol values never renumber).
+	OutcomeTimeout
 };
 
 /// Event returned by CFishingSession::update() and CFishingSession::onAction().
@@ -105,8 +108,15 @@ enum EEvent
 	EventDrillLineStrain,
 	/// FI-73 tension drill: the fish changed its dart direction (shore, neutral or sea).
 	EventDrillDartChanged,
-	/// FI-73 tension drill: the fish is tired enough to land with a reel stroke to the land tension.
-	EventDrillTiredReached
+	/// FI-73 tension drill: the fish is tired enough to land with one reel stroke (FI-90 autocatch).
+	EventDrillTiredReached,
+	/// FI-90: a drill stroke was accepted and its action bar started; further drill clicks are
+	/// refused while the bar runs.
+	EventDrillStrokeStarted,
+	/// FI-90: a drill stroke bar ended and its tension step was applied; the phrase sends the
+	/// DRILL snapshot for it. A stroke that lands or loses the fish reports the outcome event
+	/// instead.
+	EventDrillStrokeCompleted
 };
 
 /// FI-56: effect values collected from the graded action stanzas. Defaults keep the legacy
@@ -192,12 +202,16 @@ struct SConfig
 	float DrillSulkRate; // tension per second toward the sea side (6)
 	float DrillTiredRate; // tiredness per second inside the green band (4)
 	float DrillTiredEnough; // tiredness needed before the fish can land (100)
-	float DrillGreenStart; // green band half-width while not tired enough (15)
-	float DrillGreenFull; // green band half-width once tired enough (100 = full band)
+	float DrillGreenStart; // FI-90: static green band half-width around 50 while not tired (15)
 	sint32 DrillSnapTension; // the line snaps at this tension while not tired enough (100)
 	sint32 DrillSlackTension; // the fish escapes at or below this tension (5)
 	NLMISC::TGameCycle DrillSlackGrace; // ticks at or below the slack tension before escape (5)
-	sint32 DrillLandTension; // a tired fish lands when a reel stroke brings tension here (95)
+	/// FI-90: ticks of one short drill action bar; a stroke applies its tension step at the bar
+	/// end and locks further drill clicks while it runs (15 = 1.5 s).
+	NLMISC::TGameCycle DrillActionTicks;
+	/// FI-90: ticks of the hard drill deadline measured from fight entry, 0 keeps the drill
+	/// unlimited (1200 = 120 s). At expiry the fight ends with OutcomeTimeout.
+	NLMISC::TGameCycle DrillTimeLimitTicks;
 
 	SConfig()
 	    : StrikeWindow(15)
@@ -219,11 +233,11 @@ struct SConfig
 	    , DrillTiredRate(4.0f)
 	    , DrillTiredEnough(100.0f)
 	    , DrillGreenStart(15.0f)
-	    , DrillGreenFull(100.0f)
 	    , DrillSnapTension(100)
 	    , DrillSlackTension(5)
 	    , DrillSlackGrace(5)
-	    , DrillLandTension(95)
+	    , DrillActionTicks(15)
+	    , DrillTimeLimitTicks(0)
 	{
 	}
 };
@@ -482,24 +496,19 @@ NLMISC::TGameCycle fightBudgetTicks(const SConfig &config);
 /**
  * FI-71: expected legacy drill fight duration in ticks for the action bar. Assumes the player
  * answers each window near its midpoint with one pull per remaining stamina. The estimate never
- * exceeds fightBudgetTicks (the worst case) and is 0 when no stamina remains. Unused by the
- * FI-73 tension drill; use drillFightBarEstimateTicks there.
+ * exceeds fightBudgetTicks (the worst case) and is 0 when no stamina remains. The FI-90 tension
+ * drill arms a short action bar per stroke instead of estimating a fight bar, so it does not use
+ * this.
  */
 NLMISC::TGameCycle fightBarEstimateTicks(const SConfig &config, sint32 remainingStamina);
 
-/// FI-73: green band half-width at 'tiredness': DrillGreenStart widened to DrillGreenFull as the
-/// tiredness reaches DrillTiredEnough; both clamped to 0..100.
+/// FI-90: green band half-width at 'tiredness': static DrillGreenStart while the fish is not
+/// tired enough, 100 (whole bar) once it is; clamped to 0..100.
 float drillGreenHalfWidth(const SConfig &config, float tiredness);
 
-/// FI-73: green band edges at 'tiredness': centre 50 +/- the half width, clamped to 0..100.
+/// FI-90: green band edges at 'tiredness': centre 50 +/- the half width, clamped to 0..100;
+/// once tired enough the band is the whole bar 0..100.
 void drillGreenBand(const SConfig &config, float tiredness, float &lo, float &hi);
-
-/**
- * FI-73: expected tension-drill ticks remaining at (tiredness, tension): the ticks to tire the
- * fish (assuming it stays in the green band) plus one reel stroke of pacing when it is tired but
- * not yet at the land tension. 0 when the fish is tired and landable.
- */
-NLMISC::TGameCycle drillFightBarEstimateTicks(const SConfig &config, float tiredness, float tension);
 
 /**
  * FI-76: ticks between the two halves of a mid-fight reel stroke. _Behaviour is a mirror value the
@@ -613,8 +622,8 @@ public:
 
 	/// FI-56 action overload: carries the stanza effect values (strike window/quality, tension
 	/// steps, chum grade) and the stamina gate. With DrillStanzas the bite strike opens the FI-73
-	/// tension drill: Reel raises tension, Give lowers it, both pay the stanza STA, and a tired
-	/// fish lands when Reel brings tension to DrillLandTension.
+	/// tension drill: Reel raises tension, Give lowers it, and a tired fish lands on one accepted
+	/// Reel at its stroke end (FI-90 autocatch, no land tension).
 	SEvent onAction(EAction action, const SActionParams &params, NLMISC::TGameCycle now);
 
 	/// Abort an active session (movement, death, logout, source lost).
@@ -650,10 +659,16 @@ public:
 	float tension() const { return _Tension; }
 	float tiredness() const { return _Tiredness; }
 	EDartDirection dart() const { return _Dart; }
-	/// FI-73: true once the fish is tired enough to land with a reel stroke to the land tension.
+	/// FI-90: true once the fish is tired enough to land with one accepted Reel stroke.
 	bool tiredEnough() const { return _Config.DrillStanzas && _Tiredness >= _Config.DrillTiredEnough; }
-	/// FI-73: green band edges at the current tiredness, for the DRILL impulse snapshot.
+	/// FI-90: green band edges at the current tiredness, for the DRILL impulse snapshot.
 	void greenBand(float &lo, float &hi) const { drillGreenBand(_Config, _Tiredness, lo, hi); }
+	/// FI-90: true while a drill stroke bar runs; further drill clicks are refused while it does.
+	bool drillStrokeRunning(NLMISC::TGameCycle now) const { return _StrokePending && now < _StrokeEndCycle; }
+	/// FI-90: ticks (tenths of a second) left on the drill deadline for the DRILL snapshot;
+	/// saturated to 6000 (the client rejects more), 0 outside the drill or once expired,
+	/// 6000 when the drill has no limit.
+	uint16 drillTimeLeftDs(NLMISC::TGameCycle now) const;
 	/// FI-73: tension near the snap limit while the fish is not tired enough yet (impulse warning).
 	bool snapWarning() const { return _Config.DrillStanzas && !tiredEnough() && _Tension >= (float)(_Config.DrillSnapTension - 10); }
 	/// FI-73: true when the session runs the FI-73 tension drill (false = legacy pull drill).
@@ -675,12 +690,18 @@ private:
 	/// Legacy drill click: accepted pull inside the window, line strain outside it.
 	SEvent onDrillClick(NLMISC::TGameCycle now);
 
-	/// FI-73 tension drill click: Reel raises tension, Give lowers it; a tired fish at the land
-	/// tension lands, a not-yet-tired fish reeled to the snap tension is lost.
+	/// FI-73 tension drill click: Reel or Give starts a FI-90 stroke bar (locked until its end);
+	/// the tension step applies at bar end in resolveStroke().
 	SEvent onDrillAction(EAction action, const SActionParams &params, NLMISC::TGameCycle now);
 
-	/// FI-73 tension drill tick: drift with the dart, tire inside the green band, then the snap,
-	/// slack and auto-land checks. Returns an event when the fight changes state.
+	/// FI-90: a stroke bar ended at 'now': apply its tension step and check snap and slack; a
+	/// tired Reel lands the fish (autocatch). Returns the stroke's outcome or completion event.
+	SEvent resolveStroke(NLMISC::TGameCycle now);
+
+	/// FI-73 tension drill tick: drift with the dart, tire inside the green band, then the snap
+	/// and slack checks. Returns an event when the fight changes state. FI-90: once the fish is
+	/// tired enough the drift and snap/slack checks stop; the deadline check in update() decides
+	/// the fight's end.
 	SEvent advanceDrill(NLMISC::TGameCycle ticks, NLMISC::TGameCycle now);
 
 	/// FI-73: re-roll the dart direction (deterministic LCG) and set the next dart end cycle.
@@ -715,6 +736,13 @@ private:
 	uint32 _DartRoll;
 	NLMISC::TGameCycle _DrillTickCycle;
 	NLMISC::TGameCycle _SlackCycle;
+
+	// FI-90 drill stroke and deadline state.
+	bool _StrokePending;
+	EAction _StrokeAction;
+	sint32 _StrokeStep;
+	NLMISC::TGameCycle _StrokeEndCycle;
+	NLMISC::TGameCycle _DrillEndCycle;
 };
 }
 
