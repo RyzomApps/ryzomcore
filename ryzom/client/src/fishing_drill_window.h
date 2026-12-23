@@ -36,7 +36,7 @@ struct SFishingDrillSnapshot
 	float GreenLo; // green band left edge 0..100
 	float GreenHi; // green band right edge 0..100
 	uint16 TimeLeftDs; // remaining drill time in tenths of a second, 0..6000 (FI-91)
-	bool TimeLeftKnown; // false for a legacy body without the trailing timeLeftDs field
+	bool TimeLeftKnown; // true for every accepted body (FI-102: timeLeftDs is mandatory)
 	uint8 TitleClass; // size class * 3 + behaviour class, 0..8
 	bool TiredEnough; // the fish can be landed now
 	bool DartShore; // fish runs rod side: give line
