@@ -62,11 +62,11 @@ extern CGenericXmlMsgHeaderManager GenericMsgManager;
 /*
  * Stage 1 tuning variables. Times are in seconds on the 100 ms game tick.
  */
-CVariable<float> FishingBiteMinDelay("egs", "FishingBiteMinDelay", "Fishing: minimum delay before a bite (seconds)", 3.0f, 0, true);
-CVariable<float> FishingBiteMaxDelay("egs", "FishingBiteMaxDelay", "Fishing: maximum delay before a bite (seconds)", 8.0f, 0, true);
+CVariable<float> FishingBiteMinDelay("egs", "FishingBiteMinDelay", "Fishing: minimum delay before a bite (seconds)", 8.0f, 0, true);
+CVariable<float> FishingBiteMaxDelay("egs", "FishingBiteMaxDelay", "Fishing: maximum delay before a bite (seconds)", 20.0f, 0, true);
 CVariable<float> FishingStrikeWindow("egs", "FishingStrikeWindow", "Fishing: strike window after the bite (seconds)", 1.5f, 0, true);
 CVariable<float> FishingStrikeSlack("egs", "FishingStrikeSlack", "Fishing: extra time accepted for network latency (seconds)", 0.3f, 0, true);
-CVariable<float> FishingMaxDuration("egs", "FishingMaxDuration", "Fishing: hard upper limit of one fishing action (seconds)", 30.0f, 0, true);
+CVariable<float> FishingMaxDuration("egs", "FishingMaxDuration", "Fishing: hard upper limit of one fishing action (seconds)", 60.0f, 0, true);
 CVariable<sint32> FishingFocusCost("egs", "FishingFocusCost", "Fishing: focus cost of one cast", 10, 0, true);
 CVariable<float> FishingRange("egs", "FishingRange", "Fishing: extra interaction range around a spot (metres)", 3.0f, 0, true);
 CVariable<string> FishingRodSheets("egs", "FishingRodSheets", "Fishing: optional comma separated extra rod item sheets (in addition to HARVEST_TOOL items with the fishing skill SFI)", string(), 0, true);
@@ -82,7 +82,7 @@ CVariable<float> FishingBiteChanceBaitQualityBonus("egs", "FishingBiteChanceBait
 CVariable<float> FishingQualitySkillRatio("egs", "FishingQualitySkillRatio", "Fishing: fish quality bonus as a ratio of the fishing skill value", 0.2f, 0, true);
 CVariable<float> FishingXPFactor("egs", "FishingXPFactor", "Fishing: XP factor of one landed catch", 5.0f, 0, true);
 CVariable<float> FishingRodWearFactor("egs", "FishingRodWearFactor", "Fishing: wear of the rod per landed catch (legacy root-only phrase)", 1.0f, 0, true);
-CVariable<float> FishingFocusDrainSeconds("egs", "FishingFocusDrainSeconds", "Fishing: seconds a cast's FOCUS budget takes to drain while waiting", 8.0f, 0, true);
+CVariable<float> FishingFocusDrainSeconds("egs", "FishingFocusDrainSeconds", "Fishing: seconds a cast's FOCUS budget takes to drain while waiting", 40.0f, 0, true);
 CVariable<float> FishingFocusRefundRatio("egs", "FishingFocusRefundRatio", "Fishing: share of the drained cast FOCUS refunded on a landed catch (0..1)", 0.25f, 0, true);
 CVariable<string> FishingMethodProfiles("egs", "FishingMethodProfiles",
     "Fishing: cast method profiles as 'method:focusDrainFactor:biteDelayFactor:windowFactor:progressFactor:qualityBias' entries separated by ';' (method: float|bottom|lure or 1|2|3)",
