@@ -40,6 +40,12 @@ NLMISC::CVariable<float> FishingBiteFxSeconds("client", "FishingBiteFxSeconds",
     "Fishing: how long the client keeps the bite FX (seconds)",
     4.0f, 0, true);
 
+// FI-87: the spot ring itself is the same ripple FX at scale 1.0, so a bite ripple at the authored
+// size was indistinguishable from the always-on ring. Enlarge the one-shot bite pulse.
+NLMISC::CVariable<float> FishingBiteFxScale("client", "FishingBiteFxScale",
+    "Fishing: uniform scale of the bite ripple (1 = as authored, the spot ring uses 1.0)",
+    2.0f, 0, true);
+
 /*
  * msg.xml FISHING:BITE (EGS CFishingPhrase::sendBiteFx): two sint32, the spot position in millimetres.
  * The height is the user's own: the server only sends the impulse to a character fishing in that spot,
@@ -76,9 +82,13 @@ void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 	else
 		waterZ = UserEntity->pos().z;
 
+	float scale = FishingBiteFxScale.get();
+	if (scale < 0.01f)
+		scale = 0.01f;
+	fx.setScale(scale, scale, scale);
 	fx.setClusterSystem(UserEntity->getClusterSystem());
 	fx.setPos(CVector((float)x / 1000.0f, (float)y / 1000.0f, waterZ));
 
-	nlinfo("FI-55: bite ripple at the fishing spot (%.1f, %.1f), z %.2f, FX '%s'",
-	    (float)x / 1000.0f, (float)y / 1000.0f, waterZ, fxName.c_str());
+	nlinfo("FI-55: bite ripple at the fishing spot (%.1f, %.1f), z %.2f, FX '%s', scale %.2f",
+	    (float)x / 1000.0f, (float)y / 1000.0f, waterZ, fxName.c_str(), scale);
 }
