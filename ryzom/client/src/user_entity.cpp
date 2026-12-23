@@ -2576,21 +2576,42 @@ void CUserEntity::snapToGround()
 
 	if (!stationaryAction || !samePlace)
 	{
-		// FI-79: an idle frame in which the incoming height and the snap answer agree is the
-		// character visibly standing at that place. Only such a height may arm the guard: the
-		// snap alone is bistable at a fishing shore (FI-70 measured -0.53 and 1.65 at one place)
-		// and the terrain mean answers the surface sheet PACS picked, not the ground (above).
-		if (!moving && !actionBehaviour && std::fabs(standZ - snapZ) <= 0.3f)
+		// FI-111: the arm branch must not take the sunk shore snap either. Idle frames at a
+		// fishing spot delivered stand -0.78 / snap -0.78 while PACS, final and terrain mean
+		// answered 1.00; those frames captured -0.78 as the settled stand and the next cast
+		// held it. Only arm on a height that agrees with the terrain mean, and reject a settled
+		// value that no longer does.
+		float pacsZ = standZ, finalZ = standZ, meanZ = standZ, waterZ = 0.0f;
+		bool onWater = false, interior = false;
+		if (_Primitive && GR)
+		{
+			UGlobalPosition gPos;
+			_Primitive->getGlobalPosition(gPos, dynamicWI);
+			const NLMISC::CVector gVect = GR->getGlobalPosition(gPos);
+			const NLMISC::CVectorD finalVect = _Primitive->getFinalPosition(dynamicWI);
+			pacsZ = gVect.z;
+			finalZ = (float)finalVect.z;
+			meanZ = GR->getMeanHeight(gPos);
+			interior = GR->isInterior(gPos);
+			onWater = GR->isWaterPosition(gPos, waterZ);
+		}
+		const bool standOnGround = std::fabs(standZ - meanZ) <= 0.3f;
+		if (!moving && !actionBehaviour && !onWater && standOnGround
+		    && std::fabs(standZ - snapZ) <= 0.3f)
 		{
 			settledZ = standZ;
 			settledPos = pos();
 			settledAt = now;
 			settledValid = true;
 		}
+		if (settledValid && std::fabs(settledZ - meanZ) > 0.3f)
+			settledValid = false;
 		guardZ = snapZ;
 		if (settledValid && now - settledAt <= 30000
 		    && CVectorD(pos().x - settledPos.x, pos().y - settledPos.y, 0.0).norm() < 1.0)
 			guardZ = settledZ;
+		else if (!onWater && standOnGround && std::fabs(snapZ - meanZ) > 0.3f)
+			guardZ = standZ;
 		guardPos = pos();
 		guardArmedAt = now;
 		guardValid = true;
@@ -2602,10 +2623,11 @@ void CUserEntity::snapToGround()
 		if (VerboseAnimUser && actionBehaviour && now - lastGuardLog > 2000)
 		{
 			lastGuardLog = now;
-			nlinfo("UE:snapToGround: FI-36 stand guard %s (moving %.2f, key %d, behaviour %d, in %.2f, snap %.2f, settled %.2f age %lds, guard %.2f)",
+			nlinfo("UE:snapToGround: FI-36 stand guard %s (moving %.2f, key %d, behaviour %d, in %.2f, snap %.2f, settled %.2f age %lds, guard %.2f, pacs %.2f, final %.2f, mean %.2f, onWater %d, interior %d)",
 			    moving || !ClientCfg.FishingStandGuard ? "disarmed" : "rearmed", speed(),
 			    ClientCfg.FishingStandGuard ? 1 : 0, (int)_CurrentBehaviour.Behaviour, standZ, snapZ,
-			    settledZ, settledValid ? (long)((now - settledAt) / 1000) : -1L, guardZ);
+			    settledZ, settledValid ? (long)((now - settledAt) / 1000) : -1L, guardZ, pacsZ, finalZ,
+			    meanZ, onWater ? 1 : 0, interior ? 1 : 0);
 		}
 	}
 	else
