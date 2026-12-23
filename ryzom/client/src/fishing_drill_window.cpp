@@ -77,6 +77,7 @@ void CFishingDrillWindow::onDrillSnapshot(const SFishingDrillSnapshot &snapshot)
 		_Current = snapshot;
 		_PrevStamp = now;
 		_Stamp = now;
+		clearLanded();
 		_ShownTired = snapshot.TiredEnough;
 		_ShownSnap = snapshot.SnapWarning;
 		nlinfo("FI-74: drill proof - window opened, fish title class %u",
@@ -130,6 +131,13 @@ void CFishingDrillWindow::onLanded(uint16 quality, uint8 titleClass)
 	_LandedQuality = quality;
 	_LandedTitleClass = titleClass;
 	_LandedStamp = NLMISC::CTime::getLocalTime();
+}
+
+void CFishingDrillWindow::clearLanded()
+{
+	_LandedQuality = 0;
+	_LandedTitleClass = 0;
+	_LandedStamp = 0;
 }
 
 bool CFishingDrillWindow::isActive() const
@@ -197,12 +205,12 @@ void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse)
 		impulse.serial(titleClass);
 
 		// FI-90 appends uint16 timeLeftDs (tenths, 0..6000). Bodies without any trailing bits are
-		// the old 10-byte DRILL body and stay readable with an unknown timer; a partial trailing
-		// field is malformed and rejected.
+		// the old 10-byte DRILL body and stay readable with an unknown timer; partial or extra
+		// trailing bits are malformed and rejected.
 		uint16 timeLeftDs = 0;
 		bool timeLeftKnown = false;
 		const sint32 remainingBits = (sint32)impulse.length() * 8 - impulse.getPosInBit();
-		if (remainingBits >= 16)
+		if (remainingBits == 16)
 		{
 			impulse.serial(timeLeftDs);
 			if (timeLeftDs > 6000)

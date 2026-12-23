@@ -110,8 +110,19 @@ CVariable<std::string> FishingDrillFishIconSea("client", "FishingDrillFishIconSe
 namespace {
 
 // Geometry of fishing_drill.xml. Keep in sync with the template.
-const sint32 GaugeWidth = 180;
-const sint32 FightBarWidth = 320;
+const sint32 GaugeWidth = 228;
+const sint32 FightBarWidth = 336;
+const sint32 FishMarkerWidth = 12;
+
+// Drill snapshot fields are validated by the impulse reader; clamp again for interpolation.
+float clampDrillPercent(float value)
+{
+	if (value < 0.0f)
+		return 0.0f;
+	if (value > 100.0f)
+		return 100.0f;
+	return value;
+}
 
 // Ripple and splash layers of the cast impact ride the water surface (same z bias as the spot ring).
 const float ImpactZBias = 0.2f;
@@ -200,6 +211,9 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 {
 	(void)method;
 
+	// a new cast dismisses a still visible landed catch display
+	FishingDrillWindow.clearLanded();
+
 	// travel from the caster to the accepted spot
 	if (UserEntity == nullptr)
 		return;
@@ -210,7 +224,6 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 	_TravelTo.z = _TravelWaterZKnown ? _TravelWaterZ : _TravelFrom.z;
 
 	_TravelElapsed = 0.f;
-	_CatchPlayed = false;
 
 	// the layers are cfg switches: with travel, splash, ripple and sound all empty nothing plays
 	const bool splash = !FishingCastSplashFxName.get().empty();
@@ -314,37 +327,54 @@ void CFishingPresentation::drawDrill()
 
 	if (_TensionFill != nullptr)
 	{
-		_TensionFill->setW((sint32)(s.Tension / 100.0f * GaugeWidth));
+		const float tension = clampDrillPercent(s.Tension);
+		_TensionFill->setWAndInvalidateCoords((sint32)(tension / 100.0f * GaugeWidth));
 		_TensionFill->setColor(s.SnapWarning ? CRGBA(210, 70, 60, 255) : CRGBA(255, 255, 255, 255));
 	}
 	if (_TiredFill != nullptr)
 	{
-		_TiredFill->setW((sint32)(s.Tiredness / 100.0f * GaugeWidth));
+		_TiredFill->setWAndInvalidateCoords(
+		    (sint32)(clampDrillPercent(s.Tiredness) / 100.0f * GaugeWidth));
 		_TiredFill->setColor(s.TiredEnough ? CRGBA(214, 170, 40, 255) : CRGBA(255, 255, 255, 255));
 	}
 	if (_GreenBand != nullptr)
 	{
 		if (s.TiredEnough)
 		{
-			_GreenBand->setX(0);
-			_GreenBand->setW(FightBarWidth);
+			_GreenBand->setXAndInvalidateCoords(0);
+			_GreenBand->setWAndInvalidateCoords(FightBarWidth);
 		}
 		else
 		{
-			_GreenBand->setX((sint32)(s.GreenLo / 100.0f * FightBarWidth));
-			_GreenBand->setW((sint32)((s.GreenHi - s.GreenLo) / 100.0f * FightBarWidth));
+			const float greenLo = clampDrillPercent(s.GreenLo);
+			const float greenHi = clampDrillPercent(s.GreenHi);
+			sint32 x = (sint32)(greenLo / 100.0f * FightBarWidth);
+			sint32 w = (sint32)((greenHi > greenLo ? greenHi - greenLo : 0.0f) / 100.0f * FightBarWidth);
+			if (x < 0)
+				x = 0;
+			if (x > FightBarWidth)
+				x = FightBarWidth;
+			if (w > FightBarWidth - x)
+				w = FightBarWidth - x;
+			_GreenBand->setXAndInvalidateCoords(x);
+			_GreenBand->setWAndInvalidateCoords(w);
 		}
 	}
 	if (_Fish != nullptr)
 	{
 		// tension 100 sits shore side (left edge), 0 sits sea side (right edge)
-		_Fish->setX((sint32)((1.0f - s.Tension / 100.0f) * FightBarWidth));
+		const float tension = clampDrillPercent(s.Tension);
+		sint32 x = (sint32)((1.0f - tension / 100.0f) * (FightBarWidth - FishMarkerWidth));
+		if (x < 0)
+			x = 0;
+		if (x > FightBarWidth - FishMarkerWidth)
+			x = FightBarWidth - FishMarkerWidth;
+		_Fish->setXAndInvalidateCoords(x);
 		const std::string tex = s.DartShore ? FishingDrillFishIconShore.get()
 		    : s.DartSea
 		    ? FishingDrillFishIconSea.get()
 		    : std::string();
-		if (!tex.empty())
-			_Fish->setTexture(tex);
+		_Fish->setTexture(tex.empty() ? "blank.tga" : tex);
 	}
 }
 
@@ -367,7 +397,16 @@ void CFishingPresentation::updateWindowVisibility()
 	uint16 quality = 0;
 	uint8 titleClass = 0;
 	if (FishingDrillWindow.landedResult(quality, titleClass))
+	{
+		// a direct-landing strike never had a drill snapshot: open the window for the catch result
+		if (!_WindowShown && findWindow())
+		{
+			_Window->setActive(true);
+			_WindowShown = true;
+			nlinfo("FI-74: drill window shown");
+		}
 		return; // keep the window open while the catch result is shown
+	}
 
 	if (_WindowShown)
 	{
@@ -427,7 +466,10 @@ void CFishingPresentation::updateLanded()
 	uint16 quality = 0;
 	uint8 titleClass = 0;
 	if (!FishingDrillWindow.landedResult(quality, titleClass))
+	{
+		_CatchPlayed = false;
 		return;
+	}
 	if (_CatchPlayed)
 		return;
 
