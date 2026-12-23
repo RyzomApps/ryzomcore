@@ -1494,7 +1494,8 @@ void CFishingPhrase::sendDrillImpulse(CCharacter *player, bool finalSnapshot)
 	if (_Session.snapWarning())
 		flags |= 8;
 	uint8 titleClass = titleClassForCatch(_FightFishSheet);
-	// FI-90: ticks left on the drill deadline (tenths of a second); 65535 = no limit.
+	// FI-90: tenths of a second left on the drill deadline; drillTimeLeftDs saturates at 6000,
+	// which stands for a drill without a limit (msg.xml FISHING:DRILL, client agrees on 6000).
 	uint16 timeLeftDs = _Session.drillTimeLeftDs(CTickEventHandler::getGameCycle());
 
 	bms.serial(tension);
