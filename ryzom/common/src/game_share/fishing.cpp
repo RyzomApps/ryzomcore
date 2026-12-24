@@ -932,6 +932,24 @@ uint16 applyBandQuality(sint32 natural, sint32 strikeBonus, sint32 bandMin, sint
 	return capCatchQuality(quality, rodQuality);
 }
 
+uint16 catchQualityForEntry(const SCatchQualityInputs &inputs, sint32 entryLevel)
+{
+	sint32 natural = entryLevel;
+	if (natural == 0)
+		natural = inputs.SkillValue;
+	natural += inputs.SkillQuality;
+	return applyBandQuality(natural + inputs.ChumBonus, inputs.StrikeBonus + inputs.MethodBias + inputs.BaitBias, inputs.BandMin, inputs.BandMax, inputs.RodQuality);
+}
+
+uint32 catchStackRoom(sint32 requestedQuality, sint32 existingQuality, uint32 existingStackSize, uint32 maxStackSize)
+{
+	if (requestedQuality < 0 || requestedQuality != existingQuality)
+		return 0;
+	if (existingStackSize >= maxStackSize)
+		return 0;
+	return maxStackSize - existingStackSize;
+}
+
 sint32 focusDrainForTicks(sint32 budget, float methodFactor, float drainSeconds, NLMISC::TGameCycle elapsedTicks)
 {
 	if (budget <= 0 || elapsedTicks == 0 || !(methodFactor > 0.0f) || !(drainSeconds > 0.0f))

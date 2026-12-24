@@ -1083,6 +1083,33 @@ TEST(FishingQualityBand, ApplyBandClampsThenCapsAtRodQuality)
 	EXPECT_EQ((uint16)250, applyBandQuality(999, 0, 1, 999, 0));
 }
 
+TEST(FishingCatchQuality, SharedFormulaAppliesSkillChumStrikeAndBand)
+{
+	SCatchQualityInputs inputs;
+	inputs.SkillValue = 30;
+	inputs.SkillQuality = 10;
+	inputs.ChumBonus = 5;
+	inputs.StrikeBonus = 15;
+	inputs.MethodBias = 20;
+	inputs.BaitBias = 10;
+	inputs.BandMin = 51;
+	inputs.BandMax = 100;
+	inputs.RodQuality = 0;
+	EXPECT_EQ((uint16)90, catchQualityForEntry(inputs, 0)); // entry level 0 uses SkillValue
+	EXPECT_EQ((uint16)90, catchQualityForEntry(inputs, 30));
+	EXPECT_EQ((uint16)100, catchQualityForEntry(inputs, 80)); // band max clamps 140
+	inputs.RodQuality = 80;
+	EXPECT_EQ((uint16)80, catchQualityForEntry(inputs, 0)); // rod quality cap
+}
+
+TEST(FishingBagRoom, StackAcceptsOnlySameQualityWithCapacity)
+{
+	EXPECT_EQ((uint32)4, catchStackRoom(75, 75, 95, 99)); // exact quality stack has room
+	EXPECT_EQ((uint32)0, catchStackRoom(75, 50, 10, 99)); // wrong quality has no room
+	EXPECT_EQ((uint32)0, catchStackRoom(75, 75, 99, 99)); // full stack has no room
+	EXPECT_EQ((uint32)0, catchStackRoom(-1, 75, 10, 99)); // unknown quality never matches
+}
+
 TEST(FishingFocus, DrainAndRefundMath)
 {
 	EXPECT_EQ(0, focusDrainForTicks(20, 1.0f, 8.0f, 0));

@@ -1922,41 +1922,52 @@ static bool bagHasItemRoom(const CInventoryBase *bag, const CSheetId &itemSheet,
 			continue;
 		if (existing->getSheetId() != itemSheet)
 			continue;
-		if (quality >= 0 && (sint32)existing->quality() != quality)
-			continue;
-		if (existing->getStackSize() < existing->getMaxStackSize())
-			room += existing->getMaxStackSize() - existing->getStackSize();
+		room += FISHING::catchStackRoom(quality, (sint32)existing->quality(), existing->getStackSize(), existing->getMaxStackSize());
 	}
 	return room >= quantity;
 }
 
 /*
- * Roll and grant the fish of the rolled loot set into the player's bag. The rod caps the landed
- * quality like a forage tool caps the harvested material; the strike grade, method (FI-58),
- * bait (FI-63) and chum (FI-57) bonuses apply before the cast band clamp and the rod cap.
- * Returns the fish that really went into the bag (sheet, quality); 'bestQuality' is the highest
- * granted quality and 'bagFull' reports a full bag breaking the roll. Empty means nothing landed.
+ * FI-120: inputs of the landed-quality roll, built once from the cast state and rod. The rod
+ * caps the landed quality like a forage tool caps the harvested material; the strike grade,
+ * method (FI-58), bait (FI-63) and chum (FI-57) bonuses apply before the cast band clamp and the
+ * rod cap. The full-bag pre-check and grantCatch use the same inputs so stock cannot be
+ * consumed for a fish that will not fit.
  */
-vector<pair<CSheetId, sint32>> CFishingPhrase::grantCatch(CCharacter *player, const CInventoryBase *bag, const CStaticLootSet &lootSet, const CGameItemPtr &rod, sint32 &bestQuality, bool &bagFull)
+FISHING::SCatchQualityInputs CFishingPhrase::catchQualityInputs(const CGameItemPtr &rod) const
 {
-	bestQuality = 0;
-	bagFull = false;
-	vector<pair<CSheetId, sint32>> landedFish;
-
-	const uint16 rodQuality = (rod != 0) ? rod->quality() : (uint16)0;
-	const sint32 methodBias = _Legacy ? 0 : _MethodProfile.QualityBias;
+	FISHING::SCatchQualityInputs inputs;
+	inputs.RodQuality = (rod != 0) ? rod->quality() : (uint16)0;
+	inputs.SkillValue = _SkillValue;
+	inputs.MethodBias = _Legacy ? 0 : _MethodProfile.QualityBias;
 
 	// FI-57: quality bonus of the chum captured at cast time, capped at FishingChumMax.
 	const sint32 chumMax = std::min(std::max(FishingChumMax.get(), (sint32)1), (sint32)250);
-	const sint32 chumBonus = std::min(FISHING::chumQualityBonus(_ChumPowerAtCast, clampedFloat(FishingChumQualityBonus.get(), 0.0f, 250.0f)), chumMax);
+	inputs.ChumBonus = std::min(FISHING::chumQualityBonus(_ChumPowerAtCast, clampedFloat(FishingChumQualityBonus.get(), 0.0f, 250.0f)), chumMax);
 
 	// FI-63: quality bias of the bait captured at cast time, on the method QualityBias route.
-	const sint32 baitBias = FISHING::baitQualityBias(_BaitQualityAtCast, clampedFloat(FishingBaitQualityBias.get(), 0.0f, 250.0f));
+	inputs.BaitBias = FISHING::baitQualityBias(_BaitQualityAtCast, clampedFloat(FishingBaitQualityBias.get(), 0.0f, 250.0f));
 
 	// The skill quality ratio is clamped and checked before the cast, so a NaN or extreme CVar
 	// can neither overflow the cast nor produce an undefined sint32 value.
 	const float qualityRatio = clampedFloat(FishingQualitySkillRatio.get(), 0.0f, 250.0f);
-	const sint32 skillQuality = std::isfinite(qualityRatio) ? (sint32)(qualityRatio * (float)_SkillValue) : 0;
+	inputs.SkillQuality = std::isfinite(qualityRatio) ? (sint32)(qualityRatio * (float)_SkillValue) : 0;
+	inputs.StrikeBonus = _Session.strikeQualityBonus();
+	inputs.BandMin = _BandMin;
+	inputs.BandMax = _BandMax;
+	return inputs;
+}
+
+/*
+ * Roll and grant the fish of the rolled loot set into the player's bag. Returns the fish that
+ * really went into the bag (sheet, quality); 'bestQuality' is the highest granted quality and
+ * 'bagFull' reports a full bag breaking the roll. Empty means nothing landed.
+ */
+vector<pair<CSheetId, sint32>> CFishingPhrase::grantCatch(CCharacter *player, const CInventoryBase *bag, const CStaticLootSet &lootSet, const FISHING::SCatchQualityInputs &qualityInputs, sint32 &bestQuality, bool &bagFull)
+{
+	bestQuality = 0;
+	bagFull = false;
+	vector<pair<CSheetId, sint32>> landedFish;
 
 	for (uint32 i = 0; i < (uint32)lootSet.ItemLoot.size(); ++i)
 	{
@@ -1975,15 +1986,8 @@ vector<pair<CSheetId, sint32>> CFishingPhrase::grantCatch(CCharacter *player, co
 			continue;
 		}
 
-		// Quality: the quality written on the spot, or the angler's skill when the spot leaves it
-		// open, plus the skill bonus; then the strike grade bonus, the method quality bias (FI-58),
-		// the bait quality bias (FI-63), the cast band clamp and the rod cap (FI-56). Landing a
-		// better fish than your skill is what pays, as in foraging.
-		sint32 natural = (sint32)entry.Level;
-		if (natural == 0)
-			natural = (sint32)_SkillValue;
-		natural += skillQuality;
-		const sint32 quality = (sint32)FISHING::applyBandQuality(natural + chumBonus, _Session.strikeQualityBonus() + methodBias + baitBias, _BandMin, _BandMax, rodQuality);
+		// FI-120: one shared quality roll for the full-bag pre-check and the grant.
+		const sint32 quality = (sint32)FISHING::catchQualityForEntry(qualityInputs, (sint32)entry.Level);
 
 		if (!bagHasItemRoom(bag, itemSheet, quality, entry.Quantity))
 		{
@@ -2027,8 +2031,8 @@ void CFishingPhrase::refundCastFocus(CCharacter *player)
 
 /*
  * The strike landed: roll the loot table of the spot, put the fish in the bag, take it out of the
- * stock, report the XP and wear the rod. Free bag slots are checked before the roll, so an
- * encumbered player costs no stock and no loot.
+ * stock, report the XP and wear the rod. Exact bag room is checked before stock is consumed, so
+ * an encumbered player costs no stock and no loot.
  */
 void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 {
@@ -2066,12 +2070,16 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 		return;
 	}
 
-	// FI-111: a full bag can still accept a fish that stacks into an existing stack, so the
-	// pre-roll check accepts any set entry with stack room (quality is known only after the roll).
+	const FISHING::SCatchQualityInputs qualityInputs = catchQualityInputs(rod);
+
+	// FI-111/FI-120: a full bag can still accept a fish that stacks into an existing stack, but
+	// only at the exact quality the roll will grant. Use the same inputs as grantCatch before
+	// consuming stock so a mismatching stack cannot cost the spot a fish. grantCatch stops at
+	// the first usable entry, so that entry alone decides whether anything can land.
 	if (bag->getFreeSlotCount() == 0)
 	{
 		bool anyRoom = false;
-		for (uint32 i = 0; i < (uint32)lootSet->ItemLoot.size() && !anyRoom; ++i)
+		for (uint32 i = 0; i < (uint32)lootSet->ItemLoot.size(); ++i)
 		{
 			const CStaticLootSet::SItemLoot &entry = lootSet->ItemLoot[i];
 			if (entry.Item.find(".sitem") == string::npos)
@@ -2079,7 +2087,9 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 			const CSheetId entrySheet(entry.Item);
 			if (entrySheet == CSheetId::Unknown)
 				continue;
-			anyRoom = bagHasItemRoom(bag, entrySheet, -1, entry.Quantity);
+			const sint32 quality = (sint32)FISHING::catchQualityForEntry(qualityInputs, (sint32)entry.Level);
+			anyRoom = bagHasItemRoom(bag, entrySheet, quality, entry.Quantity);
+			break;
 		}
 		if (!anyRoom)
 		{
@@ -2098,7 +2108,7 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 
 	sint32 bestQuality = 0;
 	bool bagFull = false;
-	const vector<pair<CSheetId, sint32>> landedFish = grantCatch(player, bag, *lootSet, rod, bestQuality, bagFull);
+	const vector<pair<CSheetId, sint32>> landedFish = grantCatch(player, bag, *lootSet, qualityInputs, bestQuality, bagFull);
 	if (landedFish.empty())
 	{
 		// Nothing landed: the bag was full, or every entry of the set was unusable.

@@ -167,9 +167,11 @@ private:
 
 	/// FI-56: refund a share of the drained cast focus on a landed catch, capped at max focus.
 	void refundCastFocus(CCharacter *player);
+	/// FI-120: build the landed-quality roll inputs once from the cast state and rod.
+	FISHING::SCatchQualityInputs catchQualityInputs(const CGameItemPtr &rod) const;
 	/// Roll the loot entries of a landed catch into the player's bag; returns the granted fish
 	/// (sheet, quality), sets bestQuality and bagFull; empty means nothing landed.
-	std::vector<std::pair<NLMISC::CSheetId, sint32>> grantCatch(CCharacter *player, const CInventoryBase *bag, const CStaticLootSet &lootSet, const CGameItemPtr &rod, sint32 &bestQuality, bool &bagFull);
+	std::vector<std::pair<NLMISC::CSheetId, sint32>> grantCatch(CCharacter *player, const CInventoryBase *bag, const CStaticLootSet &lootSet, const FISHING::SCatchQualityInputs &qualityInputs, sint32 &bestQuality, bool &bagFull);
 
 	/// Chance that a fish takes the bait on this cast: CVar base plus skill and spot richness
 	/// bonuses, multiplied by the stage-4 condition factors, clamped to 0..1.
@@ -182,7 +184,7 @@ private:
 
 	/// A landed catch: claim the spot stock, roll the loot set, put the fish in the bag, report
 	/// the XP and wear the rod. Refused without a catch when the stock is empty, the rod is gone
-	/// or the bag has no free slot.
+	/// or the bag has no room for the exact catch quality.
 	void landCatch(CCharacter *player, CFishingSpot *spot);
 
 	/// Map one session event to its chat message, loot grant or fight message (shared by update()
