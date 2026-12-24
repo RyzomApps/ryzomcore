@@ -95,6 +95,13 @@ CVariable<float> FishingCatchSplashSeconds("client", "FishingCatchSplashSeconds"
     "Fishing: duration of the landed catch splash (seconds)",
     1.2f, 0, true);
 
+// Owner finding 2026-12-24: the catch splash reuses the cast burst asset at full authored
+// scale (about eight times the cast splash). Scale it like FishingCastSplashScale; clamp the
+// floor to 0.01 so a misconfigured cfg cannot collapse the burst.
+CVariable<float> FishingCatchSplashScale("client", "FishingCatchSplashScale",
+    "Fishing: uniform scale of the landed catch splash (1 = as authored)",
+    0.12f, 0, true);
+
 // FI-91: the drill timer turns red at or below this many seconds left (clamped >= 0).
 CVariable<float> FishingDrillTimeWarnSeconds("client", "FishingDrillTimeWarnSeconds",
     "Fishing: show the drill timer red at or below this many seconds left",
@@ -651,10 +658,14 @@ void CFishingPresentation::updateLanded()
 	_ShownLandedQuality = quality;
 	_ShownLandedTitleClass = titleClass;
 
+	float catchSplashScale = FishingCatchSplashScale.get();
+	if (catchSplashScale < 0.01f)
+		catchSplashScale = 0.01f;
+
 	// the landed body carries no coordinates: splash at the spot of the last accepted cast
 	if (_CastSpotKnown)
 		playFx(FishingCatchSplashFxName.get(), FishingCatchSplashSeconds.get(),
-		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z + ImpactZBias), "catch splash");
+		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z + ImpactZBias), "catch splash", catchSplashScale);
 
 	if (findWindow())
 	{
@@ -669,7 +680,7 @@ void CFishingPresentation::updateLanded()
 		if (_Cue != nullptr)
 			_Cue->setText(i18nText("uiFishingLandedQuality", "Fish landed - quality") + " " + toString((uint32)quality));
 	}
-	nlinfo("FI-74: catch display, quality %u, title class %u", (uint32)quality, (uint32)titleClass);
+	nlinfo("FI-74: catch display, quality %u, title class %u, splash scale %.2f", (uint32)quality, (uint32)titleClass, catchSplashScale);
 }
 
 void CFishingPresentation::update()
