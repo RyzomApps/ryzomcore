@@ -1752,6 +1752,11 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 		break;
 
 	case FISHING::EventDrillDartChanged:
+		// FI-113: the bite bar ends at the strike deadline. In the action-stanza drill the
+		// window stays idle between strokes, so clear the leftover bite bar once on entry;
+		// later dart rolls must not cancel a running stroke bar.
+		if (!_DrillStarted && _Session.usesActionStanzas() && player != NULL)
+			player->clearCurrentAction();
 		rearmFightBar(player); // FI-71: the fight gets its own bar (guarded on _DrillStarted)
 		_DrillStarted = true;
 		// FI-73 chat flavor names the stanza the dart needs: a fish running toward the rod side
