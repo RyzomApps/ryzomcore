@@ -2510,6 +2510,24 @@ double CUserEntity::getMaxSpeed()	const // virtual
 //	return ClientCfg.Run * _SpeedFactor.getValue();
 }// getMaxSpeed //
 
+// FI-118 (owner report 2026-12-24): the arm branch of snapToGround fell back to the shore snap.
+// Idle frames at a fishing spot after the settled window expired, and on a fresh login, carried
+// stand -0.78 / snap -0.78 while PACS, final and the terrain mean answered 1.00; the guard armed
+// on -0.78 and the next cast held the character below the visible floor. Arm on a terrain
+// consensus instead: when PACS, final and the terrain mean agree with each other and BOTH height
+// answers the entity itself reports sit sunk below that consensus, arm on the consensus. The
+// lifted-stand case of FI-79 (stand at the consensus, only the snap below it) must not arm there,
+// and neither may a place without a consensus: there the collision answer stays.
+static float chooseTerrainAgreedStandZ(float standZ, float snapZ, float pacsZ, float finalZ,
+    float meanZ, bool interior, bool onWater)
+{
+	if (interior || onWater)
+		return snapZ;
+	const bool tripleAgrees = std::fabs(pacsZ - meanZ) <= 0.3f && std::fabs(finalZ - meanZ) <= 0.3f;
+	if (tripleAgrees && standZ < meanZ - 0.3f && snapZ < meanZ - 0.3f)
+		return meanZ;
+	return snapZ;
+}
 
 //-----------------------------------------------
 // snapToGround :
@@ -2595,23 +2613,25 @@ void CUserEntity::snapToGround()
 			interior = GR->isInterior(gPos);
 			onWater = GR->isWaterPosition(gPos, waterZ);
 		}
-		const bool standOnGround = std::fabs(standZ - meanZ) <= 0.3f;
-		if (!moving && !actionBehaviour && !onWater && standOnGround
-		    && std::fabs(standZ - snapZ) <= 0.3f)
+		// FI-118: arm on the terrain-agreed height and remember it as the settled stand, so an
+		// expired settled window or a fresh login cannot re-arm the sunk shore snap. The old
+		// branch captured settled only when stand agreed with the mean, so at a sunk shore it
+		// never captured anything and armed on snapZ.
+		const float armZ = chooseTerrainAgreedStandZ(standZ, snapZ, pacsZ, finalZ, meanZ, interior,
+		    onWater);
+		if (!moving && !actionBehaviour && !onWater)
 		{
-			settledZ = standZ;
+			settledZ = armZ;
 			settledPos = pos();
 			settledAt = now;
 			settledValid = true;
 		}
 		if (settledValid && std::fabs(settledZ - meanZ) > 0.3f)
 			settledValid = false;
-		guardZ = snapZ;
+		guardZ = armZ;
 		if (settledValid && now - settledAt <= 30000
 		    && CVectorD(pos().x - settledPos.x, pos().y - settledPos.y, 0.0).norm() < 1.0)
 			guardZ = settledZ;
-		else if (!onWater && standOnGround && std::fabs(snapZ - meanZ) > 0.3f)
-			guardZ = standZ;
 		guardPos = pos();
 		guardArmedAt = now;
 		guardValid = true;
@@ -2649,6 +2669,28 @@ void CUserEntity::snapToGround()
 			onWater = GR->isWaterPosition(gPos, waterZ);
 		}
 
+		// FI-118: a guard sunk below a terrain consensus at this place is stale - it came from the
+		// shore snap of an expired settled window or of a fresh login (measured: guard -0.78 while
+		// PACS, final and the terrain mean answered 1.00), and the hold then kept the character
+		// below the visible floor. Re-anchor such a guard on the consensus before holding it. A
+		// guard at or above the consensus is the real stand or the action lift of FI-79 and stays;
+		// the repair does not extend the hold window, so a repaired guard still expires.
+		bool repaired = false;
+		if (!interior && !onWater && meanZ - guardZ > 0.3f)
+		{
+			const float armZ = chooseTerrainAgreedStandZ(standZ, snapZ, pacsZ, finalZ, meanZ,
+			    interior, onWater);
+			if (armZ > guardZ + 0.01f)
+			{
+				guardZ = armZ;
+				settledZ = armZ;
+				settledPos = pos();
+				settledAt = now;
+				settledValid = true;
+				repaired = true;
+			}
+		}
+
 		bool held = false;
 		const float inDev = std::fabs(standZ - guardZ);
 		const float snapDev = std::fabs(snapZ - guardZ);
@@ -2663,12 +2705,13 @@ void CUserEntity::snapToGround()
 		}
 
 		// FI-70: debug line, gated like the FI-55 one: the owner log of 2026-12-21 carried 2505.
+		// FI-118 proof: repair 1 marks a guard re-anchored on the terrain consensus in this frame.
 		if (VerboseAnimUser && now - lastGuardLog > 2000)
 		{
 			lastGuardLog = now;
-			nlinfo("UE:snapToGround: FI-36 stand guard %s in %.2f snap %.2f guard %.2f (behaviour %d, pacs %.2f, final %.2f, mean %.2f, onWater %d, waterZ %.2f, interior %d)",
+			nlinfo("UE:snapToGround: FI-36 stand guard %s in %.2f snap %.2f guard %.2f (behaviour %d, pacs %.2f, final %.2f, mean %.2f, onWater %d, waterZ %.2f, interior %d, repair %d)",
 			    held ? "held" : "ok", standZ, snapZ, guardZ, (int)_CurrentBehaviour.Behaviour,
-			    pacsZ, finalZ, meanZ, onWater ? 1 : 0, waterZ, interior ? 1 : 0);
+			    pacsZ, finalZ, meanZ, onWater ? 1 : 0, waterZ, interior ? 1 : 0, repaired ? 1 : 0);
 		}
 	}
 
