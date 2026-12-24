@@ -131,6 +131,35 @@ void CFXManager::fx2remove(NL3D::UParticleSystemInstance fx, float timeOut)
 }// fx2remove //
 
 //-----------------------------------------------
+// removeFX :
+// remove an instant FX the manager owns before its timeout ends. The manager is the only place
+// these instances are deleted, so no caller is left holding an instance owned elsewhere. A
+// handle whose instance has already expired on its timeout simply matches nothing.
+//-----------------------------------------------
+void CFXManager::removeFX(NL3D::UParticleSystemInstance fx)
+{
+	H_AUTO_USE(RZ_FXManager)
+	if(fx.empty())
+		return;
+	auto *target = fx.getObjectPtr();
+	std::list<CFX2Remove>::iterator itFx = _FX2RemoveList.begin();
+	while(itFx != _FX2RemoveList.end())
+	{
+		// Backup the old iterator
+		std::list<CFX2Remove>::iterator itTmp = itFx;
+		itFx++;
+		if(itTmp->Instance.getObjectPtr() == target)
+		{
+			// Delete the FX.
+			Scene->deleteInstance(itTmp->Instance);
+			// Remove from the list.
+			_FX2RemoveList.erase(itTmp);
+			-- _NumFXToRemove;
+		}
+	}
+}// removeFX //
+
+//-----------------------------------------------
 // update :
 //-----------------------------------------------
 void CFXManager::update()

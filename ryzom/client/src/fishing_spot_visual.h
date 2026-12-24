@@ -18,6 +18,7 @@
 #define NL_FISHING_SPOT_VISUAL_H
 
 #include "nel/misc/types_nl.h"
+#include "nel/misc/vector.h"
 #include "nel/misc/sheet_id.h"
 #include "nel/3d/u_instance.h"
 
@@ -63,6 +64,15 @@ public:
 	/// Remove the ripple ring of a fishing spot (called from the entity destructor).
 	void removeRing(const CEntityCL *entity);
 
+	/// FI-125: hide the ripple ring of the fishing spot nearest to a world position (a strike
+	/// must not ripple). Returns false when no ring is near. The ring stays recorded at its
+	/// position, so surfaceZNear keeps reporting the water height of the fight spot.
+	bool suppressRingNear(float x, float y);
+
+	/// FI-125: let the hidden rings back: the fight at the spot ended, the spot shows its ring
+	/// again (the recorded entities get their ring rebuilt at once).
+	void releaseSuppressedRings();
+
 	/// Water surface height of the ripple ring of the fishing spot nearest to a world position
 	/// in metres, false when no ring is near (FI-55: position of the bite ripple).
 	bool surfaceZNear(float x, float y, float &waterHeight);
@@ -74,8 +84,14 @@ private:
 	/// One ring instance per fishing spot entity, keyed by the entity pointer.
 	typedef std::map<const CEntityCL *, NL3D::UInstance> TRings;
 
+	/// FI-125: rings hidden while their spot is being fished: entity -> last ring position.
+	typedef std::map<const CEntityCL *, NLMISC::CVector> TSuppressedRings;
+
 	/// Active ripple rings.
 	TRings _Rings;
+
+	/// FI-125: ripple rings hidden by a strike, waiting for the fight to end.
+	TSuppressedRings _SuppressedRings;
 };
 
 /// Global manager for the ripple rings of fishing spots.

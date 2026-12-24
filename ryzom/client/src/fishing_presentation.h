@@ -34,28 +34,31 @@ class CViewText;
 
 /*
  * FI-74 client presentation of a fishing fight (design/Fishing Presentation and Catch.md):
- * the drill window (fishing_drill.xml), the cast travel and impact FX, the rod-up and the
+ * the drill window (fishing_drill.xml), the cast impact FX, the rod-up and the
  * catch splash. It draws from CFishingDrillWindow state and from the accepted cast spot; it
  * simulates nothing itself. Called from the main loop tick (update) and from the cast impulse
- * handler (onCast). All FX names and durations come from client.cfg; an empty name turns the
- * layer off.
+ * handler (onCast). FX names and durations are constants in the implementation.
  */
 class CFishingPresentation
 {
 public:
 	CFishingPresentation();
 
-	/// FISHING:CAST accepted: start the one cast travel FX towards the spot, impact on arrival.
+	/// FISHING:CAST accepted: start the cast travel timer, impact on arrival.
 	void onCast(float x, float y, uint8 method);
 
 	/// FISHING:BITE (FI-117): arm the strike cue for the bite window; it must appear before the
 	/// player clicks Strike, independent of the bite FX and sound layers.
 	void onBite(float x, float y);
 
-	/// FISHING:STRIKE spooked (FI-117): hide the strike cue immediately.
-	void onStrikeSpooked();
+	/// FI-125: register the bite ripple instance so the strike can end it early.
+	void onBiteRipple(const NL3D::UParticleSystemInstance &rippleFx);
 
-	/// Main loop tick: redraw the drill window, move the cast travel FX, close and catch.
+	/// FISHING:STRIKE (FI-117/FI-125): every outcome ends the bite window, silences the ripples
+	/// still running at the spot and hides the ring of the fight spot while the fight runs.
+	void onStrike(float x, float y, bool hooked);
+
+	/// Main loop tick: redraw the drill window, play the cast impact, close and catch.
 	void update();
 
 private:
@@ -79,16 +82,27 @@ private:
 	/// reason tag in the log.
 	void hideStrikeCue(const char *reason);
 
-	/// Move the cast travel FX and play the impact (FX and the FI-84 splash sound) at the spot.
+	/// Play the cast impact (FX and the FI-84 splash sound) at the spot when the cast travel ends.
 	void updateCastTravel(float dt);
 
 	/// Rod-up and catch splash on FISHING:LANDED, proof line; once per landed result.
 	void updateLanded();
 
-	/// Play one short particle FX at a world position; empty name turns the layer off.
-	/// scale 1 keeps the authored size.
-	static void playFx(const std::string &fxName, float seconds, const NLMISC::CVector &pos,
-	    const char *tag, float scale = 1.f);
+	/// Play one short particle FX at a world position; scale 1 keeps the authored size. Returns
+	/// the instance FXMngr owns, empty when the FX was not created.
+	static NL3D::UParticleSystemInstance playFx(const std::string &fxName, float seconds,
+	    const NLMISC::CVector &pos, const char *tag, float scale = 1.f);
+
+	/// FI-125: end every one-shot FX the client still runs at the spot (cast splash, cast impact
+	/// ripple, bite ripple). FXMngr deletes the instances; handles it already expired on their
+	/// own timeout match nothing there and are simply dropped.
+	void silenceSpotFx();
+
+	/// FI-125: restore the ring of the fight spot once the fight is over.
+	void updateSpotRing();
+
+	/// FI-125: restore the ring right away (a new cast starts a new fight at a spot).
+	void releaseSpotRing();
 
 	// UI elements, null until fishing_drill.xml is loaded
 	NLGUI::CInterfaceGroup *_Window;
@@ -112,13 +126,18 @@ private:
 	// cast travel
 	bool _TravelActive;
 	NLMISC::TTime _TravelTickStamp;
-	NLMISC::CVector _TravelFrom;
 	NLMISC::CVector _TravelTo;
 	float _TravelWaterZ;
 	bool _TravelWaterZKnown;
 	float _TravelElapsed;
-	NL3D::UParticleSystemInstance _TravelFx;
 	bool _CastSpotKnown; // a cast spot was accepted: the landed splash uses it
+
+	// FI-125: one-shot spot FX that can still be running when a strike arrives (FXMngr owns them)
+	NL3D::UParticleSystemInstance _CastSplashFx; // cast splash burst
+	NL3D::UParticleSystemInstance _CastRippleFx; // cast impact ripple
+	NL3D::UParticleSystemInstance _BiteRippleFx; // bite ripple
+	bool _SpotRingSuppressed; // the ring of the fight spot is hidden
+	NLMISC::TTime _StrikeStamp; // CTime::getLocalTime() of FISHING:STRIKE, 0 when no strike
 
 	// landed display
 	bool _CatchPlayed;

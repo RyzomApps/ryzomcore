@@ -43,9 +43,6 @@ const char *RingFXName = "eauripple.ps";
 // Z bias used for FX riding the water surface, same as the ground FX manager uses for water FX.
 const float RingZBias = 0.2f;
 
-// Safety limit: one ring per spot entity, spots never reach this in a loaded zone.
-const uint32 MaxRingInstances = 64;
-
 // FI-55: search radius for the spot of a cast or bite. FishingRange keeps the action within a
 // few metres of the character, so a spot further than this is not the one being fished.
 const float SplashSpotSearchRadius = 10.0f;
@@ -127,6 +124,10 @@ void CFishingSpotVisual::syncRing(CEntityCL *entity)
 	if (entity == nullptr || Scene == nullptr || !isFishingSpot(entity->sheetId()))
 		return;
 
+	// FI-125: a strike hides the ring of the spot being fished; do not build it back up
+	if (_SuppressedRings.find(entity) != _SuppressedRings.end())
+		return;
+
 	float waterHeight = 0.f;
 	if (!waterHeightAt(entity, waterHeight))
 		return;
@@ -136,9 +137,6 @@ void CFishingSpotVisual::syncRing(CEntityCL *entity)
 	TRings::iterator it = _Rings.find(entity);
 	if (it == _Rings.end())
 	{
-		if (_Rings.size() >= MaxRingInstances)
-			return;
-
 		UInstance instance = Scene->createInstance(RingFXName);
 		if (instance.empty())
 		{
@@ -177,6 +175,9 @@ void CFishingSpotVisual::removeRing(const CEntityCL *entity)
 	if (entity == nullptr)
 		return;
 
+	// FI-125: a spot that leaves the world while its ring is hidden must not stay suppressed
+	_SuppressedRings.erase(entity);
+
 	TRings::iterator it = _Rings.find(entity);
 	if (it == _Rings.end())
 		return;
@@ -187,8 +188,63 @@ void CFishingSpotVisual::removeRing(const CEntityCL *entity)
 }
 
 /*
+ * FI-125: hide the ripple ring of the spot nearest to a world position (owner finding
+ * 2026-12-24: no ripples at the strike). The instance is deleted, so the ripple is gone at once;
+ * its position is kept so surfaceZNear still knows the water height of the fight spot, and
+ * syncRing will not build the ring back up while it stays suppressed.
+ */
+bool CFishingSpotVisual::suppressRingNear(float x, float y)
+{
+	float bestDist = SplashSpotSearchRadius;
+	bool found = false;
+	TRings::iterator best = _Rings.end();
+
+	for (TRings::iterator it = _Rings.begin(); it != _Rings.end(); ++it)
+	{
+		const CVector ringPos = it->second.getPos();
+		const float dx = ringPos.x - x;
+		const float dy = ringPos.y - y;
+		const float dist = sqrtf(dx * dx + dy * dy);
+		if (dist < bestDist)
+		{
+			bestDist = dist;
+			best = it;
+			found = true;
+		}
+	}
+
+	if (!found)
+		return false;
+
+	// read the position before the instance is gone
+	_SuppressedRings[best->first] = best->second.getPos();
+	if (Scene && !best->second.empty())
+		Scene->deleteInstance(best->second);
+	_Rings.erase(best);
+
+	return true;
+}
+
+/*
+ * FI-125: the fight at a spot is over: build the hidden rings back at once. The recorded position
+ * is only kept while the ring is hidden and the record is erased with the entity (removeRing), so
+ * every key here is still a live entity; syncRing re-resolves the water height itself.
+ */
+void CFishingSpotVisual::releaseSuppressedRings()
+{
+	if (_SuppressedRings.empty())
+		return;
+
+	TSuppressedRings suppressed;
+	suppressed.swap(_SuppressedRings);
+	for (TSuppressedRings::iterator it = suppressed.begin(); it != suppressed.end(); ++it)
+		syncRing(const_cast<CEntityCL *>(it->first));
+}
+
+/*
  * Water surface height of the ripple ring of the fishing spot nearest to a world position in
  * metres (FI-55: the bite impulse knows only the spot x/y; its ring is the live water height).
+ * FI-125: a ring hidden by a strike still reports its recorded height, the water did not move.
  */
 bool CFishingSpotVisual::surfaceZNear(float x, float y, float &waterHeight)
 {
@@ -198,6 +254,20 @@ bool CFishingSpotVisual::surfaceZNear(float x, float y, float &waterHeight)
 	for (TRings::iterator it = _Rings.begin(); it != _Rings.end(); ++it)
 	{
 		const CVector ringPos = it->second.getPos();
+		const float dx = ringPos.x - x;
+		const float dy = ringPos.y - y;
+		const float dist = sqrtf(dx * dx + dy * dy);
+		if (dist < bestDist)
+		{
+			bestDist = dist;
+			waterHeight = ringPos.z;
+			found = true;
+		}
+	}
+
+	for (TSuppressedRings::iterator it = _SuppressedRings.begin(); it != _SuppressedRings.end(); ++it)
+	{
+		const CVector ringPos = it->second;
 		const float dx = ringPos.x - x;
 		const float dy = ringPos.y - y;
 		const float dist = sqrtf(dx * dx + dy * dy);

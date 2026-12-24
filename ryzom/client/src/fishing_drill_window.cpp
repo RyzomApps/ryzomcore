@@ -21,34 +21,15 @@
 #include "stdpch.h"
 #include "fishing_drill_window.h"
 
-#include "nel/misc/variable.h"
-
 /*
- * Client-side gate and timing of the drill window (client.cfg). An off switch here mirrors
- * the empty FishingBiteFxName pattern: the impulse bodies are then ignored client side too.
+ * Timing of the drill window: close after 5 s without a snapshot, interpolate the gauges over
+ * 0.5 s, and keep a landed result on screen for 4 s.
  */
-NLMISC::CVariable<bool> FishingDrillWindowEnabled("client", "FishingDrillWindow",
-    "Fishing: process FISHING:DRILL snapshots and show the drill window",
-    true, 0, true);
-
-NLMISC::CVariable<float> FishingDrillTimeoutSeconds("client", "FishingDrillTimeoutSeconds",
-    "Fishing: close the drill window when no FISHING:DRILL snapshot arrives for this long (seconds)",
-    5.0f, 0, true);
-
-NLMISC::CVariable<float> FishingDrillInterpSeconds("client", "FishingDrillInterpSeconds",
-    "Fishing: time the drill window interpolates between two FISHING:DRILL snapshots (seconds)",
-    0.5f, 0, true);
-
-NLMISC::CVariable<float> FishingLandedShowSeconds("client", "FishingLandedShowSeconds",
-    "Fishing: keep the landed fish result on screen after FISHING:LANDED (seconds)",
-    4.0f, 0, true);
+const float DrillTimeoutSeconds = 5.0f;
+const float DrillInterpSeconds = 0.5f;
+const float LandedShowSeconds = 4.0f;
 
 CFishingDrillWindow FishingDrillWindow;
-
-bool fishingDrillWindowEnabled()
-{
-	return FishingDrillWindowEnabled.get();
-}
 
 CFishingDrillWindow::CFishingDrillWindow()
 {
@@ -91,7 +72,7 @@ void CFishingDrillWindow::onDrillSnapshot(const SFishingDrillSnapshot &snapshot)
 	}
 
 	// first snapshot of a fight, or a stale one after a lost fight: open the state fresh
-	if (!_Active || elapsedSeconds() > FishingDrillTimeoutSeconds.get())
+	if (!_Active || elapsedSeconds() > DrillTimeoutSeconds)
 	{
 		_Active = true;
 		_Previous = snapshot;
@@ -103,13 +84,9 @@ void CFishingDrillWindow::onDrillSnapshot(const SFishingDrillSnapshot &snapshot)
 		_ShownSnap = snapshot.SnapWarning;
 		nlinfo("FI-74: drill proof - window opened, fish title class %u",
 		    (uint32)snapshot.TitleClass);
-		if (snapshot.TimeLeftKnown)
-			nlinfo("FI-91: drill time left %u.%u s at open, title class %u",
-			    (uint32)(snapshot.TimeLeftDs / 10), (uint32)(snapshot.TimeLeftDs % 10),
-			    (uint32)snapshot.TitleClass);
-		else
-			nlinfo("FI-91: drill time left unknown (legacy DRILL body), title class %u",
-			    (uint32)snapshot.TitleClass);
+		nlinfo("FI-91: drill time left %u.%u s at open, title class %u",
+		    (uint32)(snapshot.TimeLeftDs / 10), (uint32)(snapshot.TimeLeftDs % 10),
+		    (uint32)snapshot.TitleClass);
 		return;
 	}
 
@@ -132,9 +109,8 @@ void CFishingDrillWindow::onDrillSnapshot(const SFishingDrillSnapshot &snapshot)
 		_ShownTired = true;
 		nlinfo("FI-74: drill proof - fish tired enough to land (tension %.1f)",
 		    snapshot.Tension);
-		if (snapshot.TimeLeftKnown)
-			nlinfo("FI-91: drill time left %u.%u s, fish tired enough to land",
-			    (uint32)(snapshot.TimeLeftDs / 10), (uint32)(snapshot.TimeLeftDs % 10));
+		nlinfo("FI-91: drill time left %u.%u s, fish tired enough to land",
+		    (uint32)(snapshot.TimeLeftDs / 10), (uint32)(snapshot.TimeLeftDs % 10));
 	}
 	if (snapshot.SnapWarning && !_ShownSnap)
 	{
@@ -174,7 +150,7 @@ bool CFishingDrillWindow::isActive() const
 {
 	if (!_Active)
 		return false;
-	return elapsedSeconds() <= FishingDrillTimeoutSeconds.get();
+	return elapsedSeconds() <= DrillTimeoutSeconds;
 }
 
 SFishingDrillSnapshot CFishingDrillWindow::displaySnapshot() const
@@ -184,8 +160,7 @@ SFishingDrillSnapshot CFishingDrillWindow::displaySnapshot() const
 		return disp;
 
 	// gauges slide from what was shown when the current snapshot arrived to its values
-	const float interp = FishingDrillInterpSeconds.get();
-	float k = interp > 0.0f ? elapsedSeconds() / interp : 1.0f;
+	float k = elapsedSeconds() / DrillInterpSeconds;
 	if (k > 1.0f)
 		k = 1.0f;
 	disp.Tension = _Previous.Tension + (_Current.Tension - _Previous.Tension) * k;
@@ -200,7 +175,7 @@ bool CFishingDrillWindow::landedResult(uint16 &quality, uint8 &titleClass) const
 	if (_LandedStamp == 0)
 		return false;
 	const float shown = (float)(NLMISC::CTime::getLocalTime() - _LandedStamp) / 1000.0f;
-	if (shown > FishingLandedShowSeconds.get())
+	if (shown > LandedShowSeconds)
 		return false;
 	quality = _LandedQuality;
 	titleClass = _LandedTitleClass;
@@ -211,8 +186,7 @@ bool CFishingDrillWindow::landedResult(uint16 &quality, uint8 &titleClass) const
  * msg.xml FISHING:DRILL (EGS CFishingPhrase::sendDrillImpulse), only to the casting client:
  * four uint16 gauges as x10 (tension, tiredness, green band left and right, 0..1000), a uint8
  * flags byte (bit0 tired enough, bit1 dart shore side, bit2 dart sea side, bit3 snap warning,
- * bit4 fight ended without a catch - the client closes the window at once, an older client
- * ignores the bit and falls back to the watchdog close),
+ * bit4 fight ended without a catch - the client closes the window at once),
  * the uint8 fish title class and (FI-90, appended) uint16 timeLeftDs in tenths (0..6000). The
  * fields are read in serial order; the server always sends timeLeftDs (FI-102 removed the old
  * timer-less body handling). The body is untrusted: out-of-range fields are logged and ignore
@@ -220,8 +194,6 @@ bool CFishingDrillWindow::landedResult(uint16 &quality, uint8 &titleClass) const
  */
 void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse)
 {
-	if (!FishingDrillWindowEnabled.get())
-		return;
 	try
 	{
 		uint16 tension = 0;
@@ -246,7 +218,7 @@ void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse)
 			return;
 		}
 
-		if (tension > 1000 || tiredness > 1000 || greenLo > 1000 || greenHi > 1000 || titleClass > 8)
+		if (tension > 1000 || tiredness > 1000 || greenLo > 1000 || greenHi > 1000 || greenHi < greenLo || titleClass > 8)
 		{
 			nlwarning("<impulseFishingDrillFx> rejected DRILL snapshot: field out of range (tension %u, tiredness %u, green %u..%u, title %u)",
 			    (uint32)tension, (uint32)tiredness, (uint32)greenLo, (uint32)greenHi, (uint32)titleClass);
@@ -259,9 +231,6 @@ void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse)
 		snapshot.GreenLo = (float)greenLo / 10.0f;
 		snapshot.GreenHi = (float)greenHi / 10.0f;
 		snapshot.TimeLeftDs = timeLeftDs;
-		snapshot.TimeLeftKnown = true;
-		if (snapshot.GreenHi < snapshot.GreenLo)
-			std::swap(snapshot.GreenLo, snapshot.GreenHi);
 		snapshot.TitleClass = titleClass;
 		snapshot.TiredEnough = (flags & 1) != 0;
 		snapshot.DartShore = (flags & 2) != 0;
@@ -283,9 +252,6 @@ void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse)
  */
 void impulseFishingLandedFx(NLMISC::CBitMemStream &impulse)
 {
-	// the client gate also turns off the landed catch display (no window opens while disabled)
-	if (!FishingDrillWindowEnabled.get())
-		return;
 	try
 	{
 		uint16 quality = 0;

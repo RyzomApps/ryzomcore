@@ -33,96 +33,28 @@
 #include "nel/gui/widget_manager.h"
 #include "nel/misc/i18n.h"
 #include "nel/misc/string_mapper.h"
-#include "nel/misc/variable.h"
 
 using namespace NLMISC;
 using namespace NLGUI;
 using namespace NL3D;
 
-// client.cfg keys of the FI-74 presentation layers. An empty name turns the layer off.
-CVariable<std::string> FishingCastTravelFxName("client", "FishingCastTravelFxName",
-    "Fishing: particle FX played while the line travels to the cast spot",
-    "", 0, true);
+// Presentation constants of the FI-74 layers.
+const float CastTravelSeconds = 0.7f;
+const std::string SplashFxName = "eauripple.ps";
+const float SplashFxSeconds = 2.5f;
+const std::string CastSplashFxName = "clapclapsplash.ps";
+const float CastSplashFxSeconds = 2.0f;
+const float CastSplashScale = 0.12f;
+const std::string CastSplashSound = "___prospect_splash";
+const std::string CatchSplashFxName = "clapclapsplash.ps";
+const float CatchSplashSeconds = 1.2f;
+const float CatchSplashScale = 0.12f;
+const float DrillTimeWarnSeconds = 10.0f;
+const float StrikeCueSeconds = 2.8f;
 
-CVariable<float> FishingCastTravelSeconds("client", "FishingCastTravelSeconds",
-    "Fishing: duration of the cast travel FX (seconds), the cast impact plays on arrival",
-    0.7f, 0, true);
-
-// FI-55: the cast ripple. The owner asked to reuse the surface ripple FX for it, so the ring
-// particle system is played once for a short time at the spot instead of permanently.
-CVariable<std::string> FishingSplashFxName("client", "FishingSplashFxName",
-    "Fishing: particle system played once at the spot when a cast lands",
-    "eauripple.ps", 0, true);
-
-CVariable<float> FishingSplashFxSeconds("client", "FishingSplashFxSeconds",
-    "Fishing: how long the cast ripple lasts (seconds)",
-    2.5f, 0, true);
-
-// FI-74: the cast splash burst. The flat ripple plane alone reads as a surface wiggle, not as
-// something entering the water (owner finding: no splash on a cast). clapclapsplash.ps is the
-// vertical burst shipped in the same sfx.bnp (graphics sfx/moving/clapclapsplash.ps); it was
-// never referenced by any code. An empty name turns the burst off and keeps the ripple.
-CVariable<std::string> FishingCastSplashFxName("client", "FishingCastSplashFxName",
-    "Fishing: particle system for the cast splash burst at the spot water surface",
-    "clapclapsplash.ps", 0, true);
-
-CVariable<float> FishingCastSplashFxSeconds("client", "FishingCastSplashFxSeconds",
-    "Fishing: how long the cast splash burst lasts (seconds)",
-    2.0f, 0, true);
-
-// Owner finding 2026-12-23: scale 0.35 still reads far too large for a fishing cast. Scale the
-// spawned instance down; the FX asset itself stays untouched. The timing is the cast travel
-// duration above (impact on arrival).
-CVariable<float> FishingCastSplashScale("client", "FishingCastSplashScale",
-    "Fishing: uniform scale of the cast splash burst (1 = as authored)",
-    0.12f, 0, true);
-
-// FI-84: the cast splash sound, played once at the spot on the impact tick together with the splash
-// burst (clapclapsplash.ps has no sound). Owner finding 2026-12-23: frog_splash is not in the
-// sound sheets the client loads ("Sound 'frog_splash' not found !"), so use prospect_splash, the
-// shipped forage splash (sound_live sounds.packed_sheets: prospect_splash.sound, sample
-// _ps.sample_bank prospect_splash.wav). Empty name turns the sound off; it is
-// independent of the particle FX names.
-CVariable<std::string> FishingCastSplashSound("client", "FishingCastSplashSound",
-    "Fishing: one-shot splash sound played at the spot on the cast impact (empty = off)",
-    "___prospect_splash", 0, true);
-
-CVariable<std::string> FishingCatchSplashFxName("client", "FishingCatchSplashFxName",
-    "Fishing: particle FX played at the spot when the fish is landed",
-    "clapclapsplash.ps", 0, true);
-
-CVariable<float> FishingCatchSplashSeconds("client", "FishingCatchSplashSeconds",
-    "Fishing: duration of the landed catch splash (seconds)",
-    1.2f, 0, true);
-
-// Owner finding 2026-12-24: the catch splash reuses the cast burst asset at full authored
-// scale (about eight times the cast splash). Scale it like FishingCastSplashScale; clamp the
-// floor to 0.01 so a misconfigured cfg cannot collapse the burst.
-CVariable<float> FishingCatchSplashScale("client", "FishingCatchSplashScale",
-    "Fishing: uniform scale of the landed catch splash (1 = as authored)",
-    0.12f, 0, true);
-
-// FI-91: the drill timer turns red at or below this many seconds left (clamped >= 0).
-CVariable<float> FishingDrillTimeWarnSeconds("client", "FishingDrillTimeWarnSeconds",
-    "Fishing: show the drill timer red at or below this many seconds left",
-    10.0f, 0, true);
-
-// FI-117: strike cue from the bite onset. FISHING:BITE arms it; the cue-only window shows it
-// until the strike deadline so the player reads the onset before clicking Strike (the bite was
-// not read as onset: bar hitting zero at the bite read as "action over"). Default matches FI-114:
-// server FishingStrikeWindow 2.5 + FishingStrikeSlack 0.3. 0 turns the cue off.
-CVariable<float> FishingStrikeCueSeconds("client", "FishingStrikeCueSeconds",
-    "Fishing: show the strike cue this many seconds after FISHING:BITE (seconds, 0 = off)",
-    2.8f, 0, true);
-
-// Fish marker textures, chosen by the dart direction. Empty keeps the plain marker.
-CVariable<std::string> FishingDrillFishIconShore("client", "FishingDrillFishIconShore",
-    "Fishing: fish marker texture while the fish runs rod side (shore)",
-    "", 0, true);
-
-CVariable<std::string> FishingDrillFishIconSea("client", "FishingDrillFishIconSea",
-    "Fishing: fish marker texture while the fish sulks sea side",
-    "", 0, true);
+// FI-125: a strike always keeps the spot ring hidden for this long, so it cannot blink back
+// between the FISHING:STRIKE impulse and the first FISHING:DRILL snapshot of the fight.
+const float StrikeRingHoldSeconds = 1.0f;
 
 namespace {
 
@@ -130,16 +62,6 @@ namespace {
 const sint32 GaugeWidth = 228;
 const sint32 FightBarWidth = 336;
 const sint32 FishMarkerWidth = 12;
-
-// Drill snapshot fields are validated by the impulse reader; clamp again for interpolation.
-float clampDrillPercent(float value)
-{
-	if (value < 0.0f)
-		return 0.0f;
-	if (value > 100.0f)
-		return 100.0f;
-	return value;
-}
 
 // Ripple and splash layers of the cast impact ride the water surface (same z bias as the spot ring).
 const float ImpactZBias = 0.2f;
@@ -170,13 +92,9 @@ std::string drillTitle(uint8 titleClass)
 		"Fishing fight: medium sluggish fish", "Fishing fight: medium normal fish", "Fishing fight: medium agile fish",
 		"Fishing fight: big sluggish fish", "Fishing fight: big normal fish", "Fishing fight: big agile fish"
 	};
-	uint8 size = titleClass / 3;
-	uint8 behaviour = titleClass % 3;
-	if (size > 2)
-		size = 2;
-	if (behaviour > 2)
-		behaviour = 2;
-	uint32 index = size * 3 + behaviour;
+	const uint8 size = titleClass / 3;
+	const uint8 behaviour = titleClass % 3;
+	const uint32 index = size * 3 + behaviour;
 	return i18nText(FightTitleKeys[index], FightTitles[index]);
 }
 
@@ -231,23 +149,22 @@ CFishingPresentation::CFishingPresentation()
 	_WindowShown = false;
 	_EdgesShown = true;
 	_RedrawDelay = 0.f;
+	_SpotRingSuppressed = false;
+	_StrikeStamp = 0;
 	_StrikeCueStamp = 0;
 	_StrikeCueX = 0.f;
 	_StrikeCueY = 0.f;
 	_StrikeCueShown = false;
 }
 
-void CFishingPresentation::playFx(const std::string &fxName, float seconds, const CVector &pos,
-    const char *tag, float scale)
+NL3D::UParticleSystemInstance CFishingPresentation::playFx(const std::string &fxName, float seconds,
+    const CVector &pos, const char *tag, float scale)
 {
-	if (fxName.empty())
-		return;
-
 	UParticleSystemInstance fx = FXMngr.instantFX(fxName, seconds);
 	if (fx.empty())
 	{
 		nlwarning("Fishing presentation: %s FX '%s' not found.", tag, fxName.c_str());
-		return;
+		return fx;
 	}
 	if (UserEntity != nullptr)
 		fx.setClusterSystem(UserEntity->getClusterSystem());
@@ -255,6 +172,7 @@ void CFishingPresentation::playFx(const std::string &fxName, float seconds, cons
 	fx.setZBias(ImpactZBias);
 	if (scale != 1.f)
 		fx.setScale(scale, scale, scale);
+	return fx;
 }
 
 void CFishingPresentation::onCast(float x, float y, uint8 method)
@@ -267,36 +185,25 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 	// FI-117: a new cast ends the bite window of a previous bite too
 	hideStrikeCue("new cast");
 
-	// a new cast also invalidates a travel still running from the previous cast
+	// FI-125: a new cast also ends the previous fight: its spot ring comes back
+	releaseSpotRing();
+
+	// a new cast also ends the travel still running from the previous cast
 	_TravelActive = false;
-	_TravelFx = UParticleSystemInstance();
 	_CastSpotKnown = false;
 
 	// travel from the caster to the accepted spot
 	if (UserEntity == nullptr)
 		return;
 
-	_TravelFrom = UserEntity->pos();
+	const CVector from = UserEntity->pos();
 	_TravelTo = CVector(x, y, 0.f);
 	_TravelWaterZKnown = FishingSpotVisual.surfaceZNear(x, y, _TravelWaterZ);
-	_TravelTo.z = _TravelWaterZKnown ? _TravelWaterZ : _TravelFrom.z;
+	_TravelTo.z = _TravelWaterZKnown ? _TravelWaterZ : from.z;
 
 	_TravelElapsed = 0.f;
-
-	// the layers are cfg switches: with travel, splash, ripple and sound all empty nothing plays
-	const bool splash = !FishingCastSplashFxName.get().empty();
-	const bool ripple = _TravelWaterZKnown && !FishingSplashFxName.get().empty();
-	const bool sound = !FishingCastSplashSound.get().empty();
-	_TravelActive = !FishingCastTravelFxName.get().empty() || splash || ripple || sound;
+	_TravelActive = true;
 	_CastSpotKnown = true;
-	if (!FishingCastTravelFxName.get().empty())
-	{
-		_TravelFx = FXMngr.instantFX(FishingCastTravelFxName.get(), FishingCastTravelSeconds.get());
-		if (_TravelFx.empty())
-			nlwarning("Fishing presentation: cast travel FX '%s' not found.", FishingCastTravelFxName.get().c_str());
-		else
-			_TravelFx.setClusterSystem(UserEntity->getClusterSystem());
-	}
 }
 
 bool CFishingPresentation::findWindow()
@@ -378,24 +285,13 @@ void CFishingPresentation::drawDrill()
 	if (_Cue != nullptr)
 		_Cue->setText(drillCue(s));
 
-	// FI-91: countdown from server timeLeftDs; hidden only for a legacy body without the field
+	// FI-91: countdown from server timeLeftDs
 	if (_Time != nullptr)
 	{
-		if (s.TimeLeftKnown)
-		{
-			const uint16 totalSeconds = (uint16)(s.TimeLeftDs / 10);
-			_Time->setText(toString("%02d:%02d", (sint)(totalSeconds / 60), (sint)(totalSeconds % 60)));
-			float warn = FishingDrillTimeWarnSeconds.get();
-			if (warn < 0.f)
-				warn = 0.f;
-			_Time->setColor(s.TimeLeftDs <= warn * 10.f ? CRGBA(210, 70, 60, 255) : CRGBA(255, 255, 255, 255));
-			_Time->setActive(true);
-		}
-		else
-		{
-			_Time->setText("");
-			_Time->setActive(false);
-		}
+		const uint16 totalSeconds = (uint16)(s.TimeLeftDs / 10);
+		_Time->setText(toString("%02d:%02d", (sint)(totalSeconds / 60), (sint)(totalSeconds % 60)));
+		_Time->setColor(s.TimeLeftDs <= DrillTimeWarnSeconds * 10.f ? CRGBA(210, 70, 60, 255) : CRGBA(255, 255, 255, 255));
+		_Time->setActive(true);
 	}
 
 	// FI-91: static red edges are hidden once the fish is tired; green becomes the full bar
@@ -415,14 +311,12 @@ void CFishingPresentation::drawDrill()
 
 	if (_TensionFill != nullptr)
 	{
-		const float tension = clampDrillPercent(s.Tension);
-		_TensionFill->setWAndInvalidateCoords((sint32)(tension / 100.0f * GaugeWidth));
+		_TensionFill->setWAndInvalidateCoords((sint32)(s.Tension / 100.0f * GaugeWidth));
 		_TensionFill->setColor(s.SnapWarning ? CRGBA(210, 70, 60, 255) : CRGBA(255, 255, 255, 255));
 	}
 	if (_TiredFill != nullptr)
 	{
-		_TiredFill->setWAndInvalidateCoords(
-		    (sint32)(clampDrillPercent(s.Tiredness) / 100.0f * GaugeWidth));
+		_TiredFill->setWAndInvalidateCoords((sint32)(s.Tiredness / 100.0f * GaugeWidth));
 		_TiredFill->setColor(s.TiredEnough ? CRGBA(214, 170, 40, 255) : CRGBA(255, 255, 255, 255));
 	}
 	if (_GreenBand != nullptr)
@@ -434,16 +328,8 @@ void CFishingPresentation::drawDrill()
 		}
 		else
 		{
-			const float greenLo = clampDrillPercent(s.GreenLo);
-			const float greenHi = clampDrillPercent(s.GreenHi);
-			sint32 x = (sint32)(greenLo / 100.0f * FightBarWidth);
-			sint32 w = (sint32)((greenHi > greenLo ? greenHi - greenLo : 0.0f) / 100.0f * FightBarWidth);
-			if (x < 0)
-				x = 0;
-			if (x > FightBarWidth)
-				x = FightBarWidth;
-			if (w > FightBarWidth - x)
-				w = FightBarWidth - x;
+			const sint32 x = (sint32)(s.GreenLo / 100.0f * FightBarWidth);
+			const sint32 w = (sint32)((s.GreenHi - s.GreenLo) / 100.0f * FightBarWidth);
 			_GreenBand->setXAndInvalidateCoords(x);
 			_GreenBand->setWAndInvalidateCoords(w);
 		}
@@ -451,18 +337,9 @@ void CFishingPresentation::drawDrill()
 	if (_Fish != nullptr)
 	{
 		// tension 100 sits shore side (left edge), 0 sits sea side (right edge)
-		const float tension = clampDrillPercent(s.Tension);
-		sint32 x = (sint32)((1.0f - tension / 100.0f) * (FightBarWidth - FishMarkerWidth));
-		if (x < 0)
-			x = 0;
-		if (x > FightBarWidth - FishMarkerWidth)
-			x = FightBarWidth - FishMarkerWidth;
+		const sint32 x = (sint32)((1.0f - s.Tension / 100.0f) * (FightBarWidth - FishMarkerWidth));
 		_Fish->setXAndInvalidateCoords(x);
-		const std::string tex = s.DartShore ? FishingDrillFishIconShore.get()
-		    : s.DartSea
-		    ? FishingDrillFishIconSea.get()
-		    : std::string();
-		_Fish->setTexture(tex.empty() ? "blank.tga" : tex);
+		_Fish->setTexture("blank.tga");
 	}
 }
 
@@ -517,18 +394,76 @@ void CFishingPresentation::updateWindowVisibility()
 
 void CFishingPresentation::onBite(float x, float y)
 {
-	// FI-117: the cue follows the drill-window gate and its own duration; the bite ripple/sound
-	// stay on their own client.cfg keys.
-	if (!fishingDrillWindowEnabled() || !(FishingStrikeCueSeconds.get() > 0.f))
-		return;
 	_StrikeCueStamp = CTime::getLocalTime();
 	_StrikeCueX = x;
 	_StrikeCueY = y;
 }
 
-void CFishingPresentation::onStrikeSpooked()
+void CFishingPresentation::onBiteRipple(const UParticleSystemInstance &rippleFx)
 {
-	hideStrikeCue("spooked");
+	// FI-125: the live bite ripple, so the strike can end it
+	_BiteRippleFx = rippleFx;
+}
+
+/*
+ * FI-125: FISHING:STRIKE (owner finding 2026-12-24: no ripples at the strike). The strike plays no
+ * FX of its own; it ends the water FX still running at the spot - the cast impact ripple (2.5 s)
+ * and the bite ripple (2.8 s) both outlive the 2.5 s server strike window - and hides the ring of
+ * the fight spot while the fight runs.
+ */
+void CFishingPresentation::onStrike(float x, float y, bool hooked)
+{
+	// FI-117: a spooked strike ends the bite window at once; a hooked cue ends with the first
+	// drill snapshot, so the panel does not close and reopen between the two impulses.
+	if (!hooked)
+		hideStrikeCue("spooked");
+
+	silenceSpotFx();
+
+	_StrikeStamp = CTime::getLocalTime();
+	_SpotRingSuppressed = FishingSpotVisual.suppressRingNear(x, y);
+	nlinfo("FI-125: strike %s at the fishing spot (%.1f, %.1f): spot FX silenced, ring %s",
+	    hooked ? "hooked" : "spooked", x, y, _SpotRingSuppressed ? "hidden" : "not near");
+}
+
+void CFishingPresentation::silenceSpotFx()
+{
+	UParticleSystemInstance *const spotFx[] = { &_CastSplashFx, &_CastRippleFx, &_BiteRippleFx };
+	for (size_t i = 0; i < sizeof(spotFx) / sizeof(spotFx[0]); ++i)
+	{
+		if (spotFx[i]->empty())
+			continue;
+		// FXMngr owns the instance; a handle it already removed on its own timeout matches nothing
+		FXMngr.removeFX(*spotFx[i]);
+		*spotFx[i] = UParticleSystemInstance();
+	}
+}
+
+void CFishingPresentation::updateSpotRing()
+{
+	if (!_SpotRingSuppressed)
+		return;
+
+	uint16 quality = 0;
+	uint8 titleClass = 0;
+	if (FishingDrillWindow.isActive() || FishingDrillWindow.landedResult(quality, titleClass))
+		return; // the fight or its catch display is still on screen
+
+	const float elapsed = (float)(CTime::getLocalTime() - _StrikeStamp) / 1000.0f;
+	if (elapsed < StrikeRingHoldSeconds)
+		return; // keep it hidden until the drill state of the strike can have arrived
+
+	releaseSpotRing();
+}
+
+void CFishingPresentation::releaseSpotRing()
+{
+	if (!_SpotRingSuppressed)
+		return;
+	_SpotRingSuppressed = false;
+	_StrikeStamp = 0;
+	FishingSpotVisual.releaseSuppressedRings();
+	nlinfo("FI-125: fishing spot ring restored");
 }
 
 void CFishingPresentation::hideStrikeCue(const char *reason)
@@ -554,18 +489,7 @@ void CFishingPresentation::updateStrikeCue()
 	if (_StrikeCueStamp == 0)
 		return;
 
-	if (!fishingDrillWindowEnabled())
-	{
-		hideStrikeCue("drill window off");
-		return;
-	}
-
-	const float windowSec = FishingStrikeCueSeconds.get();
-	if (!(windowSec > 0.f))
-	{
-		hideStrikeCue("off");
-		return;
-	}
+	const float windowSec = StrikeCueSeconds;
 
 	// FI-117: the cue belongs to the bite only: a drill snapshot, a landed catch or the
 	// deadline end it; the cue stays visible while no drill window is open.
@@ -610,38 +534,24 @@ void CFishingPresentation::updateCastTravel(float dt)
 		return;
 
 	_TravelElapsed += dt;
-	const float duration = FishingCastTravelSeconds.get();
-	float k = duration > 0.f ? _TravelElapsed / duration : 1.f;
-	if (k > 1.f)
-		k = 1.f;
-	if (!_TravelFx.empty())
-		_TravelFx.setPos(_TravelFrom + (_TravelTo - _TravelFrom) * k);
-	if (k < 1.f)
+	if (_TravelElapsed < CastTravelSeconds)
 		return;
 
-	// impact: splash burst and ripple at the spot water surface, once per cast
+	// impact: splash burst and ripple at the spot water surface, once per cast. FI-125: the
+	// instances stay recorded, a strike that lands while they still run ends them.
 	_TravelActive = false;
-	_TravelFx = UParticleSystemInstance();
-	float scale = FishingCastSplashScale.get();
-	if (scale < 0.01f)
-		scale = 0.01f;
-	if (!FishingCastSplashFxName.get().empty())
-		playFx(FishingCastSplashFxName.get(), FishingCastSplashFxSeconds.get(),
-		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z + ImpactZBias), "cast impact", scale);
+	_CastSplashFx = playFx(CastSplashFxName, CastSplashFxSeconds,
+	    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z + ImpactZBias), "cast impact", CastSplashScale);
 	if (_TravelWaterZKnown)
-		playFx(FishingSplashFxName.get(), FishingSplashFxSeconds.get(),
+		_CastRippleFx = playFx(SplashFxName, SplashFxSeconds,
 		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z), "cast impact ripple");
 	// FI-84: the splash sound on the same impact tick, once per accepted cast
-	const std::string soundName = FishingCastSplashSound.get();
-	if (!soundName.empty())
-	{
-		const NLMISC::TStringId soundId = NLMISC::CStringMapper::map(soundName);
-		if (SoundMngr != nullptr && SoundMngr->spawnSource(soundId, _TravelTo))
-			nlinfo("FI-84: cast splash sound '%s' at (%.1f, %.1f)", soundName.c_str(), _TravelTo.x, _TravelTo.y);
-		else
-			nlwarning("Fishing presentation: cast splash sound '%s' not played.", soundName.c_str());
-	}
-	nlinfo("FI-74: cast FX impact at (%.1f, %.1f), scale %.2f", _TravelTo.x, _TravelTo.y, scale);
+	const NLMISC::TStringId soundId = NLMISC::CStringMapper::map(CastSplashSound);
+	if (SoundMngr != nullptr && SoundMngr->spawnSource(soundId, _TravelTo))
+		nlinfo("FI-84: cast splash sound '%s' at (%.1f, %.1f)", CastSplashSound.c_str(), _TravelTo.x, _TravelTo.y);
+	else
+		nlwarning("Fishing presentation: cast splash sound '%s' not played.", CastSplashSound.c_str());
+	nlinfo("FI-74: cast FX impact at (%.1f, %.1f), scale %.2f", _TravelTo.x, _TravelTo.y, CastSplashScale);
 }
 
 void CFishingPresentation::updateLanded()
@@ -661,14 +571,10 @@ void CFishingPresentation::updateLanded()
 	_ShownLandedQuality = quality;
 	_ShownLandedTitleClass = titleClass;
 
-	float catchSplashScale = FishingCatchSplashScale.get();
-	if (catchSplashScale < 0.01f)
-		catchSplashScale = 0.01f;
-
 	// the landed body carries no coordinates: splash at the spot of the last accepted cast
 	if (_CastSpotKnown)
-		playFx(FishingCatchSplashFxName.get(), FishingCatchSplashSeconds.get(),
-		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z + ImpactZBias), "catch splash", catchSplashScale);
+		playFx(CatchSplashFxName, CatchSplashSeconds,
+		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z + ImpactZBias), "catch splash", CatchSplashScale);
 
 	if (findWindow())
 	{
@@ -683,7 +589,7 @@ void CFishingPresentation::updateLanded()
 		if (_Cue != nullptr)
 			_Cue->setText(i18nText("uiFishingLandedQuality", "Fish landed - quality") + " " + toString((uint32)quality));
 	}
-	nlinfo("FI-74: catch display, quality %u, title class %u, splash scale %.2f", (uint32)quality, (uint32)titleClass, catchSplashScale);
+	nlinfo("FI-74: catch display, quality %u, title class %u, splash scale %.2f", (uint32)quality, (uint32)titleClass, CatchSplashScale);
 }
 
 void CFishingPresentation::update()
@@ -698,6 +604,7 @@ void CFishingPresentation::update()
 	updateStrikeCue();
 	updateWindowVisibility();
 	updateLanded();
+	updateSpotRing();
 
 	if (_WindowShown && FishingDrillWindow.isActive())
 	{

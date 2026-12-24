@@ -21,42 +21,14 @@
 #include "stdpch.h"
 #include "fishing_strike_fx.h"
 
-#include "nel/misc/variable.h"
-
-#include "fishing_spot_visual.h"
 #include "fishing_presentation.h"
-#include "fx_manager.h"
-#include "user_entity.h"
 
 /*
- * FI-80: the two strike FX at the fishing spot. An empty name turns that outcome's layer off
- * client side too. Owner finding 2026-12-23: a hooked strike must not cause a splash, so the
- * hook cue is off by default (the FI-80 hooked line is still logged without an FX); a cfg key
- * can re-enable a burst. The spook cue is the surface ripple, weaker than the bite ripple.
+ * FI-80/FI-125: the strike signal at the fishing spot. Owner findings 2026-12-23 (a hooked strike
+ * must not splash) and 2026-12-24 (no ripples at the strike): neither outcome plays a water FX.
+ * CFishingPresentation::onStrike ends the spot FX that are still running and hides the ring of the
+ * fight spot for the fight.
  */
-NLMISC::CVariable<std::string> FishingStrikeHookFxName("client", "FishingStrikeHookFxName",
-    "Fishing: particle FX played at the spot when a strike hooks a fish (empty = no FX)",
-    "", 0, true);
-
-NLMISC::CVariable<float> FishingStrikeHookFxSeconds("client", "FishingStrikeHookFxSeconds",
-    "Fishing: how long the hook confirmation FX lasts (seconds)",
-    1.2f, 0, true);
-
-NLMISC::CVariable<float> FishingStrikeHookFxScale("client", "FishingStrikeHookFxScale",
-    "Fishing: uniform scale of the hook confirmation FX (1 = as authored)",
-    0.25f, 0, true);
-
-NLMISC::CVariable<std::string> FishingStrikeSpookFxName("client", "FishingStrikeSpookFxName",
-    "Fishing: particle FX played at the spot when the strike spooks the fish",
-    "eauripple.ps", 0, true);
-
-NLMISC::CVariable<float> FishingStrikeSpookFxSeconds("client", "FishingStrikeSpookFxSeconds",
-    "Fishing: how long the spook FX lasts (seconds)",
-    1.5f, 0, true);
-
-NLMISC::CVariable<float> FishingStrikeSpookFxScale("client", "FishingStrikeSpookFxScale",
-    "Fishing: uniform scale of the spook FX (1 = as authored)",
-    0.6f, 0, true);
 
 /*
  * msg.xml FISHING:STRIKE (EGS CFishingPhrase::sendStrikeFx): two sint32, the spot position in
@@ -81,51 +53,10 @@ void impulseFishingStrikeFx(NLMISC::CBitMemStream &impulse)
 
 		const bool hooked = (outcome == 0);
 
-		// FI-117: a spooked strike ends the bite window; the hooked cue hides with the first DRILL
-		if (!hooked)
-			FishingPresentation.onStrikeSpooked();
+		FishingPresentation.onStrike((float)x / 1000.0f, (float)y / 1000.0f, hooked);
 
-		const std::string &fxName = hooked ? FishingStrikeHookFxName.get() : FishingStrikeSpookFxName.get();
-		if (fxName.empty())
-		{
-			// the hook cue is off by default (owner finding: strike must not splash); the
-			// outcome is still proven in the log so a hooked strike remains verifiable.
-			if (hooked)
-				nlinfo("FI-80: strike hooked at the fishing spot (%.1f, %.1f), no hook FX (FishingStrikeHookFxName empty)",
-				    (float)x / 1000.0f, (float)y / 1000.0f);
-			return;
-		}
-		if (UserEntity == nullptr)
-			return;
-
-		const float seconds = hooked ? FishingStrikeHookFxSeconds.get() : FishingStrikeSpookFxSeconds.get();
-		NL3D::UParticleSystemInstance fx = FXMngr.instantFX(fxName, seconds);
-		if (fx.empty())
-		{
-			nlwarning("<impulseFishingStrikeFx> can't create the %s strike FX '%s'",
-			    hooked ? "hook" : "spook", fxName.c_str());
-			return;
-		}
-
-		// FI-55: the spot ring at that position is the live water height; without a ring
-		// (spot off screen) fall back to the user's own height.
-		float waterZ = 0.f;
-		if (FishingSpotVisual.surfaceZNear((float)x / 1000.0f, (float)y / 1000.0f, waterZ))
-			fx.setZBias(0.2f);
-		else
-			waterZ = UserEntity->pos().z;
-
-		float scale = hooked ? FishingStrikeHookFxScale.get() : FishingStrikeSpookFxScale.get();
-		if (scale < 0.01f)
-			scale = 0.01f;
-
-		fx.setScale(scale, scale, scale);
-		fx.setClusterSystem(UserEntity->getClusterSystem());
-		fx.setPos(CVector((float)x / 1000.0f, (float)y / 1000.0f, waterZ));
-
-		nlinfo("FI-80: strike %s at the fishing spot (%.1f, %.1f), z %.2f, FX '%s', scale %.2f",
-		    hooked ? "hooked" : "spooked", (float)x / 1000.0f, (float)y / 1000.0f, waterZ,
-		    fxName.c_str(), scale);
+		nlinfo("FI-80: strike %s at the fishing spot (%.1f, %.1f), no strike FX",
+		    hooked ? "hooked" : "spooked", (float)x / 1000.0f, (float)y / 1000.0f);
 	}
 	catch (const NLMISC::Exception &e)
 	{

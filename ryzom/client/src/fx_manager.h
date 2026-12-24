@@ -64,6 +64,8 @@ public:
 	// add an externally created fx to be managed
 	void addFX(NL3D::UParticleSystemInstance fx, float timeOut = FX_MANAGER_DEFAULT_TIMEOUT, bool testNoMoreParticles = false);
 	void fx2remove(NL3D::UParticleSystemInstance fx, float timeOut = FX_MANAGER_DEFAULT_TIMEOUT);
+	// remove a managed instant FX now, before its timeout ends (FI-125: a strike ends a ripple)
+	void removeFX(NL3D::UParticleSystemInstance fx);
 	void update();
 	// instantly removes all fxs that need to
 	void reset();

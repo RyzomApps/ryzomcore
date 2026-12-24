@@ -36,7 +36,6 @@ struct SFishingDrillSnapshot
 	float GreenLo; // green band left edge 0..100
 	float GreenHi; // green band right edge 0..100
 	uint16 TimeLeftDs; // remaining drill time in tenths of a second, 0..6000 (FI-91)
-	bool TimeLeftKnown; // true for every accepted body (FI-102: timeLeftDs is mandatory)
 	uint8 TitleClass; // size class * 3 + behaviour class, 0..8
 	bool TiredEnough; // the fish can be landed now
 	bool DartShore; // fish runs rod side: give line
@@ -48,8 +47,8 @@ struct SFishingDrillSnapshot
 /*
  * Client-side drill state fed only by the server impulses (the client never simulates the
  * drill). It opens on the first FISHING:DRILL of a fight, interpolates the displayed gauges
- * between the last two snapshots (the server sends one every FishingDrillImpulseTicks server
- * ticks, about 5/s), and closes on FISHING:LANDED, on the final snapshot that carries flags
+ * between the last two snapshots (the server sends one every 5 server ticks), and closes on
+ * FISHING:LANDED, on the final snapshot that carries flags
  * bit4 (fight lost: snap, slack, timeout) or when snapshots stop arriving (watchdog, e.g. a
  * disconnected shard). The drill window UI draws from displaySnapshot(); the controls are the
  * Action stanzas, the window has no buttons.
@@ -77,7 +76,7 @@ public:
 	// what the window draws now (previous snapshot -> current, clamped 0..1)
 	SFishingDrillSnapshot displaySnapshot() const;
 
-	// landed catch kept for FishingLandedShowSeconds after the fight, false once expired
+	// landed catch kept for 4 s after the fight, false once expired
 	bool landedResult(uint16 &quality, uint8 &titleClass) const;
 
 private:
@@ -96,9 +95,6 @@ private:
 };
 
 extern CFishingDrillWindow FishingDrillWindow;
-
-/// FI-117: client.cfg FishingDrillWindow gate, shared with the cue-only presentation.
-bool fishingDrillWindowEnabled();
 
 /// msg.xml FISHING:DRILL: tension, tiredness, green band edges (uint16 x10), flags, title class, time left (FI-90 field, tenths).
 void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse);
