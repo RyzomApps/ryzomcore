@@ -100,12 +100,12 @@ CVariable<float> FishingDrillTimeWarnSeconds("client", "FishingDrillTimeWarnSeco
     "Fishing: show the drill timer red at or below this many seconds left",
     10.0f, 0, true);
 
-// FI-115: strike cue right after the bite. The fight opens at the bite onset; until the strike
-// deadline the cue says "strike now" instead of the drill cues (the bite was not read as onset:
-// bar hitting zero at the bite read as "action over"). Default matches FI-114: server
-// FishingStrikeWindow 2.5 + FishingStrikeSlack 0.3.
+// FI-117: strike cue from the bite onset. FISHING:BITE arms it; the cue-only window shows it
+// until the strike deadline so the player reads the onset before clicking Strike (the bite was
+// not read as onset: bar hitting zero at the bite read as "action over"). Default matches FI-114:
+// server FishingStrikeWindow 2.5 + FishingStrikeSlack 0.3. 0 turns the cue off.
 CVariable<float> FishingStrikeCueSeconds("client", "FishingStrikeCueSeconds",
-    "Fishing: show the strike cue this many seconds after the fight opened (seconds)",
+    "Fishing: show the strike cue this many seconds after FISHING:BITE (seconds, 0 = off)",
     2.8f, 0, true);
 
 // Fish marker textures, chosen by the dart direction. Empty keeps the plain marker.
@@ -174,11 +174,9 @@ std::string drillTitle(uint8 titleClass)
 }
 
 // State cue under the fight bar (FI-91 position logic, design/Fishing Fight Window Sketch.md).
+// FI-117: the strike cue is no longer drawn here - it shows from FISHING:BITE before the strike.
 std::string drillCue(const SFishingDrillSnapshot &s)
 {
-	// FI-115: the onset cue while the strike window is open, before any drill state cue
-	if (FishingDrillWindow.fightJustOpened(FishingStrikeCueSeconds.get()))
-		return i18nText("uiFishingCueStrike", "Fish took the bait - strike now!");
 	if (s.TiredEnough)
 		return i18nText("uiFishingCueTired", "The fish is tired: reel in to land");
 	if (s.SnapWarning)
@@ -225,6 +223,10 @@ CFishingPresentation::CFishingPresentation()
 	_WindowShown = false;
 	_EdgesShown = true;
 	_RedrawDelay = 0.f;
+	_StrikeCueStamp = 0;
+	_StrikeCueX = 0.f;
+	_StrikeCueY = 0.f;
+	_StrikeCueShown = false;
 }
 
 void CFishingPresentation::playFx(const std::string &fxName, float seconds, const CVector &pos,
@@ -253,6 +255,9 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 
 	// a new cast ends any stale drill state and dismisses a still visible landed catch display
 	FishingDrillWindow.onCast();
+
+	// FI-117: a new cast ends the bite window of a previous bite too
+	hideStrikeCue("new cast");
 
 	// a new cast also invalidates a travel still running from the previous cast
 	_TravelActive = false;
@@ -357,7 +362,11 @@ void CFishingPresentation::drawDrill()
 	const SFishingDrillSnapshot s = FishingDrillWindow.displaySnapshot();
 
 	if (_Title != nullptr)
+	{
+		// FI-117: the cue-only bite display deactivated the title; the drill phase shows it again
+		_Title->setActive(true);
 		_Title->setText(drillTitle(s.TitleClass));
+	}
 	if (_Cue != nullptr)
 		_Cue->setText(drillCue(s));
 
@@ -492,6 +501,76 @@ void CFishingPresentation::updateWindowVisibility()
 	}
 }
 
+void CFishingPresentation::onBite(float x, float y)
+{
+	_StrikeCueStamp = CTime::getLocalTime();
+	_StrikeCueX = x;
+	_StrikeCueY = y;
+}
+
+void CFishingPresentation::onStrikeSpooked()
+{
+	hideStrikeCue("spooked");
+}
+
+void CFishingPresentation::hideStrikeCue(const char *reason)
+{
+	if (_StrikeCueStamp == 0)
+		return;
+	_StrikeCueStamp = 0;
+	_StrikeCueShown = false;
+	nlinfo("FI-117: strike cue hidden (%s)", reason);
+}
+
+void CFishingPresentation::updateStrikeCue()
+{
+	if (_StrikeCueStamp == 0)
+		return;
+
+	const float windowSec = FishingStrikeCueSeconds.get();
+	if (windowSec <= 0.f)
+	{
+		hideStrikeCue("off");
+		return;
+	}
+
+	// FI-117: the cue belongs to the bite only: a drill snapshot, a landed catch or the
+	// deadline end it; the cue stays visible while no drill window is open.
+	const float elapsed = (float)(CTime::getLocalTime() - _StrikeCueStamp) / 1000.0f;
+	uint16 quality = 0;
+	uint8 titleClass = 0;
+	if (FishingDrillWindow.isActive())
+	{
+		hideStrikeCue("drill snapshot");
+		return;
+	}
+	if (FishingDrillWindow.landedResult(quality, titleClass))
+	{
+		hideStrikeCue("landed");
+		return;
+	}
+	if (elapsed >= windowSec)
+	{
+		hideStrikeCue("timeout");
+		return;
+	}
+
+	if (_StrikeCueShown || !findWindow())
+		return;
+
+	// cue-only display: panel with the strike text above the action bar, drill gauges hidden
+	setDrillControlsVisible(false);
+	if (_Title != nullptr)
+		_Title->setActive(false);
+	if (_Cue != nullptr)
+		_Cue->setText(i18nText("uiFishingCueStrike", "Fish took the bait - strike now!"));
+	_Window->setActive(true);
+	_WindowShown = true;
+	_StrikeCueShown = true;
+	nlinfo("FI-117: strike cue shown at the fishing spot (%.1f, %.1f), window %.1f s",
+	    _StrikeCueX, _StrikeCueY, windowSec);
+}
+
 void CFishingPresentation::updateCastTravel(float dt)
 {
 	if (!_TravelActive)
@@ -574,6 +653,7 @@ void CFishingPresentation::update()
 	_TravelTickStamp = now;
 
 	updateCastTravel(dt);
+	updateStrikeCue();
 	updateWindowVisibility();
 	updateLanded();
 

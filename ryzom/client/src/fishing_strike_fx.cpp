@@ -24,6 +24,7 @@
 #include "nel/misc/variable.h"
 
 #include "fishing_spot_visual.h"
+#include "fishing_presentation.h"
 #include "fx_manager.h"
 #include "user_entity.h"
 
@@ -79,6 +80,11 @@ void impulseFishingStrikeFx(NLMISC::CBitMemStream &impulse)
 			return;
 
 		const bool hooked = (outcome == 0);
+
+		// FI-117: a spooked strike ends the bite window; the hooked cue hides with the first DRILL
+		if (!hooked)
+			FishingPresentation.onStrikeSpooked();
+
 		const std::string &fxName = hooked ? FishingStrikeHookFxName.get() : FishingStrikeSpookFxName.get();
 		if (fxName.empty())
 		{

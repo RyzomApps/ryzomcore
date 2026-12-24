@@ -48,6 +48,13 @@ public:
 	/// FISHING:CAST accepted: start the one cast travel FX towards the spot, impact on arrival.
 	void onCast(float x, float y, uint8 method);
 
+	/// FISHING:BITE (FI-117): arm the strike cue for the bite window; it must appear before the
+	/// player clicks Strike, independent of the bite FX and sound layers.
+	void onBite(float x, float y);
+
+	/// FISHING:STRIKE spooked (FI-117): hide the strike cue immediately.
+	void onStrikeSpooked();
+
 	/// Main loop tick: redraw the drill window, move the cast travel FX, close and catch.
 	void update();
 
@@ -63,6 +70,13 @@ private:
 
 	/// Open or close the window according to CFishingDrillWindow state; write the proof lines.
 	void updateWindowVisibility();
+
+	/// FI-117: show the strike cue-only window during the bite window; hide it on timeout,
+	/// drill snapshot, landed or spook; write the shown/hidden proof lines.
+	void updateStrikeCue();
+
+	/// FI-117: end the bite window and write the hidden proof line once; reason tag in the log.
+	void hideStrikeCue(const char *reason);
 
 	/// Move the cast travel FX and play the impact (FX and the FI-84 splash sound) at the spot.
 	void updateCastTravel(float dt);
@@ -114,6 +128,12 @@ private:
 	bool _WindowShown;
 	bool _EdgesShown; // FI-91: red edge views are visible (hidden when the fish is tired)
 	float _RedrawDelay;
+
+	// FI-117: bite window of the strike cue
+	NLMISC::TTime _StrikeCueStamp; // CTime::getLocalTime() of FISHING:BITE, 0 when no bite window
+	float _StrikeCueX;
+	float _StrikeCueY; // spot of the bite, for the proof line
+	bool _StrikeCueShown; // cue-only window display is active
 };
 
 /// Global presentation singleton for one fishing fight at a time.

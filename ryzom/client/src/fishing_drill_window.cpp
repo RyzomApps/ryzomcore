@@ -54,7 +54,6 @@ CFishingDrillWindow::CFishingDrillWindow()
 	_Stamp = 0;
 	_ShownTired = false;
 	_ShownSnap = false;
-	_OpenedStamp = 0;
 	_LandedQuality = 0;
 	_LandedTitleClass = 0;
 	_LandedStamp = 0;
@@ -78,7 +77,6 @@ void CFishingDrillWindow::onDrillSnapshot(const SFishingDrillSnapshot &snapshot)
 		_Current = snapshot;
 		_PrevStamp = now;
 		_Stamp = now;
-		_OpenedStamp = now; // FI-115: onset stamp for the strike cue
 		clearLanded();
 		_ShownTired = snapshot.TiredEnough;
 		_ShownSnap = snapshot.SnapWarning;
@@ -130,7 +128,6 @@ void CFishingDrillWindow::onDrillSnapshot(const SFishingDrillSnapshot &snapshot)
 void CFishingDrillWindow::onLanded(uint16 quality, uint8 titleClass)
 {
 	_Active = false;
-	_OpenedStamp = 0;
 	_LandedQuality = quality;
 	_LandedTitleClass = titleClass;
 	_LandedStamp = NLMISC::CTime::getLocalTime();
@@ -140,7 +137,6 @@ void CFishingDrillWindow::onCast()
 {
 	// a new cast starts a fresh session: a drill state left over from the previous fight must not keep the window open
 	_Active = false;
-	_OpenedStamp = 0;
 	_ShownTired = false;
 	_ShownSnap = false;
 	clearLanded();
@@ -158,13 +154,6 @@ bool CFishingDrillWindow::isActive() const
 	if (!_Active)
 		return false;
 	return elapsedSeconds() <= FishingDrillTimeoutSeconds.get();
-}
-
-bool CFishingDrillWindow::fightJustOpened(float seconds) const
-{
-	if (!_Active || _OpenedStamp == 0 || seconds <= 0.0f)
-		return false;
-	return (float)(NLMISC::CTime::getLocalTime() - _OpenedStamp) / 1000.0f <= seconds;
 }
 
 SFishingDrillSnapshot CFishingDrillWindow::displaySnapshot() const

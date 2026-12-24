@@ -25,6 +25,7 @@
 #include "nel/misc/variable.h"
 
 #include "fishing_spot_visual.h"
+#include "fishing_presentation.h"
 #include "fx_manager.h"
 #include "sound_manager.h"
 #include "user_entity.h"
@@ -84,6 +85,10 @@ void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 
 		if (UserEntity == nullptr)
 			return;
+
+		// FI-117: arm the strike cue on the bite onset, before the optional FX and sound layers,
+		// so the cue shows even with FishingBiteFxName and FishingBiteSound empty.
+		FishingPresentation.onBite((float)x / 1000.0f, (float)y / 1000.0f);
 
 		// FI-55: the ripple rides the water surface. The ring of the spot at that position is the live
 		// water height; without a ring (spot off screen) fall back to the user's own height. The bite

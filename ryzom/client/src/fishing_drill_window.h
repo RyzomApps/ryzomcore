@@ -72,10 +72,6 @@ public:
 	// true while a fight is in progress and snapshots stay fresh
 	bool isActive() const;
 
-	// FI-115: true while the fight opened less than this many seconds ago - the bite onset
-	// window in which the player must strike; the drill window shows the strike cue then.
-	bool fightJustOpened(float seconds) const;
-
 	// what the window draws now (previous snapshot -> current, clamped 0..1)
 	SFishingDrillSnapshot displaySnapshot() const;
 
@@ -90,7 +86,6 @@ private:
 	SFishingDrillSnapshot _Current;
 	NLMISC::TTime _PrevStamp; // CTime::getLocalTime() of the previous snapshot
 	NLMISC::TTime _Stamp; // CTime::getLocalTime() of the current snapshot
-	NLMISC::TTime _OpenedStamp; // FI-115: CTime::getLocalTime() of the first DRILL snapshot of the fight, 0 when none
 	bool _ShownTired; // proof lines fire on transitions only
 	bool _ShownSnap;
 	uint16 _LandedQuality;
