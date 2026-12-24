@@ -50,9 +50,8 @@ class CInventoryBase;
  * FI-56 action stanzas: the root family picks the action, the mandatory effect brick carries the
  * graded FI_* values and the credit brick its FOCUS/STA cost. FI-73 tension drill: Reel raises
  * the line tension, Give releases it, the fish tires inside the green band and darts between
- * shore and sea; a tired fish lands at the land tension, the line snaps above the snap tension
- * and a long slack loses the fish. The old BFIX-less shapes (root-only BFIA legacy, and the
- * legacy Run/Rest pull drill) keep their alternating pull path.
+ * shore and sea; a tired fish lands on one accepted Reel stroke, the line snaps above the snap
+ * tension and a long slack loses the fish.
  */
 class CFishingPhrase : public CForagePhrase
 {
@@ -100,8 +99,7 @@ private:
 	/// 'now' (capped at the cast budget). Returns true once the player's focus reaches 0.
 	bool drainCastFocus(CCharacter *player, NLMISC::TGameCycle now);
 
-	/// Wear the rod for one accepted drill action (only Reel in the action-stanza drill, any legacy
-	/// pull for the root-only phrase). Announces the transition into Worned once.
+	/// Wear the rod for one accepted Reel stroke. Announces the transition into Worned once.
 	void wearFightRod(CCharacter *player);
 
 	/// FI-57: effective chum power of the left-hand item for this phrase: item quality +
@@ -118,8 +116,8 @@ private:
 
 	/// Reset the phrase fields to their build defaults before parsing the clicked stanza.
 	void resetBuildState();
-	/// Map the root brick family/method to _Action/_Method and detect the legacy root-only phrase.
-	bool resolveRootAction(const CStaticBrick &root, bool singleBrick);
+	/// Map the root brick family/method to _Action/_Method.
+	bool resolveRootAction(const CStaticBrick &root);
 	/// Sum Sabrina/FOCUS/STA credits and collect the graded FI_* effect params; false on bad balance.
 	bool collectBricks(const std::vector<const CStaticBrick *> &bricks);
 	/// Dispatch a clicked stanza to the running fishing session; true when it claimed the build.
@@ -128,7 +126,7 @@ private:
 	void resolveIdleTarget();
 
 	/// Warn when the clicked stanza is not the expected answer for the current session phase.
-	void announceWrongStanza(FISHING::EAction action, FISHING::EPhase phase, bool actionStanzas) const;
+	void announceWrongStanza(FISHING::EAction action, FISHING::EPhase phase) const;
 	/// Charge the clicked stanza's STA credit for an accepted action.
 	void chargeStamina(CCharacter *player, sint32 staminaCost);
 	/// Send the mid-fight reel stroke (EXTRACTING_END now, EXTRACTING level 0 on its own tick) for
@@ -136,11 +134,6 @@ private:
 	void sendReelStroke();
 	/// FI-76: write the EXTRACTING half of a pending reel stroke once its tick has arrived.
 	void sendPendingReelStroke(NLMISC::TGameCycle now);
-
-	/// FI-71: rearm the action bar on the first drill event: the fight gets its own bar from the
-	/// expected fight duration (FISHING::fightBarEstimateTicks, or the tension estimate in the
-	/// FI-73 tension drill) instead of the cast wait bar.
-	void rearmFightBar(CCharacter *player);
 
 	/// FI-113: rearm the action bar at the bite so its remaining length is exactly the strike
 	/// window (CFishingSession::strikeDeadlineCycle): the fixed-length cast bar gives no cue that
@@ -206,11 +199,9 @@ private:
 	/// usable set (reported at landing like a missed bite).
 	NLMISC::CSheetId _LootSetId;
 
-	/// FI-56 action stanza parsed from the bricks: root action, effect params, legacy flag.
+	/// FI-56 action stanza parsed from the bricks: root action, effect params.
 	FISHING::EAction _Action;
 	FISHING::SActionParams _ActionParams;
-	/// True for a root-only BFIA phrase (old abfia01): keeps the upfront focus cost and re-click path.
-	bool _Legacy;
 	/// FI-58: cast method from BFIA IndexInFamily (1 Float, 2 Bottom, 3 Lure) and its cached profile.
 	FISHING::EMethod _Method;
 	FISHING::SMethodProfile _MethodProfile;
@@ -218,7 +209,7 @@ private:
 	bool _HasBand;
 	sint32 _BandMin;
 	sint32 _BandMax;
-	/// Upstream FOCUS drain while Waiting (budget = BFIAC FOCUS credit; legacy casts pay upfront).
+	/// Upstream FOCUS drain while Waiting (budget = BFIAC FOCUS credit).
 	NLMISC::TGameCycle _FocusDrainStartCycle;
 	sint32 _FocusDrained;
 	sint32 _FocusDrainTarget;
@@ -226,7 +217,7 @@ private:
 	/// XP factor used for the grant: the species fight profile when the drill armed.
 	float _XpFactorForCatch;
 
-	/// FI-71: the session config cached at cast time; rearmFightBar() reads its fight timers.
+	/// FI-71: the session config cached at cast time; the fight title class reads its window timer.
 	FISHING::SConfig _FightConfig;
 
 	/// FI-73: species fish sheet rolled at cast time (CSheetId::Unknown when no drill armed); the
