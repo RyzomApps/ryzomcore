@@ -523,6 +523,46 @@ sint32 chumQualityBonus(uint16 power, float bonus);
 sint32 baitQualityBias(uint16 baitQuality, float bonus);
 
 /**
+ * FI-123: fish title classes of the FISHING:DRILL and FISHING:LANDED impulses. The wire value is
+ * size class * 3 + behaviour class (0..8, unchanged); the client shows it as 'size x behaviour'.
+ */
+enum ETitleSize
+{
+	TitleSizeSmall = 0,
+	TitleSizeMedium = 1,
+	TitleSizeBig = 2
+};
+
+/// FI-123: behaviour class of the species, from the window of one of its fight steps in ticks.
+enum ETitleBehaviour
+{
+	TitleBehaviourSluggish = 0,
+	TitleBehaviourNormal = 1,
+	TitleBehaviourAgile = 2
+};
+
+/// FI-123: size class thresholds in grams (the CStaticItem weight unit): < 200 small, 200..399
+/// medium, >= 400 big.
+static const uint32 TitleSizeMediumMinGrams = 200;
+static const uint32 TitleSizeBigMinGrams = 400;
+
+/// FI-123: behaviour class thresholds: <= 8 ticks (0.8 s) agile, 9..14 normal, >= 15 sluggish.
+static const NLMISC::TGameCycle TitleBehaviourAgileMaxTicks = 8;
+static const NLMISC::TGameCycle TitleBehaviourNormalMaxTicks = 14;
+
+/// FI-123: size class of a fish from its weight in grams.
+ETitleSize titleSizeForWeightGrams(uint32 weightGrams);
+
+/// FI-123: behaviour class of a fish from its species fight window in ticks (0 counts as agile).
+ETitleBehaviour titleBehaviourForWindowTicks(NLMISC::TGameCycle windowTicks);
+
+/**
+ * FI-123: the 0..8 DRILL/LANDED title class of a fish: its size class (weight in grams) times 3
+ * plus its behaviour class (species fight window in ticks). A weight of 0 reads as small.
+ */
+uint8 fishTitleClass(uint32 weightGrams, NLMISC::TGameCycle windowTicks);
+
+/**
  * Worst-case tick budget of a drill fight: the legacy drill counts FightPulls pull steps, each
  * with window + slack + rest delay; the FI-73 tension drill counts the ticks to tire the fish
  * plus two dart turns and the slack grace tail. Saturating arithmetic so extreme CVar values

@@ -1007,6 +1007,33 @@ sint32 baitQualityBias(uint16 baitQuality, float bonus)
 	return (sint32)std::round(bonus * (float)std::min((uint16)250, baitQuality) / 250.0f);
 }
 
+// FI-123: title class helpers (fishing.h). The thresholds are the ones the client title table was
+// written for; only the sources are new (species profile weight, species window).
+ETitleSize titleSizeForWeightGrams(uint32 weightGrams)
+{
+	if (weightGrams >= TitleSizeBigMinGrams)
+		return TitleSizeBig;
+	if (weightGrams >= TitleSizeMediumMinGrams)
+		return TitleSizeMedium;
+	return TitleSizeSmall;
+}
+
+ETitleBehaviour titleBehaviourForWindowTicks(NLMISC::TGameCycle windowTicks)
+{
+	if (windowTicks <= TitleBehaviourAgileMaxTicks)
+		return TitleBehaviourAgile;
+	if (windowTicks <= TitleBehaviourNormalMaxTicks)
+		return TitleBehaviourNormal;
+	return TitleBehaviourSluggish;
+}
+
+uint8 fishTitleClass(uint32 weightGrams, NLMISC::TGameCycle windowTicks)
+{
+	const uint32 sizeClass = (uint32)titleSizeForWeightGrams(weightGrams);
+	const uint32 behaviourClass = (uint32)titleBehaviourForWindowTicks(windowTicks);
+	return (uint8)(sizeClass * 3u + behaviourClass);
+}
+
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config)
 {
 	const unsigned long long maxBudget = 2000000000ULL;

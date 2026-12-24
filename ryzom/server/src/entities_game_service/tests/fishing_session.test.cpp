@@ -1514,6 +1514,50 @@ TEST(FishingBaitQualityBias, BiasRaisesTheBandOnTheMethodRoute)
 	EXPECT_EQ((uint16)51, applyBandQuality(1, 0 + baitQualityBias(250, 25.0f), 51, 100, 0));
 }
 
+// FI-123: the DRILL/LANDED title class comes from the species weight (grams) and the species fight
+// window (ticks): 3 size classes x 3 behaviour classes, wire value size * 3 + behaviour (0..8).
+TEST(FishingTitleClasses, WeightThresholdsSplitSmallMediumBig)
+{
+	EXPECT_EQ(TitleSizeSmall, titleSizeForWeightGrams(0)); // no weight known
+	EXPECT_EQ(TitleSizeSmall, titleSizeForWeightGrams(199));
+	EXPECT_EQ(TitleSizeMedium, titleSizeForWeightGrams(200));
+	EXPECT_EQ(TitleSizeMedium, titleSizeForWeightGrams(399));
+	EXPECT_EQ(TitleSizeBig, titleSizeForWeightGrams(400));
+	EXPECT_EQ(TitleSizeBig, titleSizeForWeightGrams(1800));
+}
+
+TEST(FishingTitleClasses, WindowThresholdsSplitSluggishNormalAgile)
+{
+	EXPECT_EQ(TitleBehaviourAgile, titleBehaviourForWindowTicks(0));
+	EXPECT_EQ(TitleBehaviourAgile, titleBehaviourForWindowTicks(8)); // 0.8 s
+	EXPECT_EQ(TitleBehaviourNormal, titleBehaviourForWindowTicks(9));
+	EXPECT_EQ(TitleBehaviourNormal, titleBehaviourForWindowTicks(14)); // 1.4 s
+	EXPECT_EQ(TitleBehaviourSluggish, titleBehaviourForWindowTicks(15)); // the old shipped 1.5 s
+	EXPECT_EQ(TitleBehaviourSluggish, titleBehaviourForWindowTicks(100));
+}
+
+TEST(FishingTitleClasses, TitleClassCombinesSizeAndBehaviour)
+{
+	// small sluggish is the class every shipped fish had; big agile needs 400 g and a tight window.
+	EXPECT_EQ(0, fishTitleClass(100, 15));
+	EXPECT_EQ(1, fishTitleClass(100, 12));
+	EXPECT_EQ(2, fishTitleClass(100, 8));
+	EXPECT_EQ(3, fishTitleClass(250, 15));
+	EXPECT_EQ(4, fishTitleClass(250, 12));
+	EXPECT_EQ(5, fishTitleClass(250, 8));
+	EXPECT_EQ(6, fishTitleClass(600, 15));
+	EXPECT_EQ(7, fishTitleClass(600, 12));
+	EXPECT_EQ(8, fishTitleClass(600, 8));
+	// A fish with no weight source at all stays small, like before the species profile field.
+	EXPECT_EQ(0, fishTitleClass(0, 15));
+	// Every combination stays inside the 0..8 range the client title table knows.
+	for (uint32 grams = 0; grams <= 1000; grams += 50)
+	{
+		for (TGameCycle ticks = 0; ticks <= 30; ++ticks)
+			EXPECT_LT(fishTitleClass(grams, ticks), 9u);
+	}
+}
+
 TEST(FishingChum, StateAppliesRefreshesReplacesAndExpires)
 {
 	SChumState state;
