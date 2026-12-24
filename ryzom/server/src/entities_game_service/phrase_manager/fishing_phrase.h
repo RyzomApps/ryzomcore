@@ -233,6 +233,10 @@ private:
 	/// title class of the DRILL and LANDED impulses derives from it.
 	NLMISC::CSheetId _FightFishSheet;
 
+	/// FI-123: title size source of that species in grams (the FishingFightProfiles weightGrams
+	/// field); 0 when the species entry carries none, so the sheet weight is used instead.
+	uint32 _FightWeightGrams;
+
 	/// FI-73: BFCA STA_WEIGHT_FACTOR summed over the clicked stanza (factor * rod weight + const).
 	float _StaWeightFactor;
 	uint32 _StaWeightConst;

@@ -234,13 +234,6 @@ float clampedBrickFactor(const CStaticBrick &brick, const char *paramName, float
 	return value >= lo ? hi : lo; // NaN and values below lo take lo
 }
 
-// strtoll saturates huge texts; clamping in sint64 keeps the cast into sint32 defined.
-sint32 clampedAtoi(const char *text, sint32 lo, sint32 hi)
-{
-	const sint64 value = std::strtoll(text, NULL, 10);
-	return (sint32)std::min(std::max(value, (sint64)lo), (sint64)hi);
-}
-
 // Forage extraction level encoding reused by fishing (cast and drill reel cycle): skill
 // 0..250 maps to level 1..15; the client scales the extraction trail with it.
 uint8 extractionLevel(sint32 skillValue)
@@ -398,12 +391,14 @@ FISHING::SConfig buildSessionConfig(const FISHING::SMethodProfile &profile)
 }
 
 // Fight shape of one fish species (Mapping.md, section 4: pull count, window, misses, XP bonus).
+// FI-123 adds WeightGrams: the species title size source in grams, 0 when the entry carries none.
 struct SFightProfile
 {
 	sint32 Pulls;
 	NLMISC::TGameCycle Window;
 	sint32 MaxMissed;
 	float XpFactor;
+	uint32 WeightGrams;
 };
 
 // Default fight profile from the CVars; a species entry in FishingFightProfiles overrides it.
@@ -414,11 +409,13 @@ SFightProfile defaultFightProfile()
 	profile.Window = ticksFromSeconds(FishingFightWindow.get());
 	profile.MaxMissed = clampedSint(FishingFightMaxMissed.get(), 0, 100);
 	profile.XpFactor = clampedFloat(FishingFightXPFactor.get(), 0.0f, 1000.0f);
+	profile.WeightGrams = 0; // no CVar carries a species size: the title falls back to the sheet
 	return profile;
 }
 
-// Per-species override lookup in 'sheet:pulls:windowSeconds:maxMissed:xpFactor' entries separated
-// by ';'. Malformed entries are skipped with a warning; an empty list means "all defaults".
+// Per-species override lookup in 'sheet:pulls:windowSeconds:maxMissed:xpFactor[:weightGrams]'
+// entries separated by ';' (FISHING::parseFightProfileEntry parses and clamps the fields).
+// Malformed entries are skipped with a warning; an empty list means "all defaults".
 bool fightProfileForSheet(const string &list, const CSheetId &sheet, SFightProfile &out)
 {
 	if (list.empty() || sheet == CSheetId::Unknown)
@@ -428,30 +425,25 @@ bool fightProfileForSheet(const string &list, const CSheetId &sheet, SFightProfi
 	string token;
 	while (std::getline(iss, token, ';'))
 	{
-		const string::size_type first = token.find_first_not_of(" \t");
-		const string::size_type last = token.find_last_not_of(" \t");
-		if (first == string::npos)
-			continue;
-		const string entry = token.substr(first, last - first + 1);
+		if (token.find_first_not_of(" \t") == string::npos)
+			continue; // a blank separator is not an entry
 
-		istringstream fields(entry);
-		string sheetName;
-		string pullsText, windowText, missedText, xpText;
-		if (!std::getline(fields, sheetName, ':') || !std::getline(fields, pullsText, ':')
-		    || !std::getline(fields, windowText, ':') || !std::getline(fields, missedText, ':')
-		    || !std::getline(fields, xpText, ':'))
+		FISHING::SFightProfileEntry parsed;
+		if (!FISHING::parseFightProfileEntry(token, parsed))
 		{
-			nlwarning("<CFishingPhrase> FishingFightProfiles entry '%s' is malformed (want sheet:pulls:window:maxMissed:xp)",
-			    entry.c_str());
+			nlwarning("<CFishingPhrase> FishingFightProfiles entry '%s' is malformed (want "
+			          "sheet:pulls:window:maxMissed:xp[:weightGrams])",
+			    token.c_str());
 			continue;
 		}
-		if (CSheetId(sheetName) != sheet)
+		if (CSheetId(parsed.Sheet) != sheet)
 			continue;
 
-		out.Pulls = clampedAtoi(pullsText.c_str(), 0, 100);
-		out.Window = ticksFromSeconds((float)atof(windowText.c_str()));
-		out.MaxMissed = clampedAtoi(missedText.c_str(), 0, 100);
-		out.XpFactor = clampedFloat((float)atof(xpText.c_str()), 0.0f, 1000.0f);
+		out.Pulls = parsed.Pulls;
+		out.Window = parsed.Window;
+		out.MaxMissed = parsed.MaxMissed;
+		out.XpFactor = parsed.XpFactor;
+		out.WeightGrams = parsed.WeightGrams; // FI-123: the title size source of this species
 		return true;
 	}
 	return false;
@@ -605,6 +597,7 @@ void CFishingPhrase::resetBuildState()
 	_MethodProfile = FISHING::SMethodProfile();
 	// FI-73: drill impulse and STA weight-factor state belong to one clicked stanza / one fight.
 	_FightFishSheet = NLMISC::CSheetId::Unknown;
+	_FightWeightGrams = 0;
 	_StaWeightFactor = 0.0f;
 	_StaWeightConst = 0;
 	_LastDrillImpulseCycle = 0;
@@ -1103,6 +1096,7 @@ void CFishingPhrase::execute()
 			config.FightWindow = profile.Window;
 			config.FightMaxMissed = profile.MaxMissed;
 			_XpFactorForCatch = profile.XpFactor;
+			_FightWeightGrams = profile.WeightGrams; // FI-123: title size source of this species
 		}
 		else
 		{
@@ -1587,27 +1581,23 @@ void CFishingPhrase::sendLandedFx(CCharacter *player, const NLMISC::CSheetId &fi
 }
 
 /*
- * FI-73: fish title class 0..8 for the FX impulses: size class from the fish sheet weight
- * (<200 g small, <400 g medium, else large) times 3 plus the behaviour class derived from the
- * species fight window (a tight window is a strong fish).
+ * FI-73: fish title class 0..8 for the FX impulses (the client shows it as 'size x behaviour').
+ * FI-123: the size class comes from the species profile weight in grams of the armed fight
+ * (FishingFightProfiles weightGrams), falling back to the fish sheet weight when the species entry
+ * carries none (< 200 g small, 200..399 g medium, >= 400 g big); the behaviour class comes from the
+ * species fight window in ticks (a tight window is a quick fish). Both mappings are the pure
+ * FISHING::titleSizeForWeightGrams / FISHING::titleBehaviourForWindowTicks helpers.
  */
 uint8 CFishingPhrase::titleClassForCatch(const NLMISC::CSheetId &fishSheet) const
 {
-	uint8 sizeClass = 0;
-	const CStaticItem *form = (fishSheet != NLMISC::CSheetId::Unknown) ? CSheets::getForm(fishSheet) : NULL;
-	if (form != NULL)
+	uint32 weightGrams = _FightWeightGrams;
+	if (weightGrams == 0)
 	{
-		if (form->Weight >= 400)
-			sizeClass = 2;
-		else if (form->Weight >= 200)
-			sizeClass = 1;
+		const CStaticItem *form = (fishSheet != NLMISC::CSheetId::Unknown) ? CSheets::getForm(fishSheet) : NULL;
+		if (form != NULL && form->Weight > 0)
+			weightGrams = (uint32)form->Weight;
 	}
-	uint8 behaviourClass = 0;
-	if (_FightConfig.FightWindow <= 8)
-		behaviourClass = 2;
-	else if (_FightConfig.FightWindow <= 14)
-		behaviourClass = 1;
-	return (uint8)(sizeClass * 3u + behaviourClass);
+	return FISHING::fishTitleClass(weightGrams, _FightConfig.FightWindow);
 }
 
 /*
