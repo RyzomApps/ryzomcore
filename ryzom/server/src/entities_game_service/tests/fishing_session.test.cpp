@@ -282,6 +282,75 @@ TEST(FishingSession, LandedStrikeStartsTheTensionDrill)
 	EXPECT_EQ(20u + fightBudgetTicks(config) + 1u, session.endCycle());
 }
 
+TEST(FishingSession, DefaultConfigKeepsTheTensionDrillForProfilelessFish)
+{
+	SConfig config = makeConfig();
+	EXPECT_EQ(2, config.FightPulls);
+
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(config, 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	EXPECT_EQ(EventDrillDartChanged, session.onAction(ActionStrike, 20).Type);
+	EXPECT_EQ(PhaseDrill, session.phase());
+}
+
+TEST(FishingSession, ZeroPullStrikeLandsDirectlyWithoutDrill)
+{
+	SConfig config = makeConfig();
+	config.FightPulls = 0;
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(config, 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+
+	SActionParams params;
+	params.StrikeQuality = 12;
+	const SEvent landed = session.onAction(ActionStrike, params, 20);
+	EXPECT_EQ(EventStrikeResult, landed.Type);
+	EXPECT_EQ(OutcomeLanded, landed.Outcome);
+	EXPECT_EQ(PhaseDone, session.phase());
+	EXPECT_FALSE(session.isActive());
+	EXPECT_EQ(12, session.strikeQualityBonus());
+	// A direct landing never opens the drill: neutral drill values stay untouched.
+	EXPECT_EQ(0.0f, session.tiredness());
+}
+
+TEST(FishingSession, ZeroPullKeepsSpookAndStaminaRules)
+{
+	SConfig config = makeConfig();
+	config.FightPulls = 0;
+	{
+		// Early strike before the bite still spooks.
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, 10));
+		const SEvent early = session.onAction(ActionStrike, 5);
+		EXPECT_EQ(EventStrikeResult, early.Type);
+		EXPECT_EQ(OutcomeSpooked, early.Outcome);
+		EXPECT_EQ(PhaseDone, session.phase());
+	}
+	{
+		// Late strike after window plus slack still spooks.
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		const SEvent late = session.onAction(ActionStrike, 29);
+		EXPECT_EQ(EventStrikeResult, late.Type);
+		EXPECT_EQ(OutcomeSpooked, late.Outcome);
+	}
+	{
+		// No stamina keeps the bite window open; the next paid strike lands directly.
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		SActionParams noStamina;
+		noStamina.StaminaAvailable = false;
+		EXPECT_EQ(EventNone, session.onAction(ActionStrike, noStamina, 12).Type);
+		EXPECT_EQ(PhaseBite, session.phase());
+		const SEvent landed = session.onAction(ActionStrike, 13);
+		EXPECT_EQ(EventStrikeResult, landed.Type);
+		EXPECT_EQ(OutcomeLanded, landed.Outcome);
+	}
+}
+
 TEST(FishingSession, DrillFightWearDefaultsToZeroAndIsCarriedByConfig)
 {
 	// Default config and a drill config without wear both keep the rod untouched.

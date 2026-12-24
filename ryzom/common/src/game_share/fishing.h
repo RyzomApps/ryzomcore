@@ -178,6 +178,9 @@ struct SConfig
 	NLMISC::TGameCycle FightRestDelay;
 	/// Rod wear the phrase applies for one accepted Reel stroke (0 keeps the rod untouched).
 	float FightWear;
+	/// FI-128: pulls > 0 opens the FI-73 tension drill after an accepted strike; 0 lands the fish
+	/// directly on that strike (common/bait species with pulls=0). Default 2 keeps the drill.
+	sint32 FightPulls;
 	/// FI-73: seed of the deterministic dart LCG (0 = default roll), set per rolled fish so tests
 	/// and shard logs reproduce the dart sequence.
 	uint32 FightDartSeed;
@@ -209,6 +212,7 @@ struct SConfig
 	    , FightWindow(15)
 	    , FightRestDelay(10)
 	    , FightWear(0.0f)
+	    , FightPulls(2)
 	    , FightDartSeed(0)
 	    , DrillTensionStart(50.0f)
 	    , DrillDartTicks(20)
@@ -641,7 +645,8 @@ public:
 	SEvent update(NLMISC::TGameCycle now);
 
 	/// Handle a client action that arrived at 'now' (server tick).
-	/// Strike inside the bite window (with slack) starts the FI-73 tension drill. Too early or too
+	/// Strike inside the bite window (with slack) starts the FI-73 tension drill when
+	/// SConfig::FightPulls > 0, or lands the fish directly when it is 0 (FI-128). Too early or too
 	/// late at the bite spooks the fish.
 	SEvent onAction(EAction action, NLMISC::TGameCycle now);
 

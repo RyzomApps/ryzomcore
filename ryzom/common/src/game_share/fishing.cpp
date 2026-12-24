@@ -468,6 +468,13 @@ SEvent CFishingSession::onAction(EAction action, const SActionParams &params, NL
 		if (accepted && params.StaminaAvailable)
 		{
 			_StrikeQualityBonus = std::min(std::max(params.StrikeQuality, (sint32)0), (sint32)30);
+			if (_Config.FightPulls <= 0)
+			{
+				// FI-128: zero-pull species (common/bait) land directly on the accepted strike.
+				_Phase = PhaseDone;
+				_Outcome = OutcomeLanded;
+				return SEvent(EventStrikeResult, OutcomeLanded);
+			}
 			return enterDrill(now);
 		}
 		if (accepted)

@@ -88,6 +88,8 @@ const float FightWindowSeconds = 1.5f;
 const float FightRestDelaySeconds = 1.0f;
 const float FightXpFactor = 7.0f;
 const float FightRodWearPerPull = 0.1f;
+// FI-128: default pulls of a species without a profile entry; pulls=0 lands the fish directly.
+const sint32 DefaultFightPulls = 2;
 // Per-species fight shape: sheet:pulls:windowSeconds:maxMissed:xpFactor[:weightGrams] entries
 // separated by ';'. Empty = all species use the defaults above.
 CVariable<string> FishingFightProfiles("egs", "FishingFightProfiles",
@@ -191,6 +193,7 @@ FISHING::SConfig buildSessionConfig(const FISHING::SMethodProfile &profile)
 	config.FightWindow = FISHING::scaleByMethodFactor(ticksFromSeconds(FightWindowSeconds), profile.WindowFactor);
 	config.FightRestDelay = ticksFromSeconds(FightRestDelaySeconds);
 	config.FightWear = FightRodWearPerPull;
+	config.FightPulls = DefaultFightPulls;
 
 	// FI-73: tension drill values.
 	config.DrillTensionStart = DrillTensionStart;
@@ -216,6 +219,7 @@ struct SFightProfile
 	NLMISC::TGameCycle Window;
 	float XpFactor;
 	uint32 WeightGrams;
+	sint32 Pulls;
 };
 
 // Default fight profile of a species.
@@ -225,6 +229,7 @@ SFightProfile defaultFightProfile()
 	profile.Window = ticksFromSeconds(FightWindowSeconds);
 	profile.XpFactor = FightXpFactor;
 	profile.WeightGrams = 0; // 0 when the species entry carries none: the title falls back to the sheet
+	profile.Pulls = DefaultFightPulls;
 	return profile;
 }
 
@@ -257,6 +262,7 @@ bool fightProfileForSheet(const string &list, const CSheetId &sheet, SFightProfi
 		out.Window = parsed.Window;
 		out.XpFactor = parsed.XpFactor;
 		out.WeightGrams = parsed.WeightGrams; // FI-123: the title size source of this species
+		out.Pulls = parsed.Pulls; // FI-128: pulls=0 lands directly on the accepted strike
 		return true;
 	}
 	return false;
@@ -862,6 +868,7 @@ void CFishingPhrase::execute()
 			SFightProfile profile = defaultFightProfile();
 			fightProfileForSheet(FishingFightProfiles.get(), fishSheet, profile);
 			config.FightWindow = profile.Window;
+			config.FightPulls = profile.Pulls;
 			_XpFactorForCatch = profile.XpFactor;
 			_FightWeightGrams = profile.WeightGrams; // FI-123: title size source of this species
 		}
@@ -1400,15 +1407,20 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 
 	const FISHING::SEvent event = _Session.onAction(action, effective, now);
 	const bool drillStarted = (event.Type == FISHING::EventDrillDartChanged);
+	// FI-128: a zero-pull species lands directly on the accepted strike; it counts as an accepted
+	// strike and sends the hooked cue exactly like a drill-opening strike.
+	const bool landedFromStrike = action == FISHING::ActionStrike && phase == FISHING::PhaseBite
+	    && event.Type == FISHING::EventStrikeResult && event.Outcome == FISHING::OutcomeLanded;
 	// FI-80: the accepted strike sets the hook (the drill opens); a spook outcome is sent from
 	// onSessionEvent so that an expired bite window is covered as well.
-	const bool strikeHooked = action == FISHING::ActionStrike && phase == FISHING::PhaseBite && drillStarted;
+	const bool strikeHooked = action == FISHING::ActionStrike && phase == FISHING::PhaseBite
+	    && (drillStarted || landedFromStrike);
 	// FI-90 tension drill: an accepted Reel or Give click starts a short stroke bar; the session
 	// reports EventDrillStrokeStarted and applies the tension step at the bar end. A click while
 	// a bar runs is refused with no event, no STA and no state change.
 	const bool strokeAccepted = phase == FISHING::PhaseDrill && nominal && staminaAvailable
 	    && event.Type == FISHING::EventDrillStrokeStarted && _Session.isActive();
-	const bool accepted = strokeAccepted || drillStarted;
+	const bool accepted = strokeAccepted || drillStarted || landedFromStrike;
 
 	if (!staminaAvailable && nominal && event.Type == FISHING::EventNone)
 	{
