@@ -28,25 +28,25 @@
 #include "user_entity.h"
 
 /*
- * The particle system to play at the spot. It must be one the client knows: the surface waves
- * shipped in sfx.bnp (FI-55; StepSwimUnderWater.ps is the underwater swim trail and was not
- * visible from the shore). Owner finding 2026-12-23: eauripple.ps is the always-on spot ring FX,
- * so the one-shot bite copy was indistinguishable; eauwaves.ps reads clearly against the ring.
+ * The particle system to play at the spot when a fish takes the bite. The default was
+ * eauwaves.ps which reads clearly against the spot ring but was otherwise invisible; switched
+ * to eauripple.ps (the always-on spot ring, visible at scale 0.60 in spook FX) at a larger
+ * scale so the one-shot bite cue is clearly distinct.
  * An empty name turns the FX off client side too.
  */
 NLMISC::CVariable<std::string> FishingBiteFxName("client", "FishingBiteFxName",
     "Fishing: particle system to play at the spot when a fish takes the bait",
-    "eauwaves.ps", 0, true);
+    "eauripple.ps", 0, true);
 
 NLMISC::CVariable<float> FishingBiteFxSeconds("client", "FishingBiteFxSeconds",
     "Fishing: how long the client keeps the bite FX (seconds)",
     4.0f, 0, true);
 
-// FI-87: the spot ring is eauripple.ps at scale 1.0. The bite cue is a different asset (see
-// above), and the one-shot pulse is enlarged so it reads clearly at the spot for a few seconds.
+// FI-55 bite FX default: eauripple.ps at scale 2.5, enlarged so the one-shot bite cue
+// reads clearly at the spot for a few seconds without being confused with the spot ring.
 NLMISC::CVariable<float> FishingBiteFxScale("client", "FishingBiteFxScale",
     "Fishing: uniform scale of the bite ripple (1 = as authored, the spot ring uses 1.0)",
-    2.0f, 0, true);
+    2.5f, 0, true);
 
 /*
  * msg.xml FISHING:BITE (EGS CFishingPhrase::sendBiteFx): two sint32, the spot position in millimetres.

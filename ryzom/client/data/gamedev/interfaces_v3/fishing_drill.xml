@@ -3,7 +3,7 @@
      Fixed 360 x 132 window, centred horizontally and 120 px above the bottom edge. No buttons:
      the controls are the Action top-group sub-stanzas in the action bar. The fishing_presentation
      C++ module opens and closes the window and fills every value from the FISHING:DRILL /
-     FISHING:LANDED impulses; the texts are set from C++ (plain English, no CI18N keys).
+     FISHING:LANDED impulses; the texts are set from C++ through CI18N keys (uiFishing*).
      The two gauges are 228 px wide (label column 12..108) and the fight bar is 336 px wide,
      both with 12 px side margins. Row tops: title/time 10, tension 32, tiredness 50,
      shore/sea labels 68, fight bar 82 (16 high), cue 104. -->

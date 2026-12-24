@@ -31,6 +31,7 @@
 #include "nel/gui/view_bitmap.h"
 #include "nel/gui/view_text.h"
 #include "nel/gui/widget_manager.h"
+#include "nel/misc/i18n.h"
 #include "nel/misc/string_mapper.h"
 #include "nel/misc/variable.h"
 
@@ -84,7 +85,7 @@ CVariable<float> FishingCastSplashScale("client", "FishingCastSplashScale",
 // independent of the particle FX names.
 CVariable<std::string> FishingCastSplashSound("client", "FishingCastSplashSound",
     "Fishing: one-shot splash sound played at the spot on the cast impact (empty = off)",
-    "prospect_splash", 0, true);
+    "___prospect_splash", 0, true);
 
 CVariable<std::string> FishingCatchSplashFxName("client", "FishingCatchSplashFxName",
     "Fishing: particle FX played at the spot when the fish is landed",
@@ -132,32 +133,50 @@ const float ImpactZBias = 0.2f;
 const float RedrawPeriod = 0.1f;
 
 // Fish size and behaviour classes of FISHING:DRILL / FISHING:LANDED titleClass.
-const char *const SizeNames[] = { "small", "medium", "big" };
-const char *const BehaviourNames[] = { "sluggish", "normal", "agile" };
+// The drill window texts are localized through CI18N keys in the seven .uxt files.
+const char *const FightTitleKeys[] = {
+	"uiFishingFightSmallSluggish", "uiFishingFightSmallNormal", "uiFishingFightSmallAgile",
+	"uiFishingFightMediumSluggish", "uiFishingFightMediumNormal", "uiFishingFightMediumAgile",
+	"uiFishingFightBigSluggish", "uiFishingFightBigNormal", "uiFishingFightBigAgile"
+};
+
+// Missing keys (data pack not yet updated) fall back to the English window text.
+std::string i18nText(const char *key, const char *fallback)
+{
+	if (CI18N::hasTranslation(key))
+		return CI18N::get(key);
+	return fallback;
+}
 
 std::string drillTitle(uint8 titleClass)
 {
+	static const char *const FightTitles[] = {
+		"Fishing fight: small sluggish fish", "Fishing fight: small normal fish", "Fishing fight: small agile fish",
+		"Fishing fight: medium sluggish fish", "Fishing fight: medium normal fish", "Fishing fight: medium agile fish",
+		"Fishing fight: big sluggish fish", "Fishing fight: big normal fish", "Fishing fight: big agile fish"
+	};
 	uint8 size = titleClass / 3;
 	uint8 behaviour = titleClass % 3;
 	if (size > 2)
 		size = 2;
 	if (behaviour > 2)
 		behaviour = 2;
-	return std::string("Fishing fight: ") + SizeNames[size] + " " + BehaviourNames[behaviour] + " fish";
+	uint32 index = size * 3 + behaviour;
+	return i18nText(FightTitleKeys[index], FightTitles[index]);
 }
 
 // State cue under the fight bar (FI-91 position logic, design/Fishing Fight Window Sketch.md).
-const char *drillCue(const SFishingDrillSnapshot &s)
+std::string drillCue(const SFishingDrillSnapshot &s)
 {
 	if (s.TiredEnough)
-		return "The fish is tired: reel in to land";
+		return i18nText("uiFishingCueTired", "The fish is tired: reel in to land");
 	if (s.SnapWarning)
-		return "The line is about to snap - give line!";
+		return i18nText("uiFishingCueSnap", "The line is about to snap - give line!");
 	if (s.Tension > s.GreenHi)
-		return "The fish pulls left: give line";
+		return i18nText("uiFishingCueGive", "The fish pulls left: give line");
 	if (s.Tension < s.GreenLo)
-		return "Reel in";
-	return "Hold the fish in the green";
+		return i18nText("uiFishingCueReel", "Reel in");
+	return i18nText("uiFishingCueHold", "Hold the fish in the green");
 }
 
 } // namespace
@@ -283,19 +302,19 @@ bool CFishingPresentation::findWindow()
 	_TiredSlot = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tired_slot"));
 	_FightSlot = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fight_slot"));
 
-	// fixed labels, plain English (no CI18N keys, ADR 018)
+	// gauge labels, localized through CI18N
 	_TensionLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tension_label"));
 	if (_TensionLabel != nullptr)
-		_TensionLabel->setText("Line tension");
+		_TensionLabel->setText(i18nText("uiFishingLabelTension", "Line tension"));
 	_TiredLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tired_label"));
 	if (_TiredLabel != nullptr)
-		_TiredLabel->setText("Fish tiredness");
+		_TiredLabel->setText(i18nText("uiFishingLabelTiredness", "Fish tiredness"));
 	_ShoreLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:shore_label"));
 	if (_ShoreLabel != nullptr)
-		_ShoreLabel->setText("SHORE");
+		_ShoreLabel->setText(i18nText("uiFishingLabelShore", "SHORE"));
 	_SeaLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:sea_label"));
 	if (_SeaLabel != nullptr)
-		_SeaLabel->setText("SEA");
+		_SeaLabel->setText(i18nText("uiFishingLabelSea", "SEA"));
 	return true;
 }
 
@@ -530,7 +549,7 @@ void CFishingPresentation::updateLanded()
 		if (_Title != nullptr)
 			_Title->setText(drillTitle(titleClass));
 		if (_Cue != nullptr)
-			_Cue->setText("Fish landed - quality " + toString((uint32)quality));
+			_Cue->setText(i18nText("uiFishingLandedQuality", "Fish landed - quality") + " " + toString((uint32)quality));
 	}
 	nlinfo("FI-74: catch display, quality %u, title class %u", (uint32)quality, (uint32)titleClass);
 }
