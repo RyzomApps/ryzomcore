@@ -74,6 +74,22 @@ void CFishingDrillWindow::onDrillSnapshot(const SFishingDrillSnapshot &snapshot)
 {
 	const NLMISC::TTime now = NLMISC::CTime::getLocalTime();
 
+	// flags bit4: the server says the fight ended without a catch. Close the state at once so
+	// no stale gauge or 00:00 timer lingers; the presentation logs the fight-lost close line.
+	if (snapshot.FightEnded)
+	{
+		if (_Active)
+			nlinfo("FI-74: drill proof - fight ended without catch (server final snapshot), window closes");
+		else
+			nlinfo("FI-74: drill proof - fight ended without catch, no window open");
+		_Active = false;
+		_ShownTired = false;
+		_ShownSnap = false;
+		clearLanded();
+		_Stamp = now;
+		return;
+	}
+
 	// first snapshot of a fight, or a stale one after a lost fight: open the state fresh
 	if (!_Active || elapsedSeconds() > FishingDrillTimeoutSeconds.get())
 	{
@@ -194,7 +210,9 @@ bool CFishingDrillWindow::landedResult(uint16 &quality, uint8 &titleClass) const
 /*
  * msg.xml FISHING:DRILL (EGS CFishingPhrase::sendDrillImpulse), only to the casting client:
  * four uint16 gauges as x10 (tension, tiredness, green band left and right, 0..1000), a uint8
- * flags byte (bit0 tired enough, bit1 dart shore side, bit2 dart sea side, bit3 snap warning),
+ * flags byte (bit0 tired enough, bit1 dart shore side, bit2 dart sea side, bit3 snap warning,
+ * bit4 fight ended without a catch - the client closes the window at once, an older client
+ * ignores the bit and falls back to the watchdog close),
  * the uint8 fish title class and (FI-90, appended) uint16 timeLeftDs in tenths (0..6000). The
  * fields are read in serial order; the server always sends timeLeftDs (FI-102 removed the old
  * timer-less body handling). The body is untrusted: out-of-range fields are logged and ignore
@@ -249,6 +267,7 @@ void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse)
 		snapshot.DartShore = (flags & 2) != 0;
 		snapshot.DartSea = (flags & 4) != 0;
 		snapshot.SnapWarning = (flags & 8) != 0;
+		snapshot.FightEnded = (flags & 16) != 0;
 		FishingDrillWindow.onDrillSnapshot(snapshot);
 	}
 	catch (const NLMISC::Exception &e)

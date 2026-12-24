@@ -182,9 +182,11 @@ CVariable<bool> FishingDrillStanzas("egs", "FishingDrillStanzas", "Fishing: acti
 
 // FI-73/FI-80 FX impulses (msg.xml FISHING:BITE/CAST/STRIKE/DRILL/LANDED) go to the casting
 // client only. Off sends no fishing impulse at all. FishingDrillImpulseTicks is the snapshot
-// period on the 100 ms game tick (0 = only the drill entry and the final snapshot).
+// period on the 100 ms game tick; the minimum is 1, a 0 or negative value is rejected with a
+// warning and treated as 1 (the client watchdog closes a drill window that stops getting
+// snapshots, so a period of 0 would close a live fight).
 CVariable<bool> FishingFightFx("egs", "FishingFightFx", "Fishing: send the FX impulses (bite, cast, strike, drill snapshots, landed) to the casting client", true, 0, true);
-CVariable<sint32> FishingDrillImpulseTicks("egs", "FishingDrillImpulseTicks", "Fishing: ticks between FISHING:DRILL FX snapshots (0 = entry and final only)", 5, 0, true);
+CVariable<sint32> FishingDrillImpulseTicks("egs", "FishingDrillImpulseTicks", "Fishing: ticks between FISHING:DRILL FX snapshots (minimum 1; 0 or below is rejected and treated as 1)", 5, 0, true);
 
 namespace {
 // Upper bound on every CVar-derived timer: 100000 s = 1'000'000 ticks. A mistyped value like
@@ -1313,11 +1315,22 @@ bool CFishingPhrase::update()
 		onSessionEvent(event, player, spot);
 
 	// FI-73: periodic DRILL FX snapshot while the tension drill runs (entry and outcome snapshots
-	// come from onSessionEvent). A period of 0 keeps only those two.
+	// come from onSessionEvent). The period has a minimum of 1 tick: 0 would leave the window to
+	// the client's no-snapshot watchdog and close a live fight (rejected with a warning).
 	if (_Session.phase() == FISHING::PhaseDrill && _Session.usesActionStanzas())
 	{
-		const sint32 period = std::max(FishingDrillImpulseTicks.get(), (sint32)0);
-		if (period > 0 && _LastDrillImpulseCycle != 0 && now >= _LastDrillImpulseCycle + (TGameCycle)period)
+		sint32 period = FishingDrillImpulseTicks.get();
+		if (period < 1)
+		{
+			static bool warned = false;
+			if (!warned)
+			{
+				nlwarning("<CFishingPhrase::update> FishingDrillImpulseTicks %d rejected: minimum is 1 tick, using 1", period);
+				warned = true;
+			}
+			period = 1;
+		}
+		if (_LastDrillImpulseCycle != 0 && now >= _LastDrillImpulseCycle + (TGameCycle)period)
 			sendDrillImpulse(player, false);
 	}
 
@@ -1500,10 +1513,13 @@ void CFishingPhrase::sendStrikeFx(CCharacter *player, const CFishingSpot *spot, 
 /*
  * FI-73: msg.xml FISHING:DRILL snapshot - tension, tiredness and the green band edges as x10
  * (0..1000), state flags (bit0 tired enough, bit1 dart running shore side, bit2 dart sulking sea
- * side, bit3 snap warning) and the fish title class. 'finalSnapshot' sends the last state when the
- * fight ends; otherwise it stamps _LastDrillImpulseCycle for the update() cadence.
+ * side, bit3 snap warning, bit4 fight ended without a catch) and the fish title class.
+ * 'finalSnapshot' sends the last state when the fight ends; 'fightEndedWithoutCatch' marks a
+ * final snapshot of a lost fight (snap, slack, timeout), so the client closes its drill window
+ * at once instead of waiting for the no-snapshot watchdog. Otherwise it stamps
+ * _LastDrillImpulseCycle for the update() cadence.
  */
-void CFishingPhrase::sendDrillImpulse(CCharacter *player, bool finalSnapshot)
+void CFishingPhrase::sendDrillImpulse(CCharacter *player, bool finalSnapshot, bool fightEndedWithoutCatch)
 {
 	if (player == NULL || !_Session.usesActionStanzas())
 		return;
@@ -1531,6 +1547,8 @@ void CFishingPhrase::sendDrillImpulse(CCharacter *player, bool finalSnapshot)
 		flags |= 4;
 	if (_Session.snapWarning())
 		flags |= 8;
+	if (fightEndedWithoutCatch)
+		flags |= 16;
 	uint8 titleClass = titleClassForCatch(_FightFishSheet);
 	// FI-90: tenths of a second left on the drill deadline; drillTimeLeftDs saturates at 6000,
 	// which stands for a drill without a limit (msg.xml FISHING:DRILL, client agrees on 6000).
@@ -1797,8 +1815,15 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 			sendStrikeFx(player, spot, StrikeOutcomeSpooked);
 		// FI-73: the fight's last snapshot goes out before the outcome is reported. Only a
 		// started drill has window state to close; a spook or no-bite never opened the window.
+		// A lost fight (line snapped, slack, hard limit, expired drill) marks the final snapshot
+		// with flags bit4 so the client closes the window at once, no stale gauges, no catch FX.
 		if (_Session.usesActionStanzas() && _DrillStarted)
-			sendDrillImpulse(player, true);
+		{
+			const bool fightLost = event.Outcome == FISHING::OutcomeLost
+			    || event.Outcome == FISHING::OutcomeTimeout
+			    || (event.Outcome == FISHING::OutcomeExpired && _DrillStarted);
+			sendDrillImpulse(player, true, fightLost);
+		}
 		switch (event.Outcome)
 		{
 		case FISHING::OutcomeLanded:

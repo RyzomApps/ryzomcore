@@ -42,15 +42,17 @@ struct SFishingDrillSnapshot
 	bool DartShore; // fish runs rod side: give line
 	bool DartSea; // fish sulks sea side: reel in
 	bool SnapWarning; // tension near the snap point
+	bool FightEnded; // flags bit4: final snapshot of a fight that ended without a catch
 };
 
 /*
  * Client-side drill state fed only by the server impulses (the client never simulates the
  * drill). It opens on the first FISHING:DRILL of a fight, interpolates the displayed gauges
  * between the last two snapshots (the server sends one every FishingDrillImpulseTicks server
- * ticks, about 5/s), and closes on FISHING:LANDED or when snapshots stop arriving (lost
- * fight). The drill window UI draws from displaySnapshot(); the controls are the Action
- * stanzas, the window has no buttons.
+ * ticks, about 5/s), and closes on FISHING:LANDED, on the final snapshot that carries flags
+ * bit4 (fight lost: snap, slack, timeout) or when snapshots stop arriving (watchdog, e.g. a
+ * disconnected shard). The drill window UI draws from displaySnapshot(); the controls are the
+ * Action stanzas, the window has no buttons.
  */
 class CFishingDrillWindow
 {

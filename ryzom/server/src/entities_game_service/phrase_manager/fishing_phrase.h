@@ -158,7 +158,7 @@ private:
 	/// title class about every FishingDrillImpulseTicks.
 	void sendCastFx(CCharacter *player);
 	void sendStrikeFx(CCharacter *player, const CFishingSpot *spot, uint8 outcome);
-	void sendDrillImpulse(CCharacter *player, bool finalSnapshot);
+	void sendDrillImpulse(CCharacter *player, bool finalSnapshot, bool fightEndedWithoutCatch = false);
 	void sendLandedFx(CCharacter *player, const NLMISC::CSheetId &fishSheet, sint32 quality);
 
 	/// FI-73: fish title class 0..8 for the FX impulses: size class (from the fish sheet weight)
