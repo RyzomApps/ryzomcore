@@ -21,10 +21,12 @@
 #include "stdpch.h"
 #include "fishing_bite_fx.h"
 
+#include "nel/misc/string_mapper.h"
 #include "nel/misc/variable.h"
 
 #include "fishing_spot_visual.h"
 #include "fx_manager.h"
+#include "sound_manager.h"
 #include "user_entity.h"
 
 /*
@@ -49,6 +51,17 @@ NLMISC::CVariable<float> FishingBiteFxScale("client", "FishingBiteFxScale",
     2.5f, 0, true);
 
 /*
+ * FI-115: bite onset sound on the same FISHING:BITE impulse (owner finding 2026-12-23: the
+ * reaction gaps came from an onset the player did not read; hearing is the fastest reaction
+ * channel). Default water_fish, a one-shot effects:game sheet in the live sounds.packed_sheets
+ * next to prospect_splash (its looping counterpart is water_fish_cycle), so the bite is heard
+ * as distinct from the cast splash (prospect_splash). An empty name turns the sound off.
+ */
+NLMISC::CVariable<std::string> FishingBiteSound("client", "FishingBiteSound",
+    "Fishing: one-shot sound played at the spot when a fish takes the bait (empty = off)",
+    "water_fish", 0, true);
+
+/*
  * msg.xml FISHING:BITE (EGS CFishingPhrase::sendBiteFx): two sint32, the spot position in millimetres.
  * The height is the user's own: the server only sends the impulse to a character fishing in that spot,
  * and FishingRange keeps the spot within a few metres of it. FXMngr removes the FX after the timeout.
@@ -67,34 +80,52 @@ void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 		if (x < -maxMM || x > maxMM || y < -maxMM || y > maxMM)
 			return;
 
-		const std::string &fxName = FishingBiteFxName.get();
-		if (fxName.empty() || UserEntity == nullptr)
+		if (UserEntity == nullptr)
 			return;
-
-		NL3D::UParticleSystemInstance fx = FXMngr.instantFX(fxName, FishingBiteFxSeconds.get());
-		if (fx.empty())
-		{
-			nlwarning("<impulseFishingBiteFx> can't create the bite FX '%s'", fxName.c_str());
-			return;
-		}
 
 		// FI-55: the ripple rides the water surface. The ring of the spot at that position is the live
-		// water height; without a ring (spot off screen) fall back to the user's own height.
+		// water height; without a ring (spot off screen) fall back to the user's own height. The bite
+		// sound (FI-115) uses the same spot position.
 		float waterZ = 0.f;
-		if (FishingSpotVisual.surfaceZNear((float)x / 1000.0f, (float)y / 1000.0f, waterZ))
-			fx.setZBias(0.2f);
-		else
+		const bool onWater = FishingSpotVisual.surfaceZNear((float)x / 1000.0f, (float)y / 1000.0f, waterZ);
+		if (!onWater)
 			waterZ = UserEntity->pos().z;
 
-		float scale = FishingBiteFxScale.get();
-		if (scale < 0.01f)
-			scale = 0.01f;
-		fx.setScale(scale, scale, scale);
-		fx.setClusterSystem(UserEntity->getClusterSystem());
-		fx.setPos(CVector((float)x / 1000.0f, (float)y / 1000.0f, waterZ));
+		const std::string &fxName = FishingBiteFxName.get();
+		if (!fxName.empty())
+		{
+			NL3D::UParticleSystemInstance fx = FXMngr.instantFX(fxName, FishingBiteFxSeconds.get());
+			if (!fx.empty())
+			{
+				if (onWater)
+					fx.setZBias(0.2f);
+				float scale = FishingBiteFxScale.get();
+				if (scale < 0.01f)
+					scale = 0.01f;
+				fx.setScale(scale, scale, scale);
+				fx.setClusterSystem(UserEntity->getClusterSystem());
+				fx.setPos(CVector((float)x / 1000.0f, (float)y / 1000.0f, waterZ));
+				nlinfo("FI-55: bite ripple at the fishing spot (%.1f, %.1f), z %.2f, FX '%s', scale %.2f",
+				    (float)x / 1000.0f, (float)y / 1000.0f, waterZ, fxName.c_str(), scale);
+			}
+			else
+			{
+				nlwarning("<impulseFishingBiteFx> can't create the bite FX '%s'", fxName.c_str());
+			}
+		}
 
-		nlinfo("FI-55: bite ripple at the fishing spot (%.1f, %.1f), z %.2f, FX '%s', scale %.2f",
-		    (float)x / 1000.0f, (float)y / 1000.0f, waterZ, fxName.c_str(), scale);
+		// FI-115: the onset sound on the same impulse, once per bite, at the spot water surface
+		const std::string &soundName = FishingBiteSound.get();
+		if (!soundName.empty() && SoundMngr != nullptr)
+		{
+			const NLMISC::TStringId soundId = NLMISC::CStringMapper::map(soundName);
+			if (SoundMngr->spawnSource(soundId, CVector((float)x / 1000.0f, (float)y / 1000.0f, waterZ)))
+				nlinfo("FI-115: bite sound '%s' at the fishing spot (%.1f, %.1f), z %.2f",
+				    soundName.c_str(), (float)x / 1000.0f, (float)y / 1000.0f, waterZ);
+			else
+				nlwarning("<impulseFishingBiteFx> bite sound '%s' not spawned (unknown sheet?)",
+				    soundName.c_str());
+		}
 	}
 	catch (const NLMISC::Exception &e)
 	{
