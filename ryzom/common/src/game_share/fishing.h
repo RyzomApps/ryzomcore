@@ -563,6 +563,41 @@ ETitleBehaviour titleBehaviourForWindowTicks(NLMISC::TGameCycle windowTicks);
 uint8 fishTitleClass(uint32 weightGrams, NLMISC::TGameCycle windowTicks);
 
 /**
+ * FI-123: one parsed entry of the FishingFightProfiles CVar. The shipped format is
+ * 'sheet:pulls:windowSeconds:maxMissed:xpFactor'; the optional 6th field 'weightGrams' is the
+ * species title size source (grams, the CStaticItem weight unit). Window is stored in ticks
+ * (10 per second, as the phrase ticksFromSeconds does), WeightGrams is 0 when the entry does not
+ * carry it (no size source: the title falls back to the sheet weight).
+ */
+struct SFightProfileEntry
+{
+	std::string Sheet;
+	sint32 Pulls;
+	NLMISC::TGameCycle Window;
+	sint32 MaxMissed;
+	float XpFactor;
+	uint32 WeightGrams;
+
+	SFightProfileEntry()
+	    : Pulls(0)
+	    , Window(0)
+	    , MaxMissed(0)
+	    , XpFactor(0.0f)
+	    , WeightGrams(0)
+	{
+	}
+};
+
+/**
+ * FI-123: parse one FishingFightProfiles entry (the ';' split is done by the caller). Values are
+ * clamped to the safe bounds of the phrase CVars: pulls and maxMissed 0..100, window 0..100000 s,
+ * xpFactor 0..1000, weightGrams 0..100000; a non-numeric or out-of-range number takes the lower
+ * bound, like the phrase clamp helpers. False when the entry has too few fields or a blank sheet
+ * (the caller warns and skips it). An entry without the 6th field is valid and keeps WeightGrams 0.
+ */
+bool parseFightProfileEntry(const std::string &entry, SFightProfileEntry &out);
+
+/**
  * Worst-case tick budget of a drill fight: the legacy drill counts FightPulls pull steps, each
  * with window + slack + rest delay; the FI-73 tension drill counts the ticks to tire the fish
  * plus two dart turns and the slack grace tail. Saturating arithmetic so extreme CVar values

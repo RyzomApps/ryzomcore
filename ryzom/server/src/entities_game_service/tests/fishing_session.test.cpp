@@ -1558,6 +1558,64 @@ TEST(FishingTitleClasses, TitleClassCombinesSizeAndBehaviour)
 	}
 }
 
+// FI-123: the FishingFightProfiles entry parser keeps the shipped 5 fields and gains the optional
+// 6th field weightGrams (grams), so an old cfg string still parses.
+TEST(FishingFightProfileEntries, ShippedFiveFieldEntryStillParses)
+{
+	SFightProfileEntry entry;
+	ASSERT_TRUE(parseFightProfileEntry("it_fishing_marro.sitem:2:1.5:1:7.0", entry));
+	EXPECT_EQ("it_fishing_marro.sitem", entry.Sheet);
+	EXPECT_EQ(2, entry.Pulls);
+	EXPECT_EQ((TGameCycle)15, entry.Window); // 1.5 s at 10 ticks per second
+	EXPECT_EQ(1, entry.MaxMissed);
+	EXPECT_EQ(7.0f, entry.XpFactor);
+	// No weight field: no size source, the title stays small like before FI-123.
+	EXPECT_EQ(0u, entry.WeightGrams);
+	EXPECT_EQ(0, fishTitleClass(entry.WeightGrams, entry.Window));
+}
+
+TEST(FishingFightProfileEntries, WeightFieldGivesTheTitleSizeSource)
+{
+	SFightProfileEntry entry;
+	ASSERT_TRUE(parseFightProfileEntry(" it_fishing_marro.sitem:2:0.8:1:7.0:900 ", entry));
+	EXPECT_EQ("it_fishing_marro.sitem", entry.Sheet);
+	EXPECT_EQ((TGameCycle)8, entry.Window); // 0.8 s: the agile band
+	EXPECT_EQ(900u, entry.WeightGrams);
+	// The class a DRILL/LANDED title reports for this species: big x agile.
+	EXPECT_EQ(8, fishTitleClass(entry.WeightGrams, entry.Window));
+}
+
+TEST(FishingFightProfileEntries, FieldsClampToTheCVarBounds)
+{
+	SFightProfileEntry entry;
+	ASSERT_TRUE(parseFightProfileEntry("it_fishing_skorvax.sitem:900:-3:1000:2000:900000", entry));
+	EXPECT_EQ(100, entry.Pulls);
+	EXPECT_EQ((TGameCycle)0, entry.Window); // a non-positive window is 0 ticks
+	EXPECT_EQ(100, entry.MaxMissed);
+	EXPECT_EQ(1000.0f, entry.XpFactor);
+	EXPECT_EQ(100000u, entry.WeightGrams);
+	// A non-numeric field reads as the lower bound, like the phrase clamp helpers do.
+	ASSERT_TRUE(parseFightProfileEntry("it_fishing_skorvax.sitem:x:1.5:y:5.0:abc", entry));
+	EXPECT_EQ(0, entry.Pulls);
+	EXPECT_EQ((TGameCycle)15, entry.Window);
+	EXPECT_EQ(0, entry.MaxMissed);
+	EXPECT_EQ(5.0f, entry.XpFactor);
+	EXPECT_EQ(0u, entry.WeightGrams);
+}
+
+TEST(FishingFightProfileEntries, MalformedEntriesAreRefused)
+{
+	SFightProfileEntry entry;
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:1.5:1", entry));         // too few fields
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:1.5:1:7.0:120:9", entry)); // too many fields
+	EXPECT_FALSE(parseFightProfileEntry(":2:1.5:1:7.0", entry));                             // blank sheet
+	EXPECT_FALSE(parseFightProfileEntry("   ", entry));
+	// A refused entry must not touch the caller's profile.
+	EXPECT_EQ(0, entry.Pulls);
+	EXPECT_EQ((TGameCycle)0, entry.Window);
+	EXPECT_EQ(0u, entry.WeightGrams);
+}
+
 TEST(FishingChum, StateAppliesRefreshesReplacesAndExpires)
 {
 	SChumState state;

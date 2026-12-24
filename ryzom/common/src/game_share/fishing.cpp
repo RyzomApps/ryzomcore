@@ -1034,6 +1034,68 @@ uint8 fishTitleClass(uint32 weightGrams, NLMISC::TGameCycle windowTicks)
 	return (uint8)(sizeClass * 3u + behaviourClass);
 }
 
+// FI-123: field clamps of one FishingFightProfiles entry, with the bounds of the phrase CVars.
+namespace {
+sint32 clampedProfileInt(const std::string &text, sint32 lo, sint32 hi)
+{
+	double value = 0.0;
+	if (!parseProfileNumber(text, value))
+		return lo; // a non-numeric field reads as the lower bound, like the phrase clampedAtoi
+	const double clamped = std::min(std::max(value, (double)lo), (double)hi);
+	return (sint32)(clamped >= 0.0 ? clamped + 0.5 : clamped - 0.5);
+}
+
+uint32 clampedProfileWeightGrams(const std::string &text)
+{
+	double value = 0.0;
+	if (!parseProfileNumber(text, value) || value <= 0.0)
+		return 0; // no usable size source: the title falls back to the sheet weight
+	return (uint32)std::min(value + 0.5, 100000.0);
+}
+
+// The same conversion as the phrase ticksFromSeconds: 0 for a non-positive time, capped at 1e6 ticks.
+NLMISC::TGameCycle profileTicksFromSeconds(const std::string &text)
+{
+	double seconds = 0.0;
+	if (!parseProfileNumber(text, seconds) || !(seconds > 0.0))
+		return 0;
+	if (seconds > 100000.0)
+		return 1000000;
+	return (NLMISC::TGameCycle)(seconds * 10.0 + 0.5);
+}
+}
+
+bool parseFightProfileEntry(const std::string &entry, SFightProfileEntry &out)
+{
+	const std::string trimmed = trimmedText(entry);
+	if (trimmed.empty())
+		return false;
+
+	std::vector<std::string> fields;
+	std::istringstream stream(trimmed);
+	std::string field;
+	while (std::getline(stream, field, ':'))
+		fields.push_back(field);
+	if (fields.size() < 5 || fields.size() > 6)
+		return false;
+
+	const std::string sheet = trimmedText(fields[0]);
+	if (sheet.empty())
+		return false;
+
+	double xp = 0.0;
+	if (!parseProfileNumber(fields[4], xp))
+		xp = 0.0;
+
+	out.Sheet = sheet;
+	out.Pulls = clampedProfileInt(fields[1], 0, 100);
+	out.Window = profileTicksFromSeconds(fields[2]);
+	out.MaxMissed = clampedProfileInt(fields[3], 0, 100);
+	out.XpFactor = (float)std::min(std::max(xp, 0.0), 1000.0);
+	out.WeightGrams = fields.size() >= 6 ? clampedProfileWeightGrams(fields[5]) : 0;
+	return true;
+}
+
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config)
 {
 	const unsigned long long maxBudget = 2000000000ULL;
