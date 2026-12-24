@@ -618,7 +618,9 @@ TEST(FishingActionStanzas, StrikeGradeScalesWindowAndAddsQuality)
 		SActionParams hard;
 		hard.StrikeWindowFactor = 0.65f;
 		hard.StrikeQuality = 30;
-		EXPECT_EQ(OutcomeLanded, session.onAction(ActionStrike, hard, 23).Outcome);
+		// FI-73: an accepted strike opens the tension drill (DrillStanzas), it does not land at once.
+		EXPECT_EQ(EventDrillDartChanged, session.onAction(ActionStrike, hard, 23).Type);
+		EXPECT_EQ(PhaseDrill, session.phase());
 		EXPECT_EQ(30, session.strikeQualityBonus());
 	}
 	{
@@ -632,7 +634,8 @@ TEST(FishingActionStanzas, StrikeGradeScalesWindowAndAddsQuality)
 		EXPECT_EQ(PhaseBite, session.phase());
 		SActionParams easy;
 		easy.StrikeWindowFactor = 1.5f;
-		EXPECT_EQ(OutcomeLanded, session.onAction(ActionStrike, easy, 36).Outcome);
+		EXPECT_EQ(EventDrillDartChanged, session.onAction(ActionStrike, easy, 36).Type);
+		EXPECT_EQ(PhaseDrill, session.phase());
 	}
 	{
 		SConfig config = makeConfig();
@@ -1018,7 +1021,8 @@ TEST(FishingActionStanzas, StrikeWithoutStaminaKeepsTheBiteWindowOpen)
 	EXPECT_EQ(PhaseBite, session.phase());
 	EXPECT_EQ(0, session.strikeQualityBonus());
 	params.StaminaAvailable = true;
-	EXPECT_EQ(OutcomeLanded, session.onAction(ActionStrike, params, 13).Outcome);
+	EXPECT_EQ(EventDrillDartChanged, session.onAction(ActionStrike, params, 13).Type);
+	EXPECT_EQ(PhaseDrill, session.phase());
 	EXPECT_EQ(15, session.strikeQualityBonus());
 }
 
@@ -1490,6 +1494,23 @@ TEST(FishingReelStroke, FollowUpStaysBeforeTheNextPullCanBeAnswered)
 	CFishingSession session;
 	ASSERT_TRUE(session.begin(config, 0, 10));
 	EXPECT_EQ(config.FightRestDelay, session.fightRestDelay());
+}
+
+// FI-73: with action-stanza drill and FightPulls == 0 the fish must still enter PhaseDrill
+// (an easy fish lands at once without pulling). FightPulls == 0 alone lands at once
+// (legacy path), but DrillStanzas keeps the tension fight open regardless of pulls.
+TEST(FishingSession, ActionStanzaTensionDrillOpensWithZeroPulls)
+{
+	SConfig noPullsConfig = makeDrillConfig(0); // FightPulls == 0, DrillStanzas == false
+	noPullsConfig.DrillStanzas = true; // tension drill opens regardless of pulls
+	CFishingSession noPulls;
+	ASSERT_TRUE(noPulls.begin(noPullsConfig, 0, 10));
+	ASSERT_EQ(EventBiteStarted, noPulls.update(10).Type);
+	SActionParams params;
+	const SEvent start = noPulls.onAction(ActionStrike, params, 20);
+	EXPECT_EQ(EventDrillDartChanged, start.Type);
+	EXPECT_EQ(PhaseDrill, noPulls.phase());
+	EXPECT_FLOAT_EQ(noPullsConfig.DrillTensionStart, noPulls.tension());
 }
 
 TEST(FishingRegionSkill, AppendedSkillsStayAfterSFI)

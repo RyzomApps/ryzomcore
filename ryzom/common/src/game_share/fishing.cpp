@@ -513,7 +513,9 @@ SEvent CFishingSession::onAction(EAction action, const SActionParams &params, NL
 		if (accepted && params.StaminaAvailable)
 		{
 			_StrikeQualityBonus = std::min(std::max(params.StrikeQuality, (sint32)0), (sint32)30);
-			if (_Config.FightPulls > 0)
+			// FI-73 tension drill: the fight is tension driven, FightPulls is not the gate. The
+			// legacy pull drill still lands a species with 0 pulls at once (an easy fish).
+			if (_Config.FightPulls > 0 || _Config.DrillStanzas)
 				return enterDrill(now);
 
 			_Phase = PhaseDone;

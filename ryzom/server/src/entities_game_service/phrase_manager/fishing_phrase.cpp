@@ -1083,7 +1083,7 @@ void CFishingPhrase::execute()
 
 	// Drill armed: the rolled species profile decides the fight shape (FishingFightProfiles stays
 	// valid; FightPulls is the step count in both the legacy and the action-stanza drill).
-	if (biteWillCome && config.FightPulls > 0)
+	if (biteWillCome)
 	{
 		if (lootSet != NULL)
 		{
@@ -1128,11 +1128,11 @@ void CFishingPhrase::execute()
 	// no-bite cast ends at the rolled bite cycle, a bite cast at the strike window end plus slack.
 	// The drill rearms the bar on entry (onSessionEvent); the hard session cap stays unchanged.
 	_FightConfig = config;
-	NLMISC::TGameCycle barEnd;
-	if (biteWillCome)
-		barEnd = FISHING::saturatingTickAdd(time, waitBudget);
-	else
-		barEnd = FISHING::saturatingTickAdd(_Session.biteCycle(), 1);
+	// The bar must not reveal the rolled bite delay: fixed length from the maximum bite delay
+	// plus strike window and slack, so every cast ends at the same time and the bite stays
+	// random. The session budget still uses the rolled delay so the phrase keeps alive exactly
+	// long enough.
+	NLMISC::TGameCycle barEnd = FISHING::saturatingTickAdd(time, maxBite + config.StrikeWindow + config.StrikeSlack + 1);
 	player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, barEnd);
 	player->staticActionInProgress(true, STATIC_ACT_TYPES::Forage);
 
@@ -1879,6 +1879,31 @@ float CFishingPhrase::biteConditionFactor(const CCharacter &player) const
 }
 
 /*
+ * FI-111: stack-aware bag room. A full bag still takes a fish when a compatible stack (same
+ * sheet, and same quality when quality >= 0) has room for the whole quantity. Fish sheets
+ * inherit stackable=99 and CGameItem::areStackable requires matching sheet and quality.
+ */
+static bool bagHasItemRoom(const CInventoryBase *bag, const CSheetId &itemSheet, sint32 quality, uint32 quantity)
+{
+	if (bag->getFreeSlotCount() > 0)
+		return true;
+	uint32 room = 0;
+	for (uint32 slot = 0; slot < bag->getSlotCount(); ++slot)
+	{
+		const CGameItemPtr existing = bag->getItem(slot);
+		if (existing == NULL)
+			continue;
+		if (existing->getSheetId() != itemSheet)
+			continue;
+		if (quality >= 0 && (sint32)existing->quality() != quality)
+			continue;
+		if (existing->getStackSize() < existing->getMaxStackSize())
+			room += existing->getMaxStackSize() - existing->getStackSize();
+	}
+	return room >= quantity;
+}
+
+/*
  * Roll and grant the fish of the rolled loot set into the player's bag. The rod caps the landed
  * quality like a forage tool caps the harvested material; the strike grade, method (FI-58),
  * bait (FI-63) and chum (FI-57) bonuses apply before the cast band clamp and the rod cap.
@@ -1933,13 +1958,14 @@ vector<pair<CSheetId, sint32>> CFishingPhrase::grantCatch(CCharacter *player, co
 		natural += skillQuality;
 		const sint32 quality = (sint32)FISHING::applyBandQuality(natural + chumBonus, _Session.strikeQualityBonus() + methodBias + baitBias, _BandMin, _BandMax, rodQuality);
 
-		if (bag->getFreeSlotCount() == 0)
+		if (!bagHasItemRoom(bag, itemSheet, quality, entry.Quantity))
 		{
 			bagFull = true;
 			break;
 		}
-		const CGameItemPtr item = player->createItemInInventoryFreeSlot(INVENTORIES::bag, (uint16)quality, entry.Quantity, itemSheet);
-		if (item == NULL)
+		// FI-111: autostack merges the fish into an existing stack; the item pointer may be
+		// gone afterwards, so do not read it. The fish sheet and quality are already known.
+		if (!player->createItemInInventory(INVENTORIES::bag, (uint16)quality, entry.Quantity, itemSheet))
 		{
 			nlwarning("<CFishingPhrase::landCatch> cannot create %s q%u in the bag of %s",
 			    itemSheet.toString().c_str(), (uint16)quality, player->getId().toString().c_str());
@@ -1993,7 +2019,7 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	}
 
 	const CInventoryPtr bag = player->getInventory(INVENTORIES::bag);
-	if (bag == NULL || bag->getFreeSlotCount() == 0)
+	if (bag == NULL)
 	{
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_BAG_FULL");
 		return;
@@ -2011,6 +2037,28 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 		    spot->rowId().getIndex(), spot->lootTable().toString().c_str());
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
 		return;
+	}
+
+	// FI-111: a full bag can still accept a fish that stacks into an existing stack, so the
+	// pre-roll check accepts any set entry with stack room (quality is known only after the roll).
+	if (bag->getFreeSlotCount() == 0)
+	{
+		bool anyRoom = false;
+		for (uint32 i = 0; i < (uint32)lootSet->ItemLoot.size() && !anyRoom; ++i)
+		{
+			const CStaticLootSet::SItemLoot &entry = lootSet->ItemLoot[i];
+			if (entry.Item.find(".sitem") == string::npos)
+				continue;
+			const CSheetId entrySheet(entry.Item);
+			if (entrySheet == CSheetId::Unknown)
+				continue;
+			anyRoom = bagHasItemRoom(bag, entrySheet, -1, entry.Quantity);
+		}
+		if (!anyRoom)
+		{
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_BAG_FULL");
+			return;
+		}
 	}
 
 	// Claim one fish from the spot before any item is granted: on the last stock the second of
