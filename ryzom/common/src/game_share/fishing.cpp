@@ -552,7 +552,7 @@ SEvent CFishingSession::onDrillAction(EAction action, const SActionParams &param
 	if (drillStrokeRunning(now))
 		return SEvent();
 
-	// FI-121: a click at exactly the bar-end tick can arrive before update() has run resolveStroke().
+	// FI-122: a click at exactly the bar-end tick can arrive before update() has run resolveStroke().
 	// Resolve the due stroke first (its step, autocatch or snap/slack result applies and its event
 	// is reported); the new click is not started on that tick. A pending stroke is never overwritten.
 	if (_StrokePending)

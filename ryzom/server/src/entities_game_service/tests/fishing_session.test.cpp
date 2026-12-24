@@ -756,7 +756,7 @@ TEST(FishingActionStanzas, TensionDrillStrokeLockAppliesStepAtBarEnd)
 	EXPECT_EQ(PhaseDrill, session.phase()); // the snap only fires at the snap tension itself
 }
 
-// FI-121: a drill click at exactly the bar-end tick, before update() has run, resolves the due
+// FI-122: a drill click at exactly the bar-end tick, before update() has run, resolves the due
 // stroke first (its step, autocatch or loss applies); the click itself starts nothing and the
 // pending stroke is never overwritten.
 TEST(FishingActionStanzas, StrokeClickAtExactBarEndResolvesPendingStrokeFirst)
