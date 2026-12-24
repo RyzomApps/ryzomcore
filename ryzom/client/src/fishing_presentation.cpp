@@ -100,6 +100,14 @@ CVariable<float> FishingDrillTimeWarnSeconds("client", "FishingDrillTimeWarnSeco
     "Fishing: show the drill timer red at or below this many seconds left",
     10.0f, 0, true);
 
+// FI-115: strike cue right after the bite. The fight opens at the bite onset; until the strike
+// deadline the cue says "strike now" instead of the drill cues (the bite was not read as onset:
+// bar hitting zero at the bite read as "action over"). Default matches FI-114: server
+// FishingStrikeWindow 2.5 + FishingStrikeSlack 0.3.
+CVariable<float> FishingStrikeCueSeconds("client", "FishingStrikeCueSeconds",
+    "Fishing: show the strike cue this many seconds after the fight opened (seconds)",
+    2.8f, 0, true);
+
 // Fish marker textures, chosen by the dart direction. Empty keeps the plain marker.
 CVariable<std::string> FishingDrillFishIconShore("client", "FishingDrillFishIconShore",
     "Fishing: fish marker texture while the fish runs rod side (shore)",
@@ -168,6 +176,9 @@ std::string drillTitle(uint8 titleClass)
 // State cue under the fight bar (FI-91 position logic, design/Fishing Fight Window Sketch.md).
 std::string drillCue(const SFishingDrillSnapshot &s)
 {
+	// FI-115: the onset cue while the strike window is open, before any drill state cue
+	if (FishingDrillWindow.fightJustOpened(FishingStrikeCueSeconds.get()))
+		return i18nText("uiFishingCueStrike", "Fish took the bait - strike now!");
 	if (s.TiredEnough)
 		return i18nText("uiFishingCueTired", "The fish is tired: reel in to land");
 	if (s.SnapWarning)

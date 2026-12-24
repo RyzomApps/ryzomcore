@@ -40,9 +40,11 @@ NLMISC::CVariable<std::string> FishingBiteFxName("client", "FishingBiteFxName",
     "Fishing: particle system to play at the spot when a fish takes the bait",
     "eauripple.ps", 0, true);
 
+// FI-115: the ripple now lasts the strike window (server FishingStrikeWindow 2.5 + slack 0.3,
+// FI-114 tuning), not 4 s: outliving the bite action read as "action over" instead of "strike now".
 NLMISC::CVariable<float> FishingBiteFxSeconds("client", "FishingBiteFxSeconds",
     "Fishing: how long the client keeps the bite FX (seconds)",
-    4.0f, 0, true);
+    2.8f, 0, true);
 
 // FI-55 bite FX default: eauripple.ps at scale 2.5, enlarged so the one-shot bite cue
 // reads clearly at the spot for a few seconds without being confused with the spot ring.
