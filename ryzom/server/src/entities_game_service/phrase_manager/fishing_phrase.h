@@ -191,6 +191,10 @@ private:
 	/// and onPlayerAction()).
 	void onSessionEvent(const FISHING::SEvent &event, CCharacter *player, CFishingSpot *spot);
 
+	/// FI-104/FI-124: small skill report for a cast that did not land a fish (no-bite, spook,
+	/// lost fight, timeout); target quality 0, no loot, stock, wear or focus refund.
+	void reportMissedCast(CCharacter *player, float factor);
+
 	/// Roll the spot loot table down to a usable loot set. Returns NULL when the table or the set
 	/// is broken data; 'outSetId' is the rolled set id (CSheetId::Unknown for a ghost entry).
 	static const CStaticLootSet *rollSpotLootSet(const CFishingSpot *spot, NLMISC::CSheetId &outSetId);

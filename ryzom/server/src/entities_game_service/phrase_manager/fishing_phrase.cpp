@@ -83,6 +83,7 @@ CVariable<float> FishingBiteChanceBaitQualityBonus("egs", "FishingBiteChanceBait
 CVariable<float> FishingQualitySkillRatio("egs", "FishingQualitySkillRatio", "Fishing: fish quality bonus as a ratio of the fishing skill value", 0.2f, 0, true);
 CVariable<float> FishingXPFactor("egs", "FishingXPFactor", "Fishing: XP factor of one landed catch", 5.0f, 0, true);
 CVariable<float> FishingNoBiteXPFactor("egs", "FishingNoBiteXPFactor", "Fishing: XP factor of one completed cast without a bite (0 = off, 0..100)", 1.0f, 0, true);
+CVariable<float> FishingLostXPFactor("egs", "FishingLostXPFactor", "Fishing: XP factor of a cast where a hooked fish was lost (spook, snap, slack, timeout or expired fight; 0 = off, 0..100)", 1.0f, 0, true);
 CVariable<float> FishingRodWearFactor("egs", "FishingRodWearFactor", "Fishing: wear of the rod per landed catch (legacy root-only phrase)", 1.0f, 0, true);
 CVariable<float> FishingFocusDrainSeconds("egs", "FishingFocusDrainSeconds", "Fishing: seconds a cast's FOCUS budget takes to drain while waiting", 40.0f, 0, true);
 CVariable<float> FishingFocusRefundRatio("egs", "FishingFocusRefundRatio", "Fishing: share of the drained cast FOCUS refunded on a landed catch (0..1)", 0.25f, 0, true);
@@ -1733,6 +1734,26 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 }
 
 /*
+ * FI-104/FI-124: small skill report for a cast that did not land a fish (no-bite, spook, lost
+ * fight, timeout). Target quality 0: DeltaLvl is the full base skill value. No loot, no stock,
+ * no wear and no focus refund.
+ */
+void CFishingPhrase::reportMissedCast(CCharacter *player, float factor)
+{
+	if (player == NULL)
+		return;
+	TReportAction report;
+	report.ActorRowId = _ActorRowId;
+	report.ActionNature = ACTNATURE::HARVEST;
+	report.DeltaLvl = player->getSkillBaseValue(_UsedSkill);
+	report.factor = clampedFloat(factor, 0.0f, 100.0f);
+	report.Skill = _UsedSkill;
+	_DeltaLvlAction = report.DeltaLvl;
+	PROGRESSIONPVE::CCharacterProgressionPVE::getInstance()->actionReport(report, true, false);
+	PROGRESSIONPVP::CCharacterProgressionPVP::getInstance()->reportAction(report);
+}
+
+/*
  * Map one session event to its chat message, loot grant or fight message. The drill prompts are
  * the only "UI" the fight has: chat flavor names the next stanza needed (FI-56).
  */
@@ -1824,14 +1845,21 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 			break;
 		case FISHING::OutcomeSpooked:
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_SPOOKED");
+			// FI-124: a hooked fish escaped after a bad, early or late strike: small skill report.
+			reportMissedCast(player, FishingLostXPFactor.get());
 			break;
 		case FISHING::OutcomeLost:
 			// Only the drill produces a lost fish.
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_LOST");
+			// FI-124: the fish was hooked and got away (snap, slack): still a few XP for the fight.
+			reportMissedCast(player, FishingLostXPFactor.get());
 			break;
 		case FISHING::OutcomeExpired:
 			// A fight that runs out of time loses the fish; an idle cast is just reeled in.
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, _DrillStarted ? "FISHING_FIGHT_LOST" : "FISHING_REELED_IN");
+			// FI-124: only an expired fight with a hooked fish pays the lost-fish XP, not a reeled-in idle cast.
+			if (_DrillStarted)
+				reportMissedCast(player, FishingLostXPFactor.get());
 			break;
 		case FISHING::OutcomeTimeout: {
 			// FI-90: the drill hit its hard limit with the fish still hooked. Pick one of the
@@ -1841,26 +1869,16 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 			const uint32 flavorId = PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, flavors[RandomGenerator.rand(3)]);
 			if (flavorId == 0)
 				PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_LOST");
+			// FI-124: the fish was hooked until the drill limit: a few XP for the fight.
+			reportMissedCast(player, FishingLostXPFactor.get());
 			break;
 		}
-		case FISHING::OutcomeNoBite: {
+		case FISHING::OutcomeNoBite:
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
 			// FI-104: a completed phase-1 wait still gives a small skill report (target quality 0),
 			// with its own factor instead of the catch factor. No loot, stock, wear or focus refund.
-			if (player != NULL)
-			{
-				TReportAction report;
-				report.ActorRowId = _ActorRowId;
-				report.ActionNature = ACTNATURE::HARVEST;
-				report.DeltaLvl = player->getSkillBaseValue(_UsedSkill);
-				report.factor = clampedFloat(FishingNoBiteXPFactor.get(), 0.0f, 100.0f);
-				report.Skill = _UsedSkill;
-				_DeltaLvlAction = report.DeltaLvl;
-				PROGRESSIONPVE::CCharacterProgressionPVE::getInstance()->actionReport(report, true, false);
-				PROGRESSIONPVP::CCharacterProgressionPVP::getInstance()->reportAction(report);
-			}
+			reportMissedCast(player, FishingNoBiteXPFactor.get());
 			break;
-		}
 		case FISHING::OutcomeAborted:
 			// Reel in while waiting cancels the cast.
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_REELED_IN");
