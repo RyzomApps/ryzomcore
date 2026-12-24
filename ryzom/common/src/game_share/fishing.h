@@ -413,8 +413,7 @@ uint16 bandMinForQualityMax(sint32 qualityMax);
 uint16 applyBandQuality(sint32 natural, sint32 strikeBonus, sint32 bandMin, sint32 bandMax, uint16 rodQuality);
 
 /**
- * FI-120: inputs of the landed-fish quality roll, shared by the full-bag pre-check and
- * grantCatch so both decide on the exact quality that will be granted.
+ * FI-120: inputs of the landed-fish quality roll used by catchQualityForEntry for grantCatch.
  */
 struct SCatchQualityInputs
 {
@@ -434,12 +433,6 @@ struct SCatchQualityInputs
  * the rod quality.
  */
 uint16 catchQualityForEntry(const SCatchQualityInputs &inputs, sint32 entryLevel);
-
-/**
- * FI-120: room one existing bag stack contributes to a landed fish of 'requestedQuality'.
- * Stacks take only the same quality and only while not full.
- */
-uint32 catchStackRoom(sint32 requestedQuality, sint32 existingQuality, uint32 existingStackSize, uint32 maxStackSize);
 
 /**
  * Focus drained for 'elapsedTicks' in Waiting: budget * methodFactor * elapsed / drainSeconds,

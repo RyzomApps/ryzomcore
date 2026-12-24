@@ -1957,6 +1957,7 @@ void CTempInvManager::update()
 			case TEMP_INV_MODE::Craft:			pGC->setTitle(WIN_TEMPINV_TITLE_CRAFT); break;
 			case TEMP_INV_MODE::MissionReward:	pGC->setTitle(WIN_TEMPINV_TITLE_MISSIONREWARD); break;
 			case TEMP_INV_MODE::Crystallize:	pGC->setTitle(WIN_TEMPINV_TITLE_CRYSTALLIZE); break;
+			case TEMP_INV_MODE::Fishing:		pGC->setTitle(WIN_TEMPINV_TITLE_FORAGE_RESULT); break;
 
 			case TEMP_INV_MODE::Unknown:
 			default:			pGC->setTitle(WIN_TEMPINV_TITLE_ERROR); break;
@@ -1980,6 +1981,7 @@ void CTempInvManager::updateType()
 		case TEMP_INV_MODE::Craft:			pGC->setTitle(WIN_TEMPINV_TITLE_CRAFT); break;
 		case TEMP_INV_MODE::MissionReward:	pGC->setTitle(WIN_TEMPINV_TITLE_MISSIONREWARD); break;
 		case TEMP_INV_MODE::Crystallize:	pGC->setTitle(WIN_TEMPINV_TITLE_CRYSTALLIZE); break;
+		case TEMP_INV_MODE::Fishing:		pGC->setTitle(WIN_TEMPINV_TITLE_FORAGE_RESULT); break;
 
 		case TEMP_INV_MODE::Unknown:
 		default:			/*pGC->setTitle(WIN_TEMPINV_TITLE_ERROR);*/ // do not overwrite a locally-set title with the default one when ServerAutoCopy syncs the local db during 'make item' (craft)

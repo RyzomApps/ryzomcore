@@ -34,6 +34,7 @@ namespace TEMP_INV_MODE
 		Craft,
 		MissionReward,
 		Crystallize,
+		Fishing,
 
 		NbModes,
 		Unknown,

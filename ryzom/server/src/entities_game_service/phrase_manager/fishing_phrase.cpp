@@ -31,6 +31,7 @@
 #include "game_share/tick_event_handler.h"
 #include "game_share/mode_and_behaviour.h"
 #include "game_share/item_family.h"
+#include "game_share/temp_inventory_mode.h"
 #include "game_share/scores.h"
 #include "game_share/generic_xml_msg_mngr.h"
 #include "game_item_manager/item_worn_state.h"
@@ -669,6 +670,11 @@ bool CFishingPhrase::validate()
 	}
 
 	if (!player->canEntityUseAction())
+		return false;
+
+	// Landed fish go to the temporary inventory (same rule as forage): refuse the cast while
+	// another temporary inventory mode is still open.
+	if (_Action == FISHING::ActionCast && !player->canEnterTempInventoryMode(TEMP_INV_MODE::Fishing))
 		return false;
 
 	// Cannot fish while engaged in melee.
@@ -1599,33 +1605,9 @@ float CFishingPhrase::biteChance(const CFishingSpot &spot) const
 }
 
 /*
- * FI-111: stack-aware bag room. A full bag still takes a fish when a compatible stack (same
- * sheet, and same quality when quality >= 0) has room for the whole quantity. Fish sheets
- * inherit stackable=99 and CGameItem::areStackable requires matching sheet and quality.
- */
-static bool bagHasItemRoom(const CInventoryBase *bag, const CSheetId &itemSheet, sint32 quality, uint32 quantity)
-{
-	if (bag->getFreeSlotCount() > 0)
-		return true;
-	uint32 room = 0;
-	for (uint32 slot = 0; slot < bag->getSlotCount(); ++slot)
-	{
-		const CGameItemPtr existing = bag->getItem(slot);
-		if (existing == NULL)
-			continue;
-		if (existing->getSheetId() != itemSheet)
-			continue;
-		room += FISHING::catchStackRoom(quality, (sint32)existing->quality(), existing->getStackSize(), existing->getMaxStackSize());
-	}
-	return room >= quantity;
-}
-
-/*
  * FI-120: inputs of the landed-quality roll, built once from the cast state and rod. The rod
  * caps the landed quality like a forage tool caps the harvested material; the strike grade,
  * method (FI-58) and chum (FI-57) bonuses apply before the cast band clamp and the rod cap.
- * The full-bag pre-check and grantCatch use the same inputs so stock cannot be consumed for a
- * fish that will not fit.
  */
 FISHING::SCatchQualityInputs CFishingPhrase::catchQualityInputs(const CGameItemPtr &rod) const
 {
@@ -1644,14 +1626,13 @@ FISHING::SCatchQualityInputs CFishingPhrase::catchQualityInputs(const CGameItemP
 }
 
 /*
- * Roll and grant the fish of the rolled loot set into the player's bag. Returns the fish that
- * really went into the bag (sheet, quality); 'bestQuality' is the highest granted quality and
- * 'bagFull' reports a full bag breaking the roll. Empty means nothing landed.
+ * Roll and grant the fish of the rolled loot set into the player's temporary inventory. Returns
+ * the fish that were created (sheet, quality); 'bestQuality' is the highest granted quality.
+ * Empty means nothing landed.
  */
-vector<pair<CSheetId, sint32>> CFishingPhrase::grantCatch(CCharacter *player, const CInventoryBase *bag, const CStaticLootSet &lootSet, const FISHING::SCatchQualityInputs &qualityInputs, sint32 &bestQuality, bool &bagFull)
+vector<pair<CSheetId, sint32>> CFishingPhrase::grantCatch(CCharacter *player, const CStaticLootSet &lootSet, const FISHING::SCatchQualityInputs &qualityInputs, sint32 &bestQuality)
 {
 	bestQuality = 0;
-	bagFull = false;
 	vector<pair<CSheetId, sint32>> landedFish;
 
 	for (uint32 i = 0; i < (uint32)lootSet.ItemLoot.size(); ++i)
@@ -1671,19 +1652,14 @@ vector<pair<CSheetId, sint32>> CFishingPhrase::grantCatch(CCharacter *player, co
 			continue;
 		}
 
-		// FI-120: one shared quality roll for the full-bag pre-check and the grant.
+		// FI-120: one shared quality roll for the grant.
 		const sint32 quality = (sint32)FISHING::catchQualityForEntry(qualityInputs, (sint32)entry.Level);
 
-		if (!bagHasItemRoom(bag, itemSheet, quality, entry.Quantity))
-		{
-			bagFull = true;
-			break;
-		}
 		// FI-111: autostack merges the fish into an existing stack; the item pointer may be
 		// gone afterwards, so do not read it. The fish sheet and quality are already known.
-		if (!player->createItemInInventory(INVENTORIES::bag, (uint16)quality, entry.Quantity, itemSheet))
+		if (!player->createItemInInventory(INVENTORIES::temporary, (uint16)quality, entry.Quantity, itemSheet))
 		{
-			nlwarning("<CFishingPhrase::landCatch> cannot create %s q%u in the bag of %s",
+			nlwarning("<CFishingPhrase::landCatch> cannot create %s q%u in the temporary inventory of %s",
 			    itemSheet.toString().c_str(), (uint16)quality, player->getId().toString().c_str());
 			break;
 		}
@@ -1715,9 +1691,9 @@ void CFishingPhrase::refundCastFocus(CCharacter *player)
 }
 
 /*
- * The strike landed: roll the loot table of the spot, put the fish in the bag, take it out of the
- * stock, report the XP and wear the rod. Exact bag room is checked before stock is consumed, so
- * an encumbered player costs no stock and no loot.
+ * The strike landed: roll the loot table of the spot, enter the fishing temporary inventory,
+ * put the fish there, take it out of the stock, report the XP and wear the rod. A full bag does
+ * not block the landing; it only blocks taking the fish out of the temporary inventory.
  */
 void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 {
@@ -1731,13 +1707,6 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	if (!FISHING::isAcceptableRod(rod))
 	{
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NEED_ROD");
-		return;
-	}
-
-	const CInventoryPtr bag = player->getInventory(INVENTORIES::bag);
-	if (bag == NULL)
-	{
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_BAG_FULL");
 		return;
 	}
 
@@ -1757,50 +1726,35 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 
 	const FISHING::SCatchQualityInputs qualityInputs = catchQualityInputs(rod);
 
-	// FI-111/FI-120: a full bag can still accept a fish that stacks into an existing stack, but
-	// only at the exact quality the roll will grant. Use the same inputs as grantCatch before
-	// consuming stock so a mismatching stack cannot cost the spot a fish. grantCatch stops at
-	// the first usable entry, so that entry alone decides whether anything can land.
-	if (bag->getFreeSlotCount() == 0)
+	// FI-126: landed fish go to the temporary inventory (forage pattern). Enter its mode before
+	// consuming stock so a busy temporary inventory cannot cost the spot a fish; the take-all
+	// button moves the fish to the bag afterwards.
+	if (!player->enterTempInventoryMode(TEMP_INV_MODE::Fishing))
 	{
-		bool anyRoom = false;
-		for (uint32 i = 0; i < (uint32)lootSet->ItemLoot.size(); ++i)
-		{
-			const CStaticLootSet::SItemLoot &entry = lootSet->ItemLoot[i];
-			if (entry.Item.find(".sitem") == string::npos)
-				continue;
-			const CSheetId entrySheet(entry.Item);
-			if (entrySheet == CSheetId::Unknown)
-				continue;
-			const sint32 quality = (sint32)FISHING::catchQualityForEntry(qualityInputs, (sint32)entry.Level);
-			anyRoom = bagHasItemRoom(bag, entrySheet, quality, entry.Quantity);
-			break;
-		}
-		if (!anyRoom)
-		{
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_BAG_FULL");
-			return;
-		}
+		nlwarning("<CFishingPhrase::landCatch> cannot enter the fishing temporary inventory mode for %s",
+		    player->getId().toString().c_str());
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
+		return;
 	}
 
 	// Claim one fish from the spot before any item is granted: on the last stock the second of
 	// two sessions on the same spot gets FISHING_SPOT_EMPTY and no catch.
 	if (!spot->consumeStock())
 	{
+		if (player->tempInventoryEmpty())
+			player->leaveTempInventoryMode();
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_SPOT_EMPTY");
 		return;
 	}
 
 	sint32 bestQuality = 0;
-	bool bagFull = false;
-	const vector<pair<CSheetId, sint32>> landedFish = grantCatch(player, bag, *lootSet, qualityInputs, bestQuality, bagFull);
+	const vector<pair<CSheetId, sint32>> landedFish = grantCatch(player, *lootSet, qualityInputs, bestQuality);
 	if (landedFish.empty())
 	{
-		// Nothing landed: the bag was full, or every entry of the set was unusable.
-		if (bagFull)
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_BAG_FULL");
-		else
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
+		// Nothing landed: every entry of the set was unusable or creation failed.
+		if (player->tempInventoryEmpty())
+			player->leaveTempInventoryMode();
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
 		return;
 	}
 

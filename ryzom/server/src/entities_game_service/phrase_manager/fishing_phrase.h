@@ -39,7 +39,6 @@ bool isAcceptableChum(const CGameItemPtr &item);
 
 class CFishingSpot;
 class CStaticLootSet;
-class CInventoryBase;
 
 /**
  * Fishing phrase: cast/wait/bite/strike/catch and the drill after a landed strike.
@@ -162,18 +161,18 @@ private:
 	void refundCastFocus(CCharacter *player);
 	/// FI-120: build the landed-quality roll inputs once from the cast state and rod.
 	FISHING::SCatchQualityInputs catchQualityInputs(const CGameItemPtr &rod) const;
-	/// Roll the loot entries of a landed catch into the player's bag; returns the granted fish
-	/// (sheet, quality), sets bestQuality and bagFull; empty means nothing landed.
-	std::vector<std::pair<NLMISC::CSheetId, sint32>> grantCatch(CCharacter *player, const CInventoryBase *bag, const CStaticLootSet &lootSet, const FISHING::SCatchQualityInputs &qualityInputs, sint32 &bestQuality, bool &bagFull);
+	/// Roll the loot entries of a landed catch into the player's temporary inventory; returns the
+	/// granted fish (sheet, quality) and sets bestQuality; empty means nothing landed.
+	std::vector<std::pair<NLMISC::CSheetId, sint32>> grantCatch(CCharacter *player, const CStaticLootSet &lootSet, const FISHING::SCatchQualityInputs &qualityInputs, sint32 &bestQuality);
 
 	/// Chance that a fish takes the bait on this cast: base chance plus skill and spot richness
 	/// bonuses, multiplied by the chum factor, clamped to 0..1.
 	float biteChance(const CFishingSpot &spot) const;
 
 
-	/// A landed catch: claim the spot stock, roll the loot set, put the fish in the bag, report
-	/// the XP and wear the rod. Refused without a catch when the stock is empty, the rod is gone
-	/// or the bag has no room for the exact catch quality.
+	/// A landed catch: enter the fishing temporary inventory, claim the spot stock, roll the loot
+	/// set, put the fish in the temporary inventory, report the XP and wear the rod. Refused
+	/// without a catch when the stock is empty, the rod is gone or the temporary inventory is busy.
 	void landCatch(CCharacter *player, CFishingSpot *spot);
 
 	/// Map one session event to its chat message, loot grant or fight message (shared by update()
