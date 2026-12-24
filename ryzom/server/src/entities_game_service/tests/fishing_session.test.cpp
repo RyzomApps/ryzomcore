@@ -756,6 +756,61 @@ TEST(FishingActionStanzas, TensionDrillStrokeLockAppliesStepAtBarEnd)
 	EXPECT_EQ(PhaseDrill, session.phase()); // the snap only fires at the snap tension itself
 }
 
+// FI-121: a drill click at exactly the bar-end tick, before update() has run, resolves the due
+// stroke first (its step, autocatch or loss applies); the click itself starts nothing and the
+// pending stroke is never overwritten.
+TEST(FishingActionStanzas, StrokeClickAtExactBarEndResolvesPendingStrokeFirst)
+{
+	SConfig config = makeActionDrillConfig(1, 2, 0);
+	config.DrillRunRate = 0.0f;
+	config.DrillSulkRate = 0.0f;
+	config.DrillDartTicks = 1000;
+	config.DrillTiredRate = 0.0f; // the fish never tires in this test
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(config, 0, 10));
+	ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+	SActionParams params;
+	ASSERT_EQ(EventDrillDartChanged, session.onAction(ActionStrike, params, 20).Type);
+
+	SActionParams reel;
+	reel.ReelProgress = 10;
+	SActionParams give;
+	give.GiveProgress = 25;
+
+	// Reel bar 71..86; Give clicked at exactly 86, before update(86): the Reel step applies, the
+	// Give is refused with no bar and no state change.
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 71).Type);
+	const SEvent boundary = session.onAction(ActionGive, give, 86);
+	EXPECT_EQ(EventDrillStrokeCompleted, boundary.Type);
+	EXPECT_FLOAT_EQ(60.0f, session.tension()); // 50 + 10, the Give step never applied
+	EXPECT_FALSE(session.drillStrokeRunning(86)); // resolved: nothing pending, no new stroke
+	EXPECT_EQ(PhaseDrill, session.phase());
+	EXPECT_EQ(EventNone, session.update(86).Type); // no second resolution on the same tick
+	// The next tick accepts a new stroke as usual.
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionGive, give, 87).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(102).Type);
+	EXPECT_FLOAT_EQ(35.0f, session.tension());
+
+	// A tired Reel resolves its autocatch on the boundary click: the fish lands, nothing is lost.
+	SConfig tiredCfg = makeActionDrillConfig(1, 2, 0);
+	tiredCfg.DrillRunRate = 0.0f;
+	tiredCfg.DrillSulkRate = 0.0f;
+	tiredCfg.DrillDartTicks = 1000;
+	tiredCfg.DrillTiredRate = 100.0f; // tired after ten ticks inside the band
+	CFishingSession tired;
+	ASSERT_TRUE(tired.begin(tiredCfg, 0, 10));
+	ASSERT_EQ(EventBiteStarted, tired.update(10).Type);
+	ASSERT_EQ(EventDrillDartChanged, tired.onAction(ActionStrike, params, 20).Type);
+	ASSERT_EQ(EventDrillTiredReached, tired.update(30).Type);
+	EXPECT_TRUE(tired.tiredEnough());
+	EXPECT_EQ(EventDrillStrokeStarted, tired.onAction(ActionReel, reel, 31).Type); // bar 31..46
+	const SEvent landed = tired.onAction(ActionGive, give, 46);
+	EXPECT_EQ(EventStrikeResult, landed.Type);
+	EXPECT_EQ(OutcomeLanded, landed.Outcome);
+	EXPECT_EQ(PhaseDone, tired.phase());
+	EXPECT_FALSE(tired.isActive());
+}
+
 TEST(FishingActionStanzas, TensionDrillSnapsWhileNotTiredAndEscapesWhenSlack)
 {
 	SConfig config = makeActionDrillConfig(1, 2, 0);
@@ -801,18 +856,23 @@ TEST(FishingActionStanzas, TensionDrillSnapsWhileNotTiredAndEscapesWhenSlack)
 	EXPECT_EQ(EventOutcome, escaped.Type);
 	EXPECT_EQ(OutcomeLost, escaped.Outcome);
 
-	// A stroke back above the slack resets the grace timer.
+	// A stroke back above the slack resets the grace timer. FI-121: the Give step applies at its
+	// bar end even when the next click arrives at exactly that tick (it resolves the stroke
+	// first), and the saving stroke must resolve inside the grace window, so a short bar here.
+	config.DrillActionTicks = 3;
 	CFishingSession saver;
 	ASSERT_TRUE(saver.begin(config, 0, 10));
 	ASSERT_EQ(EventBiteStarted, saver.update(10).Type);
 	ASSERT_EQ(EventDrillDartChanged, saver.onAction(ActionStrike, params, 20).Type);
-	EXPECT_EQ(EventDrillStrokeStarted, saver.onAction(ActionGive, give, 21).Type); // tension 0 at 36, grace opens
-	EXPECT_EQ(EventNone, saver.update(35).Type);
-	const SEvent saved = saver.onAction(ActionReel, reel, 37); // new bar, applies at 52
-	EXPECT_EQ(EventDrillStrokeStarted, saved.Type);
-	EXPECT_EQ(EventDrillStrokeCompleted, saver.update(52).Type); // tension 25, grace reset
-	EXPECT_EQ(EventNone, saver.update(53).Type);
-	EXPECT_EQ(EventNone, saver.update(58).Type);
+	EXPECT_EQ(EventDrillStrokeStarted, saver.onAction(ActionGive, give, 21).Type); // bar 21..24
+	const SEvent slackened = saver.onAction(ActionReel, reel, 24); // click at the bar end: resolves first
+	EXPECT_EQ(EventDrillStrokeCompleted, slackened.Type); // 25 -> 0, grace opens at 24
+	EXPECT_FLOAT_EQ(0.0f, saver.tension());
+	EXPECT_EQ(EventDrillStrokeStarted, saver.onAction(ActionReel, reel, 25).Type); // bar 25..28
+	const SEvent saved = saver.update(28); // stroke ends before the grace deadline (24 + 5)
+	EXPECT_EQ(EventDrillStrokeCompleted, saved.Type); // tension 25, grace reset
+	EXPECT_FLOAT_EQ(25.0f, saver.tension());
+	EXPECT_EQ(EventNone, saver.update(29).Type); // grace reset: the deadline tick stays quiet
 	EXPECT_EQ(PhaseDrill, saver.phase());
 }
 
