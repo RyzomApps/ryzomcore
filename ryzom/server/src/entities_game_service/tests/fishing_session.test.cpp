@@ -484,43 +484,6 @@ TEST(FishingSession, WeakFishFlagMarksOnlyTheLastPull)
 	EXPECT_EQ(OutcomeLanded, session.onAction(ActionStrike, 65).Outcome);
 }
 
-TEST(FishingBiteModifiers, LookupModifierFactorHandlesKeysFactorsAndJunk)
-{
-	// Missing key, empty list, entry without a factor, entry without a separator: no modifier.
-	EXPECT_EQ(1.0f, lookupModifierFactor("", "winter"));
-	EXPECT_EQ(1.0f, lookupModifierFactor("winter:0.5;summer:1.5", "spring"));
-	EXPECT_EQ(1.0f, lookupModifierFactor("winter:", "winter"));
-	EXPECT_EQ(1.0f, lookupModifierFactor("garbage;winter", "winter"));
-
-	// Hits match case-insensitively and tolerate spaces around key and factor.
-	EXPECT_EQ(0.5f, lookupModifierFactor("Winter:0.5", "winter"));
-	EXPECT_EQ(0.5f, lookupModifierFactor(" winter : 0.5 ; summer:2 ", "WINTER"));
-
-	// Negative factors clamp to 0; a factor above 1 is a valid multiplier.
-	EXPECT_EQ(0.0f, lookupModifierFactor("winter:-2", "winter"));
-	EXPECT_EQ(2.0f, lookupModifierFactor("it_fishing_bait:2", "it_fishing_bait"));
-}
-
-TEST(FishingBiteModifiers, LookupSheetModifierFactorAcceptsAllThreeKeySpellings)
-{
-	// The server asks with the registry name including the extension, so a bare name written in
-	// the CVar must still hit the bait, and so must the numeric id from the shard's id table.
-	const uint32 sheetId = 8932654;
-	const char *const sheetName = "it_fishing_bait.sitem";
-	EXPECT_EQ(1.2f, lookupSheetModifierFactor("it_fishing_bait:1.2", sheetName, sheetId));
-	EXPECT_EQ(1.2f, lookupSheetModifierFactor("it_fishing_bait.sitem:1.2", sheetName, sheetId));
-	EXPECT_EQ(1.2f, lookupSheetModifierFactor("8932654:1.2", sheetName, sheetId));
-	EXPECT_EQ(1.2f, lookupSheetModifierFactor(" IT_FISHING_BAIT : 1.2 ", sheetName, sheetId));
-
-	// The numeric id wins over a conflicting name entry, and a bait that is not listed is unmodified.
-	EXPECT_EQ(3.0f, lookupSheetModifierFactor("it_fishing_bait:1.2;8932654:3", sheetName, sheetId));
-	EXPECT_EQ(1.0f, lookupSheetModifierFactor("it_other_bait:1.2", sheetName, sheetId));
-	EXPECT_EQ(1.0f, lookupSheetModifierFactor("", sheetName, sheetId));
-
-	// Other stage-4 keys (seasons, day cycles, weathers) are not sheet lookups: plain key match.
-	EXPECT_EQ(0.5f, lookupModifierFactor("winter:0.5", "winter"));
-}
-
 TEST(FishingQuality, CapCatchQualityLimitsToRodQuality)
 {
 	// A rod caps the computed catch quality, like a forage tool caps the harvested material.
@@ -537,20 +500,7 @@ TEST(FishingQuality, CapCatchQualityLimitsToRodQuality)
 	EXPECT_EQ((uint16)250, capCatchQuality(400, 0));
 }
 
-TEST(FishingBiteModifiers, BaitQualityFactorIsNeutralAtZeroAndScalesToTheBonus)
-{
-	// No bonus, no bait quality or a negative bonus leaves the bite chance untouched.
-	EXPECT_FLOAT_EQ(1.0f, baitQualityFactor(0, 0.2f));
-	EXPECT_FLOAT_EQ(1.0f, baitQualityFactor(250, 0.0f));
-	EXPECT_FLOAT_EQ(1.0f, baitQualityFactor(250, -1.0f));
-
-	// The factor grows linearly with quality up to the 250 cap: full quality adds the full bonus.
-	EXPECT_FLOAT_EQ(1.1f, baitQualityFactor(125, 0.2f));
-	EXPECT_FLOAT_EQ(1.2f, baitQualityFactor(250, 0.2f));
-	EXPECT_FLOAT_EQ(1.2f, baitQualityFactor(400, 0.2f));
-}
-
-// mp family ids of the FishingBaitFamilies default, from the leveldesign type file
+// mp family ids of the bait allowlist default, from the leveldesign type file
 // DFN/game_elem/_item/item_mp_family.typ (label -> packed value).
 static const char *const DefaultBaitFamilies = "246;247;248;249;259;261;262;263-276";
 
@@ -606,8 +556,6 @@ TEST(FishingBaitAllowlist, ParsingStaysFailClosedOnJunkAndEmptyLists)
 	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 281)); // Kipee Flesh
 	EXPECT_TRUE(mpFamilyAllowed("263-283", 281));
 
-	// Bait quality keeps working on an allowed family: the allowlist does not touch the bonus.
-	EXPECT_FLOAT_EQ(1.2f, baitQualityFactor(250, 0.2f));
 	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 248));
 }
 
@@ -1151,13 +1099,12 @@ TEST(FishingCatchQuality, SharedFormulaAppliesSkillChumStrikeAndBand)
 	inputs.ChumBonus = 5;
 	inputs.StrikeBonus = 15;
 	inputs.MethodBias = 20;
-	inputs.BaitBias = 10;
 	inputs.BandMin = 51;
 	inputs.BandMax = 100;
 	inputs.RodQuality = 0;
-	EXPECT_EQ((uint16)90, catchQualityForEntry(inputs, 0)); // entry level 0 uses SkillValue
-	EXPECT_EQ((uint16)90, catchQualityForEntry(inputs, 30));
-	EXPECT_EQ((uint16)100, catchQualityForEntry(inputs, 80)); // band max clamps 140
+	EXPECT_EQ((uint16)80, catchQualityForEntry(inputs, 0)); // entry level 0 uses SkillValue
+	EXPECT_EQ((uint16)80, catchQualityForEntry(inputs, 30));
+	EXPECT_EQ((uint16)100, catchQualityForEntry(inputs, 80)); // band max clamps 130
 	inputs.RodQuality = 80;
 	EXPECT_EQ((uint16)80, catchQualityForEntry(inputs, 0)); // rod quality cap
 }
@@ -1486,32 +1433,6 @@ TEST(FishingChum, BiteFactorAndQualityBonusFollowCapturedPower)
 	// The phrase adds the bonus to the natural quality before the band clamp and rod cap.
 	EXPECT_EQ((uint16)75, applyBandQuality(50 + chumQualityBonus(250, 25.0f), 0, 51, 100, 0));
 	EXPECT_EQ((uint16)70, applyBandQuality(50 + chumQualityBonus(250, 25.0f), 0, 51, 100, 70));
-}
-
-TEST(FishingBaitQualityBias, ZeroBonusAndEmptyBaitAreNeutral)
-{
-	// FI-63: bonus 0 (the CVar default) keeps the shipped quality path identical.
-	EXPECT_EQ(0, baitQualityBias(250, 0.0f));
-	EXPECT_EQ(0, baitQualityBias(250, -1.0f));
-	// An empty left hand (quality 0) adds nothing even with a bonus set.
-	EXPECT_EQ(0, baitQualityBias(0, 25.0f));
-}
-
-TEST(FishingBaitQualityBias, BiasScalesWithBaitQuality)
-{
-	EXPECT_EQ(13, baitQualityBias(125, 25.0f)); // 25 * 125 / 250 = 12.5 rounds to 13
-	EXPECT_EQ(25, baitQualityBias(250, 25.0f));
-	// A quality above the game range is capped, like baitQualityFactor caps it.
-	EXPECT_EQ(25, baitQualityBias(400, 25.0f));
-}
-
-TEST(FishingBaitQualityBias, BiasRaisesTheBandOnTheMethodRoute)
-{
-	// The phrase adds the bias to the strike grade bonus and the method bias before band and cap.
-	EXPECT_EQ((uint16)75, applyBandQuality(50, 0 + baitQualityBias(250, 25.0f), 51, 100, 0));
-	EXPECT_EQ((uint16)70, applyBandQuality(50, 0 + baitQualityBias(250, 25.0f), 51, 100, 70));
-	// Below the band min the bias cannot lift the fish out of the cast band.
-	EXPECT_EQ((uint16)51, applyBandQuality(1, 0 + baitQualityBias(250, 25.0f), 51, 100, 0));
 }
 
 // FI-123: the DRILL/LANDED title class comes from the species weight (grams) and the species fight

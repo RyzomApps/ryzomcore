@@ -375,7 +375,7 @@ struct SStockState
 /// 3 (Lure) are valid; any other index warns and falls back to Float.
 EMethod methodFromRootIndex(uint8 rootIndex);
 
-/// FI-58: built-in defaults per method (Float neutral; Bottom/Lure as the CVar default list).
+/// FI-58: built-in defaults per method (Float neutral; Bottom/Lure from the default list).
 SMethodProfile defaultMethodProfile(EMethod method);
 
 /// FI-58: look up the profile of 'method' in a ';' separated list of
@@ -408,40 +408,12 @@ struct SEvent
 	}
 };
 
-/// Look up one 'key:factor' entry in a stage-4 condition list (entries separated by ';',
-/// FishingBite*Modifiers CVars). Keys match case-insensitively and tolerate surrounding spaces.
-/// A missing key, an empty list or a malformed entry yields 1.0 (no modifier); factors are
-/// clamped to 0.. and the caller clamps the resulting chance.
-float lookupModifierFactor(const std::string &list, const std::string &key);
-
-/// FI-65: deposit-style whitelist check (the forage deposits gate availability with
-/// CDeposit::matchSeason/matchWeather/matchTimeOfDay): an empty list allows every key (shipped
-/// behaviour), a non-empty ';' separated list allows only the listed keys. Keys match
-/// case-insensitively and tolerate surrounding spaces; blank entries are ignored.
-bool nameListAllows(const std::string &list, const std::string &key);
-
-/**
- * Look up the entry of a stage-4 condition list that belongs to one item sheet (the bait list).
- * The server asks with CSheetId::toString(), which is the registry name **with** its extension
- * ("it_fishing_bait.sitem"), while a shard writes whichever form it has at hand. All three
- * spellings therefore address the same entry: the numeric sheet id ("8932654:1.2"), the registry
- * name with extension ("it_fishing_bait.sitem:1.2") and the bare name ("it_fishing_bait:1.2").
- * The numeric id wins, then the name with extension, then the bare name; a missing entry yields 1.0.
- */
-float lookupSheetModifierFactor(const std::string &list, const std::string &sheetName, uint32 sheetId);
-
 /**
  * Cap a computed catch quality at the rod quality (like a forage tool caps the material) and
  * clamp it to the 1..250 game quality range. A rod quality of 0 means the item carries no
  * quality cap, so existing data without a rod quality still yields the computed quality.
  */
 uint16 capCatchQuality(sint32 quality, uint16 rodQuality);
-
-/**
- * Relative bite chance factor of a bait quality: 1.0 for quality 0 or a non-positive bonus,
- * otherwise 1.0 + bonus * min(quality, 250) / 250. Bait quality never lowers the chance.
- */
-float baitQualityFactor(uint16 baitQuality, float bonus);
 
 /**
  * FI-56 quality band helpers: the cast band max is the FI_QUALITY value (50..250), the band
@@ -467,7 +439,6 @@ struct SCatchQualityInputs
 	sint32 ChumBonus;
 	sint32 StrikeBonus;
 	sint32 MethodBias;
-	sint32 BaitBias;
 	sint32 BandMin;
 	sint32 BandMax;
 	uint16 RodQuality;
@@ -475,7 +446,7 @@ struct SCatchQualityInputs
 
 /**
  * FI-120: quality of one landed loot entry: entryLevel (or SkillValue when 0) + SkillQuality +
- * ChumBonus, plus StrikeBonus + MethodBias + BaitBias, clamped to the cast band and capped at
+ * ChumBonus, plus StrikeBonus + MethodBias, clamped to the cast band and capped at
  * the rod quality.
  */
 uint16 catchQualityForEntry(const SCatchQualityInputs &inputs, sint32 entryLevel);
@@ -511,16 +482,9 @@ float chumBiteChanceFactor(uint16 power, float bonus);
 /**
  * FI-57: catch quality bonus of active chum power: round(bonus * power / 250), 0 for a
  * non-positive bonus. The caller adds it to the natural quality before the band clamp and
- * caps the result at FishingChumMax and the rod quality.
+ * caps the result at ChumMax and the rod quality.
  */
 sint32 chumQualityBonus(uint16 power, float bonus);
-
-/**
- * FI-63: catch quality bias of the bait item quality, on the same route as the method QualityBias:
- * round(bonus * min(quality, 250) / 250), 0 for a non-positive bonus. The caller adds it to the
- * strike grade bonus and the method bias before the band clamp and the rod cap.
- */
-sint32 baitQualityBias(uint16 baitQuality, float bonus);
 
 /**
  * FI-123: fish title classes of the FISHING:DRILL and FISHING:LANDED impulses. The wire value is
@@ -590,9 +554,9 @@ struct SFightProfileEntry
 
 /**
  * FI-123: parse one FishingFightProfiles entry (the ';' split is done by the caller). Values are
- * clamped to the safe bounds of the phrase CVars: pulls and maxMissed 0..100, window 0..100000 s,
+ * clamped to the safe bounds: pulls and maxMissed 0..100, window 0..100000 s,
  * xpFactor 0..1000, weightGrams 0..100000; a non-numeric or out-of-range number takes the lower
- * bound, like the phrase clamp helpers. False when the entry has too few fields or a blank sheet
+ * bound. False when the entry has too few fields or a blank sheet
  * (the caller warns and skips it). An entry without the 6th field is valid and keeps WeightGrams 0.
  */
 bool parseFightProfileEntry(const std::string &entry, SFightProfileEntry &out);
@@ -600,7 +564,7 @@ bool parseFightProfileEntry(const std::string &entry, SFightProfileEntry &out);
 /**
  * Worst-case tick budget of a drill fight: the legacy drill counts FightPulls pull steps, each
  * with window + slack + rest delay; the FI-73 tension drill counts the ticks to tire the fish
- * plus two dart turns and the slack grace tail. Saturating arithmetic so extreme CVar values
+ * plus two dart turns and the slack grace tail. Saturating arithmetic so extreme config values
  * cannot wrap.
  */
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config);
@@ -638,7 +602,7 @@ const NLMISC::TGameCycle ReelStrokeGapTicks = 2;
 NLMISC::TGameCycle reelStrokeFollowUpTick(NLMISC::TGameCycle endTick, NLMISC::TGameCycle restDelay);
 
 /**
- * True when a raw material mp family id is on a bait allowlist (FishingBaitFamilies CVar, FI-48).
+ * True when a raw material mp family id is on a bait allowlist (FI-48).
  * The list is ';' separated; an entry is one id ("248") or an inclusive range ("263-276"), blanks
  * and spaces are ignored and malformed entries are skipped. An empty list allows nothing, and the
  * unknown family 0 can never match, so unknown raw material fails closed.
@@ -685,22 +649,6 @@ struct SSpotDef
  * forest|desert|jungle|lake|roots; an empty region defaults to desert, an unknown name is refused.
  */
 bool parseSpotDef(const std::string &visualSheet, const std::string &lootTable, double x, double y, const std::string &radius, const std::string &stock, const std::string &respawnSeconds, const std::string &region, SSpotDef &spot, std::string &error);
-
-/**
- * FI-64: active set of one region's fishing spot candidate pool (rotating active spots).
- * Pure math over a stable candidate order (the EGS spot manager keeps the primitive load
- * order); returns the selected candidate positions, sorted ascending, deterministic for
- * equal inputs.
- *
- * activeCount 0 or >= candidateCount selects every candidate (the shipped behaviour: all
- * spots active). candidateCount 0 yields an empty selection. Otherwise exactly activeCount
- * positions are selected: a window of activeCount positions rotating by one per rotationIndex
- * over the candidate ring, (rotationIndex + i) % candidateCount for i = 0..activeCount-1.
- * Every candidate is therefore active for the same number of consecutive rotation periods,
- * rotationIndex values that differ by a multiple of candidateCount select the same set, and
- * rotationIndex 0 is the initial window.
- */
-std::vector<uint32> selectActiveSpots(uint32 candidateCount, uint32 activeCount, uint64 rotationIndex);
 
 /**
  * Server-side state machine of one fishing session.

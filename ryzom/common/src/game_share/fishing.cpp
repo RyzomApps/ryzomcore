@@ -612,7 +612,7 @@ SEvent CFishingSession::resolveStroke(NLMISC::TGameCycle now)
 /*
  * FI-90: ticks left on the drill deadline for the DRILL snapshot's trailing timeLeftDs.
  * The client rejects values above 6000, so the field saturates there: 6000 stands for a
- * drill without a limit (the EGS CVar always sets one), 0 outside a drill or once expired.
+ * drill without a limit, 0 outside a drill or once expired.
  */
 uint16 CFishingSession::drillTimeLeftDs(NLMISC::TGameCycle now) const
 {
@@ -779,108 +779,12 @@ void CFishingSession::abort()
 	_Outcome = OutcomeAborted;
 }
 
-/*
- * Extract the factor of one 'key:factor' entry. Returns false when the list holds no such entry
- * (a bare 'key' without a ':' is not an entry, a 'key:' without a factor is one and means 1.0).
- */
-static bool findModifierFactor(const std::string &list, const std::string &key, float &factor)
-{
-	// The config keys are matched case-insensitively: "Winter" and "winter" behave the same.
-	std::string want = key;
-	std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-
-	std::istringstream entries(list);
-	std::string entry;
-	while (std::getline(entries, entry, ';'))
-	{
-		const std::string::size_type sep = entry.find(':');
-		if (sep == std::string::npos)
-			continue; // not a 'key:factor' entry
-
-		std::string name = entry.substr(0, sep);
-		const std::string::size_type first = name.find_first_not_of(" \t");
-		const std::string::size_type last = name.find_last_not_of(" \t");
-		if (first == std::string::npos)
-			continue;
-		name = name.substr(first, last - first + 1);
-		std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-		if (name != want)
-			continue;
-
-		const std::string value = entry.substr(sep + 1);
-		if (value.find_first_not_of(" \t") == std::string::npos)
-		{
-			factor = 1.0f; // 'key:' without a factor: no modifier
-			return true;
-		}
-		factor = std::max((float)std::atof(value.c_str()), 0.0f);
-		return true;
-	}
-	return false;
-}
-
-float lookupModifierFactor(const std::string &list, const std::string &key)
-{
-	float factor = 1.0f;
-	findModifierFactor(list, key, factor);
-	return factor;
-}
-
-bool nameListAllows(const std::string &list, const std::string &key)
-{
-	if (list.empty())
-		return true; // empty whitelist: allow all (deposit match* semantics, shipped behaviour)
-
-	std::string want = key;
-	std::transform(want.begin(), want.end(), want.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-
-	std::istringstream entries(list);
-	std::string entry;
-	while (std::getline(entries, entry, ';'))
-	{
-		const std::string::size_type first = entry.find_first_not_of(" \t");
-		if (first == std::string::npos)
-			continue; // blank entry
-		const std::string::size_type last = entry.find_last_not_of(" \t");
-		std::string name = entry.substr(first, last - first + 1);
-		std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-		if (name == want)
-			return true;
-	}
-	return false;
-}
-
-float lookupSheetModifierFactor(const std::string &list, const std::string &sheetName, uint32 sheetId)
-{
-	if (list.empty())
-		return 1.0f;
-
-	float factor = 1.0f;
-	// The numeric id is the unambiguous spelling, so it wins over the two name spellings.
-	if (findModifierFactor(list, std::to_string(sheetId), factor))
-		return factor;
-	if (findModifierFactor(list, sheetName, factor))
-		return factor;
-	const std::string::size_type dot = sheetName.rfind('.');
-	if (dot != std::string::npos && findModifierFactor(list, sheetName.substr(0, dot), factor))
-		return factor;
-	return 1.0f;
-}
-
 uint16 capCatchQuality(sint32 quality, uint16 rodQuality)
 {
 	sint32 capped = std::min(std::max(quality, (sint32)1), (sint32)250);
 	if (rodQuality > 0)
 		capped = std::min(capped, (sint32)std::min(rodQuality, (uint16)250));
 	return (uint16)capped;
-}
-
-float baitQualityFactor(uint16 baitQuality, float bonus)
-{
-	if (bonus <= 0.0f || baitQuality == 0)
-		return 1.0f;
-	const float clampedQuality = (float)std::min(baitQuality, (uint16)250);
-	return 1.0f + bonus * (clampedQuality / 250.0f);
 }
 
 bool mpFamilyAllowed(const std::string &allowlist, uint32 familyId)
@@ -944,7 +848,7 @@ uint16 catchQualityForEntry(const SCatchQualityInputs &inputs, sint32 entryLevel
 	if (natural == 0)
 		natural = inputs.SkillValue;
 	natural += inputs.SkillQuality;
-	return applyBandQuality(natural + inputs.ChumBonus, inputs.StrikeBonus + inputs.MethodBias + inputs.BaitBias, inputs.BandMin, inputs.BandMax, inputs.RodQuality);
+	return applyBandQuality(natural + inputs.ChumBonus, inputs.StrikeBonus + inputs.MethodBias, inputs.BandMin, inputs.BandMax, inputs.RodQuality);
 }
 
 uint32 catchStackRoom(sint32 requestedQuality, sint32 existingQuality, uint32 existingStackSize, uint32 maxStackSize)
@@ -999,14 +903,6 @@ sint32 chumQualityBonus(uint16 power, float bonus)
 	return (sint32)std::round(bonus * (float)power / 250.0f);
 }
 
-sint32 baitQualityBias(uint16 baitQuality, float bonus)
-{
-	// FI-63: same shape as chumQualityBonus, on the bait item quality (capped at the range 250).
-	if (!(bonus > 0.0f))
-		return 0;
-	return (sint32)std::round(bonus * (float)std::min((uint16)250, baitQuality) / 250.0f);
-}
-
 // FI-123: title class helpers (fishing.h). The thresholds are the ones the client title table was
 // written for; only the sources are new (species profile weight, species window).
 ETitleSize titleSizeForWeightGrams(uint32 weightGrams)
@@ -1034,13 +930,13 @@ uint8 fishTitleClass(uint32 weightGrams, NLMISC::TGameCycle windowTicks)
 	return (uint8)(sizeClass * 3u + behaviourClass);
 }
 
-// FI-123: field clamps of one FishingFightProfiles entry, with the bounds of the phrase CVars.
+// FI-123: field clamps of one FishingFightProfiles entry.
 namespace {
 sint32 clampedProfileInt(const std::string &text, sint32 lo, sint32 hi)
 {
 	double value = 0.0;
 	if (!parseProfileNumber(text, value))
-		return lo; // a non-numeric field reads as the lower bound, like the phrase clampedAtoi
+		return lo; // a non-numeric field reads as the lower bound
 	const double clamped = std::min(std::max(value, (double)lo), (double)hi);
 	return (sint32)(clamped >= 0.0 ? clamped + 0.5 : clamped - 0.5);
 }
@@ -1116,7 +1012,7 @@ NLMISC::TGameCycle fightBudgetTicks(const SConfig &config)
 	const unsigned long long stepBudget = (unsigned long long)config.FightWindow + (unsigned long long)config.FightSlack + (unsigned long long)config.FightRestDelay;
 	if (stepBudget == 0)
 		return 0;
-	// Saturate before the multiply too: steps * stepBudget can wrap 64 bit with extreme CVars.
+	// Saturate before the multiply too: steps * stepBudget can wrap 64 bit with extreme values.
 	if (steps > maxBudget / stepBudget)
 		return (NLMISC::TGameCycle)maxBudget;
 	return (NLMISC::TGameCycle)(steps * stepBudget);
@@ -1277,27 +1173,6 @@ bool parseSpotDef(const std::string &visualSheet, const std::string &lootTable, 
 	return true;
 }
 
-std::vector<uint32> selectActiveSpots(uint32 candidateCount, uint32 activeCount, uint64 rotationIndex)
-{
-	// FI-64: the candidate ring rotates by one position per rotationIndex, so every candidate is
-	// active for the same number of consecutive rotation periods (equal share) and the selection
-	// is periodic with candidateCount.
-	std::vector<uint32> selected;
-	if (candidateCount == 0)
-		return selected;
-	if (activeCount == 0 || activeCount >= candidateCount)
-	{
-		for (uint32 i = 0; i < candidateCount; ++i)
-			selected.push_back(i);
-		return selected;
-	}
-
-	const uint32 start = (uint32)(rotationIndex % candidateCount);
-	for (uint32 i = 0; i < activeCount; ++i)
-		selected.push_back((start + i) % candidateCount);
-	std::sort(selected.begin(), selected.end());
-	return selected;
-}
 }
 
 /* End of fishing.cpp */

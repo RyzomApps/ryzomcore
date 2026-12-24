@@ -27,13 +27,13 @@
 #include <vector>
 
 namespace FISHING {
-/// True when the item counts as a fishing rod (CVar list or HARVEST_TOOL family).
+/// True when the item counts as a fishing rod (HARVEST_TOOL family with the fishing skill).
 bool isAcceptableRod(const CGameItemPtr &item);
-/// True when the item counts as fishing bait (CVar sheet list, or RAW_MATERIAL whose mp family
-/// is on the FishingBaitFamilies allowlist, stack > 0).
+/// True when the item counts as fishing bait (RAW_MATERIAL whose mp family
+/// is on the bait allowlist, stack > 0).
 bool isAcceptableBait(const CGameItemPtr &item);
 /// FI-57: True when the item counts as chum (RAW_MATERIAL whose mp family is on the
-/// FishingChumFamilies allowlist, stack > 0).
+/// chum allowlist, stack > 0).
 bool isAcceptableChum(const CGameItemPtr &item);
 }
 
@@ -52,7 +52,7 @@ class CInventoryBase;
  * the line tension, Give releases it, the fish tires inside the green band and darts between
  * shore and sea; a tired fish lands at the land tension, the line snaps above the snap tension
  * and a long slack loses the fish. The old BFIX-less shapes (root-only BFIA legacy, and the
- * FI-56 Run/Rest drill with FishingDrillStanzas off) keep their alternating pull path.
+ * legacy Run/Rest pull drill) keep their alternating pull path.
  */
 class CFishingPhrase : public CForagePhrase
 {
@@ -105,7 +105,7 @@ private:
 	void wearFightRod(CCharacter *player);
 
 	/// FI-57: effective chum power of the left-hand item for this phrase: item quality +
-	/// 25 * (grade - 1), clamped 1..250 and capped at FishingChumMax.
+	/// 25 * (grade - 1), clamped 1..250 and capped at ChumMax.
 	uint16 chumPowerForItem(const CGameItemPtr &item) const;
 
 	/// FI-57: run a chum click: apply the spot buff, consume one chum unit and the FOCUS credit,
@@ -152,10 +152,10 @@ private:
 	sint32 effectiveStaminaCost(const FISHING::SActionParams &params, const CGameItemPtr &rod) const;
 
 	/// FI-73/FI-80: FX impulses (msg.xml FISHING:CAST / FISHING:STRIKE / FISHING:DRILL /
-	/// FISHING:LANDED), owner-only and only sent while FishingFightFx is on. The STRIKE impulse
+	/// FISHING:LANDED), owner-only. The STRIKE impulse
 	/// carries the spot position in millimetres and the outcome (0 hooked, 1 spooked). The DRILL
 	/// snapshot carries tension, tiredness, green band edges (x10), state flags and the fish
-	/// title class about every FishingDrillImpulseTicks.
+	/// title class about every DrillImpulseTicks.
 	void sendCastFx(CCharacter *player);
 	void sendStrikeFx(CCharacter *player, const CFishingSpot *spot, uint8 outcome);
 	void sendDrillImpulse(CCharacter *player, bool finalSnapshot, bool fightEndedWithoutCatch = false);
@@ -173,14 +173,10 @@ private:
 	/// (sheet, quality), sets bestQuality and bagFull; empty means nothing landed.
 	std::vector<std::pair<NLMISC::CSheetId, sint32>> grantCatch(CCharacter *player, const CInventoryBase *bag, const CStaticLootSet &lootSet, const FISHING::SCatchQualityInputs &qualityInputs, sint32 &bestQuality, bool &bagFull);
 
-	/// Chance that a fish takes the bait on this cast: CVar base plus skill and spot richness
-	/// bonuses, multiplied by the stage-4 condition factors, clamped to 0..1.
-	float biteChance(const CFishingSpot &spot, const CCharacter *player) const;
+	/// Chance that a fish takes the bait on this cast: base chance plus skill and spot richness
+	/// bonuses, multiplied by the chum factor, clamped to 0..1.
+	float biteChance(const CFishingSpot &spot) const;
 
-	/// Combined bite chance multiplier of the current world state (season, time of day, weather)
-	/// and the bait in the left hand. All four CVar lists default to empty, so this is 1.0 and
-	/// the stage-1 chance stays untouched until a shard tunes the lists.
-	float biteConditionFactor(const CCharacter &player) const;
 
 	/// A landed catch: claim the spot stock, roll the loot set, put the fish in the bag, report
 	/// the XP and wear the rod. Refused without a catch when the stock is empty, the rod is gone
@@ -227,7 +223,7 @@ private:
 	sint32 _FocusDrained;
 	sint32 _FocusDrainTarget;
 
-	/// XP factor used for the grant: the species fight profile when the drill armed, else the CVar.
+	/// XP factor used for the grant: the species fight profile when the drill armed.
 	float _XpFactorForCatch;
 
 	/// FI-71: the session config cached at cast time; rearmFightBar() reads its fight timers.
@@ -237,7 +233,7 @@ private:
 	/// title class of the DRILL and LANDED impulses derives from it.
 	NLMISC::CSheetId _FightFishSheet;
 
-	/// FI-123: title size source of that species in grams (the FishingFightProfiles weightGrams
+	/// FI-123: title size source of that species in grams (the species weight entry
 	/// field); 0 when the species entry carries none, so the sheet weight is used instead.
 	uint32 _FightWeightGrams;
 
@@ -252,16 +248,8 @@ private:
 	/// fixed even if the spot buff expires mid-fight. 0 when the spot had no active chum.
 	uint16 _ChumPowerAtCast;
 
-	/// FI-63: quality of the bait item captured at cast time; the catch quality bias of this
-	/// cast stays fixed even if the player swaps the bait mid-fight. 0 when the left hand is empty.
-	uint16 _BaitQualityAtCast;
-
 	/// FI-57: True once a chum click executed; keeps the session-less phrase alive for its brief action.
 	bool _ChumExecuted;
-
-	/// FI-64: True while this phrase's cast session is counted on _SpotRowId in the spot
-	/// manager, so the active spot rotation never rotates that spot out mid-cast.
-	bool _SpotSessionRegistered;
 
 	/// True once the drill has started: a session that expires in the fight reads as a lost fish.
 	bool _DrillStarted;

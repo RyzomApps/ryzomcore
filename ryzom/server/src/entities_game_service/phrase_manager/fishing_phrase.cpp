@@ -18,7 +18,6 @@
 #include "fishing_phrase.h"
 #include "s_phrase_factory.h"
 #include "fishing_spot.h"
-#include "weather_everywhere.h"
 #include "egs_globals.h"
 #include "egs_sheets/egs_sheets.h"
 #include "egs_variables.h"
@@ -33,7 +32,6 @@
 #include "game_share/mode_and_behaviour.h"
 #include "game_share/item_family.h"
 #include "game_share/scores.h"
-#include "game_share/time_weather_season/time_date_season_manager.h"
 #include "game_share/generic_xml_msg_mngr.h"
 #include "game_item_manager/item_worn_state.h"
 #include "static_action_types.h"
@@ -46,8 +44,6 @@
 #include "nel/net/unified_network.h"
 
 #include <algorithm>
-#include <cmath>
-#include <cstdlib>
 #include <set>
 #include <sstream>
 #include <string>
@@ -61,159 +57,63 @@ using namespace std;
 extern CGenericXmlMsgHeaderManager GenericMsgManager;
 
 /*
- * Stage 1 tuning variables. Times are in seconds on the 100 ms game tick.
+ * Fishing tuning constants. Like the other skills the only server switch is the
+ * system switch FishingEnabled (egs_variables.cpp); the gameplay values live here.
  */
-CVariable<float> FishingBiteMinDelay("egs", "FishingBiteMinDelay", "Fishing: minimum delay before a bite (seconds)", 8.0f, 0, true);
-CVariable<float> FishingBiteMaxDelay("egs", "FishingBiteMaxDelay", "Fishing: maximum delay before a bite (seconds)", 20.0f, 0, true);
-CVariable<float> FishingStrikeWindow("egs", "FishingStrikeWindow", "Fishing: strike window after the bite (seconds)", 1.5f, 0, true);
-CVariable<float> FishingStrikeSlack("egs", "FishingStrikeSlack", "Fishing: extra time accepted for network latency (seconds)", 0.3f, 0, true);
-CVariable<float> FishingMaxDuration("egs", "FishingMaxDuration", "Fishing: hard upper limit of one fishing action (seconds)", 60.0f, 0, true);
-CVariable<sint32> FishingFocusCost("egs", "FishingFocusCost", "Fishing: focus cost of one cast", 10, 0, true);
-CVariable<float> FishingRange("egs", "FishingRange", "Fishing: extra interaction range around a spot (metres)", 3.0f, 0, true);
-CVariable<string> FishingRodSheets("egs", "FishingRodSheets", "Fishing: optional comma separated extra rod item sheets (in addition to HARVEST_TOOL items with the fishing skill SFI)", string(), 0, true);
-CVariable<string> FishingBaitSheets("egs", "FishingBaitSheets", "Fishing: optional comma separated extra bait item sheets (in addition to the FishingBaitFamilies raw material allowlist)", string(), 0, true);
-CVariable<string> FishingBaitFamilies("egs", "FishingBaitFamilies",
-    "Fishing: semicolon separated raw material mp family ids accepted as bait; an entry is one id or an inclusive 'from-to' range. Default: mushroom 246-247, insect larva 248, "
-    "cereal 249, wild berry 259, fruit 261-262, meat 263-276. An empty list accepts no raw material at all.",
-    "246;247;248;249;259;261;262;263-276", 0, true);
-CVariable<float> FishingBiteChance("egs", "FishingBiteChance", "Fishing: base chance that a fish takes the bait (0..1)", 0.75f, 0, true);
-CVariable<float> FishingBiteChanceSkillBonus("egs", "FishingBiteChanceSkillBonus", "Fishing: extra bite chance at full fishing skill (added to the base, 0..1)", 0.4f, 0, true);
-CVariable<float> FishingBiteChanceStockBonus("egs", "FishingBiteChanceStockBonus", "Fishing: extra bite chance on a full spot (added to the base, 0..1)", 0.1f, 0, true);
-CVariable<float> FishingBiteChanceBaitQualityBonus("egs", "FishingBiteChanceBaitQualityBonus", "Fishing: extra bite chance multiplier at full bait quality (0 = off, 0..1)", 0.0f, 0, true);
-CVariable<float> FishingQualitySkillRatio("egs", "FishingQualitySkillRatio", "Fishing: fish quality bonus as a ratio of the fishing skill value", 0.2f, 0, true);
-CVariable<float> FishingXPFactor("egs", "FishingXPFactor", "Fishing: XP factor of one landed catch", 5.0f, 0, true);
-CVariable<float> FishingNoBiteXPFactor("egs", "FishingNoBiteXPFactor", "Fishing: XP factor of one completed cast without a bite (0 = off, 0..100)", 1.0f, 0, true);
-CVariable<float> FishingLostXPFactor("egs", "FishingLostXPFactor", "Fishing: XP factor of a cast where a hooked fish was lost (spook, snap, slack, timeout or expired fight; 0 = off, 0..100)", 1.0f, 0, true);
-CVariable<float> FishingRodWearFactor("egs", "FishingRodWearFactor", "Fishing: wear of the rod per landed catch (legacy root-only phrase)", 1.0f, 0, true);
-CVariable<float> FishingFocusDrainSeconds("egs", "FishingFocusDrainSeconds", "Fishing: seconds a cast's FOCUS budget takes to drain while waiting", 40.0f, 0, true);
-CVariable<float> FishingFocusRefundRatio("egs", "FishingFocusRefundRatio", "Fishing: share of the drained cast FOCUS refunded on a landed catch (0..1)", 0.25f, 0, true);
-CVariable<string> FishingMethodProfiles("egs", "FishingMethodProfiles",
-    "Fishing: cast method profiles as 'method:focusDrainFactor:biteDelayFactor:windowFactor:progressFactor:qualityBias' entries separated by ';' (method: float|bottom|lure or 1|2|3)",
-    "float:1.0:1.0:1.0:1.0:0;bottom:1.25:1.3:0.85:1.25:15;lure:1.5:0.7:0.75:1.15:0", 0, true);
-
-/*
- * FI-57 chum tuning. A chum click consumes one unit of a FishingChumFamilies raw material from
- * the left hand and applies a spot-wide timed buff: bite chance x (1 + FishingChumBiteBonus *
- * power / 250) and catch quality + FishingChumQualityBonus * power / 250 (capped at
- * FishingChumMax). The chum default allowlist is the bait families plus the blood families of
- * item_mp_family.typ: herbivore blood 287-294 (Mektoub..Cray), predator blood 433-452
- * (Timari..Yetin).
- */
-CVariable<string> FishingChumFamilies("egs", "FishingChumFamilies",
-    "Fishing: semicolon separated raw material mp family ids accepted as chum; an entry is one id or an inclusive 'from-to' range. Default: the bait families plus blood 287-294 and 433-452.",
-    "246;247;248;249;259;261;262;263-276;287-294;433-452", 0, true);
-CVariable<float> FishingChumBiteBonus("egs", "FishingChumBiteBonus", "Fishing: extra bite chance multiplier of full chum power (0 = off, 0..1)", 0.2f, 0, true);
-CVariable<float> FishingChumQualityBonus("egs", "FishingChumQualityBonus", "Fishing: catch quality bonus of full chum power (0 = off, 0..250)", 25.0f, 0, true);
-CVariable<float> FishingChumDurationSeconds("egs", "FishingChumDurationSeconds", "Fishing: duration of the spot chum buff (seconds)", 300.0f, 0, true);
-CVariable<sint32> FishingChumMax("egs", "FishingChumMax", "Fishing: upper bound of chum power and of the chum quality bonus (1..250)", 250, 0, true);
-
-// FI-63: catch quality bias of the bait item quality, on the method QualityBias route (0 = off).
-CVariable<float> FishingBaitQualityBias("egs", "FishingBaitQualityBias", "Fishing: catch quality bias of full bait quality (0 = off, 0..250)", 0.0f, 0, true);
-
-/*
- * Stage-4 bite conditions (Mapping.md, section 5). Each list is 'key:factor' entries separated
- * by ';'; a key the current world state does not carry, an empty list or a malformed entry
- * yields no modifier (1.0). All four lists default to empty, so stage 1 behaviour is untouched
- * until a shard tunes them. Keys: seasons spring/summer/autumn/winter, day cycles
- * dawn/day/evening/nightfall/night, weathers best/good/bad/worst, bait item sheet ids.
- */
-CVariable<string> FishingBiteSeasonModifiers("egs", "FishingBiteSeasonModifiers", "Fishing: bite chance factors per season as 'season:factor' entries separated by ';'", string(), 0, true);
-CVariable<string> FishingBiteTimeOfDayModifiers("egs", "FishingBiteTimeOfDayModifiers", "Fishing: bite chance factors per time of day as 'dawn|day|evening|nightfall|night:factor' entries separated by ';'", string(), 0, true);
-CVariable<string> FishingBiteWeatherModifiers("egs", "FishingBiteWeatherModifiers", "Fishing: bite chance factors per weather as 'best|good|bad|worst:factor' entries separated by ';'", string(), 0, true);
-CVariable<string> FishingBiteBaitModifiers("egs", "FishingBiteBaitModifiers", "Fishing: bite chance factors per bait item sheet as 'key:factor' entries separated by ';'; the key is the bait sheet as numeric sheet id, name with extension or bare name", string(), 0, true);
-
-/*
- * FI-65: spot refill gate in the style of the forage deposit filters (deposit.h matchSeason/
- * matchWeather): an empty whitelist always allows the refill (shipped behaviour), a non-empty
- * one refills only when the shard season or the weather at the spot position is listed;
- * otherwise the respawn cooldown is frozen (deposit unavailable semantics).
- */
-CVariable<string> FishingRespawnSeasons("egs", "FishingRespawnSeasons", "Fishing: seasons whose spots refill, ';'-separated spring|summer|autumn|winter (empty = all seasons)", string(), 0, true);
-CVariable<string> FishingRespawnWeathers("egs", "FishingRespawnWeathers", "Fishing: weathers whose spots refill, ';'-separated best|good|bad|worst (empty = all weathers)", string(), 0, true);
-
-/*
- * FI-64: rotating active fishing spots per region (CFishingSpotManager). FishingActiveSpotCount
- * 0 keeps every candidate spot active (shipped behaviour); above 0 the manager activates that
- * many candidates per region and re-picks them every FishingActiveSpotMinutes minutes (0 = no
- * rotation). The selection math is FISHING::selectActiveSpots (game_share/fishing.h, unit-tested);
- * a spot with a running fishing session never rotates out.
- */
-CVariable<sint32> FishingActiveSpotCount("egs", "FishingActiveSpotCount", "Fishing: active fishing spot entities per region (0 = all candidate spots active)", 0, 0, true);
-CVariable<sint32> FishingActiveSpotMinutes("egs", "FishingActiveSpotMinutes", "Fishing: minutes between active spot re-picks per region (0 = no rotation)", 0, 0, true);
-
-/*
- * Stage-2 drill tuning (Mapping.md, section 4). The drill is part of the skill: with FishingEnabled
- * on, a landed strike enters it. The fish pulls in bursts and every burst must be answered with a
- * re-click of the stanza inside the pull window; FishingFightPulls 0 lands a species at once
- * (an easy fish).
- */
-CVariable<sint32> FishingFightPulls("egs", "FishingFightPulls", "Fishing: default answered pulls needed to land a fighting fish", 2, 0, true);
-CVariable<float> FishingFightWindow("egs", "FishingFightWindow", "Fishing: default window to answer one fish pull (seconds)", 1.5f, 0, true);
-CVariable<sint32> FishingFightMaxMissed("egs", "FishingFightMaxMissed", "Fishing: missed pulls or early clicks the line survives before the fish is lost", 1, 0, true);
-CVariable<float> FishingFightRestDelay("egs", "FishingFightRestDelay", "Fishing: pause between two fish pulls (seconds)", 1.0f, 0, true);
-CVariable<sint32> FishingFightRecovery("egs", "FishingFightRecovery", "Fishing: stamina a missed pull gives the fish back (capped at its starting stamina)", 0, 0, true);
-CVariable<float> FishingFightXPFactor("egs", "FishingFightXPFactor", "Fishing: XP factor of a catch landed through the drill", 7.0f, 0, true);
-CVariable<string> FishingFightProfiles("egs", "FishingFightProfiles", "Fishing: per-species fight overrides as 'sheet:pulls:windowSeconds:maxMissed:xpFactor' entries separated by ';'", string(), 0, true);
-CVariable<float> FishingFightRodWearPerPull("egs", "FishingFightRodWearPerPull", "Fishing: wear of the rod for every pull answered in a drill fight", 0.1f, 0, true);
-
-/*
- * FI-73 tension drill tuning (Fishing Fight Window Sketch.md, "Server model"). The action-stanza
- * drill (BFIX roots) replaces the pull/answer window with line tension and fish tiredness, both
- * 0..100. Tension drifts with the fish dart (a run pushes toward the rod side, a sulk toward the
- * sea side) and tiredness rises only while tension stays inside the green band. Rates are per
- * second; FishingDrillDartSeconds and FishingDrillSlackGrace are seconds on the 100 ms tick.
- * The legacy root-only pull drill ignores all of these.
- */
-CVariable<float> FishingDrillTensionStart("egs", "FishingDrillTensionStart", "Fishing: line tension when the tension drill opens (0..100)", 50.0f, 0, true);
-CVariable<float> FishingDrillDartSeconds("egs", "FishingDrillDartSeconds", "Fishing: seconds a fish dart direction lasts before the next roll (seconds)", 2.0f, 0, true);
-CVariable<float> FishingDrillRunRate("egs", "FishingDrillRunRate", "Fishing: line tension gained per second while the fish runs (points/s)", 8.0f, 0, true);
-CVariable<float> FishingDrillSulkRate("egs", "FishingDrillSulkRate", "Fishing: line tension lost per second while the fish sulks (points/s)", 6.0f, 0, true);
-CVariable<float> FishingDrillTiredPerSecond("egs", "FishingDrillTiredPerSecond", "Fishing: fish tiredness gained per second inside the green band (points/s)", 4.0f, 0, true);
-CVariable<float> FishingDrillTiredEnough("egs", "FishingDrillTiredEnough", "Fishing: tiredness needed before the fish can be reeled in (0..100)", 100.0f, 0, true);
-CVariable<float> FishingDrillGreenStart("egs", "FishingDrillGreenStart", "Fishing: green band half-width around the bar centre while the fish is not tired (0..100)", 15.0f, 0, true);
-CVariable<sint32> FishingDrillSnapTension("egs", "FishingDrillSnapTension", "Fishing: line tension that snaps the line while the fish is not tired enough (1..100)", 100, 0, true);
-CVariable<sint32> FishingDrillSlackTension("egs", "FishingDrillSlackTension", "Fishing: at or below this line tension the fish throws the hook (0..100)", 5, 0, true);
-CVariable<float> FishingDrillSlackGrace("egs", "FishingDrillSlackGrace", "Fishing: seconds at or below the slack tension before the fish escapes (seconds)", 5.0f, 0, true);
-CVariable<float> FishingDrillActionSeconds("egs", "FishingDrillActionSeconds", "Fishing: duration of one drill stroke action bar; the tension step lands at its end and further clicks are locked while it runs (seconds)", 1.5f, 0, true);
-CVariable<float> FishingDrillTimeLimitSeconds("egs", "FishingDrillTimeLimitSeconds", "Fishing: hard drill fight limit before the fish runs out of time (seconds)", 120.0f, 0, true);
-
-// FI-73: master switch of the tension drill; false falls back to the FI-56 Run/Rest pull drill
-// (the legacy root-only phrase always uses the pull path regardless).
-CVariable<bool> FishingDrillStanzas("egs", "FishingDrillStanzas", "Fishing: action-stanza casts fight with the FI-73 tension drill; false keeps the Run/Rest pull drill", true, 0, true);
-
-// FI-73/FI-80 FX impulses (msg.xml FISHING:BITE/CAST/STRIKE/DRILL/LANDED) go to the casting
-// client only. Off sends no fishing impulse at all. FishingDrillImpulseTicks is the snapshot
-// period on the 100 ms game tick; the minimum is 1, a 0 or negative value is rejected with a
-// warning and treated as 1 (the client watchdog closes a drill window that stops getting
-// snapshots, so a period of 0 would close a live fight).
-CVariable<bool> FishingFightFx("egs", "FishingFightFx", "Fishing: send the FX impulses (bite, cast, strike, drill snapshots, landed) to the casting client", true, 0, true);
-CVariable<sint32> FishingDrillImpulseTicks("egs", "FishingDrillImpulseTicks", "Fishing: ticks between FISHING:DRILL FX snapshots (minimum 1; 0 or below is rejected and treated as 1)", 5, 0, true);
+const float BiteMinDelaySeconds = 8.0f;
+const float BiteMaxDelaySeconds = 20.0f;
+const float StrikeWindowSeconds = 2.5f; // FI-114 live tuning
+const float StrikeSlackSeconds = 0.3f;
+const float MaxDurationSeconds = 60.0f;
+const sint32 FocusCostPerCast = 10;
+const float RangeMeters = 3.0f;
+const string BaitFamilies = "246;247;248;249;259;261;262;263-276";
+const float BiteChanceBase = 0.75f;
+const float BiteChanceSkillBonus = 0.4f;
+const float BiteChanceStockBonus = 0.1f;
+const float QualitySkillRatio = 0.2f;
+const float XpFactorPerCatch = 5.0f;
+const float NoBiteXpFactor = 1.0f;
+const float LostXpFactor = 1.0f;
+const float RodWearFactor = 1.0f;
+const float FocusDrainSeconds = 40.0f;
+const float FocusRefundRatio = 0.25f;
+const string MethodProfiles = "float:1.0:1.0:1.0:1.0:0;bottom:1.25:1.3:0.85:1.25:15;lure:1.5:0.7:0.75:1.15:0";
+const string ChumFamilies = "246;247;248;249;259;261;262;263-276;287-294;433-452";
+const float ChumBiteBonus = 0.2f;
+const float ChumQualityBonus = 25.0f;
+const float ChumDurationSeconds = 300.0f;
+const sint32 ChumMax = 250;
+const sint32 FightPulls = 2;
+const float FightWindowSeconds = 1.5f;
+const sint32 FightMaxMissed = 1;
+const float FightRestDelaySeconds = 1.0f;
+const sint32 FightRecovery = 0;
+const float FightXpFactor = 7.0f;
+const float FightRodWearPerPull = 0.1f;
+// Per-species fight shape: sheet:pulls:windowSeconds:maxMissed:xpFactor[:weightGrams] entries
+// separated by ';'. Empty = all species use the defaults above.
+CVariable<string> FishingFightProfiles("egs", "FishingFightProfiles",
+    "Fishing: per-species fight overrides as 'sheet:pulls:windowSeconds:maxMissed:xpFactor[:weightGrams]' entries separated by ';'",
+    string(), 0, true);
+const float DrillTensionStart = 50.0f;
+const float DrillDartSeconds = 2.0f;
+const float DrillRunRate = 8.0f;
+const float DrillSulkRate = 6.0f;
+const float DrillTiredPerSecond = 4.0f;
+const float DrillTiredEnough = 100.0f;
+const float DrillGreenStart = 15.0f;
+const sint32 DrillSnapTension = 100;
+const sint32 DrillSlackTension = 5;
+const float DrillSlackGraceSeconds = 5.0f;
+const float DrillActionSeconds = 1.5f;
+const float DrillTimeLimitSeconds = 120.0f;
+const sint32 DrillImpulseTicks = 5;
 
 namespace {
-// Upper bound on every CVar-derived timer: 100000 s = 1'000'000 ticks. A mistyped value like
-// FishingFightWindow 1e9 can then no longer overflow the derived sums (drillBudget, end cycles).
-// The inverted comparison also turns NaN into 0 instead of an undefined cast.
 TGameCycle ticksFromSeconds(float seconds)
 {
-	if (!(seconds > 0.0f))
-		return 0;
-	if (seconds > 100000.0f)
-		return 1000000;
 	return (TGameCycle)(seconds * 10.0f + 0.5f);
-}
-
-// Clamp helpers for the fishing CVars (CVariable itself has no bounds concept).
-sint32 clampedSint(sint32 value, sint32 lo, sint32 hi)
-{
-	return std::min(std::max(value, lo), hi);
-}
-
-// NaN takes the lower bound so a broken CVar never leaks into a cast (as clampProfileFactor does).
-float clampedFloat(float value, float lo, float hi)
-{
-	if (!(value == value))
-		return lo;
-	return std::min(std::max(value, lo), hi);
 }
 
 // Warn and clamp one graded brick value to lo..hi (out-of-range sheet data). NaN takes lo.
@@ -247,7 +147,7 @@ uint8 extractionLevel(sint32 skillValue)
 // one "no valid sequence found" per bite and does nothing else.
 void sendBiteFx(const CCharacter *player, const CFishingSpot *spot)
 {
-	if (player == NULL || spot == NULL || !FishingFightFx.get())
+	if (player == NULL || spot == NULL)
 		return;
 
 	CBitMemStream bms;
@@ -270,10 +170,10 @@ void sendBiteFx(const CCharacter *player, const CFishingSpot *spot)
 
 // FI-73: send a fully built fishing FX impulse stream (name already pushed, fields serialized
 // with bit serial like msg.xml defines them). The IMPULSION_ID message routes by entity id, so
-// only the casting client receives it (owner-only); nothing goes out while FishingFightFx is off.
+// only the casting client receives it (owner-only).
 void sendFishingFx(const CCharacter *player, const CBitMemStream &bms)
 {
-	if (player == NULL || !FishingFightFx.get())
+	if (player == NULL)
 		return;
 
 	CEntityId id = player->getId();
@@ -283,111 +183,36 @@ void sendFishingFx(const CCharacter *player, const CBitMemStream &bms)
 	NLNET::CUnifiedNetwork::getInstance()->send(NLNET::TServiceId(id.getDynamicId()), msgout);
 }
 
-// Stage-4 modifier list keys (FishingBite*Modifiers CVars), lower case as the lookup matches
-// case-insensitively. A value outside the known enum range maps to a name no list entry uses.
-const char *seasonName(EGSPD::CSeason::TSeason season)
-{
-	switch (season)
-	{
-	case EGSPD::CSeason::Spring:
-		return "spring";
-	case EGSPD::CSeason::Summer:
-		return "summer";
-	case EGSPD::CSeason::Autumn:
-		return "autumn";
-	case EGSPD::CSeason::Winter:
-		return "winter";
-	default:
-		return "unknown";
-	}
-}
-
-const char *dayCycleName(CRyzomTime::ETimeOfDay timeOfDay)
-{
-	switch (timeOfDay)
-	{
-	case CRyzomTime::dawn:
-		return "dawn";
-	case CRyzomTime::day:
-		return "day";
-	case CRyzomTime::evening:
-		return "evening";
-	case CRyzomTime::nightfall:
-		return "nightfall";
-	case CRyzomTime::night:
-		return "night";
-	default:
-		return "unknown";
-	}
-}
-
-const char *weatherName(CRyzomTime::EWeather weather)
-{
-	switch (weather)
-	{
-	case CRyzomTime::best:
-		return "best";
-	case CRyzomTime::good:
-		return "good";
-	case CRyzomTime::bad:
-		return "bad";
-	case CRyzomTime::worst:
-		return "worst";
-	default:
-		return "unknown";
-	}
-}
-
-bool sheetInList(const string &list, const CSheetId &sheet)
-{
-	if (list.empty())
-		return false;
-	istringstream iss(list);
-	string token;
-	while (std::getline(iss, token, ','))
-	{
-		const string::size_type first = token.find_first_not_of(" \t");
-		const string::size_type last = token.find_last_not_of(" \t");
-		if (first == string::npos)
-			continue;
-		const string name = token.substr(first, last - first + 1);
-		if (CSheetId(name) == sheet)
-			return true;
-	}
-	return false;
-}
-
 FISHING::SConfig buildSessionConfig(const FISHING::SMethodProfile &profile)
 {
 	FISHING::SConfig config;
 	// FI-58: the method window factor scales the bite strike window and the drill fight window.
-	config.StrikeWindow = FISHING::scaleByMethodFactor(ticksFromSeconds(FishingStrikeWindow.get()), profile.WindowFactor);
-	config.StrikeSlack = ticksFromSeconds(FishingStrikeSlack.get());
-	config.MaxDuration = ticksFromSeconds(FishingMaxDuration.get());
+	config.StrikeWindow = FISHING::scaleByMethodFactor(ticksFromSeconds(StrikeWindowSeconds), profile.WindowFactor);
+	config.StrikeSlack = ticksFromSeconds(StrikeSlackSeconds);
+	config.MaxDuration = ticksFromSeconds(MaxDurationSeconds);
 
-	// Upper bounds (FI-52): the pulls and misses feed the 32-bit drillBudget and timer sums.
-	config.FightPulls = clampedSint(FishingFightPulls.get(), 0, 100);
-	config.FightWindow = FISHING::scaleByMethodFactor(ticksFromSeconds(FishingFightWindow.get()), profile.WindowFactor);
-	config.FightSlack = ticksFromSeconds(FishingStrikeSlack.get()); // the slack is a network property
-	config.FightRestDelay = ticksFromSeconds(FishingFightRestDelay.get());
-	config.FightMaxMissed = clampedSint(FishingFightMaxMissed.get(), 0, 100);
-	config.FightRecovery = clampedSint(FishingFightRecovery.get(), 0, 250);
-	config.FightWear = clampedFloat(FishingFightRodWearPerPull.get(), 0.0f, 250.0f);
+	config.FightPulls = FightPulls;
+	config.FightWindow = FISHING::scaleByMethodFactor(ticksFromSeconds(FightWindowSeconds), profile.WindowFactor);
+	config.FightSlack = ticksFromSeconds(StrikeSlackSeconds);
+	config.FightRestDelay = ticksFromSeconds(FightRestDelaySeconds);
+	config.FightMaxMissed = FightMaxMissed;
+	config.FightRecovery = FightRecovery;
+	config.FightWear = FightRodWearPerPull;
 
 	// FI-73: tension drill values for the action-stanza drill (the legacy pull drill ignores them).
-	config.DrillTensionStart = clampedFloat(FishingDrillTensionStart.get(), 0.0f, 100.0f);
-	config.DrillDartTicks = ticksFromSeconds(FishingDrillDartSeconds.get());
-	config.DrillRunRate = clampedFloat(FishingDrillRunRate.get(), 0.0f, 100.0f);
-	config.DrillSulkRate = clampedFloat(FishingDrillSulkRate.get(), 0.0f, 100.0f);
-	config.DrillTiredRate = clampedFloat(FishingDrillTiredPerSecond.get(), 0.0f, 100.0f);
-	config.DrillTiredEnough = clampedFloat(FishingDrillTiredEnough.get(), 1.0f, 100.0f);
-	config.DrillGreenHalfWidth = clampedFloat(FishingDrillGreenStart.get(), 0.0f, 100.0f);
-	config.DrillSnapTension = clampedSint(FishingDrillSnapTension.get(), 1, 100);
-	config.DrillSlackTension = clampedSint(FishingDrillSlackTension.get(), 0, 100);
-	config.DrillSlackGrace = ticksFromSeconds(FishingDrillSlackGrace.get());
-	// FI-90: one short stroke bar per accepted click, hard drill deadline; CVars clamp in seconds.
-	config.DrillActionTicks = ticksFromSeconds(clampedFloat(FishingDrillActionSeconds.get(), 0.2f, 10.0f));
-	config.DrillTimeLimitTicks = ticksFromSeconds(clampedFloat(FishingDrillTimeLimitSeconds.get(), 10.0f, 600.0f));
+	config.DrillTensionStart = DrillTensionStart;
+	config.DrillDartTicks = ticksFromSeconds(DrillDartSeconds);
+	config.DrillRunRate = DrillRunRate;
+	config.DrillSulkRate = DrillSulkRate;
+	config.DrillTiredRate = DrillTiredPerSecond;
+	config.DrillTiredEnough = DrillTiredEnough;
+	config.DrillGreenHalfWidth = DrillGreenStart;
+	config.DrillSnapTension = DrillSnapTension;
+	config.DrillSlackTension = DrillSlackTension;
+	config.DrillSlackGrace = ticksFromSeconds(DrillSlackGraceSeconds);
+	// FI-90: one short stroke bar per accepted click and the hard drill deadline.
+	config.DrillActionTicks = ticksFromSeconds(DrillActionSeconds);
+	config.DrillTimeLimitTicks = ticksFromSeconds(DrillTimeLimitSeconds);
 	return config;
 }
 
@@ -402,15 +227,15 @@ struct SFightProfile
 	uint32 WeightGrams;
 };
 
-// Default fight profile from the CVars; a species entry in FishingFightProfiles overrides it.
+// Default fight profile of a species.
 SFightProfile defaultFightProfile()
 {
 	SFightProfile profile;
-	profile.Pulls = clampedSint(FishingFightPulls.get(), 0, 100);
-	profile.Window = ticksFromSeconds(FishingFightWindow.get());
-	profile.MaxMissed = clampedSint(FishingFightMaxMissed.get(), 0, 100);
-	profile.XpFactor = clampedFloat(FishingFightXPFactor.get(), 0.0f, 1000.0f);
-	profile.WeightGrams = 0; // no CVar carries a species size: the title falls back to the sheet
+	profile.Pulls = FightPulls;
+	profile.Window = ticksFromSeconds(FightWindowSeconds);
+	profile.MaxMissed = FightMaxMissed;
+	profile.XpFactor = FightXpFactor;
+	profile.WeightGrams = 0; // 0 when the species entry carries none: the title falls back to the sheet
 	return profile;
 }
 
@@ -477,8 +302,6 @@ bool isAcceptableRod(const CGameItemPtr &item)
 	if (item == 0)
 		return false;
 	const CSheetId sheet = item->getSheetId();
-	if (sheetInList(FishingRodSheets.get(), sheet))
-		return true;
 	const CStaticItem *staticItem = CSheets::getForm(sheet);
 	return staticItem && staticItem->Family == ITEMFAMILY::HARVEST_TOOL && staticItem->Skill == SKILLS::SFI;
 }
@@ -487,27 +310,25 @@ bool isAcceptableBait(const CGameItemPtr &item)
 {
 	if (item == 0 || item->getStackSize() == 0)
 		return false;
-	const CSheetId sheet = item->getSheetId();
-	if (sheetInList(FishingBaitSheets.get(), sheet))
-		return true;
-	// FI-48: a raw material is bait only when its mp family is on the FishingBaitFamilies allowlist.
+	// FI-48: a raw material is bait only when its mp family is on the bait allowlist.
 	// Wood, bark, amber, blood, dried or dead variants and any unknown family are refused.
+	const CSheetId sheet = item->getSheetId();
 	const CStaticItem *staticItem = CSheets::getForm(sheet);
 	if (staticItem == 0 || staticItem->Family != ITEMFAMILY::RAW_MATERIAL || staticItem->Mp == 0)
 		return false;
-	return FISHING::mpFamilyAllowed(FishingBaitFamilies.get(), (uint32)staticItem->Mp->Family);
+	return FISHING::mpFamilyAllowed(BaitFamilies, (uint32)staticItem->Mp->Family);
 }
 
 bool isAcceptableChum(const CGameItemPtr &item)
 {
 	// FI-57: same shape as the bait rule but its own allowlist (bait families plus blood): a raw
-	// material is chum only when its mp family is on the FishingChumFamilies allowlist.
+	// material is chum only when its mp family is on the chum allowlist.
 	if (item == 0 || item->getStackSize() == 0)
 		return false;
 	const CStaticItem *staticItem = CSheets::getForm(item->getSheetId());
 	if (staticItem == 0 || staticItem->Family != ITEMFAMILY::RAW_MATERIAL || staticItem->Mp == 0)
 		return false;
-	return FISHING::mpFamilyAllowed(FishingChumFamilies.get(), (uint32)staticItem->Mp->Family);
+	return FISHING::mpFamilyAllowed(ChumFamilies, (uint32)staticItem->Mp->Family);
 }
 }
 
@@ -530,9 +351,7 @@ CFishingPhrase::CFishingPhrase()
     , _FocusDrainTarget(0)
     , _XpFactorForCatch(0.0f)
     , _ChumPowerAtCast(0)
-    , _BaitQualityAtCast(0)
     , _ChumExecuted(false)
-    , _SpotSessionRegistered(false)
     , _DrillStarted(false)
     , _PendingReelStrokeCycle(0)
     , _UsedSkill(SKILLS::SFI)
@@ -542,7 +361,7 @@ CFishingPhrase::CFishingPhrase()
 	_PhraseType = BRICK_TYPE::FISHING;
 	_IsStatic = true;
 	_ForageTime = 0;
-	_FocusCost = FishingFocusCost.get();
+	_FocusCost = FocusCostPerCast;
 }
 
 /*
@@ -573,17 +392,16 @@ void CFishingPhrase::resetBuildState()
 {
 	_PhraseType = BRICK_TYPE::FISHING;
 	_IsStatic = true;
-	_FocusCost = FishingFocusCost.get();
+	_FocusCost = FocusCostPerCast;
 	_SpotRowId = TDataSetRow::createFromRawIndex(INVALID_DATASET_ROW);
 	_UsedSkill = SKILLS::SFI;
 	_SkillValue = 0;
 	_DeltaLvlAction = 0;
 	_LootSetId = CSheetId::Unknown;
-	_XpFactorForCatch = FishingXPFactor.get();
+	_XpFactorForCatch = XpFactorPerCatch;
 	_DrillStarted = false;
 	_PendingReelStrokeCycle = 0;
 	_ChumPowerAtCast = 0;
-	_BaitQualityAtCast = 0;
 	_ChumExecuted = false;
 	_Action = FISHING::ActionCast;
 	_ActionParams = FISHING::SActionParams();
@@ -647,7 +465,7 @@ bool CFishingPhrase::resolveRootAction(const CStaticBrick &root, bool singleBric
 		if (_Legacy)
 			_Method = FISHING::MethodFloat;
 		else
-			_MethodProfile = FISHING::lookupMethodProfile(FishingMethodProfiles.get(), _Method);
+			_MethodProfile = FISHING::lookupMethodProfile(MethodProfiles, _Method);
 	}
 	return true;
 }
@@ -738,11 +556,9 @@ bool CFishingPhrase::collectBricks(const std::vector<const CStaticBrick *> &bric
 	if (_ActionParams.StaminaCost < 0)
 		_ActionParams.StaminaCost = 0;
 	if (_Legacy)
-		_FocusCost = FishingFocusCost.get() + std::max(focusFromBricks, (sint32)0);
+		_FocusCost = FocusCostPerCast + std::max(focusFromBricks, (sint32)0);
 	else
-		_FocusCost = focusFromBricks > 0 ? focusFromBricks : FishingFocusCost.get();
-	if (_FocusCost < 0)
-		_FocusCost = 0;
+		_FocusCost = focusFromBricks > 0 ? focusFromBricks : FocusCostPerCast;
 
 	return testSabrinaBalance((sint32)(sabrinaCredit * sabrinaRelativeCredit), (sint32)(sabrinaCost * sabrinaRelativeCost));
 }
@@ -977,7 +793,7 @@ bool CFishingPhrase::validate()
 
 	const CEntityState &state = player->getState();
 	const CVector2f playerPos((float)state.X / 1000.0f, (float)state.Y / 1000.0f);
-	if (!spot->isInRange(playerPos, FishingRange.get()))
+	if (!spot->isInRange(playerPos, RangeMeters))
 	{
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_TOO_FAR");
 		return false;
@@ -999,7 +815,7 @@ bool CFishingPhrase::validate()
 
 /*
  * Execute the phrase: consume bait, start the session and the action timers. Legacy root-only
- * casts pay the upfront CVar focus; action-stanza casts drain the BFIAC FOCUS budget while
+ * casts pay the upfront focus; action-stanza casts drain the BFIAC FOCUS budget while
  * Waiting and refund a share on a landed catch (FI-56).
  */
 void CFishingPhrase::execute()
@@ -1019,10 +835,8 @@ void CFishingPhrase::execute()
 		return;
 	}
 
-	// Consume one bait from the left hand. FI-63: capture its quality at cast time for the
-	// catch quality bias before the item (or the last one of the stack) goes away.
+	// Consume one bait from the left hand.
 	CGameItemPtr bait = player->getItem(INVENTORIES::handling, INVENTORIES::left);
-	_BaitQualityAtCast = (bait != 0) ? bait->quality() : (uint16)0;
 	if (bait != 0)
 	{
 		if (bait->getStackSize() > 1)
@@ -1052,14 +866,12 @@ void CFishingPhrase::execute()
 
 	// FI-58: the method profile scales the rolled bite delay and the session windows.
 	const float delayFactor = _Legacy ? 1.0f : _MethodProfile.BiteDelayFactor;
-	TGameCycle minBite = FISHING::scaleByMethodFactor(ticksFromSeconds(FishingBiteMinDelay.get()), delayFactor);
-	TGameCycle maxBite = FISHING::scaleByMethodFactor(ticksFromSeconds(FishingBiteMaxDelay.get()), delayFactor);
-	if (maxBite < minBite)
-		std::swap(minBite, maxBite);
-	const TGameCycle biteDelay = minBite + ((maxBite > minBite) ? (TGameCycle)RandomGenerator.rand((uint32)(maxBite - minBite)) : 0);
+	const TGameCycle minBite = FISHING::scaleByMethodFactor(ticksFromSeconds(BiteMinDelaySeconds), delayFactor);
+	const TGameCycle maxBite = FISHING::scaleByMethodFactor(ticksFromSeconds(BiteMaxDelaySeconds), delayFactor);
+	const TGameCycle biteDelay = minBite + (TGameCycle)RandomGenerator.rand((uint32)(maxBite - minBite));
 	const FISHING::SMethodProfile profile = _Legacy ? FISHING::defaultMethodProfile(FISHING::MethodFloat) : _MethodProfile;
 	FISHING::SConfig config = buildSessionConfig(profile);
-	config.DrillStanzas = !_Legacy && FishingDrillStanzas.get();
+	config.DrillStanzas = !_Legacy;
 	config.FightDartSeed = RandomGenerator.rand(); // FI-73: dart rolls of this session start here
 
 	// A cast is not a catch: roll whether a fish takes the bait. The cast still takes the full
@@ -1072,7 +884,7 @@ void CFishingPhrase::execute()
 	bool biteWillCome = false;
 	if (spot != NULL)
 	{
-		biteRollChance = biteChance(*spot, player);
+		biteRollChance = biteChance(*spot);
 		biteWillCome = RandomGenerator.frand(1.0) < biteRollChance;
 	}
 
@@ -1082,8 +894,8 @@ void CFishingPhrase::execute()
 	if (lootSet == NULL)
 		_LootSetId = CSheetId::Unknown;
 
-	// Drill armed: the rolled species profile decides the fight shape (FishingFightProfiles stays
-	// valid; FightPulls is the step count in both the legacy and the action-stanza drill).
+	// Drill armed: the rolled species profile decides the fight shape (FightPulls is
+	// the step count in both the legacy and the action-stanza drill).
 	if (biteWillCome)
 	{
 		if (lootSet != NULL)
@@ -1109,11 +921,6 @@ void CFishingPhrase::execute()
 
 	_Session.begin(config, time, biteDelay, biteWillCome);
 	nlinfo("FI-105: cast bite roll chance %.2f bite %u, bite delay %u ticks", (double)biteRollChance, biteWillCome ? 1u : 0u, (uint32)biteDelay);
-
-	// FI-64: count this session on the target spot so the active spot rotation keeps the spot
-	// published until cleanup() releases it (mid-cast a rotation must never rotate it out).
-	CFishingSpotManager::getInstance()->registerFishingSession(_SpotRowId);
-	_SpotSessionRegistered = true;
 
 	// Keep the phrase alive until the session finishes; update() ends it earlier. The drill needs
 	// its full answer budget on top of the wait, or the phrase would stop mid-fight. FI-107: include
@@ -1149,14 +956,13 @@ void CFishingPhrase::execute()
 
 /*
  * Effective chum power of the left-hand item for this phrase (FI-57): item quality plus the
- * FI_CHUM grade step, clamped 1..250 and capped at FishingChumMax.
+ * FI_CHUM grade step, clamped 1..250 and capped at ChumMax.
  */
 uint16 CFishingPhrase::chumPowerForItem(const CGameItemPtr &item) const
 {
 	const uint16 quality = (item != 0) ? item->quality() : (uint16)0;
 	const uint16 power = FISHING::chumPowerFor(quality, _ActionParams.ChumGrade);
-	const sint32 chumMax = std::min(std::max(FishingChumMax.get(), (sint32)1), (sint32)250);
-	return (uint16)std::min((sint32)power, chumMax);
+	return (uint16)std::min((sint32)power, ChumMax);
 }
 
 /*
@@ -1176,7 +982,7 @@ void CFishingPhrase::executeChum(CCharacter *player)
 	const TGameCycle now = CTickEventHandler::getGameCycle();
 	CGameItemPtr chum = player->getItem(INVENTORIES::handling, INVENTORIES::left);
 	const uint16 power = chumPowerForItem(chum);
-	const TGameCycle duration = ticksFromSeconds(FishingChumDurationSeconds.get());
+	const TGameCycle duration = ticksFromSeconds(ChumDurationSeconds);
 	if (!spot->applyChum(power, duration, now))
 	{
 		// An equal or stronger chum became active since validate(): refuse without consuming.
@@ -1253,7 +1059,7 @@ bool CFishingPhrase::sessionPreconditionsHold(CCharacter *player, CFishingSpot *
 	}
 	const CEntityState &state = player->getState();
 	const CVector2f playerPos((float)state.X / 1000.0f, (float)state.Y / 1000.0f);
-	if (!spot->isInRange(playerPos, FishingRange.get() + 1.0f))
+	if (!spot->isInRange(playerPos, RangeMeters + 1.0f))
 	{
 		if (announce)
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_TOO_FAR");
@@ -1310,22 +1116,10 @@ bool CFishingPhrase::update()
 		onSessionEvent(event, player, spot);
 
 	// FI-73: periodic DRILL FX snapshot while the tension drill runs (entry and outcome snapshots
-	// come from onSessionEvent). The period has a minimum of 1 tick: 0 would leave the window to
-	// the client's no-snapshot watchdog and close a live fight (rejected with a warning).
+	// come from onSessionEvent).
 	if (_Session.phase() == FISHING::PhaseDrill && _Session.usesActionStanzas())
 	{
-		sint32 period = FishingDrillImpulseTicks.get();
-		if (period < 1)
-		{
-			static bool warned = false;
-			if (!warned)
-			{
-				nlwarning("<CFishingPhrase::update> FishingDrillImpulseTicks %d rejected: minimum is 1 tick, using 1", period);
-				warned = true;
-			}
-			period = 1;
-		}
-		if (_LastDrillImpulseCycle != 0 && now >= _LastDrillImpulseCycle + (TGameCycle)period)
+		if (_LastDrillImpulseCycle != 0 && now >= _LastDrillImpulseCycle + (TGameCycle)DrillImpulseTicks)
 			sendDrillImpulse(player, false);
 	}
 
@@ -1334,7 +1128,7 @@ bool CFishingPhrase::update()
 
 bool CFishingPhrase::drainCastFocus(CCharacter *player, NLMISC::TGameCycle now)
 {
-	if (player == NULL || _Legacy || _FocusCost <= 0 || !_Session.isActive() || _Session.phase() != FISHING::PhaseWaiting)
+	if (player == NULL || _Legacy || !_Session.isActive() || _Session.phase() != FISHING::PhaseWaiting)
 		return false;
 
 	// Drain only up to the bite cycle: a late tick that notices the bite must not keep draining.
@@ -1342,7 +1136,7 @@ bool CFishingPhrase::drainCastFocus(CCharacter *player, NLMISC::TGameCycle now)
 	if (until <= _FocusDrainStartCycle)
 		return false;
 	const NLMISC::TGameCycle elapsed = until - _FocusDrainStartCycle;
-	const float drainSeconds = clampedFloat(FishingFocusDrainSeconds.get(), 0.1f, 100000.0f);
+	const float drainSeconds = FocusDrainSeconds;
 	// FI-58: Float 1.0, Bottom 1.25, Lure 1.5 (profile values are clamped on read).
 	const float methodFactor = _Legacy ? 1.0f : _MethodProfile.FocusDrainFactor;
 	const sint32 target = FISHING::focusDrainForTicks(_FocusCost, methodFactor, drainSeconds, elapsed);
@@ -1797,9 +1591,7 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 		else
 		{
 			// FI-95 (FI-89 R2): a neutral dart needs no click - the advice is to hold the line
-			// in the green. FIGHT_PULL's "Strike again!" is wrong in the stanza drill, so this
-			// uses the new FISHING_FIGHT_HOLD key; until FI-81 stage 26 lands it the send is a
-			// no-op and the client window cue already says "hold". FIGHT_PULL stays for legacy.
+			// in the green. FIGHT_PULL's "Strike again!" stays for the legacy pull drill.
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_HOLD");
 		}
 		sendDrillImpulse(player, false);
@@ -1832,7 +1624,7 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 		{
 			const bool fightLost = event.Outcome == FISHING::OutcomeLost
 			    || event.Outcome == FISHING::OutcomeTimeout
-			    || (event.Outcome == FISHING::OutcomeExpired && _DrillStarted);
+			    || event.Outcome == FISHING::OutcomeExpired;
 			sendDrillImpulse(player, true, fightLost);
 		}
 		switch (event.Outcome)
@@ -1846,38 +1638,37 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 		case FISHING::OutcomeSpooked:
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_SPOOKED");
 			// FI-124: a hooked fish escaped after a bad, early or late strike: small skill report.
-			reportMissedCast(player, FishingLostXPFactor.get());
+			reportMissedCast(player, LostXpFactor);
 			break;
 		case FISHING::OutcomeLost:
 			// Only the drill produces a lost fish.
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_LOST");
 			// FI-124: the fish was hooked and got away (snap, slack): still a few XP for the fight.
-			reportMissedCast(player, FishingLostXPFactor.get());
+			reportMissedCast(player, LostXpFactor);
 			break;
 		case FISHING::OutcomeExpired:
 			// A fight that runs out of time loses the fish; an idle cast is just reeled in.
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, _DrillStarted ? "FISHING_FIGHT_LOST" : "FISHING_REELED_IN");
 			// FI-124: only an expired fight with a hooked fish pays the lost-fish XP, not a reeled-in idle cast.
 			if (_DrillStarted)
-				reportMissedCast(player, FishingLostXPFactor.get());
+				reportMissedCast(player, LostXpFactor);
 			break;
 		case FISHING::OutcomeTimeout: {
 			// FI-90: the drill hit its hard limit with the fish still hooked. Pick one of the
-			// three timeout flavors at random; while FI-81 has not added them the generic
-			// fight-loss message is the fallback.
+			// three timeout flavors at random.
 			static const char *flavors[3] = { "FISHING_FIGHT_TIMEOUT_HOOK", "FISHING_FIGHT_TIMEOUT_KNOT", "FISHING_FIGHT_TIMEOUT_FREE" };
 			const uint32 flavorId = PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, flavors[RandomGenerator.rand(3)]);
 			if (flavorId == 0)
 				PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_LOST");
 			// FI-124: the fish was hooked until the drill limit: a few XP for the fight.
-			reportMissedCast(player, FishingLostXPFactor.get());
+			reportMissedCast(player, LostXpFactor);
 			break;
 		}
 		case FISHING::OutcomeNoBite:
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_BITE");
 			// FI-104: a completed phase-1 wait still gives a small skill report (target quality 0),
 			// with its own factor instead of the catch factor. No loot, stock, wear or focus refund.
-			reportMissedCast(player, FishingNoBiteXPFactor.get());
+			reportMissedCast(player, NoBiteXpFactor);
 			break;
 		case FISHING::OutcomeAborted:
 			// Reel in while waiting cancels the cast.
@@ -1894,53 +1685,22 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 }
 
 /*
- * Chance that a fish takes the bait on this cast: the CVar base plus the skill bonus and the
- * spot richness bonus, multiplied by the stage-4 condition factors, clamped to 0..1.
+ * Chance that a fish takes the bait on this cast: the base plus the skill bonus and the
+ * spot richness bonus, multiplied by the chum factor, clamped to 0..1.
  */
-float CFishingPhrase::biteChance(const CFishingSpot &spot, const CCharacter *player) const
+float CFishingPhrase::biteChance(const CFishingSpot &spot) const
 {
-	float chance = FishingBiteChance.get();
-	chance += FishingBiteChanceSkillBonus.get() * ((float)_SkillValue / 250.0f);
+	float chance = BiteChanceBase;
+	chance += BiteChanceSkillBonus * ((float)_SkillValue / 250.0f);
 	if (spot.maxStock() > 0)
-		chance += FishingBiteChanceStockBonus.get() * ((float)spot.stock() / (float)spot.maxStock());
-	if (player)
-		chance *= biteConditionFactor(*player);
+		chance += BiteChanceStockBonus * ((float)spot.stock() / (float)spot.maxStock());
 	// FI-57: the chum power captured at cast time raises the chance for this cast.
-	chance *= FISHING::chumBiteChanceFactor(_ChumPowerAtCast, clampedFloat(FishingChumBiteBonus.get(), 0.0f, 1.0f));
+	chance *= FISHING::chumBiteChanceFactor(_ChumPowerAtCast, ChumBiteBonus);
 	if (chance < 0.0f)
 		return 0.0f;
 	if (chance > 1.0f)
 		return 1.0f;
 	return chance;
-}
-
-/*
- * Combined bite chance multiplier of the world state at the cast tick and the bait in the left
- * hand. All four modifier lists default to empty, so this stays 1.0 until a shard tunes them.
- * Season and day cycle come from the shared time manager, weather from the region weather used
- * by the forage phrases (fg_prospection_phrase.cpp uses the same position scaling).
- */
-float CFishingPhrase::biteConditionFactor(const CCharacter &player) const
-{
-	const CRyzomTime &ryzomTime = CTimeDateSeasonManager::getRyzomTimeReference();
-	float factor = FISHING::lookupModifierFactor(FishingBiteSeasonModifiers.get(), seasonName(ryzomTime.getRyzomSeason()));
-	factor *= FISHING::lookupModifierFactor(FishingBiteTimeOfDayModifiers.get(), dayCycleName(CTimeDateSeasonManager::getDayCycle()));
-
-	const CEntityState &state = player.getState();
-	const CVector pos((float)state.X / 1000.0f, (float)state.Y / 1000.0f, (float)state.Z / 1000.0f);
-	factor *= FISHING::lookupModifierFactor(FishingBiteWeatherModifiers.get(), weatherName(WeatherEverywhere.getWeather(pos, ryzomTime)));
-
-	// Bait filter: the sheet of the bait in the left hand may raise or lower the chance.
-	// toString() is the registry name with extension, so the lookup also takes the numeric id
-	// and the bare name — those are the spellings a shard writes into the CVar.
-	const CGameItemPtr bait = player.getItem(INVENTORIES::handling, INVENTORIES::left);
-	if (bait != 0)
-	{
-		const CSheetId baitSheet = bait->getSheetId();
-		factor *= FISHING::lookupSheetModifierFactor(FishingBiteBaitModifiers.get(), baitSheet.toString(), baitSheet.asInt());
-		factor *= FISHING::baitQualityFactor(bait->quality(), FishingBiteChanceBaitQualityBonus.get());
-	}
-	return factor;
 }
 
 /*
@@ -1968,9 +1728,9 @@ static bool bagHasItemRoom(const CInventoryBase *bag, const CSheetId &itemSheet,
 /*
  * FI-120: inputs of the landed-quality roll, built once from the cast state and rod. The rod
  * caps the landed quality like a forage tool caps the harvested material; the strike grade,
- * method (FI-58), bait (FI-63) and chum (FI-57) bonuses apply before the cast band clamp and the
- * rod cap. The full-bag pre-check and grantCatch use the same inputs so stock cannot be
- * consumed for a fish that will not fit.
+ * method (FI-58) and chum (FI-57) bonuses apply before the cast band clamp and the rod cap.
+ * The full-bag pre-check and grantCatch use the same inputs so stock cannot be consumed for a
+ * fish that will not fit.
  */
 FISHING::SCatchQualityInputs CFishingPhrase::catchQualityInputs(const CGameItemPtr &rod) const
 {
@@ -1979,17 +1739,9 @@ FISHING::SCatchQualityInputs CFishingPhrase::catchQualityInputs(const CGameItemP
 	inputs.SkillValue = _SkillValue;
 	inputs.MethodBias = _Legacy ? 0 : _MethodProfile.QualityBias;
 
-	// FI-57: quality bonus of the chum captured at cast time, capped at FishingChumMax.
-	const sint32 chumMax = std::min(std::max(FishingChumMax.get(), (sint32)1), (sint32)250);
-	inputs.ChumBonus = std::min(FISHING::chumQualityBonus(_ChumPowerAtCast, clampedFloat(FishingChumQualityBonus.get(), 0.0f, 250.0f)), chumMax);
-
-	// FI-63: quality bias of the bait captured at cast time, on the method QualityBias route.
-	inputs.BaitBias = FISHING::baitQualityBias(_BaitQualityAtCast, clampedFloat(FishingBaitQualityBias.get(), 0.0f, 250.0f));
-
-	// The skill quality ratio is clamped and checked before the cast, so a NaN or extreme CVar
-	// can neither overflow the cast nor produce an undefined sint32 value.
-	const float qualityRatio = clampedFloat(FishingQualitySkillRatio.get(), 0.0f, 250.0f);
-	inputs.SkillQuality = std::isfinite(qualityRatio) ? (sint32)(qualityRatio * (float)_SkillValue) : 0;
+	// FI-57: quality bonus of the chum captured at cast time, capped at ChumMax.
+	inputs.ChumBonus = std::min(FISHING::chumQualityBonus(_ChumPowerAtCast, ChumQualityBonus), ChumMax);
+	inputs.SkillQuality = (sint32)(QualitySkillRatio * (float)_SkillValue);
 	inputs.StrikeBonus = _Session.strikeQualityBonus();
 	inputs.BandMin = _BandMin;
 	inputs.BandMax = _BandMax;
@@ -2055,7 +1807,7 @@ void CFishingPhrase::refundCastFocus(CCharacter *player)
 {
 	if (_Legacy || _FocusDrained <= 0)
 		return;
-	const float ratio = clampedFloat(FishingFocusRefundRatio.get(), 0.0f, 1.0f);
+	const float ratio = FocusRefundRatio;
 	const sint32 refund = FISHING::focusRefundAmount(_FocusDrained, ratio);
 	if (refund <= 0)
 		return;
@@ -2176,9 +1928,9 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	_DeltaLvlAction = report.DeltaLvl;
 
 	// Legacy root-only cast wears on every landed catch; the action-stanza path already wore
-	// the rod per accepted Reel (FishingFightRodWearPerPull), Give adds none.
+	// the rod per accepted Reel (FightRodWearPerPull), Give adds none.
 	if (_Legacy && rod != 0)
-		player->wearRightHandItem(FishingRodWearFactor.get());
+		player->wearRightHandItem(RodWearFactor);
 
 	PROGRESSIONPVE::CCharacterProgressionPVE::getInstance()->actionReport(report, true, false);
 	PROGRESSIONPVP::CCharacterProgressionPVP::getInstance()->reportAction(report);
@@ -2241,14 +1993,6 @@ void CFishingPhrase::cleanup()
 	// FI-76: a stroke whose follow-up tick never arrived is dropped - the closing EXTRACTING_END
 	// below is what must reach the client when the phrase ends.
 	_PendingReelStrokeCycle = 0;
-
-	// FI-64: release the spot session registration taken in execute() (chum-only and failed
-	// phrases never registered, the flag keeps the pair balanced).
-	if (_SpotSessionRegistered)
-	{
-		CFishingSpotManager::getInstance()->unregisterFishingSession(_SpotRowId);
-		_SpotSessionRegistered = false;
-	}
 
 	CCharacter *player = dynamic_cast<CCharacter *>(CEntityBaseManager::getEntityBasePtr(_ActorRowId));
 	if (player)
