@@ -122,6 +122,7 @@ private:
 
 	// landed display
 	bool _CatchPlayed;
+	bool _CloseWasCatch; // FI-74: the next window close logs a landed catch, not a fight lost
 	uint16 _ShownLandedQuality;
 	uint8 _ShownLandedTitleClass;
 

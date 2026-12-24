@@ -225,6 +225,7 @@ CFishingPresentation::CFishingPresentation()
 	_TravelElapsed = 0.f;
 	_CastSpotKnown = false;
 	_CatchPlayed = false;
+	_CloseWasCatch = false;
 	_ShownLandedQuality = 0;
 	_ShownLandedTitleClass = 0;
 	_WindowShown = false;
@@ -504,13 +505,14 @@ void CFishingPresentation::updateWindowVisibility()
 	{
 		_Window->setActive(false);
 		_WindowShown = false;
-		if (_CatchPlayed)
+		if (_CloseWasCatch)
 			nlinfo("FI-74: drill window closed, landed catch quality %u, title class %u",
 			    (uint32)_ShownLandedQuality, (uint32)_ShownLandedTitleClass);
 		else
 			nlinfo("FI-74: drill window closed, fight lost");
-		_CatchPlayed = false;
 	}
+	_CatchPlayed = false;
+	_CloseWasCatch = false;
 }
 
 void CFishingPresentation::onBite(float x, float y)
@@ -655,6 +657,7 @@ void CFishingPresentation::updateLanded()
 		return;
 
 	_CatchPlayed = true;
+	_CloseWasCatch = true;
 	_ShownLandedQuality = quality;
 	_ShownLandedTitleClass = titleClass;
 
