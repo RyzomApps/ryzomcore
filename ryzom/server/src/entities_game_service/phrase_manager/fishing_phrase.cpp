@@ -1462,8 +1462,8 @@ void CFishingPhrase::reportMissedCast(CCharacter *player, float factor)
 }
 
 /*
- * Map one session event to its chat message, loot grant or fight message. The drill prompts are
- * the only "UI" the fight has: chat flavor names the next stanza needed (FI-56).
+ * Map one session event to its chat message, loot grant or drill snapshot. The drill window is
+ * the fight UI; outcomes and errors stay in chat.
  */
 void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *player, CFishingSpot *spot)
 {
@@ -1484,26 +1484,11 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 		if (!_DrillStarted && player != NULL)
 			player->clearCurrentAction();
 		_DrillStarted = true;
-		// FI-73 chat flavor names the stanza the dart needs: a fish running toward the rod side
-		// raises the tension (Give), sulking toward the sea lowers it (Reel keeps the band).
-		if (_Session.dart() == FISHING::DartShore)
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_RUN");
-		else if (_Session.dart() == FISHING::DartSea)
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_TIRE");
-		else
-		{
-			// FI-95 (FI-89 R2): a neutral dart needs no click - the advice is to hold the line
-			// in the green.
-			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_HOLD");
-		}
 		sendDrillImpulse(player, false);
 		break;
 
 	case FISHING::EventDrillTiredReached:
 		_DrillStarted = true;
-		// FI-95 (FI-89 R1): a tired fish lands on one accepted Reel and Strike is refused, so
-		// FIGHT_WEAK's "Strike now!" would be the wrong cue here. FIGHT_TIRE names the stanza.
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_TIRE");
 		sendDrillImpulse(player, false);
 		break;
 
