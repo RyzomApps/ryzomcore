@@ -645,6 +645,10 @@ public:
 	NLMISC::TGameCycle windowEndCycle() const { return _WindowEndCycle; }
 	NLMISC::TGameCycle endCycle() const { return _EndCycle; }
 
+	/// FI-113: cycle a nominal-grade (FI_STRIKE_WINDOW factor 1.0) strike stops being accepted:
+	/// window end plus the ping slack. A stanza with a wider factor silently keeps more time.
+	NLMISC::TGameCycle strikeDeadlineCycle() const;
+
 	/// Strike is accepted from the bite until the window end plus the ping slack (inclusive).
 	bool isStrikeAccepted(NLMISC::TGameCycle now) const;
 

@@ -348,9 +348,14 @@ bool CFishingSession::begin(const SConfig &config, NLMISC::TGameCycle now, sint3
 	return true;
 }
 
+NLMISC::TGameCycle CFishingSession::strikeDeadlineCycle() const
+{
+	return saturatingTickAdd(_WindowEndCycle, _Config.StrikeSlack);
+}
+
 bool CFishingSession::isStrikeAccepted(NLMISC::TGameCycle now) const
 {
-	return _Phase == PhaseBite && now >= _BiteCycle && now <= saturatingTickAdd(_WindowEndCycle, _Config.StrikeSlack);
+	return _Phase == PhaseBite && now >= _BiteCycle && now <= strikeDeadlineCycle();
 }
 
 SEvent CFishingSession::update(NLMISC::TGameCycle now)

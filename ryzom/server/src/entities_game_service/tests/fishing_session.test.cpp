@@ -117,6 +117,39 @@ TEST(FishingSession, StrikeIsAcceptedAtWindowStartAndEndWithSlack)
 	}
 }
 
+TEST(FishingSession, StrikeDeadlineIsTheBiteBarEnd)
+{
+	// FI-113: the phrase ends the bite-phase action bar at strikeDeadlineCycle(), so the bar
+	// length the player sees is the window the nominal stanza grade can still strike in.
+	{
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(makeConfig(15, 3), 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		// Window 10..25 plus slack 3: the bar ends on tick 28, inclusive-accepted.
+		EXPECT_EQ(28u, session.strikeDeadlineCycle());
+		EXPECT_EQ(OutcomeLanded, session.onAction(ActionStrike, 28).Outcome);
+	}
+	{
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(makeConfig(15, 3), 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		EXPECT_EQ(OutcomeSpooked, session.onAction(ActionStrike, 29).Outcome);
+	}
+	{
+		// A wider stanza grade (FI_STRIKE_WINDOW x1.5) keeps its extra time silently: the bar is
+		// the guaranteed minimum, never a promise of more time than the base grade has.
+		SConfig config = makeConfig(15, 3);
+		config.DrillStanzas = true;
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		EXPECT_EQ(28u, session.strikeDeadlineCycle());
+		SActionParams easy;
+		easy.StrikeWindowFactor = 1.5f;
+		EXPECT_EQ(EventDrillDartChanged, session.onAction(ActionStrike, easy, 32).Type);
+	}
+}
+
 TEST(FishingSession, StrikeBeforeBiteSpooksTheFish)
 {
 	CFishingSession session;

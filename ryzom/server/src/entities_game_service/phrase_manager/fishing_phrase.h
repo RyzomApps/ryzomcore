@@ -142,6 +142,11 @@ private:
 	/// FI-73 tension drill) instead of the cast wait bar.
 	void rearmFightBar(CCharacter *player);
 
+	/// FI-113: rearm the action bar at the bite so its remaining length is exactly the strike
+	/// window (CFishingSession::strikeDeadlineCycle): the fixed-length cast bar gives no cue that
+	/// the window is closing.
+	void rearmBiteBar(CCharacter *player);
+
 	/// FI-73: STA cost of the clicked stanza: the BFCA STA credit plus the STA_WEIGHT_FACTOR term
 	/// (factor * rod weight + const). A stanza carrying neither pays nothing.
 	sint32 effectiveStaminaCost(const FISHING::SActionParams &params, const CGameItemPtr &rod) const;

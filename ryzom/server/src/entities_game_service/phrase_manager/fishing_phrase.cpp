@@ -767,7 +767,12 @@ bool CFishingPhrase::dispatchRunningAction()
 	}
 	// Running session: dispatch the clicked stanza; a cast or chum during a session is refused.
 	if (_Action == FISHING::ActionCast || _Action == FISHING::ActionChum)
+	{
+		// FI-113: the refusal used to be silent, so a re-click inside the bite window looked like
+		// the strike doing nothing. Say it is the wrong stanza for this moment.
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_WRONG_ACTION");
 		return true;
+	}
 	running->onPlayerAction(_Action, _ActionParams, CTickEventHandler::getGameCycle());
 	return true;
 }
@@ -1607,6 +1612,25 @@ void CFishingPhrase::rearmFightBar(CCharacter *player)
 }
 
 /*
+ * FI-113: arm the action bar for the bite window. The cast bar is deliberately fixed length (the
+ * rolled bite delay must stay hidden, FI-71), so at the bite it still shows the whole wait budget:
+ * in the owner test of 2026-12-23 three of five casts were lost with reaction gaps of 2.0-3.0 s
+ * against the 1.8 s effective window, and nothing said the window was closing. The bar now ends at
+ * the deadline the session enforces for the nominal stanza grade (strikeDeadlineCycle), so its
+ * remaining length is the strike window. A stanza with a wider FI_STRIKE_WINDOW silently keeps its
+ * extra time: the bar never promises more than the base grade can still strike.
+ */
+void CFishingPhrase::rearmBiteBar(CCharacter *player)
+{
+	if (player == NULL || _Session.phase() != FISHING::PhaseBite)
+		return;
+	const NLMISC::TGameCycle barEnd = _Session.strikeDeadlineCycle();
+	if (barEnd <= CTickEventHandler::getGameCycle())
+		return; // the window already ran out on this tick: keep the cast bar instead of an empty one
+	player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, barEnd);
+}
+
+/*
  * A fishing action arrived on the server tick 'now'. The pure session validates timing, phase and
  * Run/Rest step; the phrase spends STA and rod wear for accepted actions, sends the wrong-action
  * and stamina messages and maps the session events to messages, loot and progression.
@@ -1710,6 +1734,9 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 	{
 	case FISHING::EventBiteStarted:
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_BITE");
+		// FI-113: the bar gets the strike window as its remaining length, the chat line and the
+		// ripple (FI-112) say the same moment.
+		rearmBiteBar(player);
 		sendBiteFx(player, spot);
 		break;
 
