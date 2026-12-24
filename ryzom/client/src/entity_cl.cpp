@@ -49,6 +49,7 @@
 #include "entity_cl.h"
 #include "entity_animation_manager.h"
 #include "fishing_spot_visual.h" // Classic+: fishing spots keep their fish at a fixed depth below the surface
+#include "shore_water.h" // FI-129: dry shore carries the water flag but must snap to land
 #include "pacs_client.h"
 #include "ig_client.h"
 #include "debug_client.h"
@@ -1655,7 +1656,9 @@ void CEntityCL::snapToGround()
 			else
 			{
 				float waterHeight = 0.0f;
-				if(GR->isWaterPosition(gPos, waterHeight))
+				// FI-129: dry shore is water-flagged while its terrain sits above the surface;
+				// snapping it to the water offset lifted or sank the caster at the shore.
+				if (CShoreWater::isWaterUnderEntity(*GR, gPos, waterHeight))
 				{
 					if ( isUser() || isPlayer() || isNPC())
 					{

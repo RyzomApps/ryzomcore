@@ -37,6 +37,8 @@ class CShoreWater
 public:
 	/// True only when the position is water-flagged and its ground is at or below the water surface.
 	static bool isWaterUnderEntity(const NLPACS::UGlobalRetriever &gr, const NLPACS::UGlobalPosition &gPos);
+	/// Same test, also returning the water surface height of the water-flagged position.
+	static bool isWaterUnderEntity(const NLPACS::UGlobalRetriever &gr, const NLPACS::UGlobalPosition &gPos, float &waterHeight);
 };
 
 #endif // NL_SHORE_WATER_H

@@ -21,5 +21,10 @@
 bool CShoreWater::isWaterUnderEntity(const NLPACS::UGlobalRetriever &gr, const NLPACS::UGlobalPosition &gPos)
 {
 	float waterHeight;
+	return isWaterUnderEntity(gr, gPos, waterHeight);
+}
+
+bool CShoreWater::isWaterUnderEntity(const NLPACS::UGlobalRetriever &gr, const NLPACS::UGlobalPosition &gPos, float &waterHeight)
+{
 	return gr.isWaterPosition(gPos, waterHeight) && gr.getMeanHeight(gPos) <= waterHeight;
 }
