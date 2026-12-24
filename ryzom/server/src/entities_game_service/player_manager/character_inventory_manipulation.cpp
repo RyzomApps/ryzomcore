@@ -2185,6 +2185,25 @@ void CCharacter::itemTempInventoryToBag(uint32 srcSlot) // , bool sendCloseTempI
 			}
 		}
 		break;
+		case TEMP_INV_MODE::Fishing:
+		{
+			// Landed fish already exist in the temporary inventory: move the selected fish to
+			// the bag and leave the mode once the last fish is taken. A full bag keeps the
+			// fish in place.
+			CGameItemPtr item = tempInv->removeItem(srcSlot);
+			if (item == NULL)
+				return;
+
+			if (!addItemToInventory(INVENTORIES::bag, item))
+			{
+				tempInv->insertItem(item, srcSlot);
+				return;
+			}
+
+			if (tempInv->getUsedSlotCount() == 0)
+				leaveTempInventoryMode();
+		}
+		break;
 	}
 }
 
