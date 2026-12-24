@@ -75,7 +75,8 @@ private:
 	/// drill snapshot, landed or spook; write the shown/hidden proof lines.
 	void updateStrikeCue();
 
-	/// FI-117: end the bite window and write the hidden proof line once; reason tag in the log.
+	/// FI-117: end the bite window, close a cue-only panel and write the hidden proof line once;
+	/// reason tag in the log.
 	void hideStrikeCue(const char *reason);
 
 	/// Move the cast travel FX and play the impact (FX and the FI-84 splash sound) at the spot.

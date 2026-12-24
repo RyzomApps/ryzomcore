@@ -45,6 +45,11 @@ NLMISC::CVariable<float> FishingLandedShowSeconds("client", "FishingLandedShowSe
 
 CFishingDrillWindow FishingDrillWindow;
 
+bool fishingDrillWindowEnabled()
+{
+	return FishingDrillWindowEnabled.get();
+}
+
 CFishingDrillWindow::CFishingDrillWindow()
 {
 	_Active = false;

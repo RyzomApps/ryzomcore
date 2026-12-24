@@ -488,6 +488,11 @@ void CFishingPresentation::updateWindowVisibility()
 		return; // keep the window open while the catch result is shown
 	}
 
+	// FI-117: the cue-only panel stays open until updateStrikeCue() hides it; it is not a drill
+	// fight and must not fall into the 'fight lost' close path below.
+	if (_StrikeCueShown)
+		return;
+
 	if (_WindowShown)
 	{
 		_Window->setActive(false);
@@ -503,6 +508,10 @@ void CFishingPresentation::updateWindowVisibility()
 
 void CFishingPresentation::onBite(float x, float y)
 {
+	// FI-117: the cue follows the drill-window gate and its own duration; the bite ripple/sound
+	// stay on their own client.cfg keys.
+	if (!fishingDrillWindowEnabled() || !(FishingStrikeCueSeconds.get() > 0.f))
+		return;
 	_StrikeCueStamp = CTime::getLocalTime();
 	_StrikeCueX = x;
 	_StrikeCueY = y;
@@ -515,10 +524,19 @@ void CFishingPresentation::onStrikeSpooked()
 
 void CFishingPresentation::hideStrikeCue(const char *reason)
 {
-	if (_StrikeCueStamp == 0)
+	if (_StrikeCueStamp == 0 && !_StrikeCueShown)
 		return;
 	_StrikeCueStamp = 0;
+	const bool cueOnly = _StrikeCueShown;
 	_StrikeCueShown = false;
+	if (cueOnly)
+	{
+		// FI-117: the cue-only panel is not a drill fight; close it here so the window-visibility
+		// pass cannot report it as 'drill window closed, fight lost'.
+		_WindowShown = false;
+		if (_Window != nullptr)
+			_Window->setActive(false);
+	}
 	nlinfo("FI-117: strike cue hidden (%s)", reason);
 }
 
@@ -527,8 +545,14 @@ void CFishingPresentation::updateStrikeCue()
 	if (_StrikeCueStamp == 0)
 		return;
 
+	if (!fishingDrillWindowEnabled())
+	{
+		hideStrikeCue("drill window off");
+		return;
+	}
+
 	const float windowSec = FishingStrikeCueSeconds.get();
-	if (windowSec <= 0.f)
+	if (!(windowSec > 0.f))
 	{
 		hideStrikeCue("off");
 		return;
@@ -637,7 +661,11 @@ void CFishingPresentation::updateLanded()
 		// keep the panel, title and cue for the catch result; hide stale drill gauges, timer and bar
 		setDrillControlsVisible(false);
 		if (_Title != nullptr)
+		{
+			// FI-117: the cue-only bite display deactivated the title; the catch display needs it.
+			_Title->setActive(true);
 			_Title->setText(drillTitle(titleClass));
+		}
 		if (_Cue != nullptr)
 			_Cue->setText(i18nText("uiFishingLandedQuality", "Fish landed - quality") + " " + toString((uint32)quality));
 	}

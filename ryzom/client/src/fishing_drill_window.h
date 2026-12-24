@@ -95,6 +95,9 @@ private:
 
 extern CFishingDrillWindow FishingDrillWindow;
 
+/// FI-117: client.cfg FishingDrillWindow gate, shared with the cue-only presentation.
+bool fishingDrillWindowEnabled();
+
 /// msg.xml FISHING:DRILL: tension, tiredness, green band edges (uint16 x10), flags, title class, time left (FI-90 field, tenths).
 void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse);
 
