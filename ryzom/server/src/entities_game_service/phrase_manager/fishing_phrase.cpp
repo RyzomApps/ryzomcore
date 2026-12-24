@@ -1726,7 +1726,7 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 
 	const FISHING::SCatchQualityInputs qualityInputs = catchQualityInputs(rod);
 
-	// FI-126: landed fish go to the temporary inventory (forage pattern). Enter its mode before
+	// Landed fish go to the temporary inventory (forage pattern). Enter its mode before
 	// consuming stock so a busy temporary inventory cannot cost the spot a fish; the take-all
 	// button moves the fish to the bag afterwards.
 	if (!player->enterTempInventoryMode(TEMP_INV_MODE::Fishing))
