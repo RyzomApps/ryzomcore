@@ -260,6 +260,32 @@ namespace SKILLS
 		SMOEAE,
 		SMOEAEM,
 
+	// FISHING
+	SFI,
+	// FI-59: regional fishing tree appended after SFI: shared discipline SFIF, then five
+	// region chains (forest, desert, jungle, lake, roots) at max 100/150/200/250.
+	SFIF,
+	SFIFF,
+	SFIFFA,
+	SFIFFAE,
+	SFIFFAEM,
+	SFIFD,
+	SFIFDA,
+	SFIFDAE,
+	SFIFDAEM,
+	SFIFJ,
+	SFIFJA,
+	SFIFJAE,
+	SFIFJAEM,
+	SFIFL,
+	SFIFLA,
+	SFIFLAE,
+	SFIFLAEM,
+	SFIFP,
+	SFIFPA,
+	SFIFPAE,
+	SFIFPAEM,
+
 		NUM_SKILLS,
 		unknown,
 		any,
