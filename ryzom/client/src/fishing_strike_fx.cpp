@@ -25,7 +25,7 @@
 #include "fishing_presentation.h"
 
 /*
- * FI-80/FI-125/FI-131: the strike signal at the fishing spot. Owner finding 2026-12-25 (small
+ * FI-80/FI-125/FI-133: the strike signal at the fishing spot. Owner finding 2026-12-25 (small
  * waves, not a splash): CFishingPresentation::onStrike ends the spot FX still running, plays the
  * small eauwaves.ps ripple at the spot and hides the ring of the fight spot for the fight.
  */
