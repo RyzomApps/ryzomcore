@@ -579,6 +579,13 @@ NLMISC::TGameCycle fightBudgetTicks(const SConfig &config);
 /// tick: rolled bite delay, strike window and strike slack (saturating).
 NLMISC::TGameCycle castWaitBudgetTicks(NLMISC::TGameCycle biteDelay, const SConfig &config);
 
+/**
+ * FI-121: tick after cast start a waiting phase without a bite closes on: the fixed cast bar's
+ * end cycle, never the rolled bite delay. The player sees the bar run out before the no-bite
+ * outcome, so the same budget the phrase arms the bar with decides the close (saturating).
+ */
+NLMISC::TGameCycle waitClosedTicks(NLMISC::TGameCycle biteDelay, const SConfig &config);
+
 /// FI-90/FI-109: green band half-width at 'tiredness': static DrillGreenHalfWidth while the fish is not
 /// tired enough, 100 (whole bar) once it is; clamped to 0..100.
 float drillGreenHalfWidth(const SConfig &config, float tiredness);

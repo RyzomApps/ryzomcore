@@ -230,18 +230,26 @@ TEST(FishingSession, MaxDurationExpiresBeforeBiteIfConfiguredSo)
 	EXPECT_EQ(OutcomeExpired, session.update(30).Outcome);
 }
 
-TEST(FishingSession, CastWithoutBiteEndsAtTheRolledBiteCycle)
+TEST(FishingSession, CastWithoutBiteEndsWhenTheCastBarRunsOut)
 {
+	// FI-121: the client watches the fixed-length cast bar (FI-71), so the no-bite close waits
+	// for the bar end (biteDelay + StrikeWindow + StrikeSlack + 1), not the rolled bite cycle.
 	CFishingSession session;
 	ASSERT_TRUE(session.begin(makeConfig(), 0, 10, false));
 	EXPECT_EQ(PhaseWaiting, session.phase());
 	EXPECT_TRUE(session.isActive());
 
-	// The cast takes the full wait: no bite event, no window.
+	// Past the rolled bite cycle the cast keeps waiting; nothing happens mid-bar.
 	EXPECT_EQ(EventNone, session.update(9).Type);
+	EXPECT_EQ(EventNone, session.update(10).Type);
 	EXPECT_EQ(PhaseWaiting, session.phase());
 
-	const SEvent outcome = session.update(10);
+	// The bar budget ends at 10 + 15 + 3 + 1 = 29; tick 28 is still inside, tick 29 closes.
+	const TGameCycle barEnd = waitClosedTicks(10, makeConfig());
+	EXPECT_EQ(29u, barEnd);
+	EXPECT_EQ(EventNone, session.update(barEnd - 1).Type);
+
+	const SEvent outcome = session.update(barEnd);
 	EXPECT_EQ(EventOutcome, outcome.Type);
 	EXPECT_EQ(OutcomeNoBite, outcome.Outcome);
 	EXPECT_EQ(PhaseDone, session.phase());
@@ -265,7 +273,7 @@ TEST(FishingSession, ActionsAfterANoBiteCastAreIgnored)
 {
 	CFishingSession session;
 	ASSERT_TRUE(session.begin(makeConfig(), 0, 10, false));
-	ASSERT_EQ(OutcomeNoBite, session.update(10).Outcome);
+	ASSERT_EQ(OutcomeNoBite, session.update(waitClosedTicks(10, makeConfig())).Outcome);
 
 	const SEvent late = session.onAction(ActionStrike, 11);
 	EXPECT_EQ(EventNone, late.Type);
@@ -1386,6 +1394,18 @@ TEST(FishingReelStroke, FollowUpStaysBeforeTheNextPullCanBeAnswered)
 	CFishingSession session;
 	ASSERT_TRUE(session.begin(config, 0, 10));
 	EXPECT_EQ(config.FightRestDelay, session.fightRestDelay());
+}
+
+TEST(FishingBiteTiming, WaitClosedTicksIsTheFixedBarBudget)
+{
+	// FI-121: the no-bite close cycle equals the phrase's fixed cast bar budget (FI-71), so the
+	// bar always finishes before FISHING_NO_BITE; the rolled delay is never visible in it.
+	const SConfig config = makeConfig(15, 3);
+	EXPECT_EQ(10u + 15u + 3u + 1u, waitClosedTicks(10, config));
+	EXPECT_EQ(castWaitBudgetTicks(10, config), waitClosedTicks(10, config));
+	// Saturating at the cycle maximum.
+	const TGameCycle maxTick = std::numeric_limits<TGameCycle>::max();
+	EXPECT_EQ(maxTick, waitClosedTicks(maxTick, config));
 }
 
 TEST(FishingRegionSkill, AppendedSkillsStayAfterSFI)
