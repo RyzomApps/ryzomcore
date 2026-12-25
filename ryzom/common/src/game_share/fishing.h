@@ -751,7 +751,7 @@ private:
 	void rollDart(NLMISC::TGameCycle now);
 
 	/// End the session with 'outcome' and return the event reporting it.
-	SEvent finish(EEventType type, EOutcome outcome);
+	SEvent finish(EEvent type, EOutcome outcome);
 
 	/// Track the slack grace timer for the current line tension. With 'enforceGrace' true,
 	/// returns true once the tension stayed at or below the slack limit for the grace time.

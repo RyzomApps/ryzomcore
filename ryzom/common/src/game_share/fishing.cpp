@@ -371,7 +371,7 @@ NLMISC::TGameCycle CFishingSession::strikeDeadlineCycle() const
 	return saturatingTickAdd(_WindowEndCycle, _Config.StrikeSlack);
 }
 
-SEvent CFishingSession::finish(EEventType type, EOutcome outcome)
+SEvent CFishingSession::finish(EEvent type, EOutcome outcome)
 {
 	_Phase = PhaseDone;
 	_Outcome = outcome;
