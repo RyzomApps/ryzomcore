@@ -961,7 +961,7 @@ TEST(FishingSuccessModifier, FactorIsNeutralAtZeroAndClamped)
 	EXPECT_FLOAT_EQ(1.25f, fishingSuccessFactor(25.0f));
 	EXPECT_FLOAT_EQ(0.75f, fishingSuccessFactor(-25.0f));
 	EXPECT_FLOAT_EQ(4.0f, fishingSuccessFactor(1000.0f));
-	EXPECT_FLOAT_EQ(0.25f, fishingSuccessFactor(-1000.0f));
+	EXPECT_FLOAT_EQ(MinFishingSuccessFactor, fishingSuccessFactor(-1000.0f));
 	// A broken value must not poison the outcome: it reads as the neutral factor.
 	EXPECT_FLOAT_EQ(1.0f, fishingSuccessFactor(std::numeric_limits<float>::quiet_NaN()));
 	EXPECT_FLOAT_EQ(1.0f, fishingSuccessFactor(std::numeric_limits<float>::infinity()));
