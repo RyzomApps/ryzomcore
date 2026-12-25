@@ -52,7 +52,7 @@ const std::string CastSplashFxName = "clapclapsplash.ps";
 const float CastSplashFxSeconds = 2.0f;
 const float CastSplashScale = 0.12f;
 // FI-84: the splash sound at the cast impact, timed on the same tick as the splash FX start.
-const std::string CastSplashSound = "___prospect_splash";
+const std::string CastSplashSound = "water_fish";
 const std::string CatchSplashFxName = "clapclapsplash.ps";
 const float CatchSplashSeconds = 1.2f;
 const float CatchSplashScale = 0.12f;
