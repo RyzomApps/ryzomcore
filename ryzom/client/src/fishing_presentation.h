@@ -28,6 +28,7 @@
 
 namespace NLGUI {
 class CInterfaceGroup;
+class CFishingFishView;
 class CViewBitmap;
 class CViewText;
 }
@@ -65,10 +66,11 @@ private:
 	/// Fetch the UI elements of fishing_drill.xml once; false while the window is not loaded.
 	bool findWindow();
 
-	/// Draw one interpolated drill snapshot into the window (gauges, band, fish, cue).
+	/// Draw one interpolated drill snapshot into the window (title, bar zones, fish marker).
 	void drawDrill();
 
-	/// Show or hide the drill-only controls; the landed catch display keeps the panel, title and cue.
+	/// Show or hide the fight bar (outline, zones, fish marker); the bite cue and the landed catch
+	/// display keep the panel, the title and the state line but drop the bar.
 	void setDrillControlsVisible(bool visible);
 
 	/// Open or close the window according to CFishingDrillWindow state; write the proof lines.
@@ -107,21 +109,12 @@ private:
 	// UI elements, null until fishing_drill.xml is loaded
 	NLGUI::CInterfaceGroup *_Window;
 	NLGUI::CViewText *_Title;
-	NLGUI::CViewText *_Time;
 	NLGUI::CViewText *_Cue;
-	NLGUI::CViewText *_TensionLabel;
-	NLGUI::CViewText *_TiredLabel;
-	NLGUI::CViewText *_ShoreLabel;
-	NLGUI::CViewText *_SeaLabel;
-	NLGUI::CViewBitmap *_TensionSlot;
-	NLGUI::CViewBitmap *_TiredSlot;
-	NLGUI::CViewBitmap *_FightSlot;
-	NLGUI::CViewBitmap *_TensionFill;
-	NLGUI::CViewBitmap *_TiredFill;
-	NLGUI::CViewBitmap *_GreenBand;
+	NLGUI::CViewBitmap *_BarBack;
 	NLGUI::CViewBitmap *_FightLeft;
+	NLGUI::CViewBitmap *_FightMid;
 	NLGUI::CViewBitmap *_FightRight;
-	NLGUI::CViewBitmap *_Fish;
+	NLGUI::CFishingFishView *_Fish;
 
 	// cast travel
 	bool _TravelActive;

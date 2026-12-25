@@ -23,6 +23,7 @@
 
 #include "entities.h"
 #include "fishing_drill_window.h"
+#include "fishing_fish_view.h"
 #include "fishing_spot_visual.h"
 #include "fx_manager.h"
 #include "sound_manager.h"
@@ -49,7 +50,6 @@ const std::string CastSplashSound = "___prospect_splash";
 const std::string CatchSplashFxName = "clapclapsplash.ps";
 const float CatchSplashSeconds = 1.2f;
 const float CatchSplashScale = 0.12f;
-const float DrillTimeWarnSeconds = 10.0f;
 const float StrikeCueSeconds = 2.8f;
 
 // FI-125: a strike always keeps the spot ring hidden for this long, so it cannot blink back
@@ -58,10 +58,13 @@ const float StrikeRingHoldSeconds = 1.0f;
 
 namespace {
 
-// Geometry of fishing_drill.xml. Keep in sync with the template.
-const sint32 GaugeWidth = 228;
-const sint32 FightBarWidth = 336;
-const sint32 FishMarkerWidth = 12;
+// Geometry of the fight bar in fishing_drill.xml. Keep in sync with the template: the bar outline
+// sits at x 13..167, the zones at x 14..166, y 39..45 (UI coords, y grows up). Tension 100 (line
+// tight, snap risk) sits at the left end, 0 (slack line) at the right end, the same direction the
+// fish marker and the green band are drawn in.
+const sint32 BarOriginX = 14;
+const sint32 FightBarWidth = 152;
+const sint32 FishMarkerWidth = 23; // the design fish silhouette is 22.5 px wide
 
 // Ripple and splash layers of the cast impact ride the water surface (same z bias as the spot ring).
 const float ImpactZBias = 0.2f;
@@ -77,40 +80,53 @@ const char *const FightTitleKeys[] = {
 	"uiFishingFightBigSluggish", "uiFishingFightBigNormal", "uiFishingFightBigAgile"
 };
 
-// Missing keys (data pack not yet updated) fall back to the English window text.
-std::string i18nText(const char *key, const char *fallback)
-{
-	if (CI18N::hasTranslation(key))
-		return CI18N::get(key);
-	return fallback;
-}
-
 std::string drillTitle(uint8 titleClass)
 {
-	static const char *const FightTitles[] = {
-		"Fishing fight: small sluggish fish", "Fishing fight: small normal fish", "Fishing fight: small agile fish",
-		"Fishing fight: medium sluggish fish", "Fishing fight: medium normal fish", "Fishing fight: medium agile fish",
-		"Fishing fight: big sluggish fish", "Fishing fight: big normal fish", "Fishing fight: big agile fish"
-	};
 	const uint8 size = titleClass / 3;
 	const uint8 behaviour = titleClass % 3;
 	const uint32 index = size * 3 + behaviour;
-	return i18nText(FightTitleKeys[index], FightTitles[index]);
+	return CI18N::get(FightTitleKeys[index]);
 }
 
-// State cue under the fight bar (FI-91 position logic, design/Fishing Fight Window Sketch.md).
-// FI-117: the strike cue is no longer drawn here - it shows from FISHING:BITE before the strike.
+// Screen x of a gauge value (0..100) on the fight bar. The design draws the shore side on the
+// left, so the map is reversed against the value: tension 100 (line tight, snap risk) sits at the
+// shore end, 0 (slack line) at the sea end. The three zones and the fish marker all go through
+// this one function, which is what keeps the fish inside the safe band it reports.
+sint32 barValueX(float value)
+{
+	float v = value;
+	clamp(v, 0.f, 100.f);
+	return BarOriginX + (sint32)((100.f - v) / 100.f * (float)FightBarWidth);
+}
+
+// Body colour of the fish marker: the design fill #65ff70 while the fish still has strength,
+// dulled towards the colour of the safe band as tiredness runs up. A tired fish reads dark on the
+// green bar, the FI-91 "reel in" signal the design gives through colour only.
+CRGBA fishFillColor(float tiredness)
+{
+	const CRGBA fresh(101, 255, 112, 255); // #65ff70, the design fill
+	const CRGBA tired(52, 150, 52, 255);   // the safe band green of the bar, darkened
+	float t = tiredness;
+	clamp(t, 0.f, 100.f);
+	t /= 100.f;
+	return CRGBA((uint8)(fresh.R + (sint32)(tired.R - fresh.R) * t),
+	    (uint8)(fresh.G + (sint32)(tired.G - fresh.G) * t),
+	    (uint8)(fresh.B + (sint32)(tired.B - fresh.B) * t), 255);
+}
+
+// Fight advice on the state line of the window (FI-91 position logic, design line under the bar).
+// FI-117: the strike cue text is not produced here - updateStrikeCue writes it from FISHING:BITE.
 std::string drillCue(const SFishingDrillSnapshot &s)
 {
 	if (s.TiredEnough)
-		return i18nText("uiFishingCueTired", "The fish is tired: reel in to land");
+		return CI18N::get("uiFishingCueTired");
 	if (s.SnapWarning)
-		return i18nText("uiFishingCueSnap", "The line is about to snap - give line!");
+		return CI18N::get("uiFishingCueSnap");
 	if (s.Tension > s.GreenHi)
-		return i18nText("uiFishingCueGive", "The fish pulls left: give line");
+		return CI18N::get("uiFishingCueGive");
 	if (s.Tension < s.GreenLo)
-		return i18nText("uiFishingCueReel", "Reel in");
-	return i18nText("uiFishingCueHold", "Hold the fish in the green");
+		return CI18N::get("uiFishingCueReel");
+	return CI18N::get("uiFishingCueHold");
 }
 
 } // namespace
@@ -121,19 +137,10 @@ CFishingPresentation::CFishingPresentation()
 {
 	_Window = nullptr;
 	_Title = nullptr;
-	_Time = nullptr;
 	_Cue = nullptr;
-	_TensionLabel = nullptr;
-	_TiredLabel = nullptr;
-	_ShoreLabel = nullptr;
-	_SeaLabel = nullptr;
-	_TensionSlot = nullptr;
-	_TiredSlot = nullptr;
-	_FightSlot = nullptr;
-	_TensionFill = nullptr;
-	_TiredFill = nullptr;
-	_GreenBand = nullptr;
+	_BarBack = nullptr;
 	_FightLeft = nullptr;
+	_FightMid = nullptr;
 	_FightRight = nullptr;
 	_Fish = nullptr;
 	_TravelActive = false;
@@ -219,53 +226,33 @@ bool CFishingPresentation::findWindow()
 		return false;
 
 	// ids of the template fishing_drill.xml, all under ui:interface:fishing_drill
-	_Title = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_title"));
-	_Time = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_time"));
-	_Cue = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_cue"));
-	_TensionFill = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_tension_fill"));
-	_TiredFill = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_tired_fill"));
-	_GreenBand = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_green"));
+	_Title = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:title"));
+	_Cue = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:cue"));
+	_BarBack = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:bar_back"));
 	_FightLeft = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fight_left"));
+	_FightMid = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fight_mid"));
 	_FightRight = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fight_right"));
-	_Fish = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fishing_drill_fish"));
+	_Fish = dynamic_cast<CFishingFishView *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fish"));
 
-	_TensionSlot = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tension_slot"));
-	_TiredSlot = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tired_slot"));
-	_FightSlot = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fight_slot"));
-
-	// gauge labels, localized through CI18N
-	_TensionLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tension_label"));
-	if (_TensionLabel != nullptr)
-		_TensionLabel->setText(i18nText("uiFishingLabelTension", "Line tension"));
-	_TiredLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:tired_label"));
-	if (_TiredLabel != nullptr)
-		_TiredLabel->setText(i18nText("uiFishingLabelTiredness", "Fish tiredness"));
-	_ShoreLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:shore_label"));
-	if (_ShoreLabel != nullptr)
-		_ShoreLabel->setText(i18nText("uiFishingLabelShore", "SHORE"));
-	_SeaLabel = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:sea_label"));
-	if (_SeaLabel != nullptr)
-		_SeaLabel->setText(i18nText("uiFishingLabelSea", "SEA"));
+	// the plate, its frame and the bar outline are static drawings of the design: the fight layer
+	// moves the three zones and the marker. A null marker means the fishing_fish view type was not
+	// registered, in which case the bar reads as a plain band with no fish in it.
+	if (_Fish == nullptr)
+		nlwarning("Fishing presentation: fish marker view not found in fishing_drill.xml.");
 	return true;
 }
 
 void CFishingPresentation::setDrillControlsVisible(bool visible)
 {
-	CViewText *const labels[] = { _TensionLabel, _TiredLabel, _ShoreLabel, _SeaLabel };
-	for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); ++i)
+	// the plate, its frame, the title and the state line stay; only the fight bar comes and goes
+	CViewBitmap *const barViews[] = { _BarBack, _FightLeft, _FightMid, _FightRight };
+	for (size_t i = 0; i < sizeof(barViews) / sizeof(barViews[0]); ++i)
 	{
-		if (labels[i] != nullptr)
-			labels[i]->setActive(visible);
+		if (barViews[i] != nullptr)
+			barViews[i]->setActive(visible);
 	}
-	CViewBitmap *const views[] = { _TensionSlot, _TiredSlot, _FightSlot, _TensionFill, _TiredFill,
-		_GreenBand, _FightLeft, _FightRight, _Fish };
-	for (size_t i = 0; i < sizeof(views) / sizeof(views[0]); ++i)
-	{
-		if (views[i] != nullptr)
-			views[i]->setActive(visible);
-	}
-	if (!visible && _Time != nullptr)
-		_Time->setActive(false);
+	if (_Fish != nullptr)
+		_Fish->setActive(visible);
 }
 
 void CFishingPresentation::drawDrill()
@@ -283,18 +270,17 @@ void CFishingPresentation::drawDrill()
 		_Title->setText(drillTitle(s.TitleClass));
 	}
 	if (_Cue != nullptr)
-		_Cue->setText(drillCue(s));
-
-	// FI-91: countdown from server timeLeftDs
-	if (_Time != nullptr)
 	{
-		const uint16 totalSeconds = (uint16)(s.TimeLeftDs / 10);
-		_Time->setText(toString("%02d:%02d", (sint)(totalSeconds / 60), (sint)(totalSeconds % 60)));
-		_Time->setColor(s.TimeLeftDs <= DrillTimeWarnSeconds * 10.f ? CRGBA(210, 70, 60, 255) : CRGBA(255, 255, 255, 255));
-		_Time->setActive(true);
+		// the state line of the design: fight advice during the drill, the strike cue during the
+		// bite window (FI-117), the catch quality when landed (FI-74)
+		_Cue->setActive(true);
+		_Cue->setText(drillCue(s));
 	}
 
-	// FI-91: static red edges are hidden once the fish is tired; green becomes the full bar
+	// FI-91: the countdown is not drawn. The design has no timer and the drill ends on the server
+	// side (snap, slack, timeout); s.TimeLeftDs stays in the snapshot for the proof lines only.
+
+	// FI-91: the static red edges are hidden once the fish is tired, the safe band takes the bar
 	const bool showEdges = !s.TiredEnough;
 	if (_FightLeft != nullptr)
 		_FightLeft->setActive(showEdges);
@@ -309,37 +295,47 @@ void CFishingPresentation::drawDrill()
 			nlinfo("FI-91: red edges shown (fish not tired)");
 	}
 
-	if (_TensionFill != nullptr)
+	// The zones and the marker share one map (barValueX), which is what makes the window readable:
+	// the fish sits inside the safe band exactly while the reported tension is inside the reported
+	// band. Geometry is written on every draw, tired or not, so a zone cannot come back at a stale
+	// size. The server sends the band as lo <= hi; the spans below are the positive difference of
+	// two barValueX results, so the widths stay inside the bar.
+	sint32 greenLeft = barValueX(s.GreenHi);
+	sint32 greenRight = barValueX(s.GreenLo);
+	if (greenRight < greenLeft)
+		greenRight = greenLeft;
+	const sint32 barRight = BarOriginX + FightBarWidth;
+	if (_FightLeft != nullptr)
+		_FightLeft->setWAndInvalidateCoords(greenLeft - BarOriginX);
+	if (_FightMid != nullptr)
 	{
-		_TensionFill->setWAndInvalidateCoords((sint32)(s.Tension / 100.0f * GaugeWidth));
-		_TensionFill->setColor(s.SnapWarning ? CRGBA(210, 70, 60, 255) : CRGBA(255, 255, 255, 255));
-	}
-	if (_TiredFill != nullptr)
-	{
-		_TiredFill->setWAndInvalidateCoords((sint32)(s.Tiredness / 100.0f * GaugeWidth));
-		_TiredFill->setColor(s.TiredEnough ? CRGBA(214, 170, 40, 255) : CRGBA(255, 255, 255, 255));
-	}
-	if (_GreenBand != nullptr)
-	{
+		// FI-91: a tired enough fish makes the safe band the whole bar
 		if (s.TiredEnough)
 		{
-			_GreenBand->setXAndInvalidateCoords(0);
-			_GreenBand->setWAndInvalidateCoords(FightBarWidth);
+			_FightMid->setXAndInvalidateCoords(BarOriginX);
+			_FightMid->setWAndInvalidateCoords(FightBarWidth);
 		}
 		else
 		{
-			const sint32 x = (sint32)(s.GreenLo / 100.0f * FightBarWidth);
-			const sint32 w = (sint32)((s.GreenHi - s.GreenLo) / 100.0f * FightBarWidth);
-			_GreenBand->setXAndInvalidateCoords(x);
-			_GreenBand->setWAndInvalidateCoords(w);
+			_FightMid->setXAndInvalidateCoords(greenLeft);
+			_FightMid->setWAndInvalidateCoords(greenRight - greenLeft);
 		}
 	}
+	if (_FightRight != nullptr)
+	{
+		_FightRight->setXAndInvalidateCoords(greenRight);
+		_FightRight->setWAndInvalidateCoords(barRight - greenRight);
+	}
+
 	if (_Fish != nullptr)
 	{
-		// tension 100 sits shore side (left edge), 0 sits sea side (right edge)
-		const sint32 x = (sint32)((1.0f - s.Tension / 100.0f) * (FightBarWidth - FishMarkerWidth));
+		// the marker centre follows the tension; the marker itself never leaves the bar
+		sint32 x = barValueX(s.Tension) - FishMarkerWidth / 2;
+		clamp(x, BarOriginX, BarOriginX + FightBarWidth - FishMarkerWidth);
 		_Fish->setXAndInvalidateCoords(x);
-		_Fish->setTexture("blank.tga");
+		_Fish->setFillColor(fishFillColor(s.Tiredness));
+		// head sea side by default, turned rod side when the fish runs for the shore
+		_Fish->setMirror(s.DartShore);
 	}
 }
 
@@ -515,12 +511,16 @@ void CFishingPresentation::updateStrikeCue()
 	if (_StrikeCueShown || !findWindow())
 		return;
 
-	// cue-only display: panel with the strike text above the action bar, drill gauges hidden
+	// cue-only display: the plate with the strike text above the action bar, fight bar hidden. No
+	// classification exists yet, so the design draws only the state line.
 	setDrillControlsVisible(false);
 	if (_Title != nullptr)
 		_Title->setActive(false);
 	if (_Cue != nullptr)
-		_Cue->setText(i18nText("uiFishingCueStrike", "Fish took the bait - strike now!"));
+	{
+		_Cue->setActive(true);
+		_Cue->setText(CI18N::get("uiFishingCueStrike"));
+	}
 	_Window->setActive(true);
 	_WindowShown = true;
 	_StrikeCueShown = true;
@@ -578,7 +578,7 @@ void CFishingPresentation::updateLanded()
 
 	if (findWindow())
 	{
-		// keep the panel, title and cue for the catch result; hide stale drill gauges, timer and bar
+		// keep the plate, the title and the state line for the catch result; drop the fight bar
 		setDrillControlsVisible(false);
 		if (_Title != nullptr)
 		{
@@ -587,7 +587,10 @@ void CFishingPresentation::updateLanded()
 			_Title->setText(drillTitle(titleClass));
 		}
 		if (_Cue != nullptr)
-			_Cue->setText(i18nText("uiFishingLandedQuality", "Fish landed - quality") + " " + toString((uint32)quality));
+		{
+			_Cue->setActive(true);
+			_Cue->setText(CI18N::get("uiFishingLandedQuality") + " " + toString((uint32)quality));
+		}
 	}
 	nlinfo("FI-74: catch display, quality %u, title class %u, splash scale %.2f", (uint32)quality, (uint32)titleClass, CatchSplashScale);
 }

@@ -1,46 +1,80 @@
+<?xml version="1.0"?>
+<!-- Ryzom Core4 (workspace ryzom-translation-workspace) -->
+<!-- FI-74 / FI-126: fishing fight (drill) window, shown while a hooked fish is fought.
+     Look and geometry follow projects/fishing/design/Fishing Fight Window.svg (canvas 180 x 80):
+     plate x 0..180, y 20..66 with the vertical gradient #3a3226 (top) to #2c2418 (bottom) and the
+     two 1 px strokes (#8a7a58 alpha 0.9 outer, #5c5140 alpha 0.6 inner); title top-left, serif 10
+     #d3c096 with a dark outline shadow; one bar x 14..166, y 39..45 with a 1 px #1c1812 outline,
+     zones #b04a4a / #41c041 / #b04a4a; the fish marker is the custom view type fishing_fish
+     (CFishingFishView, ryzom/client/src/fishing_fish_view.cpp), the silhouette of the design fish,
+     fill #65ff70, edge and eye #0d3a12.
+     Window coords are UI coords (y grows up); the design is drawn top down, so design y maps to
+     80 - y here and the bar constants in fishing_presentation.cpp are the numbers of this file.
+     CFishingPresentation moves the three zones and the fish from the FISHING:DRILL snapshot, so the
+     fish sits in the green band exactly while the reported tension is inside the reported green
+     window, and it hides the bar for the bite cue and the landed catch.
+     Deployed loose in data/gamedev/interfaces_v3/, listed in client_default.cfg XMLInterfaceFiles.
+     The <tree node="fishing_drill" /> at the bottom registers the group in the master group: only
+     modal groups are added automatically, a plain group is parsed and settable but never drawn
+     without it (FI-126, same as <tree node="loot" /> in harvest.xml). -->
 <interface_config>
-<!-- Classic+ fishing fight (drill) window, FI-74/FI-91 (design/Fishing Fight Window Sketch.md).
-     Fixed 360 x 132 window, centred horizontally and 120 px above the bottom edge. No buttons:
-     the controls are the Action top-group sub-stanzas in the action bar. The fishing_presentation
-     C++ module opens and closes the window and fills every value from the FISHING:DRILL /
-     FISHING:LANDED impulses; the texts are set from C++ through CI18N keys (uiFishing*).
-     The two gauges are 228 px wide (label column 12..108) and the fight bar is 336 px wide,
-     both with 12 px side margins. Row tops: title/time 10, tension 32, tiredness 50,
-     shore/sea labels 68, fight bar 82 (16 high), cue 104. -->
 
-<group id="fishing_drill" w="360" h="132" posref="BM BM" x="0" y="120" movable="false"
-	active="false" opened="true" openable="false" resizer="false" global_color="false">
-	<!-- dark panel behind the window -->
-	<view type="bitmap" id="bg" posref="TL TL" x="0" y="0" sizeref="wh" w="0" h="0" scale="true" texture="blank.tga" color="0 0 0 120" global_color="false" />
+<group id="fishing_drill" w="180" h="80" posref="BM BM" x="0" y="120" active="false"
+	global_color="false">
 
-	<!-- fish classification, unknown name and quality until landed -->
-	<view type="text" id="fishing_drill_title" posref="TL TL" x="12" y="-10" fontsize="11" fontweight="bold" shadow="true" color="214 170 40 255" global_color="false" hardtext="" />
+	<!-- plate gradient #2c2418 (bottom) to #3a3226 (top), 8 bands. There is no gradient texture in
+	     the UI, the design gradient is drawn as opaque bands of blank.tga -->
+	<view type="bitmap" id="back_0" posref="BL BL" x="0" y="20" w="180" h="6" scale="true" texture="blank.tga" color="45 37 25 255" global_color="false"/>
+	<view type="bitmap" id="back_1" posref="BL BL" x="0" y="26" w="180" h="6" scale="true" texture="blank.tga" color="47 39 27 255" global_color="false"/>
+	<view type="bitmap" id="back_2" posref="BL BL" x="0" y="32" w="180" h="6" scale="true" texture="blank.tga" color="49 41 29 255" global_color="false"/>
+	<view type="bitmap" id="back_3" posref="BL BL" x="0" y="38" w="180" h="6" scale="true" texture="blank.tga" color="50 42 30 255" global_color="false"/>
+	<view type="bitmap" id="back_4" posref="BL BL" x="0" y="44" w="180" h="6" scale="true" texture="blank.tga" color="52 44 32 255" global_color="false"/>
+	<view type="bitmap" id="back_5" posref="BL BL" x="0" y="50" w="180" h="6" scale="true" texture="blank.tga" color="54 46 34 255" global_color="false"/>
+	<view type="bitmap" id="back_6" posref="BL BL" x="0" y="56" w="180" h="5" scale="true" texture="blank.tga" color="56 48 36 255" global_color="false"/>
+	<view type="bitmap" id="back_7" posref="BL BL" x="0" y="61" w="180" h="5" scale="true" texture="blank.tga" color="57 49 37 255" global_color="false"/>
 
-	<!-- FI-91: server drill countdown (MM:SS), turned red at low time -->
-	<view type="text" id="fishing_drill_time" posref="TR TR" x="-12" y="-10" fontsize="11" fontweight="bold" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
+	<!-- the two plate strokes of the design: #8a7a58 alpha 0.9 on the group edge, #5c5140 alpha 0.6
+	     inset by 1 px -->
+	<view type="bitmap" id="frame_out_top" posref="BL BL" x="0" y="65" w="180" h="1" scale="true" texture="blank.tga" color="138 122 88 230" global_color="false"/>
+	<view type="bitmap" id="frame_out_bottom" posref="BL BL" x="0" y="20" w="180" h="1" scale="true" texture="blank.tga" color="138 122 88 230" global_color="false"/>
+	<view type="bitmap" id="frame_out_left" posref="BL BL" x="0" y="21" w="1" h="44" scale="true" texture="blank.tga" color="138 122 88 230" global_color="false"/>
+	<view type="bitmap" id="frame_out_right" posref="BL BL" x="179" y="21" w="1" h="44" scale="true" texture="blank.tga" color="138 122 88 230" global_color="false"/>
+	<view type="bitmap" id="frame_in_top" posref="BL BL" x="1" y="64" w="178" h="1" scale="true" texture="blank.tga" color="92 81 64 153" global_color="false"/>
+	<view type="bitmap" id="frame_in_bottom" posref="BL BL" x="1" y="21" w="178" h="1" scale="true" texture="blank.tga" color="92 81 64 153" global_color="false"/>
+	<view type="bitmap" id="frame_in_left" posref="BL BL" x="1" y="22" w="1" h="42" scale="true" texture="blank.tga" color="92 81 64 153" global_color="false"/>
+	<view type="bitmap" id="frame_in_right" posref="BL BL" x="178" y="22" w="1" h="42" scale="true" texture="blank.tga" color="92 81 64 153" global_color="false"/>
 
-	<!-- the two 228 px gauges in the style of the source-info bar (slot_jauge.tga with jauge.tga),
-	     fishing_presentation sets the fill width and its colour -->
-	<view type="text" id="tension_label" posref="TL TL" x="12" y="-32" fontsize="9" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
-	<view type="bitmap" id="tension_slot" posref="TL TL" x="120" y="-32" w="228" h="14" scale="true" texture="slot_jauge.tga" inherit_gc_alpha="false" />
-	<view type="bitmap" id="fishing_drill_tension_fill" posparent="tension_slot" posref="TL TL" x="0" y="0" w="0" h="14" scale="true" texture="jauge.tga" color="255 255 255 255" global_color="false" />
-	<view type="text" id="tired_label" posref="TL TL" x="12" y="-50" fontsize="9" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
-	<view type="bitmap" id="tired_slot" posref="TL TL" x="120" y="-50" w="228" h="14" scale="true" texture="slot_jauge.tga" inherit_gc_alpha="false" />
-	<view type="bitmap" id="fishing_drill_tired_fill" posparent="tired_slot" posref="TL TL" x="0" y="0" w="0" h="14" scale="true" texture="jauge.tga" color="255 255 255 255" global_color="false" />
+	<!-- fish classification above the plate (design: x 4, 10 px, #d3c096 over a dark outline). The
+	     text is written by CFishingPresentation: the fight classification, the bite cue and the
+	     landed quality all use this one line -->
+	<view type="text" id="title" posref="TL TL" x="4" y="-3" fontsize="10" fontsize_coef="false"
+		shadow="true" shadow_outline="true" shadow_color="0 0 0 204"
+		color="211 192 150 255" global_color="false"/>
 
-	<!-- labels above the 336 px fight bar; left edge shore (high tension), right edge sea (slack) -->
-	<view type="text" id="shore_label" posref="TL TL" x="12" y="-68" fontsize="9" shadow="true" color="255 255 255 200" global_color="false" hardtext="" />
-	<view type="text" id="sea_label" posref="TR TR" x="-12" y="-68" fontsize="9" shadow="true" color="255 255 255 200" global_color="false" hardtext="" />
-	<view type="bitmap" id="fight_slot" posref="TL TL" x="12" y="-82" w="336" h="16" scale="true" texture="slot_jauge.tga" inherit_gc_alpha="false" />
-	<view type="bitmap" id="fight_left" posparent="fight_slot" posref="TL TL" x="0" y="0" w="32" h="16" scale="true" texture="blank.tga" color="190 60 50 120" global_color="false" />
-	<view type="bitmap" id="fight_right" posparent="fight_slot" posref="TR TR" x="0" y="0" w="32" h="16" scale="true" texture="blank.tga" color="190 60 50 120" global_color="false" />
-	<!-- green safe band, fishing_presentation sets x and w from the snapshot -->
-	<view type="bitmap" id="fishing_drill_green" posparent="fight_slot" posref="TL TL" x="0" y="0" w="0" h="16" scale="true" texture="blank.tga" color="70 180 70 180" global_color="false" />
-	<!-- fish marker (12 x 14) inside the bar; x from tension, optional dart-direction textures -->
-	<view type="bitmap" id="fishing_drill_fish" posparent="fight_slot" posref="TL TL" x="0" y="1" w="12" h="14" scale="true" texture="blank.tga" color="255 230 180 255" global_color="false" render_layer="1" />
+	<!-- state line inside the plate below the bar: strike cue (FI-117) and landed quality (FI-74),
+	     hidden while the fight runs -->
+	<view type="text" id="cue" posref="BM BM" x="0" y="25" fontsize="8" fontsize_coef="false"
+		shadow="true" shadow_color="0 0 0 204"
+		color="211 192 150 255" global_color="false"/>
 
-	<!-- state cue under the bar, top at 104 px -->
-	<view type="text" id="fishing_drill_cue" posref="TL TL" x="12" y="-104" fontsize="10" shadow="true" color="255 255 255 255" global_color="false" hardtext="" />
+	<!-- the bar: 1 px #1c1812 outline around x 13..167, y 38..46; the three zones sit inside it at
+	     y 39..45 and are placed by CFishingPresentation from the green band of the snapshot -->
+	<view type="bitmap" id="bar_back" posref="BL BL" x="13" y="38" w="154" h="8" scale="true"
+		texture="blank.tga" color="28 24 18 255" global_color="false"/>
+	<view type="bitmap" id="fight_left" posref="BL BL" x="14" y="39" w="52" h="6" scale="true"
+		texture="blank.tga" color="176 74 74 255" global_color="false"/>
+	<view type="bitmap" id="fight_mid" posref="BL BL" x="66" y="39" w="50" h="6" scale="true"
+		texture="blank.tga" color="65 192 65 255" global_color="false"/>
+	<view type="bitmap" id="fight_right" posref="BL BL" x="116" y="39" w="50" h="6" scale="true"
+		texture="blank.tga" color="176 74 74 255" global_color="false"/>
+
+	<!-- the fish marker of the design: the 22.5 x 9 px silhouette at the design scale 1.5, stretched
+	     over its rect (rect = silhouette, the dark edge is drawn inside it). Head right (sea side) by
+	     default, mirrored when the fish runs rod side; render layer 1 rides over the bar zones.
+	     x, mirror and the tired colour come from CFishingPresentation -->
+	<view type="fishing_fish" id="fish" posref="BL BL" x="77" y="38" w="23" h="9"
+		color="101 255 112 255" outline="13 58 18 255" global_color="false" render_layer="1"/>
 </group>
 
+<tree node="fishing_drill" />
 </interface_config>
