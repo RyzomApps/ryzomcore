@@ -363,8 +363,9 @@ bool CFishingSession::begin(const SConfig &config, NLMISC::TGameCycle now, sint3
 	_StrokeEndCycle = 0;
 	_DrillEndCycle = 0;
 
-	// The session must at least outlive the bite window and its slack.
-	const NLMISC::TGameCycle needed = castWaitBudgetTicks((NLMISC::TGameCycle)biteDelay, _Config);
+	// The session must at least outlive the fixed cast bar: maximum bite delay, strike window
+	// and slack (FI-121).
+	const NLMISC::TGameCycle needed = castWaitBudgetTicks(_Config);
 	_EndCycle = saturatingTickAdd(now, std::max(_Config.MaxDuration, needed));
 	return true;
 }
@@ -400,18 +401,18 @@ SEvent CFishingSession::update(NLMISC::TGameCycle now)
 {
 	if (_Phase == PhaseWaiting)
 	{
+		if (!_BiteWillCome)
+		{
+			// FI-121: the roll said no fish takes the bait. The cast does not end at the rolled
+			// bite delay: the client is watching a fixed-length cast bar (FI-71 keeps the delay
+			// hidden) that runs past it, and the no-bite message arriving mid-bar reads as a bug.
+			// The session closes when the bar's whole wait budget has run out, whatever the roll was.
+			if (now >= saturatingTickAdd(_StartCycle, waitClosedTicks(_Config)))
+				return finish(EventOutcome, OutcomeNoBite);
+			return SEvent();
+		}
 		if (now >= _BiteCycle)
 		{
-			if (!_BiteWillCome)
-			{
-				// FI-121: the roll said no fish takes the bait. The cast does not end at the rolled
-				// bite delay: the client is watching a fixed-length cast bar (FI-71 keeps the delay
-				// hidden) that runs past it, and the no-bite message arriving mid-bar reads as a bug.
-				// The session closes when the bar's whole wait budget has run out.
-				if (now >= saturatingTickAdd(_StartCycle, waitClosedTicks(_BiteCycle - _StartCycle, _Config)))
-					return finish(EventOutcome, OutcomeNoBite);
-				return SEvent();
-			}
 			_Phase = PhaseBite;
 			// The window opens at the absolute bite cycle, not at the tick that noticed it.
 			_WindowEndCycle = saturatingTickAdd(_BiteCycle, _Config.StrikeWindow);
@@ -880,18 +881,20 @@ bool parseFightProfileEntry(const std::string &entry, SFightProfileEntry &out)
 	return true;
 }
 
-NLMISC::TGameCycle castWaitBudgetTicks(NLMISC::TGameCycle biteDelay, const SConfig &config)
+NLMISC::TGameCycle castWaitBudgetTicks(const SConfig &config)
 {
-	NLMISC::TGameCycle ticks = saturatingTickAdd(biteDelay, config.StrikeWindow);
+	NLMISC::TGameCycle ticks = saturatingTickAdd(config.BiteMaxTicks, config.StrikeWindow);
 	ticks = saturatingTickAdd(ticks, config.StrikeSlack);
 	return saturatingTickAdd(ticks, 1);
 }
 
-NLMISC::TGameCycle waitClosedTicks(NLMISC::TGameCycle biteDelay, const SConfig &config)
+NLMISC::TGameCycle waitClosedTicks(const SConfig &config)
 {
 	// FI-121: same budget the phrase arms the fixed cast bar with, so a cast with no bite closes
 	// exactly when the bar finishes: the player sees the bar run out, then the no-bite message.
-	return castWaitBudgetTicks(biteDelay, config);
+	// The rolled bite delay never enters (owner 2026-12-25: a close on the rolled delay left the
+	// bar frozen at 90-95 percent of its length before FISHING_NO_BITE).
+	return castWaitBudgetTicks(config);
 }
 
 NLMISC::TGameCycle rollBiteDelayTicks(NLMISC::CRandom &rng, NLMISC::TGameCycle minBite, uint32 range)

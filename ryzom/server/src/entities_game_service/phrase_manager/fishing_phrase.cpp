@@ -871,6 +871,7 @@ void CFishingPhrase::execute()
 	// delay hidden behind the fixed cast bar).
 	const TGameCycle biteDelay = FISHING::rollBiteDelayTicks(RandomGenerator, minBite, maxBite - minBite);
 	FISHING::SConfig config = buildSessionConfig(_MethodProfile);
+	config.BiteMaxTicks = maxBite; // the fixed cast bar budget of this method (FI-121)
 	// FI-134: the character success modifier widens the strike and fight windows of this cast.
 	const float successFactor = FISHING::fishingSuccessFactor(player->fishingSuccessModifier());
 	config.StrikeWindow = FISHING::scaleByMethodFactor(config.StrikeWindow, successFactor);
@@ -925,19 +926,19 @@ void CFishingPhrase::execute()
 	// the drill hard deadline too, so the phrase deadline stays strictly after the session expiry
 	// and the validate() guard is only a last-resort safety net.
 	const NLMISC::TGameCycle drillBudget = std::max(FISHING::fightBudgetTicks(config), config.DrillTimeLimitTicks);
-	const NLMISC::TGameCycle waitBudget = FISHING::castWaitBudgetTicks(biteDelay, config);
+	const NLMISC::TGameCycle waitBudget = FISHING::castWaitBudgetTicks(config);
 	const NLMISC::TGameCycle sessionBudget = FISHING::saturatingTickAdd(waitBudget, drillBudget);
 	_ExecutionEndDate = FISHING::saturatingTickAdd(FISHING::saturatingTickAdd(time, std::max(config.MaxDuration, sessionBudget)), 10);
 
-	// FI-71: the action bar shows the expected end of the cast, not the phrase keep-alive: a
-	// no-bite cast ends at the rolled bite cycle, a bite cast at the strike window end plus slack.
+	// FI-71: the action bar shows the expected end of the cast, not the phrase keep-alive.
 	// The drill rearms the bar on entry (onSessionEvent); the hard session cap stays unchanged.
 	_FightConfig = config;
-	// The bar must not reveal the rolled bite delay: fixed length from the maximum bite delay
-	// plus strike window and slack, so every cast ends at the same time and the bite stays
-	// random. The session budget still uses the rolled delay so the phrase keeps alive exactly
-	// long enough.
-	NLMISC::TGameCycle barEnd = FISHING::saturatingTickAdd(time, maxBite + config.StrikeWindow + config.StrikeSlack + 1);
+	// Owner 2026-12-25 (FI-121): the bar and the session close use the same fixed budget
+	// (maximum bite delay plus strike window, slack and one closing tick). Closing the no-bite
+	// cast at the rolled delay instead left the bar frozen at 90-95 percent of its length when
+	// FISHING_NO_BITE arrived. The bar must not reveal the rolled bite delay: fixed length, so
+	// every cast of a method ends at the same time and the bite stays random.
+	NLMISC::TGameCycle barEnd = FISHING::saturatingTickAdd(time, FISHING::waitClosedTicks(config));
 	player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, barEnd);
 	player->staticActionInProgress(true, STATIC_ACT_TYPES::Forage);
 

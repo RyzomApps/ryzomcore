@@ -202,6 +202,10 @@ struct SConfig
 	NLMISC::TGameCycle StrikeWindow;
 	NLMISC::TGameCycle StrikeSlack;
 	NLMISC::TGameCycle MaxDuration;
+	/// FI-121: the maximum bite delay (ticks) the fixed cast bar promises for this cast method.
+	/// The rolled bite delay stays inside it, and the waiting phase closes on this fixed budget,
+	/// never on the rolled delay.
+	NLMISC::TGameCycle BiteMaxTicks;
 
 	/// Species fight window in ticks: the FI-123 title behaviour source. The tension drill
 	/// timings come from the fixed drill settings below.
@@ -242,6 +246,7 @@ struct SConfig
 	    : StrikeWindow(15)
 	    , StrikeSlack(3)
 	    , MaxDuration(300)
+	    , BiteMaxTicks(200)
 	    , FightWindow(15)
 	    , FightRestDelay(10)
 	    , FightWear(0.0f)
@@ -608,15 +613,17 @@ bool parseFightProfileEntry(const std::string &entry, SFightProfileEntry &out);
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config);
 
 /// Ticks from cast start to the last tick the bite strike can be accepted, plus one closing
-/// tick: rolled bite delay, strike window and strike slack (saturating).
-NLMISC::TGameCycle castWaitBudgetTicks(NLMISC::TGameCycle biteDelay, const SConfig &config);
+/// tick: the fixed BiteMaxTicks of the cast method, the strike window and the strike slack
+/// (saturating). The rolled bite delay never enters: the bar the player watches decides the
+/// budget, not the hidden roll.
+NLMISC::TGameCycle castWaitBudgetTicks(const SConfig &config);
 
 /**
  * FI-121: tick after cast start a waiting phase without a bite closes on: the fixed cast bar's
  * end cycle, never the rolled bite delay. The player sees the bar run out before the no-bite
  * outcome, so the same budget the phrase arms the bar with decides the close (saturating).
  */
-NLMISC::TGameCycle waitClosedTicks(NLMISC::TGameCycle biteDelay, const SConfig &config);
+NLMISC::TGameCycle waitClosedTicks(const SConfig &config);
 
 /**
  * FI-105: one bite delay per cast, rolled inclusively from 'minBite'..('minBite' + range) with
@@ -721,7 +728,8 @@ public:
 
 	/// Start a new session at 'now' with the already rolled bite delay (ticks).
 	/// When 'biteWillCome' is false the cast still takes the full wait but no bite ever opens:
-	/// update() reports OutcomeNoBite at the rolled bite cycle.
+	/// update() reports OutcomeNoBite when the fixed wait budget runs out (waitClosedTicks),
+	/// not at the rolled bite cycle.
 	/// Returns false if the session is already active or the delay is negative.
 	bool begin(const SConfig &config, NLMISC::TGameCycle now, sint32 biteDelay, bool biteWillCome = true);
 
