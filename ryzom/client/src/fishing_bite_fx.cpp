@@ -31,12 +31,15 @@
 #include "user_entity.h"
 
 /*
- * Bite cue at the spot (FI-55/FI-115): eauripple.ps at scale 2.5 for the strike window
- * (2.5 s + 0.3 s slack), with the water_fish onset sound (one-shot effects:game sheet).
+ * Bite cue at the spot (FI-55/FI-115): the surface wake around a swimming character
+ * (StepSwimIdle.ps, the water FX picked by ground_fx_manager.cpp when an entity is idle in
+ * water) at scale 2.0 for the strike window (2.5 s + 0.3 s slack), with the water_fish onset
+ * sound (one-shot effects:game sheet). Owner finding 2026-12-25: eauripple.ps blended into the
+ * always-on spot ring and the eauwaves.ps trial read as a strike splash instead.
  */
-const char *const BiteFxName = "eauripple.ps";
+const char *const BiteFxName = "StepSwimIdle.ps";
 const float BiteFxSeconds = 2.8f;
-const float BiteFxScale = 2.5f;
+const float BiteFxScale = 2.0f;
 const char *const BiteSound = "water_fish";
 
 /*

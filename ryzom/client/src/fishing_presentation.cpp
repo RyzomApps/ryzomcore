@@ -52,13 +52,6 @@ const float CatchSplashSeconds = 1.2f;
 const float CatchSplashScale = 0.12f;
 const float StrikeCueSeconds = 2.8f;
 
-// FI-133: the strike plays small waves at the spot instead of a splash burst. eauwaves.ps is the
-// small surface wave system shipped in sfx.bnp; short duration and small scale keep it below the
-// cast splash and distinct from the bite ripple.
-const std::string StrikeWaveFxName = "eauwaves.ps";
-const float StrikeWaveSeconds = 1.2f;
-const float StrikeWaveScale = 1.5f;
-
 // FI-125: a strike always keeps the spot ring hidden for this long, so it cannot blink back
 // between the FISHING:STRIKE impulse and the first FISHING:DRILL snapshot of the fight.
 const float StrikeRingHoldSeconds = 1.0f;
@@ -385,10 +378,10 @@ void CFishingPresentation::onBiteRipple(const UParticleSystemInstance &rippleFx)
 }
 
 /*
- * FI-125/FI-133: FISHING:STRIKE ends the water FX still running at the spot - the cast impact
- * ripple (2.5 s) and the bite ripple (2.8 s) both outlive the 2.5 s server strike window - and
- * hides the ring of the fight spot while the fight runs. FI-133 replaces the splash burst owner
- * finding with a small wave ripple (eauwaves.ps, short and small) at the spot for both outcomes.
+ * FI-125: FISHING:STRIKE ends the water FX still running at the spot - the cast impact ripple
+ * (2.5 s) and the bite ripple (2.8 s) both outlive the 2.5 s server strike window - and hides
+ * the ring of the fight spot while the fight runs. Owner finding 2026-12-25: a strike plays no
+ * FX of its own (the eauwaves.ps attempt still read as a splash), so the spot is left quiet.
  */
 void CFishingPresentation::onStrike(float x, float y, bool hooked)
 {
@@ -399,25 +392,15 @@ void CFishingPresentation::onStrike(float x, float y, bool hooked)
 
 	silenceSpotFx();
 
-	float waterZ = 0.f;
-	const bool onWater = FishingSpotVisual.surfaceZNear(x, y, waterZ);
-	if (!onWater && UserEntity != nullptr)
-		waterZ = UserEntity->pos().z;
-	_StrikeWaveFx = playFx(StrikeWaveFxName, StrikeWaveSeconds, CVector(x, y, waterZ), "strike wave",
-	    StrikeWaveScale);
-
 	_StrikeStamp = CTime::getLocalTime();
 	_SpotRingSuppressed = FishingSpotVisual.suppressRingNear(x, y);
-	nlinfo("FI-125: strike %s at the fishing spot (%.1f, %.1f): spot FX silenced, ring %s",
+	nlinfo("FI-125: strike %s at the fishing spot (%.1f, %.1f): spot FX silenced, no strike FX, ring %s",
 	    hooked ? "hooked" : "spooked", x, y, _SpotRingSuppressed ? "hidden" : "not near");
-	nlinfo("FI-133: strike wave FX '%s' at (%.1f, %.1f), z %.2f, scale %.2f, %s",
-	    StrikeWaveFxName.c_str(), x, y, waterZ, StrikeWaveScale, hooked ? "hooked" : "spooked");
 }
 
 void CFishingPresentation::silenceSpotFx()
 {
-	UParticleSystemInstance *const spotFx[] = { &_CastSplashFx, &_CastRippleFx, &_BiteRippleFx,
-		&_StrikeWaveFx };
+	UParticleSystemInstance *const spotFx[] = { &_CastSplashFx, &_CastRippleFx, &_BiteRippleFx };
 	for (size_t i = 0; i < sizeof(spotFx) / sizeof(spotFx[0]); ++i)
 	{
 		if (spotFx[i]->empty())
