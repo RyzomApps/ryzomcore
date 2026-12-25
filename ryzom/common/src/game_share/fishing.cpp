@@ -721,7 +721,10 @@ float fishingSuccessFactor(float modifier)
 {
 	if (!std::isfinite(modifier))
 		return 1.0f;
-	return clampedFishingSuccessFactor(1.0f + modifier / 100.0f);
+	// The modifier is in percentage points; a negative modifier may drive the raw factor below
+	// zero, which clamps to MinFishingSuccessFactor instead of falling back to neutral.
+	const float factor = 1.0f + modifier / 100.0f;
+	return std::min(std::max(factor, MinFishingSuccessFactor), MaxFishingSuccessFactor);
 }
 
 float successAdjustedBiteChance(float chance, float factor)

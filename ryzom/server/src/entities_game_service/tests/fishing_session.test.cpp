@@ -347,12 +347,12 @@ TEST(FishingSession, ZeroPullKeepsSpookAndStaminaRules)
 	SConfig config = makeConfig();
 	config.FightPulls = 0;
 	{
-		// Early strike before the bite still spooks.
+		// Early strike before the bite aborts the cast without spooking it (FI-113/FI-121).
 		CFishingSession session;
 		ASSERT_TRUE(session.begin(config, 0, 10));
 		const SEvent early = session.onAction(ActionStrike, 5);
-		EXPECT_EQ(EventStrikeResult, early.Type);
-		EXPECT_EQ(OutcomeSpooked, early.Outcome);
+		EXPECT_EQ(EventOutcome, early.Type);
+		EXPECT_EQ(OutcomeAborted, early.Outcome);
 		EXPECT_EQ(PhaseDone, session.phase());
 	}
 	{
@@ -1044,7 +1044,7 @@ TEST(FishingSession, DeadlinesSaturateAtGameCycleMax)
 TEST(FishingActionStanzas, ActionPhaseMatrixFollowsDesign)
 {
 	SActionParams params;
-	// Waiting: Give/Chum/Hold are ignored; Strike spooks.
+	// Waiting: Give/Chum/Hold are ignored; Strike aborts the cast (FI-113/FI-121).
 	{
 		SConfig config = makeConfig();
 		CFishingSession session;
@@ -1053,9 +1053,9 @@ TEST(FishingActionStanzas, ActionPhaseMatrixFollowsDesign)
 		EXPECT_EQ(EventNone, session.onAction(ActionChum, params, 3).Type);
 		EXPECT_EQ(EventNone, session.onAction(ActionHold, params, 4).Type);
 		EXPECT_EQ(PhaseWaiting, session.phase());
-		const SEvent spook = session.onAction(ActionStrike, params, 5);
-		EXPECT_EQ(EventStrikeResult, spook.Type);
-		EXPECT_EQ(OutcomeSpooked, spook.Outcome);
+		const SEvent abort = session.onAction(ActionStrike, params, 5);
+		EXPECT_EQ(EventOutcome, abort.Type);
+		EXPECT_EQ(OutcomeAborted, abort.Outcome);
 	}
 	// Bite: a wrong stanza spooks.
 	{
@@ -1451,6 +1451,7 @@ TEST(FishingBiteTiming, RolledDelayCoversTheInclusiveRange)
 	const uint32 range = 120;
 	bool sawMin = false;
 	bool sawMax = false;
+	uint32 changes = 0;
 	TGameCycle prev = rollBiteDelayTicks(rng, minBite, range);
 	for (uint32 i = 0; i < 200; ++i)
 	{
@@ -1459,12 +1460,13 @@ TEST(FishingBiteTiming, RolledDelayCoversTheInclusiveRange)
 		EXPECT_LE(rolled, minBite + range);
 		if (rolled == minBite) sawMin = true;
 		if (rolled == minBite + range) sawMax = true;
-		// The generator must not pin the bite to one constant delay.
-		if (i != 0) EXPECT_NE(rolled, prev);
+		// Random draws may repeat; the generator must not pin the bite to a constant delay.
+		if (rolled != prev) ++changes;
 		prev = rolled;
 	}
 	EXPECT_TRUE(sawMin);
 	EXPECT_TRUE(sawMax);
+	EXPECT_GT(changes, 100u);
 }
 
 TEST(FishingBiteTiming, BiteOpensAtEachRolledDelay)
