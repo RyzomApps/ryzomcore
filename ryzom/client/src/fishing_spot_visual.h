@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#ifndef NL_FISHING_SPOT_VISUAL_H
-#define NL_FISHING_SPOT_VISUAL_H
+#ifndef FISHING_SPOT_VISUAL_H
+#define FISHING_SPOT_VISUAL_H
 
 #include "nel/misc/types_nl.h"
 #include "nel/misc/vector.h"
@@ -100,6 +100,6 @@ private:
 /// Global manager for the ripple rings of fishing spots.
 extern CFishingSpotVisual FishingSpotVisual;
 
-#endif // NL_FISHING_SPOT_VISUAL_H
+#endif // FISHING_SPOT_VISUAL_H
 
 /* End of fishing_spot_visual.h */

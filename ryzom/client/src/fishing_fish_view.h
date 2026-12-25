@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#ifndef NL_FISHING_FISH_VIEW_H
-#define NL_FISHING_FISH_VIEW_H
+#ifndef FISHING_FISH_VIEW_H
+#define FISHING_FISH_VIEW_H
 
 #include "nel/misc/types_nl.h"
 #include "nel/misc/rgba.h"
@@ -89,4 +89,4 @@ namespace NLGUI
 	};
 }
 
-#endif // NL_FISHING_FISH_VIEW_H
+#endif // FISHING_FISH_VIEW_H

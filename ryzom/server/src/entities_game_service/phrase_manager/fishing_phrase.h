@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#ifndef NL_FISHING_PHRASE_H
-#define NL_FISHING_PHRASE_H
+#ifndef RY_FISHING_PHRASE_H
+#define RY_FISHING_PHRASE_H
 
 #include "nel/misc/sheet_id.h"
 
@@ -249,6 +249,6 @@ private:
 	sint32 _DeltaLvlAction;
 };
 
-#endif // NL_FISHING_PHRASE_H
+#endif // RY_FISHING_PHRASE_H
 
 /* End of fishing_phrase.h */
