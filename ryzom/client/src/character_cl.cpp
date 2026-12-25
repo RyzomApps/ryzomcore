@@ -5179,7 +5179,7 @@ void CCharacterCL::applyBehaviour(const CBehaviourContext &bc)	// virtual
 			// If receiving a new DeltaHP in the current extraction, don't reset the animation
 			if ( previousBehaviour.Behaviour != _CurrentBehaviour.Behaviour )
 			{
-				// FI-129: a fishing drill stroke (Reel in / Give line) arrives as a level-0
+				// FI-132: a fishing drill stroke (Reel in / Give line) arrives as a level-0
 				// EXTRACTING right after the EXTRACTING_END that already played the rod return
 				// animation (FY_HOM_Peche_End). Replaying the tool-use start state here re-ran the
 				// whole cast animation (FY_HOM_Peche_Init) on every accepted stroke, so the drill
