@@ -603,12 +603,20 @@ const NLMISC::TGameCycle ReelStrokeGapTicks = 2;
 NLMISC::TGameCycle reelStrokeFollowUpTick(NLMISC::TGameCycle endTick, NLMISC::TGameCycle restDelay);
 
 /**
- * True when a raw material mp family id is on a bait allowlist (FI-48).
- * The list is ';' separated; an entry is one id ("248") or an inclusive range ("263-276"), blanks
- * and spaces are ignored and malformed entries are skipped. An empty list allows nothing, and the
- * unknown family 0 can never match, so unknown raw material fails closed.
+ * FI-48: item tag flags from the item sheet brick params (Property 0..3). Bait and chum are
+ * separate tags; a bait-only item is not chum.
  */
-bool mpFamilyAllowed(const std::string &allowlist, uint32 familyId);
+enum EItemTag
+{
+	ItemTagBait = 1u << 0,
+	ItemTagChum = 1u << 1
+};
+
+/**
+ * FI-48: True when 'itemTags' includes 'requiredTag'. An empty tag mask never matches, so an
+ * untagged raw material fails closed.
+ */
+bool hasItemTag(uint32 itemTags, EItemTag requiredTag);
 
 /**
  * Parse a fishing spot region name (forest|desert|jungle|lake|roots, exact lowercase).

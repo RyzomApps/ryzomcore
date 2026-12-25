@@ -384,63 +384,18 @@ TEST(FishingQuality, CapCatchQualityLimitsToRodQuality)
 	EXPECT_EQ((uint16)250, capCatchQuality(400, 0));
 }
 
-// mp family ids of the bait allowlist default, from the leveldesign type file
-// DFN/game_elem/_item/item_mp_family.typ (label -> packed value).
-static const char *const DefaultBaitFamilies = "246;247;248;249;259;261;262;263-276";
-
-TEST(FishingBaitAllowlist, DefaultListAcceptsForagedAndHuntedMaterialOnly)
+TEST(FishingItemTags, BaitAndChumTagsAreDistinctAndFailClosed)
 {
-	// Mushroom, insect larva (the family of it_fishing_bait), cereal, wild berry, fruit and meat cuts.
-	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 246)); // Small Mushroom
-	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 247)); // Large Mushroom
-	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 248)); // Living Insect Larva
-	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 249)); // Fresh Cereal
-	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 259)); // Fresh Wild Berry
-	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 261)); // Small Fruit
-	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 262)); // Large Fruit
-	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 263)); // Mektoub Meat
-	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 276)); // Timari Meat
-
-	// Craft material is not bait: wood, bark, amber, fiber, and the dried or dead MP variants.
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 1)); // Abhaya Wood
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 14)); // Beckers Bark
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 13)); // Batoo Amber
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 6)); // Anete Fiber
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 250)); // Dried Cereal
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 251)); // Dead Insect Larva
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 260)); // Dried Wild Berry
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 252)); // Small Egg
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 254)); // Fresh Honey
-
-	// Blood stays out (chum base later), and the unknown family 0 can never match.
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 287)); // Mektoub Blood
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 294)); // Cray Blood
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 0)); // RM_FAMILY::Unknown
-}
-
-TEST(FishingBaitAllowlist, ParsingStaysFailClosedOnJunkAndEmptyLists)
-{
-	// An empty allowlist accepts nothing: there is no default that opens every raw material.
-	EXPECT_FALSE(mpFamilyAllowed("", 248));
-	EXPECT_FALSE(mpFamilyAllowed(";;  ;", 248));
-
-	// Names are not ids, and a partial or inverted range matches nothing.
-	EXPECT_FALSE(mpFamilyAllowed("Small Mushroom", 246));
-	EXPECT_FALSE(mpFamilyAllowed("246-;248-", 248));
-	EXPECT_FALSE(mpFamilyAllowed("248-", 248));
-	EXPECT_FALSE(mpFamilyAllowed("-248", 248));
-	EXPECT_FALSE(mpFamilyAllowed("263-276-283", 270));
-	EXPECT_FALSE(mpFamilyAllowed("276-263", 270));
-
-	// Spaces, an inclusive single id range and a junk entry next to a good one all work.
-	EXPECT_TRUE(mpFamilyAllowed(" 248 ; junk; 263-276 ", 270));
-	EXPECT_TRUE(mpFamilyAllowed("248-248", 248));
-
-	// A shard can widen the list, for example to the flesh families 277-283.
-	EXPECT_FALSE(mpFamilyAllowed(DefaultBaitFamilies, 281)); // Kipee Flesh
-	EXPECT_TRUE(mpFamilyAllowed("263-283", 281));
-
-	EXPECT_TRUE(mpFamilyAllowed(DefaultBaitFamilies, 248));
+	// A tagged raw material matches its own tag, including when it carries both tags.
+	EXPECT_TRUE(hasItemTag(ItemTagBait, ItemTagBait));
+	EXPECT_TRUE(hasItemTag(ItemTagChum, ItemTagChum));
+	EXPECT_TRUE(hasItemTag(ItemTagBait | ItemTagChum, ItemTagBait));
+	EXPECT_TRUE(hasItemTag(ItemTagBait | ItemTagChum, ItemTagChum));
+	// A bait-only item is not chum, and untagged raw material is neither bait nor chum.
+	EXPECT_FALSE(hasItemTag(ItemTagBait, ItemTagChum));
+	EXPECT_FALSE(hasItemTag(ItemTagChum, ItemTagBait));
+	EXPECT_FALSE(hasItemTag(0, ItemTagBait));
+	EXPECT_FALSE(hasItemTag(0, ItemTagChum));
 }
 
 // FI-73: tension drill config with a fixed dart seed. Seed 0 buckets to DartShore, seed 1664525u to DartSea.
@@ -1379,30 +1334,6 @@ TEST(FishingChum, StateAppliesRefreshesReplacesAndExpires)
 	EXPECT_EQ(maxCycle, capped.EndCycle);
 	EXPECT_TRUE(capped.active(maxCycle - 1));
 	EXPECT_FALSE(capped.active(maxCycle));
-}
-
-// Mirrors the FishingChumFamilies CVar default: the bait families plus the blood families of
-// item_mp_family.typ - herbivore blood 287-294 (Mektoub..Cray), predator blood 433-452 (Timari..Yetin).
-static const char *const DefaultChumFamilies = "246;247;248;249;259;261;262;263-276;287-294;433-452";
-
-TEST(FishingChumAllowlist, DefaultListAcceptsBaitFamiliesAndBloodOnly)
-{
-	// The bait families are chum as well.
-	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 248)); // Living Insect Larva
-	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 263)); // Mektoub Meat
-	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 276)); // Timari Meat
-	// Blood families of item_mp_family.typ.
-	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 287)); // Mektoub Blood
-	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 294)); // Cray Blood
-	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 433)); // Timari Blood
-	EXPECT_TRUE(mpFamilyAllowed(DefaultChumFamilies, 452)); // Yetin Blood
-	// Neighbours outside the ranges stay refused (fail closed).
-	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 285)); // Gibbai Skull
-	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 295)); // Gibbai Hairs
-	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 432)); // Yetin Skull
-	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 453)); // Gnoof Hairs
-	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 1)); // Abhaya Wood
-	EXPECT_FALSE(mpFamilyAllowed(DefaultChumFamilies, 0)); // RM_FAMILY::Unknown
 }
 
 // FI-59: the regional tree is appended after SFI without renumbering existing skills.

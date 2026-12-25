@@ -275,6 +275,10 @@ void CStaticItem::init(bool doDelete)
 	RequiredCharacQualityFactor = 0.0f;
 	RequiredCharacQualityOffset = 0;
 
+	Params.clear();
+	StringParams.clear();
+	HasBadProperty = false;
+
 } // init //
 
 
@@ -1178,6 +1182,30 @@ void loadXpCatalyser( NLGEORGES::UFormElm &root, CStaticItem *item, const NLMISC
 }
 
 //--------------------------------------------------------------
+//						loadItemProperties()
+//--------------------------------------------------------------
+void loadItemProperties( NLGEORGES::UFormElm &root, CStaticItem *item, const NLMISC::CSheetId &sheetId )
+{
+	nlassert(item);
+	item->StringParams.clear();
+	for (uint i = 0; i < 4; ++i)
+	{
+		string param;
+		std::string s = NLMISC::toString("basics.Property %i", i);
+		if (root.getValueByName(param, s.c_str()) && !param.empty())
+			item->StringParams.push_back(param);
+	}
+	item->Params.clear();
+	item->HasBadProperty = false;
+	const uint size = (uint)item->StringParams.size();
+	for (uint i = 0; i < size; ++i)
+	{
+		if (!addParam(item->StringParams[i], item->Params, sheetId.toString()))
+			item->HasBadProperty = true;
+	}
+}
+
+//--------------------------------------------------------------
 //						loadItemSpecialEffects()
 //--------------------------------------------------------------
 void loadItemSpecialEffects( NLGEORGES::UFormElm &root, CStaticItem *item, const NLMISC::CSheetId &sheetId )
@@ -1284,12 +1312,21 @@ void CStaticItem::serial(NLMISC::IStream &f)
 	f.serial( RequiredCharacQualityOffset );
 	
 	f.serialCont( TypeSkillMods );
+	f.serialCont( StringParams );
 	
 //	f.serial( AmmoWeaponType );
 //	f.serial( WeaponType );
 
 	if (f.isReading() )
 	{
+		Params.clear();
+		HasBadProperty = false;
+		for (uint i = 0; i < StringParams.size(); ++i)
+		{
+			if (!addParam(StringParams[i], Params, SheetId.toString()))
+				HasBadProperty = true;
+		}
+
 		ItemSpecialEffects = new SItemSpecialEffects();
 		ItemSpecialEffects->serial(f);
 		
@@ -1778,6 +1815,8 @@ void CStaticItem::readGeorges (const NLMISC::CSmartPtr<NLGEORGES::UForm> &form, 
 		}
 	}
 		
+	loadItemProperties( root, this, sheetId );
+
 	loadItemSpecialEffects( root, this, sheetId );
 	
 // load specific elements according to the family type

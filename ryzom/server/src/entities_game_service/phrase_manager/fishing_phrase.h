@@ -29,11 +29,9 @@
 namespace FISHING {
 /// True when the item counts as a fishing rod (HARVEST_TOOL family with the fishing skill).
 bool isAcceptableRod(const CGameItemPtr &item);
-/// True when the item counts as fishing bait (RAW_MATERIAL whose mp family
-/// is on the bait allowlist, stack > 0).
+/// True when the item counts as fishing bait (RAW_MATERIAL tagged fishing_bait, stack > 0).
 bool isAcceptableBait(const CGameItemPtr &item);
-/// FI-57: True when the item counts as chum (RAW_MATERIAL whose mp family is on the
-/// chum allowlist, stack > 0).
+/// FI-57: True when the item counts as chum (RAW_MATERIAL tagged fishing_chum, stack > 0).
 bool isAcceptableChum(const CGameItemPtr &item);
 }
 

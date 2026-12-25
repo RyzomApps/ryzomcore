@@ -1750,6 +1750,14 @@ bool addParam(const std::string &paramStr, std::vector<TBrickParam::IIdPtr> &Par
 		// $*-i sint32 Grade // Chum quality grade (1..25, ladder stage of the technique)
 		Params.push_back(new CSBrickParamFishingChum(tail));
 		break;
+	case TBrickParam::FISHING_BAIT:
+		// $*STRUCT CSBrickParamFishingBaitTag TBrickParam::FISHING_BAIT
+		Params.push_back(new CSBrickParamFishingBaitTag(tail));
+		break;
+	case TBrickParam::FISHING_CHUM:
+		// $*STRUCT CSBrickParamFishingChumTag TBrickParam::FISHING_CHUM
+		Params.push_back(new CSBrickParamFishingChumTag(tail));
+		break;
 	}
 
 	if (Params.size() == nbParamsBefore)

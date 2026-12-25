@@ -175,6 +175,9 @@ public:
 		FI_REEL,
 		FI_GIVE,
 		FI_CHUM,
+		// Fishing item tags (FI-48)
+		FISHING_BAIT,
+		FISHING_CHUM,
 		NUM_VALUES,
 		BAD_VALUE = NUM_VALUES
 	};
@@ -382,6 +385,16 @@ public:
 		if (copyOfStr == "fi_chum")
 		{
 			_Value = FI_CHUM;
+			return *this;
+		}
+		if (copyOfStr == "fishing_bait")
+		{
+			_Value = FISHING_BAIT;
+			return *this;
+		}
+		if (copyOfStr == "fishing_chum")
+		{
+			_Value = FISHING_CHUM;
 			return *this;
 		}
 
@@ -5928,6 +5941,58 @@ struct CSBrickParamFishingChum : public TBrickParam::IId
 		if (args.size() != 1)
 			return *this;
 		if (!NLMISC::fromString(args[0], Grade))
+			return *this;
+
+		ParsedOk = true;
+		return *this;
+	}
+};
+
+struct CSBrickParamFishingBaitTag : public TBrickParam::IId
+{
+	CSBrickParamFishingBaitTag()
+	{
+		_Id = TBrickParam::FISHING_BAIT;
+	}
+
+	CSBrickParamFishingBaitTag(const std::string &str)
+	{
+		*this = CSBrickParamFishingBaitTag();
+		*this = str;
+	}
+
+	const CSBrickParamFishingBaitTag &operator=(const std::string &input)
+	{
+		std::vector<std::string> args;
+		convertInput(args, input);
+
+		if (args.size() != 0)
+			return *this;
+
+		ParsedOk = true;
+		return *this;
+	}
+};
+
+struct CSBrickParamFishingChumTag : public TBrickParam::IId
+{
+	CSBrickParamFishingChumTag()
+	{
+		_Id = TBrickParam::FISHING_CHUM;
+	}
+
+	CSBrickParamFishingChumTag(const std::string &str)
+	{
+		*this = CSBrickParamFishingChumTag();
+		*this = str;
+	}
+
+	const CSBrickParamFishingChumTag &operator=(const std::string &input)
+	{
+		std::vector<std::string> args;
+		convertInput(args, input);
+
+		if (args.size() != 0)
 			return *this;
 
 		ParsedOk = true;

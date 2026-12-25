@@ -683,40 +683,10 @@ uint16 capCatchQuality(sint32 quality, uint16 rodQuality)
 	return (uint16)capped;
 }
 
-bool mpFamilyAllowed(const std::string &allowlist, uint32 familyId)
+bool hasItemTag(uint32 itemTags, EItemTag requiredTag)
 {
-	// RM_FAMILY::Unknown is 0 and no allowlist entry can name it: fail closed.
-	if (familyId == 0)
-		return false;
-
-	std::istringstream entries(allowlist);
-	std::string entry;
-	while (std::getline(entries, entry, ';'))
-	{
-		const std::string item = trimmedText(entry);
-		if (item.empty())
-			continue;
-
-		// 'from' or 'from-to'; anything else (a name, a sign, a one-sided range) is skipped.
-		const std::string::size_type dash = item.find('-');
-		std::string fromText = item;
-		std::string toText = item;
-		if (dash != std::string::npos)
-		{
-			fromText = item.substr(0, dash);
-			toText = item.substr(dash + 1);
-			if (toText.empty() || toText.find_first_not_of("0123456789") != std::string::npos)
-				continue; // a range needs both ends
-		}
-		if (fromText.empty() || fromText.find_first_not_of("0123456789") != std::string::npos)
-			continue;
-
-		const uint32 from = (uint32)std::strtoul(fromText.c_str(), nullptr, 10);
-		const uint32 to = (uint32)std::strtoul(toText.c_str(), nullptr, 10);
-		if (familyId >= from && familyId <= to)
-			return true;
-	}
-	return false;
+	const uint32 bit = (uint32)requiredTag;
+	return bit != 0 && (itemTags & bit) != 0;
 }
 
 uint16 bandMinForQualityMax(sint32 qualityMax)

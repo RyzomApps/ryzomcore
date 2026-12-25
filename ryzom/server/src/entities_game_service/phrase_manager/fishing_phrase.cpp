@@ -68,7 +68,6 @@ const float StrikeSlackSeconds = 0.3f;
 const float MaxDurationSeconds = 60.0f;
 const sint32 FocusCostPerCast = 10;
 const float RangeMeters = 3.0f;
-const string BaitFamilies = "246;247;248;249;259;261;262;263-276";
 const float BiteChanceBase = 0.75f;
 const float BiteChanceSkillBonus = 0.4f;
 const float BiteChanceStockBonus = 0.1f;
@@ -79,7 +78,6 @@ const float LostXpFactor = 1.0f;
 const float FocusDrainSeconds = 40.0f;
 const float FocusRefundRatio = 0.25f;
 const string MethodProfiles = "float:1.0:1.0:1.0:0;bottom:1.25:1.3:0.85:15;lure:1.5:0.7:0.75:0";
-const string ChumFamilies = "246;247;248;249;259;261;262;263-276;287-294;433-452";
 const float ChumBiteBonus = 0.2f;
 const float ChumQualityBonus = 25.0f;
 const float ChumDurationSeconds = 300.0f;
@@ -303,16 +301,34 @@ CSheetId firstFishSheet(const CStaticLootSet &lootSet)
 const uint8 StrikeOutcomeHooked = 0;
 const uint8 StrikeOutcomeSpooked = 1;
 
-// Bait and chum share the raw-material rule: stack > 0, RAW_MATERIAL with an mp family on the
-// allowlist.
-bool isAcceptableRawMaterial(const CGameItemPtr &item, const string &allowlist)
+// FI-48: tag mask from the item sheet's brick params.
+uint32 itemTagMask(const CStaticItem *staticItem)
+{
+	uint32 tags = 0;
+	if (staticItem == 0)
+		return tags;
+	for (vector<TBrickParam::IIdPtr>::const_iterator ip = staticItem->Params.begin(); ip != staticItem->Params.end(); ++ip)
+	{
+		const TBrickParam::IId *param = *ip;
+		if (param == 0)
+			continue;
+		if (param->id() == TBrickParam::FISHING_BAIT)
+			tags |= FISHING::ItemTagBait;
+		else if (param->id() == TBrickParam::FISHING_CHUM)
+			tags |= FISHING::ItemTagChum;
+	}
+	return tags;
+}
+
+// Bait and chum share the raw-material rule: stack > 0, RAW_MATERIAL carrying the item tag on its sheet.
+bool isAcceptableRawMaterial(const CGameItemPtr &item, FISHING::EItemTag requiredTag)
 {
 	if (item == 0 || item->getStackSize() == 0)
 		return false;
 	const CStaticItem *staticItem = CSheets::getForm(item->getSheetId());
 	if (staticItem == 0 || staticItem->Family != ITEMFAMILY::RAW_MATERIAL || staticItem->Mp == 0)
 		return false;
-	return FISHING::mpFamilyAllowed(allowlist, (uint32)staticItem->Mp->Family);
+	return FISHING::hasItemTag(itemTagMask(staticItem), requiredTag);
 }
 }
 
@@ -328,15 +344,14 @@ bool isAcceptableRod(const CGameItemPtr &item)
 
 bool isAcceptableBait(const CGameItemPtr &item)
 {
-	// FI-48: a raw material is bait only when its mp family is on the bait allowlist.
-	// Wood, bark, amber, blood, dried or dead variants and any unknown family are refused.
-	return isAcceptableRawMaterial(item, BaitFamilies);
+	// FI-48: a raw material is bait only when its item sheet carries the fishing_bait tag.
+	return isAcceptableRawMaterial(item, ItemTagBait);
 }
 
 bool isAcceptableChum(const CGameItemPtr &item)
 {
-	// FI-57: the bait rule with its own allowlist (bait families plus blood).
-	return isAcceptableRawMaterial(item, ChumFamilies);
+	// FI-57: chum is the raw-material rule with the fishing_chum tag; a bait-only tag is refused.
+	return isAcceptableRawMaterial(item, ItemTagChum);
 }
 }
 

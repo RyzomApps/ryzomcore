@@ -854,7 +854,7 @@ public:
 	void readGeorges (const NLMISC::CSmartPtr<NLGEORGES::UForm> &form, const NLMISC::CSheetId &sheetId);
 
 	// return the version of this class, increments this value when the content of this class has changed
-	inline static uint getVersion () { return 69 + ( SKILLS::NUM_SKILLS << 16 ); }
+	inline static uint getVersion () { return 70 + ( SKILLS::NUM_SKILLS << 16 ); }
 
 	/// called when the sheet is removed
 	void removed() {}
@@ -939,6 +939,12 @@ public:
 	sint16						RequiredCharacQualityOffset;
 	// skill modifiers against given ennemy types
 	std::vector<CTypeSkillMod>	TypeSkillMods;
+	// item sheet brick params (Property 0..3): item tags
+	std::vector<TBrickParam::IIdPtr> Params;
+	/// params as strings, serialized
+	std::vector<std::string>	StringParams;
+	/// a param was left out at load: rebuilt from StringParams with Params, not serialized
+	bool						HasBadProperty;
 	
 	/************ Equipment infos *************/
 	/// Equipment Slots
@@ -1039,6 +1045,7 @@ void loadFood( NLGEORGES::UFormElm &root, CStaticItem *item, const NLMISC::CShee
 void loadCosmetics(  NLGEORGES::UFormElm &root, CStaticItem *item, const NLMISC::CSheetId &sheetId );
 void loadItemService(  NLGEORGES::UFormElm &root, CStaticItem *item, const NLMISC::CSheetId &sheetId );
 void loadConsumable(  NLGEORGES::UFormElm &root, CStaticItem *item, const NLMISC::CSheetId &sheetId );
+void loadItemProperties(  NLGEORGES::UFormElm &root, CStaticItem *item, const NLMISC::CSheetId &sheetId );
 void loadXpCatalyser(  NLGEORGES::UFormElm &root, CStaticItem *item, const NLMISC::CSheetId &sheetId );
 void loadItemSpecialEffects(  NLGEORGES::UFormElm &root, CStaticItem *item, const NLMISC::CSheetId &sheetId );
 void loadCommandTicket(  NLGEORGES::UFormElm &root, CStaticItem *item, const NLMISC::CSheetId &sheetId );
