@@ -123,6 +123,12 @@ public:
 	 void applyForceLook();
 
 	/**
+	 * Turn the user to face an entity (force look; moveTo, follow and fishing cast).
+	 * \param slot : slot of the entity to face.
+	 */
+	void startForceLookEntity(CLFECOMMON::TCLEntityId slot);
+
+	/**
 	 * Update precollision
 	 */
 	virtual void updatePreCollision(const NLMISC::TTime &time, CEntityCL *target) NL_OVERRIDE;
@@ -752,7 +758,6 @@ private:
 	/// forceLook an entity (follow or moveTo)
 	CLFECOMMON::TCLEntityId		_ForceLookSlot;
 	void forceLookEntity(const NLMISC::CVectorD &dir2targ, bool updateHeadPitch, bool start = false);
-	void startForceLookEntity(CLFECOMMON::TCLEntityId slot);
 
 	/** Method to move to someone else, for special melee combat
 	 *	The caller MUST call after CSPhraseManager::clientExecute(), to increment action counter

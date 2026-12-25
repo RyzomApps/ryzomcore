@@ -40,6 +40,7 @@
 #include "sbrick_manager.h"
 #include "nel/gui/ctrl_button.h"
 #include "../user_entity.h"
+#include "../fishing_spot_visual.h"
 #include "skill_manager.h"
 #include "inventory_manager.h"
 #include "game_share/memorization_set_types.h"
@@ -1425,6 +1426,10 @@ public:
 							pIM->displaySystemInfo(msg, cat);
 							return;
 						}
+						// Fishing cast: turn the character to the fishing spot before the cast
+						if (rootBrick->BrickFamily == BRICK_FAMILIES::BFIA && target != nullptr &&
+						    CFishingSpotVisual::isFishingSpot(target->sheetId()))
+							UserEntity->startForceLookEntity(target->slot());
 						UserEntity->disableFollow();
 						UserEntity->resetAnyMoveTo();
 						pPM->clientExecute(memoryLine, memoryIndex, cyclic);
