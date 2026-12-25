@@ -26,8 +26,9 @@
 #include "nel/misc/vector.h"
 #include "nel/3d/u_particle_system_instance.h"
 
-namespace NLGUI {
 class CGroupInScene;
+
+namespace NLGUI {
 class CFishingFishView;
 class CViewBitmap;
 class CViewText;
@@ -121,7 +122,7 @@ private:
 
 	// UI elements, null until fishing_drill.xml is loaded. The window is the in-scene root group of
 	// the template (FI-145): its world Position is what places the panel at the spot.
-	NLGUI::CGroupInScene *_Window;
+	CGroupInScene *_Window;
 	NLGUI::CViewText *_Cue;
 	NLGUI::CViewBitmap *_BarBack;
 	NLGUI::CViewBitmap *_FightLeft;
