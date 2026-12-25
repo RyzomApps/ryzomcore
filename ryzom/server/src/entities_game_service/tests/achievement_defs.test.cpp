@@ -45,8 +45,6 @@ const char *fishingDefs = "category occupations ico_hammer.tga\n"
                           "achievement fish_catch_500 occupations ico_prospecting.tga counter fish_catches 500\n"
                           "achievement fish_quality_100 occupations ico_prospecting.tga counter best_fish_quality 100 hidden\n"
                           "achievement fish_quality_250 occupations ico_prospecting.tga counter best_fish_quality 250\n"
-                          "achievement fish_arrowfish occupations ico_prospecting.tga counter fish_it_fishing_arrowfish 1 hidden # Arrow Fish\n"
-                          "achievement fish_stingfish occupations ico_prospecting.tga counter fish_it_fishing_stingfish 1 hidden # Sting Fish\n"
                           "achievement fish_kavor occupations ico_prospecting.tga counter fish_it_fishing_kavor 1 hidden # Kavor\n"
                           "achievement fish_drux occupations ico_prospecting.tga counter fish_it_fishing_drux 1 hidden # Drux\n"
                           "achievement fish_skirr occupations ico_prospecting.tga counter fish_it_fishing_skirr 1 hidden # Skirr\n"
@@ -55,7 +53,7 @@ const char *fishingDefs = "category occupations ico_hammer.tga\n"
                           "achievement fish_zurex occupations ico_prospecting.tga counter fish_it_fishing_zurex 1 hidden # Zurex\n"
                           "achievement fish_kaldr occupations ico_prospecting.tga counter fish_it_fishing_kaldr 1 hidden # Kaldr\n"
                           "achievement fish_skorvax occupations ico_prospecting.tga counter fish_it_fishing_skorvax 1 hidden # Skorvax\n"
-                          "achievement all_fish occupations ico_prospecting.tga meta fish_arrowfish,fish_stingfish,fish_kavor,fish_drux,fish_skirr,fish_trik,fish_vornek,fish_zurex,fish_kaldr,fish_skorvax\n"
+                          "achievement all_fish occupations ico_prospecting.tga meta fish_kavor,fish_drux,fish_skirr,fish_trik,fish_vornek,fish_zurex,fish_kaldr,fish_skorvax\n"
                           // nothing after the prefix is a species: refused
                           "achievement bad_prefix occupations ico_prospecting.tga counter fish_ 1\n"
                           // a counter that no hook feeds: refused
@@ -81,9 +79,9 @@ TEST(AchievementDefs, FishingCountersAreKnown)
 	uint skipped = 0;
 	const CAchievementDefs defs = parseFishingDefs(skipped);
 
-	// the seventeen fishing lines of the sample are kept, the two bogus ones are the only skips
+	// the fifteen fishing lines of the sample are kept, the two bogus ones are the only skips
 	EXPECT_EQ(2u, skipped);
-	EXPECT_EQ(17u, defs.Achievements.size());
+	EXPECT_EQ(15u, defs.Achievements.size());
 
 	// the counters the fishing hooks feed (achievement_manager.cpp::onFishCaught)
 	EXPECT_STREQ("fish_catches", AchCounterFishCatches);
@@ -109,9 +107,9 @@ TEST(AchievementDefs, FishingCountersAreKnown)
 	EXPECT_FALSE(quality->Hidden);
 
 	// the species flags are fish_<the sheet of the fish item, without its extension>: every species a
-	// loot table can yield (the two starter fish plus the eight Burning Desert fish) has its own step
-	const char *speciesIds[] = { "arrowfish", "stingfish", "kavor", "drux", "skirr", "trik", "vornek", "zurex", "kaldr", "skorvax" };
-	for (uint i = 0; i < 10; ++i)
+	// loot table can yield (the eight Burning Desert fish) has its own step
+	const char *speciesIds[] = { "kavor", "drux", "skirr", "trik", "vornek", "zurex", "kaldr", "skorvax" };
+	for (uint i = 0; i < 8; ++i)
 	{
 		const CAchievementDef *species = find(defs, string("fish_") + speciesIds[i]);
 		ASSERT_TRUE(species != NULL) << speciesIds[i];
@@ -139,9 +137,9 @@ TEST(AchievementDefs, MetaOverTheSpeciesFlags)
 	const CAchievementDef *meta = find(defs, "all_fish");
 	ASSERT_TRUE(meta != NULL);
 	EXPECT_EQ(AchMeta, meta->Kind);
-	// all ten species steps are members, and the meta is done when all of them are done
-	ASSERT_EQ(10u, meta->Members.size());
-	EXPECT_EQ(10u, meta->Target);
+	// all eight species steps are members, and the meta is done when all of them are done
+	ASSERT_EQ(8u, meta->Members.size());
+	EXPECT_EQ(8u, meta->Target);
 	for (uint i = 0; i < meta->Members.size(); ++i)
 	{
 		const CAchievementDef &member = defs.Achievements[meta->Members[i]];
@@ -155,8 +153,8 @@ TEST(AchievementDefs, MetaOfAnUnknownStepIsRefused)
 	CAchievementDefs defs;
 	const uint skipped = defs.parse(
 	    "category occupations ico_hammer.tga\n"
-	    "achievement fish_arrowfish occupations ico_prospecting.tga counter fish_it_fishing_arrowfish 1 hidden\n"
-	    "achievement all_fish occupations ico_prospecting.tga meta fish_arrowfish,fish_ghostfish\n",
+	    "achievement fish_kavor occupations ico_prospecting.tga counter fish_it_fishing_kavor 1 hidden\n"
+	    "achievement all_fish occupations ico_prospecting.tga meta fish_kavor,fish_ghostfish\n",
 	    noFaction);
 
 	EXPECT_EQ(1u, skipped);
