@@ -56,8 +56,9 @@ public:
 	/// FI-125: register the bite ripple instance so the strike can end it early.
 	void onBiteRipple(const NL3D::UParticleSystemInstance &rippleFx);
 
-	/// FISHING:STRIKE (FI-117/FI-125): every outcome ends the bite window, silences the ripples
-	/// still running at the spot and hides the ring of the fight spot while the fight runs.
+	/// FISHING:STRIKE (FI-117/FI-125/FI-131): every outcome ends the bite window, silences the
+	/// ripples still running at the spot, plays the small strike wave at the spot and hides the
+	/// ring of the fight spot while the fight runs.
 	void onStrike(float x, float y, bool hooked);
 
 	/// Main loop tick: redraw the drill window, play the cast impact, close and catch.
@@ -132,6 +133,7 @@ private:
 	NL3D::UParticleSystemInstance _CastSplashFx; // cast splash burst
 	NL3D::UParticleSystemInstance _CastRippleFx; // cast impact ripple
 	NL3D::UParticleSystemInstance _BiteRippleFx; // bite ripple
+	NL3D::UParticleSystemInstance _StrikeWaveFx; // FI-131: small strike wave at the spot
 	bool _SpotRingSuppressed; // the ring of the fight spot is hidden
 	NLMISC::TTime _StrikeStamp; // CTime::getLocalTime() of FISHING:STRIKE, 0 when no strike
 

@@ -25,10 +25,9 @@
 #include "fishing_presentation.h"
 
 /*
- * FI-80/FI-125: the strike signal at the fishing spot. Owner findings 2026-12-23 (a hooked strike
- * must not splash) and 2026-12-24 (no ripples at the strike): neither outcome plays a water FX.
- * CFishingPresentation::onStrike ends the spot FX that are still running and hides the ring of the
- * fight spot for the fight.
+ * FI-80/FI-125/FI-131: the strike signal at the fishing spot. Owner finding 2026-12-25 (small
+ * waves, not a splash): CFishingPresentation::onStrike ends the spot FX still running, plays the
+ * small eauwaves.ps ripple at the spot and hides the ring of the fight spot for the fight.
  */
 
 /*
@@ -57,7 +56,7 @@ void impulseFishingStrikeFx(NLMISC::CBitMemStream &impulse)
 
 		FishingPresentation.onStrike(x, y, hooked);
 
-		nlinfo("FI-80: strike %s at the fishing spot (%.1f, %.1f), no strike FX",
+		nlinfo("FI-80: strike %s at the fishing spot (%.1f, %.1f), small strike wave",
 		    hooked ? "hooked" : "spooked", x, y);
 	}
 	catch (const NLMISC::Exception &e)
