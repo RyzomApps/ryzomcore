@@ -156,8 +156,10 @@ bool pushFishingName(CBitMemStream &bms, const char *msgName, const char *contex
 // Spot position of a fishing FX impulse (msg.xml CAST/BITE/STRIKE fields): millimetres.
 void serialSpotMm(CBitMemStream &bms, const CFishingSpot *spot)
 {
-	bms.serial(FISHING::spotPositionMm(spot->pos().x));
-	bms.serial(FISHING::spotPositionMm(spot->pos().y));
+	sint32 x = FISHING::spotPositionMm(spot->pos().x);
+	sint32 y = FISHING::spotPositionMm(spot->pos().y);
+	bms.serial(x);
+	bms.serial(y);
 }
 
 // FI-73: send a fully built fishing FX impulse stream (name already pushed, fields serialized
@@ -1265,10 +1267,10 @@ void CFishingPhrase::sendDrillImpulse(CCharacter *player, bool finalSnapshot, bo
 	float lo = 0.0f;
 	float hi = 0.0f;
 	_Session.greenBand(lo, hi);
-	const uint16 tension = FISHING::drillGaugeX10(_Session.tension());
-	const uint16 tiredness = FISHING::drillGaugeX10(_Session.tiredness());
-	const uint16 greenLo = FISHING::drillGaugeX10(lo);
-	const uint16 greenHi = FISHING::drillGaugeX10(hi);
+	uint16 tension = FISHING::drillGaugeX10(_Session.tension());
+	uint16 tiredness = FISHING::drillGaugeX10(_Session.tiredness());
+	uint16 greenLo = FISHING::drillGaugeX10(lo);
+	uint16 greenHi = FISHING::drillGaugeX10(hi);
 	uint8 flags = 0;
 	if (_Session.tiredEnough())
 		flags |= 1;
