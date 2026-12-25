@@ -144,9 +144,6 @@ CFishingPresentation::CFishingPresentation()
 	_SpotRingSuppressed = false;
 	_StrikeStamp = 0;
 	_StrikeCueStamp = 0;
-	_StrikeCueX = 0.f;
-	_StrikeCueY = 0.f;
-	_StrikeCueShown = false;
 }
 
 NL3D::UParticleSystemInstance CFishingPresentation::playFx(const std::string &fxName, float seconds,
@@ -250,13 +247,12 @@ void CFishingPresentation::drawDrill()
 
 	if (_Title != nullptr)
 	{
-		// FI-117: the cue-only bite display deactivated the title; the drill phase shows it again
 		_Title->setActive(true);
 		_Title->setText(drillTitle(s.TitleClass));
 	}
 	if (_Cue != nullptr)
 		// Owner decision 2026-12-25: no fight advice text while the drill runs. The state line
-		// carries only the strike cue during the bite (FI-117) and the landed quality (FI-74).
+		// carries the landed quality only (FI-74).
 		_Cue->setActive(false);
 
 	// FI-91: the countdown is not drawn. The design has no timer and the drill ends on the server
@@ -325,6 +321,8 @@ void CFishingPresentation::updateWindowVisibility()
 {
 	if (FishingDrillWindow.isActive())
 	{
+		// FI-130 (owner finding 2026-12-25): the fight window belongs to the drill alone. The first
+		// valid FISHING:DRILL snapshot of an accepted strike is what opens it; FISHING:BITE does not.
 		if (!_WindowShown)
 		{
 			if (findWindow())
@@ -341,20 +339,13 @@ void CFishingPresentation::updateWindowVisibility()
 	uint8 titleClass = 0;
 	if (FishingDrillWindow.landedResult(quality, titleClass))
 	{
-		// a direct-landing strike never had a drill snapshot: open the window for the catch result
-		if (!_WindowShown && findWindow())
-		{
-			_Window->setActive(true);
-			_WindowShown = true;
-			nlinfo("FI-74: drill window shown");
-		}
-		return; // keep the window open while the catch result is shown
-	}
-
-	// FI-117: the cue-only panel stays open until updateStrikeCue() hides it; it is not a drill
-	// fight and must not fall into the 'fight lost' close path below.
-	if (_StrikeCueShown)
+		// FI-130: a landed catch never opens the window. A fish that lands directly on the accepted
+		// strike (FI-128, FightPulls == 0) has no drill state at all, so it gets no fight window;
+		// its result reads through updateLanded() (catch splash plus the server FISHING_CAUGHT
+		// system chat line). A catch of a fought fish keeps the panel that the drill already opened
+		// until the landed result expires, which is when the close pass below reports it.
 		return;
+	}
 
 	if (_WindowShown)
 	{
@@ -373,8 +364,11 @@ void CFishingPresentation::updateWindowVisibility()
 void CFishingPresentation::onBite(float x, float y)
 {
 	_StrikeCueStamp = CTime::getLocalTime();
-	_StrikeCueX = x;
-	_StrikeCueY = y;
+	// FI-130: the cue is presented without the fight window: the server FISHING_BITE system chat
+	// line ("A fish is biting! Strike now!") plus the bite ripple and the bite sound of
+	// fishing_bite_fx.cpp. The fight window stays closed until a drill snapshot opens it.
+	nlinfo("FI-117: strike cue armed at the fishing spot (%.1f, %.1f), window %.1f s (chat line "
+	    "FISHING_BITE plus bite FX and sound, no fight window)", x, y, StrikeCueSeconds);
 }
 
 void CFishingPresentation::onBiteRipple(const UParticleSystemInstance &rippleFx)
@@ -446,19 +440,9 @@ void CFishingPresentation::releaseSpotRing()
 
 void CFishingPresentation::hideStrikeCue(const char *reason)
 {
-	if (_StrikeCueStamp == 0 && !_StrikeCueShown)
+	if (_StrikeCueStamp == 0)
 		return;
 	_StrikeCueStamp = 0;
-	const bool cueOnly = _StrikeCueShown;
-	_StrikeCueShown = false;
-	if (cueOnly)
-	{
-		// FI-117: the cue-only panel is not a drill fight; close it here so the window-visibility
-		// pass cannot report it as 'drill window closed, fight lost'.
-		_WindowShown = false;
-		if (_Window != nullptr)
-			_Window->setActive(false);
-	}
 	nlinfo("FI-117: strike cue hidden (%s)", reason);
 }
 
@@ -467,10 +451,9 @@ void CFishingPresentation::updateStrikeCue()
 	if (_StrikeCueStamp == 0)
 		return;
 
-	const float windowSec = StrikeCueSeconds;
-
-	// FI-117: the cue belongs to the bite only: a drill snapshot, a landed catch or the
-	// deadline end it; the cue stays visible while no drill window is open.
+	// FI-117: the armed bite window ends on the drill snapshot of the accepted strike, on a landed
+	// catch or on its deadline. FI-130: the cue needs no UI element of its own - the FISHING_BITE
+	// system chat line and the bite FX and sound carry it - so this pass presents nothing.
 	const float elapsed = (float)(CTime::getLocalTime() - _StrikeCueStamp) / 1000.0f;
 	uint16 quality = 0;
 	uint8 titleClass = 0;
@@ -484,30 +467,8 @@ void CFishingPresentation::updateStrikeCue()
 		hideStrikeCue("landed");
 		return;
 	}
-	if (elapsed >= windowSec)
-	{
+	if (elapsed >= StrikeCueSeconds)
 		hideStrikeCue("timeout");
-		return;
-	}
-
-	if (_StrikeCueShown || !findWindow())
-		return;
-
-	// cue-only display: the plate with the strike text above the action bar, fight bar hidden. No
-	// classification exists yet, so the design draws only the state line.
-	setDrillControlsVisible(false);
-	if (_Title != nullptr)
-		_Title->setActive(false);
-	if (_Cue != nullptr)
-	{
-		_Cue->setActive(true);
-		_Cue->setText(CI18N::get("uiFishingCueStrike"));
-	}
-	_Window->setActive(true);
-	_WindowShown = true;
-	_StrikeCueShown = true;
-	nlinfo("FI-117: strike cue shown at the fishing spot (%.1f, %.1f), window %.1f s",
-	    _StrikeCueX, _StrikeCueY, windowSec);
 }
 
 void CFishingPresentation::updateCastTravel(float dt)
@@ -558,13 +519,15 @@ void CFishingPresentation::updateLanded()
 		playFx(CatchSplashFxName, CatchSplashSeconds,
 		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z + ImpactZBias), "catch splash", CatchSplashScale);
 
-	if (findWindow())
+	// FI-130: a catch that fought keeps the panel the drill opened and writes the result into it. A
+	// direct catch never opened the window and must not open one: its result is the splash above and
+	// the server FISHING_CAUGHT system chat line.
+	if (_WindowShown && findWindow())
 	{
 		// keep the plate, the title and the state line for the catch result; drop the fight bar
 		setDrillControlsVisible(false);
 		if (_Title != nullptr)
 		{
-			// FI-117: the cue-only bite display deactivated the title; the catch display needs it.
 			_Title->setActive(true);
 			_Title->setText(drillTitle(titleClass));
 		}
@@ -574,7 +537,9 @@ void CFishingPresentation::updateLanded()
 			_Cue->setText(CI18N::get("uiFishingLandedQuality") + " " + toString((uint32)quality));
 		}
 	}
-	nlinfo("FI-74: catch display, quality %u, title class %u, splash scale %.2f", (uint32)quality, (uint32)titleClass, CatchSplashScale);
+	nlinfo("FI-74: catch display, quality %u, title class %u, splash scale %.2f, fight window %s",
+	    (uint32)quality, (uint32)titleClass, CatchSplashScale,
+	    _WindowShown ? "open" : "kept closed (direct catch)");
 }
 
 void CFishingPresentation::update()

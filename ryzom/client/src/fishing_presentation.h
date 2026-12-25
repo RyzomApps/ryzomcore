@@ -48,8 +48,9 @@ public:
 	/// FISHING:CAST accepted: start the cast travel timer, impact on arrival.
 	void onCast(float x, float y, uint8 method);
 
-	/// FISHING:BITE (FI-117): arm the strike cue for the bite window; it must appear before the
-	/// player clicks Strike, independent of the bite FX and sound layers.
+	/// FISHING:BITE (FI-117/FI-130): arm the bite window of the strike cue. The cue is presented
+	/// without the fight window: the server FISHING_BITE system chat line, the bite ripple and the
+	/// bite sound (fishing_bite_fx.cpp).
 	void onBite(float x, float y);
 
 	/// FI-125: register the bite ripple instance so the strike can end it early.
@@ -69,19 +70,21 @@ private:
 	/// Draw one interpolated drill snapshot into the window (title, bar zones, fish marker).
 	void drawDrill();
 
-	/// Show or hide the fight bar (outline, zones, fish marker); the bite cue and the landed catch
-	/// display keep the panel, the title and the state line but drop the bar.
+	/// Show or hide the fight bar (outline, zones, fish marker); the landed catch display keeps the
+	/// panel, the title and the state line but drops the bar.
 	void setDrillControlsVisible(bool visible);
 
-	/// Open or close the window according to CFishingDrillWindow state; write the proof lines.
+	/// Open the window on the first drill snapshot of a fight, close it when the fight state ends;
+	/// write the proof lines. FI-130: the bite and a direct-landing catch never open it.
 	void updateWindowVisibility();
 
-	/// FI-117: show the strike cue-only window during the bite window; hide it on timeout,
-	/// drill snapshot, landed or spook; write the shown/hidden proof lines.
+	/// FI-117/FI-130: track the bite window of the strike cue. The cue itself is the non-window
+	/// path (the FISHING_BITE system chat line, the bite ripple and the bite sound); this pass only
+	/// ends the armed window on its deadline, a drill snapshot, a landed catch or a spook and writes
+	/// the proof lines.
 	void updateStrikeCue();
 
-	/// FI-117: end the bite window, close a cue-only panel and write the hidden proof line once;
-	/// reason tag in the log.
+	/// FI-117: end the bite window and write the hidden proof line once; reason tag in the log.
 	void hideStrikeCue(const char *reason);
 
 	/// Play the cast impact (FX and the FI-84 splash sound) at the spot when the cast travel ends.
@@ -145,9 +148,6 @@ private:
 
 	// FI-117: bite window of the strike cue
 	NLMISC::TTime _StrikeCueStamp; // CTime::getLocalTime() of FISHING:BITE, 0 when no bite window
-	float _StrikeCueX;
-	float _StrikeCueY; // spot of the bite, for the proof line
-	bool _StrikeCueShown; // cue-only window display is active
 };
 
 /// Global presentation singleton for one fishing fight at a time.
