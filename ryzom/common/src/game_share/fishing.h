@@ -685,7 +685,9 @@ public:
 	/// Handle a client action that arrived at 'now' (server tick).
 	/// Strike inside the bite window (with slack) starts the FI-73 tension drill when
 	/// SConfig::FightPulls > 0, or lands the fish directly when it is 0 (FI-128). Too early or too
-	/// late at the bite spooks the fish.
+	/// late at the bite spooks the fish. A Strike in the waiting phase ends the cast on the tick
+	/// it arrives (FI-113/FI-121): OutcomeAborted for both biteWillCome values, never a spook,
+	/// so clicking Strike cannot farm XP or leave the player stuck in the cast.
 	SEvent onAction(EAction action, NLMISC::TGameCycle now);
 
 	/// FI-56 action overload: carries the stanza effect values (strike window/quality, tension

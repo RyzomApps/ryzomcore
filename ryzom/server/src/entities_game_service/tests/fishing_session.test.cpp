@@ -135,15 +135,38 @@ TEST(FishingSession, StrikeDeadlineIsTheBiteBarEnd)
 	}
 }
 
-TEST(FishingSession, StrikeBeforeBiteSpooksTheFish)
+TEST(FishingSession, StrikeBeforeBiteAbortsTheCast)
 {
+	// FI-113/FI-121: a Strike before the bite ends the cast on the tick it arrives, with the
+	// no-XP abort outcome; the fish was never hooked, so it must not spook and not pay XP.
 	CFishingSession session;
 	ASSERT_TRUE(session.begin(makeConfig(), 0, 10));
 
 	const SEvent result = session.onAction(ActionStrike, 9);
-	EXPECT_EQ(EventStrikeResult, result.Type);
-	EXPECT_EQ(OutcomeSpooked, result.Outcome);
+	EXPECT_EQ(EventOutcome, result.Type);
+	EXPECT_EQ(OutcomeAborted, result.Outcome);
 	EXPECT_EQ(PhaseDone, session.phase());
+	EXPECT_FALSE(session.isActive());
+
+	const SEvent second = session.onAction(ActionStrike, 10);
+	EXPECT_EQ(EventNone, second.Type);
+	EXPECT_EQ(OutcomeAborted, session.outcome());
+}
+
+TEST(FishingSession, StrikeBeforeBiteAbortsTheNoBiteCastToo)
+{
+	CFishingSession session;
+	ASSERT_TRUE(session.begin(makeConfig(), 0, 10, false));
+
+	const SEvent result = session.onAction(ActionStrike, 5);
+	EXPECT_EQ(EventOutcome, result.Type);
+	EXPECT_EQ(OutcomeAborted, result.Outcome);
+	EXPECT_EQ(PhaseDone, session.phase());
+
+	// A repeated Strike cannot farm anything: the session is done.
+	const SEvent second = session.onAction(ActionStrike, 6);
+	EXPECT_EQ(EventNone, second.Type);
+	EXPECT_EQ(OutcomeAborted, session.outcome());
 }
 
 TEST(FishingSession, MissingTheWindowSpooksTheFish)
@@ -225,20 +248,17 @@ TEST(FishingSession, CastWithoutBiteEndsAtTheRolledBiteCycle)
 	EXPECT_FALSE(session.isActive());
 }
 
-TEST(FishingSession, StrikeWhileWaitingWithoutBiteIsIgnored)
+TEST(FishingSession, StrikeWhileWaitingAbortsBeforeTheBarEnd)
 {
+	// FI-121: an early Strike closes the waiting phase on its own tick, without waiting for the
+	// bar to run out (FI-113: no spam, no XP).
 	CFishingSession session;
 	ASSERT_TRUE(session.begin(makeConfig(), 0, 10, false));
 
-	// Nothing bit: a click cannot spook a fish that never came, and it does not end the cast.
 	const SEvent strike = session.onAction(ActionStrike, 5);
-	EXPECT_EQ(EventNone, strike.Type);
-	EXPECT_EQ(OutcomeNone, session.outcome());
-	EXPECT_TRUE(session.isActive());
-
-	const SEvent outcome = session.update(10);
-	EXPECT_EQ(EventOutcome, outcome.Type);
-	EXPECT_EQ(OutcomeNoBite, outcome.Outcome);
+	EXPECT_EQ(EventOutcome, strike.Type);
+	EXPECT_EQ(OutcomeAborted, strike.Outcome);
+	EXPECT_EQ(PhaseDone, session.phase());
 }
 
 TEST(FishingSession, ActionsAfterANoBiteCastAreIgnored)

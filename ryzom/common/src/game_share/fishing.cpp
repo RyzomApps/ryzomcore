@@ -477,14 +477,11 @@ SEvent CFishingSession::onAction(EAction action, const SActionParams &params, NL
 		}
 		if (action != ActionStrike)
 			return SEvent();
-		if (!_BiteWillCome)
-		{
-			// No fish took the bait: striking early cannot spook anything, and it does not
-			// end the cast either. The session closes at the rolled bite cycle.
-			return SEvent();
-		}
-		// Too early, before the bite: the fish is spooked.
-		return finish(EventStrikeResult, OutcomeSpooked);
+		// FI-113/FI-121: striking before the bite ends the cast on the tick it arrives, for both
+		// biteWillCome values. A rolled bite can no longer be answered correctly after a strike,
+		// and waiting out a bite no fish can answer would leave the player sitting in the cast.
+		// The fish was never hooked, so this is an abort, not a spook: no XP, no rod wear, no loot.
+		return finish(EventOutcome, OutcomeAborted);
 	}
 
 	if (_Phase == PhaseBite)
