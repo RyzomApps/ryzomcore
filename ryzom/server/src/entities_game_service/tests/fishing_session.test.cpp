@@ -1396,6 +1396,52 @@ TEST(FishingReelStroke, FollowUpStaysBeforeTheNextPullCanBeAnswered)
 	EXPECT_EQ(config.FightRestDelay, session.fightRestDelay());
 }
 
+// FI-105/FI-121: the bite delay is rolled per cast over the inclusive range, and a no-bite cast
+// closes when the fixed cast bar runs out, not at the rolled delay.
+
+TEST(FishingBiteTiming, RolledDelayCoversTheInclusiveRange)
+{
+	// CRandom::rand(mod) is inclusive 0..mod, so minBite..maxBite can all occur and consecutive
+	// rolls differ (the generator state advances per call).
+	NLMISC::CRandom rng;
+	const TGameCycle minBite = 80;
+	const uint32 range = 120;
+	bool sawMin = false;
+	bool sawMax = false;
+	TGameCycle prev = rollBiteDelayTicks(rng, minBite, range);
+	for (uint32 i = 0; i < 200; ++i)
+	{
+		const TGameCycle rolled = rollBiteDelayTicks(rng, minBite, range);
+		EXPECT_GE(rolled, minBite);
+		EXPECT_LE(rolled, minBite + range);
+		if (rolled == minBite) sawMin = true;
+		if (rolled == minBite + range) sawMax = true;
+		// The generator must not pin the bite to one constant delay.
+		if (i != 0) EXPECT_NE(rolled, prev);
+		prev = rolled;
+	}
+	EXPECT_TRUE(sawMin);
+	EXPECT_TRUE(sawMax);
+}
+
+TEST(FishingBiteTiming, BiteOpensAtEachRolledDelay)
+{
+	// update() opens the bite exactly at cast start + the rolled delay, for any delay in the range.
+	NLMISC::CRandom rng;
+	const TGameCycle minBite = 4;
+	const uint32 range = 60;
+	for (uint32 i = 0; i < 40; ++i)
+	{
+		const TGameCycle rolled = rollBiteDelayTicks(rng, minBite, range);
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(makeConfig(), 50, (sint32)rolled));
+		EXPECT_EQ(EventNone, session.update(50 + rolled - 1).Type);
+		const SEvent bite = session.update(50 + rolled);
+		EXPECT_EQ(EventBiteStarted, bite.Type);
+		EXPECT_EQ(50 + rolled, session.biteCycle());
+	}
+}
+
 TEST(FishingBiteTiming, WaitClosedTicksIsTheFixedBarBudget)
 {
 	// FI-121: the no-bite close cycle equals the phrase's fixed cast bar budget (FI-71), so the

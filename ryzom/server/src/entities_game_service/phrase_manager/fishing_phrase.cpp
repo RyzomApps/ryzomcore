@@ -861,7 +861,10 @@ void CFishingPhrase::execute()
 	const float delayFactor = _MethodProfile.BiteDelayFactor;
 	const TGameCycle minBite = FISHING::scaleByMethodFactor(FISHING::ticksFromSeconds(BiteMinDelaySeconds), delayFactor);
 	const TGameCycle maxBite = FISHING::scaleByMethodFactor(FISHING::ticksFromSeconds(BiteMaxDelaySeconds), delayFactor);
-	const TGameCycle biteDelay = minBite + (TGameCycle)RandomGenerator.rand((uint32)(maxBite - minBite));
+	// FI-105: one roll per cast over the inclusive range minBite..maxBite; the shard-wide
+	// generator advances per call, so consecutive casts at the same spot differ (FI-71 keeps the
+	// delay hidden behind the fixed cast bar).
+	const TGameCycle biteDelay = FISHING::rollBiteDelayTicks(RandomGenerator, minBite, maxBite - minBite);
 	FISHING::SConfig config = buildSessionConfig(_MethodProfile);
 	config.FightDartSeed = RandomGenerator.rand(); // FI-73: dart rolls of this session start here
 
@@ -1480,6 +1483,11 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 	switch (event.Type)
 	{
 	case FISHING::EventBiteStarted:
+		// FI-105 proof: rolled delay and the tick the bite actually opened on, so a fixed bite
+		// time is visible in the log instead of guessed from the client.
+		nlinfo("FI-105: bite opened %u ticks after cast start (rolled %u ticks)",
+			(uint32)(CTickEventHandler::getGameCycle() - _Session.startCycle()),
+			(uint32)(_Session.biteCycle() - _Session.startCycle()));
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_BITE");
 		// FI-113: the bar gets the strike window as its remaining length, the chat line and the
 		// ripple (FI-112) say the same moment.

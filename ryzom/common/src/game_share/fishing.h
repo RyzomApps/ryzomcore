@@ -18,6 +18,7 @@
 #define RY_FISHING_H
 
 #include "nel/misc/types_nl.h"
+#include "nel/misc/random.h"
 #include "nel/misc/time_nl.h"
 #include "nel/misc/vector_2f.h"
 #include "game_share/skills.h"
@@ -586,6 +587,13 @@ NLMISC::TGameCycle castWaitBudgetTicks(NLMISC::TGameCycle biteDelay, const SConf
  */
 NLMISC::TGameCycle waitClosedTicks(NLMISC::TGameCycle biteDelay, const SConfig &config);
 
+
+/**
+ * FI-105: one bite delay per cast, rolled inclusively from 'minBite'..('minBite' + range) with
+ * the shard-wide generator; consecutive calls advance the generator state so repeated casts
+ * differ. The rolled delay stays hidden from the client (FI-71 fixed cast bar).
+ */
+NLMISC::TGameCycle rollBiteDelayTicks(NLMISC::CRandom &rng, NLMISC::TGameCycle minBite, uint32 range);
 /// FI-90/FI-109: green band half-width at 'tiredness': static DrillGreenHalfWidth while the fish is not
 /// tired enough, 100 (whole bar) once it is; clamped to 0..100.
 float drillGreenHalfWidth(const SConfig &config, float tiredness);
@@ -711,6 +719,7 @@ public:
 	bool isActive() const { return _Phase == PhaseWaiting || _Phase == PhaseBite || _Phase == PhaseDrill; }
 
 	/// Absolute cycles of the current session.
+	NLMISC::TGameCycle startCycle() const { return _StartCycle; }
 	NLMISC::TGameCycle biteCycle() const { return _BiteCycle; }
 	NLMISC::TGameCycle windowEndCycle() const { return _WindowEndCycle; }
 	NLMISC::TGameCycle endCycle() const { return _EndCycle; }

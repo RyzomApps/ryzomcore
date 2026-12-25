@@ -858,6 +858,15 @@ NLMISC::TGameCycle waitClosedTicks(NLMISC::TGameCycle biteDelay, const SConfig &
 	return castWaitBudgetTicks(biteDelay, config);
 }
 
+
+NLMISC::TGameCycle rollBiteDelayTicks(NLMISC::CRandom &rng, NLMISC::TGameCycle minBite, uint32 range)
+{
+	// FI-105: CRandom::rand(mod) is inclusive 0..mod, so the rolled delay covers minBite..maxBite.
+	// The tick range fits in uint16 (bite delays are seconds-scale); a wider configured range
+	// clamps to the largest inclusive span instead of wrapping.
+	const uint32 span = std::min(range, (uint32)std::numeric_limits<uint16>::max());
+	return minBite + (NLMISC::TGameCycle)rng.rand((uint16)span);
+}
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config)
 {
 	// FI-73 tension drill worst case: ticks to tire the fish, two dart turns and the slack grace tail.
