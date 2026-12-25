@@ -5178,7 +5178,20 @@ void CCharacterCL::applyBehaviour(const CBehaviourContext &bc)	// virtual
 					target->addHPOutput(behaviour.DeltaHP,CRGBA(0,220,0));
 			// If receiving a new DeltaHP in the current extraction, don't reset the animation
 			if ( previousBehaviour.Behaviour != _CurrentBehaviour.Behaviour )
-				setAnim(toolUseStartState(_CurrentAnimSet[MOVE], _CurrentAutomaton));
+			{
+				// FI-129: a fishing drill stroke (Reel in / Give line) arrives as a level-0
+				// EXTRACTING right after the EXTRACTING_END that already played the rod return
+				// animation (FY_HOM_Peche_End). Replaying the tool-use start state here re-ran the
+				// whole cast animation (FY_HOM_Peche_Init) on every accepted stroke, so the drill
+				// looked like repeated casts. A stroke keeps the rod in the fishing ready loop
+				// (FY_HOM_Peche_Loop); the visible part of the stroke is the rod pull of the
+				// EXTRACTING_END half. A real cast or forage extraction is always level 1..15
+				// (extractionLevel() / calcLevelFromSkillValue()), so level 0 is the stroke marker.
+				if ( behaviour.ForageExtraction.Level == 0 && previousBehaviour.Behaviour == MBEHAV::EXTRACTING_END )
+					setAnim(CAnimationStateSheet::UseLoop);
+				else
+					setAnim(toolUseStartState(_CurrentAnimSet[MOVE], _CurrentAutomaton));
+			}
 			break;
 		// Extracting End
 		case MBEHAV::EXTRACTING_END:
