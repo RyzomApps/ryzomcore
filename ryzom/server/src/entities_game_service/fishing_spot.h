@@ -80,6 +80,8 @@ public:
 	FISHING::ESpotRegion region() const { return _Region; }
 	uint16 stock() const { return _StockState.Stock; }
 	uint16 maxStock() const { return _StockState.MaxStock; }
+	/// FI-138: a spot is clickable and shows its fish only while its stock is above zero.
+	bool isClickable() const { return _StockState.Stock > 0; }
 	/// FI-108: true only when the stock can still change (delegates to SStockState::canRefill()).
 	bool canRefill() const { return _StockState.canRefill(); }
 
@@ -102,6 +104,16 @@ private:
 	float _Radius;
 	NLMISC::CSheetId _VisualSheet;
 	NLMISC::CSheetId _LootTable;
+
+	/// FI-138: publish the spot entity only while its stock is above zero: an empty spot is
+	/// hidden from every client, so it is not selectable and its fish sheet and ripple ring
+	/// are gone. syncMirrorVisibility() restores it once the stock refills.
+	uint64 _WhoSeesMeVisible;
+	bool _VisibleInMirror;
+
+	/// FI-138: write the WHO_SEES_ME property according to isClickable(); no-op while the
+	/// visibility state and the mirror entity are unchanged.
+	void syncMirrorVisibility();
 
 	/// FI-62: stock and respawn cooldown, kept as the pure FISHING::SStockState so the rules
 	/// are unit-tested in ryzom_fishing_test.

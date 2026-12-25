@@ -46,6 +46,8 @@ CFishingSpot::CFishingSpot()
     , _Pos(0.0f, 0.0f)
     , _Radius(2.0f)
     , _Region(FISHING::SpotRegionDesert)
+    , _WhoSeesMeVisible(0)
+    , _VisibleInMirror(false)
 {
 }
 
@@ -71,15 +73,20 @@ bool CFishingSpot::spawn()
 
 	// Same visibility rule as a harvest source: 80 m around the spot.
 	uint32 nbBitsOn = 80 * 32 / 250;
-	const uint64 distanceBitfield = IsRingShard ? R2_VISION::buildWhoSeesMe(R2_VISION::WHOSEESME_VISIBLE_MOB, false) : ((uint64)1 << (uint64)nbBitsOn) - 1;
+	_WhoSeesMeVisible = IsRingShard ? R2_VISION::buildWhoSeesMe(R2_VISION::WHOSEESME_VISIBLE_MOB, false) : ((uint64)1 << (uint64)nbBitsOn) - 1;
 	CMirrorPropValue<TYPE_WHO_SEES_ME> whoSeesMe(TheDataset, _RowId, DSPropertyWHO_SEES_ME);
-	whoSeesMe = distanceBitfield;
+	whoSeesMe = _WhoSeesMeVisible;
 
 	// Selectable like a forage source.
 	CMirrorPropValue<TYPE_CONTEXTUAL> contextualProperties(TheDataset, _RowId, DSPropertyCONTEXTUAL);
 	CProperties prop(0);
 	prop.selectable(true);
 	contextualProperties = prop;
+
+	// FI-138: an empty spot must not be clickable and must not show its fish; hide it until
+	// the stock refills (update() restores the visibility).
+	_VisibleInMirror = true;
+	syncMirrorVisibility();
 
 	TheDataset.declareEntity(_RowId);
 	return true;
@@ -92,6 +99,28 @@ void CFishingSpot::update()
 
 	// FI-62: the pure SStockState carries the refill rule (unit-tested in ryzom_fishing_test).
 	_StockState.update();
+
+	// FI-138: show the spot again once the refill brought its first fish back.
+	syncMirrorVisibility();
+}
+
+/*
+ * FI-138: keep the mirror entity of the spot published only while it holds fish. The client
+ * removes the entity on the visibility change, which drops the fish sheet instance (and with
+ * it its animation) and the ripple ring (CForageSourceCL destructor, removeRing).
+ */
+void CFishingSpot::syncMirrorVisibility()
+{
+	if (_RowId.isNull())
+		return;
+
+	const bool visible = isClickable();
+	if (visible == _VisibleInMirror)
+		return;
+	_VisibleInMirror = visible;
+
+	CMirrorPropValue<TYPE_WHO_SEES_ME> whoSeesMe(TheDataset, _RowId, DSPropertyWHO_SEES_ME);
+	whoSeesMe = visible ? _WhoSeesMeVisible : (uint64)0;
 }
 
 CFishingSpotManager *CFishingSpotManager::getInstance()
