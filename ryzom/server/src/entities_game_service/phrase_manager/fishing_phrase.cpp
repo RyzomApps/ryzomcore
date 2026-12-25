@@ -115,6 +115,14 @@ TGameCycle ticksFromSeconds(float seconds)
 	return (TGameCycle)(seconds * 10.0f + 0.5f);
 }
 
+// Clamp a skill-report factor to lo..hi; NaN takes lo.
+float clampedFloat(float value, float lo, float hi)
+{
+	if (!(value == value))
+		return lo;
+	return std::min(std::max(value, lo), hi);
+}
+
 // Warn and clamp one graded brick value to lo..hi (out-of-range sheet data). NaN takes lo.
 sint32 clampedBrickValue(const CStaticBrick &brick, const char *paramName, sint32 value, sint32 lo, sint32 hi)
 {
