@@ -1292,7 +1292,7 @@ TEST(FishingFightProfileEntries, EntryParses)
 	EXPECT_EQ((TGameCycle)12, entry.Window); // 1.2 s at 10 ticks per second
 	EXPECT_EQ(7.0f, entry.XpFactor);
 	EXPECT_EQ(520u, entry.WeightGrams);
-	EXPECT_EQ(4, fishTitleClass(entry.WeightGrams, entry.Window));
+	EXPECT_EQ(7, fishTitleClass(entry.WeightGrams, entry.Window)); // big x normal
 }
 
 TEST(FishingFightProfileEntries, WeightFieldGivesTheTitleSizeSource)
