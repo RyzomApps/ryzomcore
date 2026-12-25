@@ -65,11 +65,13 @@ const float StrikeRingHoldSeconds = 1.0f;
 namespace {
 
 // Geometry of the fight bar in fishing_drill.xml. Keep in sync with the template: the bar outline
-// sits at x 9..143, the zones at x 10..142, y 20..26 (UI coords, y grows up). Tension 100 (line
+// sits at x 9..211, the zones at x 10..210, y 20..26 (UI coords, y grows up). Tension 100 (line
 // tight, snap risk) sits at the left end, 0 (slack line) at the right end, the same direction the
-// fish marker and the green band are drawn in.
+// fish marker and the green band are drawn in. FI-141 (owner finding 2026-12-25): the bar is 200 px
+// wide instead of 132, which gives the safe band room to grow (FI-140) without crowding the ends;
+// the red danger plates keep their look and are still sized from the band ends.
 const sint32 BarOriginX = 10;
-const sint32 FightBarWidth = 132;
+const sint32 FightBarWidth = 200;
 // The fish marker rect of the template and its y there; the size classes grow about this rect. The
 // rect is the silhouette, the design shape CFishingFishView stretches over it is 22.5 x 9 px.
 const sint32 FishMarkerWidth = 23;

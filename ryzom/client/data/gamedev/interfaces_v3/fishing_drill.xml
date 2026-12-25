@@ -11,11 +11,13 @@
      screen. A group in scene is only drawn while its anchor is farther than 1 m from the camera
      (CGroupInScene::NearDrawClip) and it has no screen position while the anchor is behind the
      camera, so the presentation keeps the group inactive in both cases.
-     The plate is the non-modal in-scene panel style of forage_source in widgets.xml: the 152 px
-     caps Bg_source_top.tga (152 x 4) and Bg_source_bot.tga (152 x 5) with the 152 x 7 body
+     The plate is the non-modal in-scene panel style of forage_source in widgets.xml: the 152 px caps
+     Bg_source_top.tga (152 x 4) and Bg_source_bot.tga (152 x 5) with the 152 x 7 body
      Bg_source_mid.tga stretched between them, all global_color="true" so they take the UI theme like
-     the forage window does. The group is 152 wide so the caps keep their native art width.
-     Bar: outline x 9..143, y 19..27, zones x 10..142, y 20..26, colours #b04a4a / #41c041; the fish
+     the forage window does. FI-141 (owner finding 2026-12-25): the bar was too narrow, so the panel
+     is 220 wide and all three plate pieces are drawn scale="true" at that width - the caps stretch
+     152 -> 220 px, the way the resizable world-space panels of widgets.xml stretch them.
+     Bar: outline x 9..211, y 19..27, zones x 10..210, y 20..26, colours #b04a4a / #41c041; the fish
      marker is the custom view type fishing_fish (CFishingFishView,
      ryzom/client/src/fishing_fish_view.cpp), 23 x 9 for a medium fish. FI-145: the marker itself
      carries the classification the title text used to spell out - its size is the size class of the
@@ -36,29 +38,31 @@
      (CGroupInScene::onFrameUpdateWindowPos), which is what keeps it pinned to the spot. -->
 <interface_config>
 
-<group id="fishing_drill" type="in_scene" w="152" h="46" posref="BM BM" x="0" y="0"
+<group id="fishing_drill" type="in_scene" w="220" h="46" posref="BM BM" x="0" y="0"
 	active="false" global_color="false" options="no_bordure" savable="false" movable="false"
 	right_button="false" use_cursor="false" win_priority="%win_priority_world_space"
 	in_scene_offset_x="0" in_scene_offset_y="34">
 
 	<!-- the panel, stacked from the group bottom like the forage_source jauge panel: 5 px bottom
-	     cap, stretched body, 4 px top cap (the plate fills the group, y 0..46) -->
-	<view type="bitmap" id="back_bot" posref="BL BL" x="0" y="0" texture="Bg_source_bot.tga"
-		global_color="true"/>
-	<view type="bitmap" id="back_mid" posref="TL BL" posparent="back_bot" scale="true" w="152"
+	     cap, stretched body, 4 px top cap (the plate fills the group, y 0..46). FI-141: all three
+	     pieces are 220 wide, the plate keeps its native art height -->
+	<view type="bitmap" id="back_bot" posref="BL BL" x="0" y="0" w="220" h="5" scale="true"
+		texture="Bg_source_bot.tga" global_color="true"/>
+	<view type="bitmap" id="back_mid" posref="TL BL" posparent="back_bot" scale="true" w="220"
 		h="37" texture="Bg_source_mid.tga" global_color="true"/>
-	<view type="bitmap" id="back_top" posref="TL BL" posparent="back_mid" texture="Bg_source_top.tga"
-		global_color="true"/>
+	<view type="bitmap" id="back_top" posref="TL BL" posparent="back_mid" scale="true" w="220"
+		h="4" texture="Bg_source_top.tga" global_color="true"/>
 
-	<!-- the bar: 1 px dark outline around x 9..143, y 19..27; the three zones sit inside it at
-	     y 20..26 and are placed by CFishingPresentation from the green band of the snapshot -->
-	<view type="bitmap" id="bar_back" posref="BL BL" x="9" y="19" w="134" h="8" scale="true"
+	<!-- the bar: 1 px dark outline around x 9..211, y 19..27 (FI-141: 202 px wide, was 134); the
+	     three zones sit inside it at y 20..26 and are placed by CFishingPresentation from the green
+	     band of the snapshot; the sizes below are only the pre-fight defaults -->
+	<view type="bitmap" id="bar_back" posref="BL BL" x="9" y="19" w="202" h="8" scale="true"
 		texture="blank.tga" color="28 24 18 255" global_color="false"/>
-	<view type="bitmap" id="fight_left" posref="BL BL" x="10" y="20" w="40" h="6" scale="true"
+	<view type="bitmap" id="fight_left" posref="BL BL" x="10" y="20" w="60" h="6" scale="true"
 		texture="blank.tga" color="176 74 74 255" global_color="false"/>
-	<view type="bitmap" id="fight_mid" posref="BL BL" x="50" y="20" w="40" h="6" scale="true"
+	<view type="bitmap" id="fight_mid" posref="BL BL" x="70" y="20" w="60" h="6" scale="true"
 		texture="blank.tga" color="65 192 65 255" global_color="false"/>
-	<view type="bitmap" id="fight_right" posref="BL BL" x="90" y="20" w="52" h="6" scale="true"
+	<view type="bitmap" id="fight_right" posref="BL BL" x="130" y="20" w="80" h="6" scale="true"
 		texture="blank.tga" color="176 74 74 255" global_color="false"/>
 
 	<!-- the fish marker: the design silhouette, drawn as 23 x 9 for a medium fish (rect =
@@ -67,7 +71,7 @@
 	     to red (thrashing), the edge following the body. Head right (sea side) by default, mirrored
 	     when the fish runs rod side; render layer 1 rides over the bar zones. x, size, mirror and the
 	     colours come from the snapshot -->
-	<view type="fishing_fish" id="fish" posref="BL BL" x="64" y="18" w="23" h="9"
+	<view type="fishing_fish" id="fish" posref="BL BL" x="99" y="18" w="23" h="9"
 		color="255 255 255 255" outline="58 58 58 255" global_color="false" render_layer="1"/>
 
 	<!-- state line between the bar and the bottom cap (y 6..18): the landed quality (FI-74);
