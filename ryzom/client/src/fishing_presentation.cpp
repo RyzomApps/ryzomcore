@@ -59,11 +59,11 @@ const float StrikeRingHoldSeconds = 1.0f;
 namespace {
 
 // Geometry of the fight bar in fishing_drill.xml. Keep in sync with the template: the bar outline
-// sits at x 13..167, the zones at x 14..166, y 39..45 (UI coords, y grows up). Tension 100 (line
+// sits at x 9..143, the zones at x 10..142, y 20..26 (UI coords, y grows up). Tension 100 (line
 // tight, snap risk) sits at the left end, 0 (slack line) at the right end, the same direction the
 // fish marker and the green band are drawn in.
-const sint32 BarOriginX = 14;
-const sint32 FightBarWidth = 152;
+const sint32 BarOriginX = 10;
+const sint32 FightBarWidth = 132;
 const sint32 FishMarkerWidth = 23; // the design fish silhouette is 22.5 px wide
 
 // Ripple and splash layers of the cast impact ride the water surface (same z bias as the spot ring).
@@ -112,21 +112,6 @@ CRGBA fishFillColor(float tiredness)
 	return CRGBA((uint8)(fresh.R + (sint32)(tired.R - fresh.R) * t),
 	    (uint8)(fresh.G + (sint32)(tired.G - fresh.G) * t),
 	    (uint8)(fresh.B + (sint32)(tired.B - fresh.B) * t), 255);
-}
-
-// Fight advice on the state line of the window (FI-91 position logic, design line under the bar).
-// FI-117: the strike cue text is not produced here - updateStrikeCue writes it from FISHING:BITE.
-std::string drillCue(const SFishingDrillSnapshot &s)
-{
-	if (s.TiredEnough)
-		return CI18N::get("uiFishingCueTired");
-	if (s.SnapWarning)
-		return CI18N::get("uiFishingCueSnap");
-	if (s.Tension > s.GreenHi)
-		return CI18N::get("uiFishingCueGive");
-	if (s.Tension < s.GreenLo)
-		return CI18N::get("uiFishingCueReel");
-	return CI18N::get("uiFishingCueHold");
 }
 
 } // namespace
@@ -244,7 +229,7 @@ bool CFishingPresentation::findWindow()
 
 void CFishingPresentation::setDrillControlsVisible(bool visible)
 {
-	// the plate, its frame, the title and the state line stay; only the fight bar comes and goes
+	// the panel and the title stay; only the fight bar comes and goes
 	CViewBitmap *const barViews[] = { _BarBack, _FightLeft, _FightMid, _FightRight };
 	for (size_t i = 0; i < sizeof(barViews) / sizeof(barViews[0]); ++i)
 	{
@@ -270,12 +255,9 @@ void CFishingPresentation::drawDrill()
 		_Title->setText(drillTitle(s.TitleClass));
 	}
 	if (_Cue != nullptr)
-	{
-		// the state line of the design: fight advice during the drill, the strike cue during the
-		// bite window (FI-117), the catch quality when landed (FI-74)
-		_Cue->setActive(true);
-		_Cue->setText(drillCue(s));
-	}
+		// Owner decision 2026-12-25: no fight advice text while the drill runs. The state line
+		// carries only the strike cue during the bite (FI-117) and the landed quality (FI-74).
+		_Cue->setActive(false);
 
 	// FI-91: the countdown is not drawn. The design has no timer and the drill ends on the server
 	// side (snap, slack, timeout); s.TimeLeftDs stays in the snapshot for the proof lines only.

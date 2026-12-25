@@ -18,13 +18,14 @@
 #define NL_FISHING_FISH_VIEW_H
 
 #include "nel/misc/types_nl.h"
-#include "nel/misc/color.h"
+#include "nel/misc/rgba.h"
+#include "nel/misc/triangle.h"
 #include "nel/gui/view_base.h"
 
 namespace NLGUI
 {
 	/**
-	 * FI-126: the fish marker of the fishing fight window (fishing_drill.xml), the silhouette of
+	 * FI-74: the fish marker of the fishing fight window (fishing_drill.xml), the silhouette of
 	 * the owner design projects/fishing/design/Fishing Fight Window.svg drawn as flat triangles.
 	 * There is no fish art for it and the marker has to read on top of the green safe band, so it
 	 * carries the design fill, the dark edge of the design and its eye. The view draws inside its
