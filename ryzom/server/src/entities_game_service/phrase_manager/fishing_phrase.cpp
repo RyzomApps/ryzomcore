@@ -61,7 +61,9 @@ extern CGenericXmlMsgHeaderManager GenericMsgManager;
  * Fishing tuning constants. Like the other skills the only server switch is the
  * system switch FishingEnabled (egs_variables.cpp); the gameplay values live here.
  */
-const float BiteMinDelaySeconds = 8.0f;
+// Owner 2026-12-25: the 8 s floor put every bite in the back half of the fixed cast bar, so bites
+// looked clustered near the cast end. The floor now covers the whole bar wait.
+const float BiteMinDelaySeconds = 2.0f;
 const float BiteMaxDelaySeconds = 20.0f;
 const float StrikeWindowSeconds = 2.5f; // FI-114 live tuning
 const float StrikeSlackSeconds = 0.3f;

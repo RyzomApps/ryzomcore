@@ -1505,6 +1505,21 @@ TEST(FishingBiteTiming, BiteOpensAtEachRolledDelay)
 	}
 }
 
+TEST(FishingBiteTiming, EveryBiteInsideTheBarRangeOpensBeforeTheBarCloses)
+{
+	// FI-121: the phrase arms the cast bar with BiteMaxTicks (the method's maximum bite delay) and
+	// rolls the delay inside it, so a promised bite always opens while the bar is still running.
+	// Owner 2026-12-25: with the old 8 s floor the rolls only filled the back half of the bar.
+	const SConfig config = makeConfig(15, 3); // BiteMaxTicks 10, bar budget 29
+	for (TGameCycle delay = 0; delay <= config.BiteMaxTicks; ++delay)
+	{
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, (sint32)delay));
+		EXPECT_EQ(EventBiteStarted, session.update(delay).Type);
+		EXPECT_LT(delay, waitClosedTicks(config));
+	}
+}
+
 TEST(FishingBiteTiming, WaitClosedTicksIsTheFixedBarBudget)
 {
 	// FI-121: the no-bite close cycle equals the phrase's fixed cast bar budget (FI-71), so the
