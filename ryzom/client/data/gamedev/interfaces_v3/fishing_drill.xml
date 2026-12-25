@@ -1,38 +1,48 @@
 <?xml version="1.0"?>
 <!-- Ryzom Core4 (workspace ryzom-translation-workspace) -->
-<!-- FI-74: fishing fight (drill) window, shown while a hooked fish is fought.
-     The plate is the non-modal in-scene panel style of forage_source in widgets.xml
-     (owner decision 2026-12-25): the 152 px caps Bg_source_top.tga (152 x 4) and
-     Bg_source_bot.tga (152 x 5) with the 152 x 7 body Bg_source_mid.tga stretched between
-     them, all global_color="true" so they take the UI theme like the forage window does.
-     The group is 152 wide so the caps keep their native art width.
-     Bar: outline x 9..143, y 19..27, zones x 10..142, y 20..26, colours #b04a4a / #41c041;
-     the fish marker is the custom view type fishing_fish (CFishingFishView,
-     ryzom/client/src/fishing_fish_view.cpp), 23 x 9, fill #65ff70, edge and eye #0d3a12.
-     Window coords are UI coords (y grows up) and the bar constants in
-     fishing_presentation.cpp are the numbers of this file.
-     CFishingPresentation moves the three zones and the fish from the FISHING:DRILL snapshot,
-     so the fish sits in the green band exactly while the reported tension is inside the
-     reported green window; it hides the bar outside the fight and writes the title and the
-     state line (no fight advice text during the drill, owner decision 2026-12-25).
-     Deployed loose in data/gamedev/interfaces_v3/, listed in client_default.cfg
-     XMLInterfaceFiles. The <tree node="fishing_drill" /> at the bottom registers the group
-     in the master group: only modal groups are added automatically, a plain group is parsed
-     and settable but never drawn without it (same as <tree node="loot" /> in harvest.xml). -->
+<!-- FI-74 fishing fight (drill) window, shown while a hooked fish is fought.
+     FI-145 (owner decision 2026-12-25): the panel is drawn in scene at the fishing spot, like the
+     forage window. The root group is type="in_scene" (CGroupInScene,
+     ryzom/client/src/interface_v3/group_in_scene.cpp) with the world-space window priority, so the
+     widget manager draws it through the camera frustum and z-sorts it with the scene
+     (nel/src/gui/widget_manager.cpp sortWorldSpaceGroup). CFishingPresentation sets its world
+     Position to the water of the strike spot every tick (fishing_presentation.cpp, updateWindowAnchor
+     with the group z bias FightWindowZBias); in_scene_offset_y lifts the plate above that point on
+     screen. A group in scene is only drawn while its anchor is farther than 1 m from the camera
+     (CGroupInScene::NearDrawClip) and it has no screen position while the anchor is behind the
+     camera, so the presentation keeps the group inactive in both cases.
+     The plate is the non-modal in-scene panel style of forage_source in widgets.xml: the 152 px
+     caps Bg_source_top.tga (152 x 4) and Bg_source_bot.tga (152 x 5) with the 152 x 7 body
+     Bg_source_mid.tga stretched between them, all global_color="true" so they take the UI theme like
+     the forage window does. The group is 152 wide so the caps keep their native art width.
+     Bar: outline x 9..143, y 19..27, zones x 10..142, y 20..26, colours #b04a4a / #41c041; the fish
+     marker is the custom view type fishing_fish (CFishingFishView,
+     ryzom/client/src/fishing_fish_view.cpp), 23 x 9 for a medium fish. FI-145: the marker itself
+     carries the classification the title text used to spell out - its size is the size class of the
+     fish (small 18 x 7, medium 23 x 9, big 30 x 12) and its colour runs white (calm) to red
+     (thrashing), so no classification text is written any more and the title line of the plate is
+     gone with it.
+     Window coords are UI coords (y grows up) and the bar constants in fishing_presentation.cpp are
+     the numbers of this file. CFishingPresentation moves the three zones and the fish from the
+     FISHING:DRILL snapshot, so the fish sits in the green band exactly while the reported tension is
+     inside the reported green window; it hides the bar outside the fight, anchors the panel at the
+     spot and writes the landed quality into the state line (no fight advice text during the drill,
+     owner decision 2026-12-25).
+     Deployed loose in data/gamedev/interfaces_v3/, listed in client_default.cfg XMLInterfaceFiles.
+     The <tree node="fishing_drill" /> at the bottom registers the group in the master group: only
+     modal groups are added automatically, a plain group is parsed and settable but never drawn
+     without it (same as <tree node="loot" /> in harvest.xml). As a world-space window of
+     ui:interface it also gets the per-frame position pass of the widget manager
+     (CGroupInScene::onFrameUpdateWindowPos), which is what keeps it pinned to the spot. -->
 <interface_config>
 
-<group id="fishing_drill" w="152" h="60" posref="BM BM" x="0" y="120" active="false"
-	global_color="false">
+<group id="fishing_drill" type="in_scene" w="152" h="46" posref="BM BM" x="0" y="0"
+	active="false" global_color="false" options="no_bordure" savable="false" movable="false"
+	right_button="false" use_cursor="false" win_priority="%win_priority_world_space"
+	in_scene_offset_x="0" in_scene_offset_y="34">
 
-	<!-- title line above the panel, as the forage_source window puts its Forage_Source line above
-	     the jauge panel, with the same theme colour rule (global_color="true", widgets.xml:129); it
-	     takes the group top and its own height above it: y 46..60. Written by CFishingPresentation:
-	     the fight classification, and the landed quality when the fight ends -->
-	<view type="text" id="title" posref="TC TC" x="0" y="0" fontsize="12" fontsize_coef="false"
-		shadow="true" color="255 255 255 255" global_color="true"/>
-
-	<!-- the panel, stacked from the group bottom like the forage_source jauge panel:
-	     5 px bottom cap, stretched body, 4 px top cap (plate occupies y 0..46) -->
+	<!-- the panel, stacked from the group bottom like the forage_source jauge panel: 5 px bottom
+	     cap, stretched body, 4 px top cap (the plate fills the group, y 0..46) -->
 	<view type="bitmap" id="back_bot" posref="BL BL" x="0" y="0" texture="Bg_source_bot.tga"
 		global_color="true"/>
 	<view type="bitmap" id="back_mid" posref="TL BL" posparent="back_bot" scale="true" w="152"
@@ -51,15 +61,17 @@
 	<view type="bitmap" id="fight_right" posref="BL BL" x="90" y="20" w="52" h="6" scale="true"
 		texture="blank.tga" color="176 74 74 255" global_color="false"/>
 
-	<!-- the fish marker: the 23 x 9 silhouette centred on the bar (rect = silhouette, the dark
-	     edge is drawn inside it). Head right (sea side) by default, mirrored when the fish runs
-	     rod side; render layer 1 rides over the bar zones. x, mirror and the tired colour come
-	     from CFishingPresentation -->
+	<!-- the fish marker: the design silhouette, drawn as 23 x 9 for a medium fish (rect =
+	     silhouette, the dark edge drawn inside it). FI-145: CFishingPresentation scales the rect by
+	     the size class of the snapshot about this design rect and blends the body from white (calm)
+	     to red (thrashing), the edge following the body. Head right (sea side) by default, mirrored
+	     when the fish runs rod side; render layer 1 rides over the bar zones. x, size, mirror and the
+	     colours come from the snapshot -->
 	<view type="fishing_fish" id="fish" posref="BL BL" x="64" y="18" w="23" h="9"
-		color="101 255 112 255" outline="13 58 18 255" global_color="false" render_layer="1"/>
+		color="255 255 255 255" outline="58 58 58 255" global_color="false" render_layer="1"/>
 
-	<!-- state line between the bar and the bottom cap (y 6..18): the strike cue during the bite
-	     (FI-117) and the landed quality (FI-74); hidden while the fight runs -->
+	<!-- state line between the bar and the bottom cap (y 6..18): the landed quality (FI-74);
+	     hidden while the fight runs -->
 	<view type="text" id="cue" posref="BM BM" x="0" y="6" fontsize="10" fontsize_coef="false"
 		shadow="true" color="255 255 255 255" global_color="false"/>
 </group>

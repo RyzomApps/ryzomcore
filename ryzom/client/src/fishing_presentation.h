@@ -27,7 +27,7 @@
 #include "nel/3d/u_particle_system_instance.h"
 
 namespace NLGUI {
-class CInterfaceGroup;
+class CGroupInScene;
 class CFishingFishView;
 class CViewBitmap;
 class CViewText;
@@ -39,6 +39,9 @@ class CViewText;
  * catch splash. It draws from CFishingDrillWindow state and from the accepted cast spot; it
  * simulates nothing itself. Called from the main loop tick (update) and from the cast impulse
  * handler (onCast). FX names and durations are constants in the implementation.
+ * FI-145 (owner decision 2026-12-25): the drill window is an in-scene panel anchored at the water
+ * of the strike spot, and the fish marker carries the fish size and state instead of the
+ * classification text.
  */
 class CFishingPresentation
 {
@@ -58,7 +61,8 @@ public:
 
 	/// FISHING:STRIKE (FI-117/FI-125): every outcome ends the bite window, silences the ripples
 	/// still running at the spot and hides the ring of the fight spot while the fight runs. No
-	/// strike FX is played at the spot.
+	/// strike FX is played at the spot. FI-145: the strike spot also becomes the anchor of the
+	/// in-scene fight panel.
 	void onStrike(float x, float y, bool hooked);
 
 	/// Main loop tick: redraw the drill window, play the cast impact, close and catch.
@@ -68,16 +72,21 @@ private:
 	/// Fetch the UI elements of fishing_drill.xml once; false while the window is not loaded.
 	bool findWindow();
 
-	/// Draw one interpolated drill snapshot into the window (title, bar zones, fish marker).
+	/// Draw one interpolated drill snapshot into the window (bar zones, fish marker position, size
+	/// and colour). FI-145: the marker size is the size class, its colour the state of the fight.
 	void drawDrill();
 
 	/// Show or hide the fight bar (outline, zones, fish marker); the landed catch display keeps the
-	/// panel, the title and the state line but drops the bar.
+	/// plate and the state line but drops the bar.
 	void setDrillControlsVisible(bool visible);
 
 	/// Open the window on the first drill snapshot of a fight, close it when the fight state ends;
 	/// write the proof lines. FI-130: the bite and a direct-landing catch never open it.
 	void updateWindowVisibility();
+
+	/// FI-145: pin the in-scene panel to the water of the fight spot while it is shown. The group
+	/// recomputes its own screen position each frame (CGroupInScene::onFrameUpdateWindowPos).
+	void updateWindowAnchor();
 
 	/// FI-117/FI-130: track the bite window of the strike cue. The cue itself is the non-window
 	/// path (the FISHING_BITE system chat line, the bite ripple and the bite sound); this pass only
@@ -110,9 +119,9 @@ private:
 	/// FI-125: restore the ring right away (a new cast starts a new fight at a spot).
 	void releaseSpotRing();
 
-	// UI elements, null until fishing_drill.xml is loaded
-	NLGUI::CInterfaceGroup *_Window;
-	NLGUI::CViewText *_Title;
+	// UI elements, null until fishing_drill.xml is loaded. The window is the in-scene root group of
+	// the template (FI-145): its world Position is what places the panel at the spot.
+	NLGUI::CGroupInScene *_Window;
 	NLGUI::CViewText *_Cue;
 	NLGUI::CViewBitmap *_BarBack;
 	NLGUI::CViewBitmap *_FightLeft;
@@ -128,6 +137,11 @@ private:
 	bool _TravelWaterZKnown;
 	float _TravelElapsed;
 	bool _CastSpotKnown; // a cast spot was accepted: the landed splash uses it
+
+	// FI-145: the water of the accepted strike, the anchor of the in-scene fight panel
+	NLMISC::CVector _FightSpot;
+	bool _FightSpotKnown;
+	bool _AnchorLogged; // the anchor proof line is written once per fight
 
 	// FI-125: one-shot spot FX that can still be running when a strike arrives (FXMngr owns them)
 	NL3D::UParticleSystemInstance _CastSplashFx; // cast splash burst
