@@ -101,7 +101,8 @@ const float DrillRunRate = 6.0f;
 const float DrillSulkRate = 6.0f;
 const float DrillTiredPerSecond = 4.0f;
 const float DrillTiredEnough = 100.0f;
-const float DrillGreenStart = 15.0f;
+// FI-140 (owner 2026-12-25): wider start band; drillGreenHalfWidth grows it with tiredness.
+const float DrillGreenStart = 22.0f;
 const sint32 DrillSnapTension = 100;
 const sint32 DrillSlackTension = 5;
 const float DrillSlackGraceSeconds = 5.0f;
