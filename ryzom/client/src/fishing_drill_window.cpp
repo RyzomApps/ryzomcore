@@ -21,6 +21,8 @@
 #include "stdpch.h"
 #include "fishing_drill_window.h"
 
+#include "game_share/fishing.h"
+
 /*
  * Timing of the drill window: close after 5 s without a snapshot, interpolate the gauges over
  * 0.5 s, and keep a landed result on screen for 4 s.
@@ -212,13 +214,14 @@ void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse)
 		// FI-90/FI-102: timeLeftDs is the mandatory trailing field in the current protocol.
 		uint16 timeLeftDs = 0;
 		impulse.serial(timeLeftDs);
-		if (timeLeftDs > 6000)
+		if (timeLeftDs > FISHING::DrillTimeLeftDsMax)
 		{
 			nlwarning("<impulseFishingDrillFx> rejected DRILL snapshot: timeLeftDs %u out of range", (uint32)timeLeftDs);
 			return;
 		}
 
-		if (tension > 1000 || tiredness > 1000 || greenLo > 1000 || greenHi > 1000 || greenHi < greenLo || titleClass > 8)
+		if (tension > FISHING::DrillGaugeX10Max || tiredness > FISHING::DrillGaugeX10Max || greenLo > FISHING::DrillGaugeX10Max
+		    || greenHi > FISHING::DrillGaugeX10Max || greenHi < greenLo || titleClass > FISHING::MaxTitleClass)
 		{
 			nlwarning("<impulseFishingDrillFx> rejected DRILL snapshot: field out of range (tension %u, tiredness %u, green %u..%u, title %u)",
 			    (uint32)tension, (uint32)tiredness, (uint32)greenLo, (uint32)greenHi, (uint32)titleClass);
@@ -226,10 +229,10 @@ void impulseFishingDrillFx(NLMISC::CBitMemStream &impulse)
 		}
 
 		SFishingDrillSnapshot snapshot;
-		snapshot.Tension = (float)tension / 10.0f;
-		snapshot.Tiredness = (float)tiredness / 10.0f;
-		snapshot.GreenLo = (float)greenLo / 10.0f;
-		snapshot.GreenHi = (float)greenHi / 10.0f;
+		snapshot.Tension = FISHING::drillGaugeFromX10(tension);
+		snapshot.Tiredness = FISHING::drillGaugeFromX10(tiredness);
+		snapshot.GreenLo = FISHING::drillGaugeFromX10(greenLo);
+		snapshot.GreenHi = FISHING::drillGaugeFromX10(greenHi);
 		snapshot.TimeLeftDs = timeLeftDs;
 		snapshot.TitleClass = titleClass;
 		snapshot.TiredEnough = (flags & 1) != 0;
@@ -260,7 +263,7 @@ void impulseFishingLandedFx(NLMISC::CBitMemStream &impulse)
 		impulse.serial(titleClass);
 
 		// untrusted body: the server clamps quality to 1..250 and the title class to 0..8
-		if (quality < 1 || quality > 250 || titleClass > 8)
+		if (quality < FISHING::MinCatchQuality || quality > FISHING::MaxCatchQuality || titleClass > FISHING::MaxTitleClass)
 			return;
 
 		nlinfo("FI-74: landed proof - catch quality %u, fish title class %u",

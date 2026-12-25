@@ -109,13 +109,13 @@ TEST(FishingSpotDef, RadiusDefaultAndClamp)
 	EXPECT_FLOAT_EQ(100.0f, spot.Radius);
 }
 
-// FI-59: optional region field of a spot definition.
+// FI-59: required region field of a spot definition.
 
-TEST(FishingSpotDef, RegionDefaultsToDesert)
+TEST(FishingSpotDef, MissingRegionRefused)
 {
 	SSpotDef spot;
-	ASSERT_TRUE(parse("s", "l.loot", 0.0, 0.0, "7.0", "5", "60", "", spot));
-	EXPECT_EQ(SpotRegionDesert, spot.Region);
+	EXPECT_FALSE(parse("s", "l.loot", 0.0, 0.0, "7.0", "5", "60", "", spot));
+	EXPECT_NE("", errorOf("7.0", "5", "60", ""));
 }
 
 TEST(FishingSpotDef, RegionParsesEachName)

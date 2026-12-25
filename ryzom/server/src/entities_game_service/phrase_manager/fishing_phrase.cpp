@@ -78,7 +78,7 @@ const float NoBiteXpFactor = 1.0f;
 const float LostXpFactor = 1.0f;
 const float FocusDrainSeconds = 40.0f;
 const float FocusRefundRatio = 0.25f;
-const string MethodProfiles = "float:1.0:1.0:1.0:1.0:0;bottom:1.25:1.3:0.85:1.25:15;lure:1.5:0.7:0.75:1.15:0";
+const string MethodProfiles = "float:1.0:1.0:1.0:0;bottom:1.25:1.3:0.85:15;lure:1.5:0.7:0.75:0";
 const string ChumFamilies = "246;247;248;249;259;261;262;263-276;287-294;433-452";
 const float ChumBiteBonus = 0.2f;
 const float ChumQualityBonus = 25.0f;
@@ -90,10 +90,10 @@ const float FightXpFactor = 7.0f;
 const float FightRodWearPerPull = 0.1f;
 // FI-128: default pulls of a species without a profile entry; pulls=0 lands the fish directly.
 const sint32 DefaultFightPulls = 2;
-// Per-species fight shape: sheet:pulls:windowSeconds:maxMissed:xpFactor[:weightGrams] entries
-// separated by ';'. Empty = all species use the defaults above.
+// Per-species fight shape: sheet:pulls:windowSeconds:xpFactor:weightGrams entries separated by
+// ';'. Empty = all species use the defaults above.
 CVariable<string> FishingFightProfiles("egs", "FishingFightProfiles",
-    "Fishing: per-species fight overrides as 'sheet:pulls:windowSeconds:maxMissed:xpFactor[:weightGrams]' entries separated by ';'",
+    "Fishing: per-species fight overrides as 'sheet:pulls:windowSeconds:xpFactor:weightGrams' entries separated by ';'",
     string(), 0, true);
 const float DrillTensionStart = 50.0f;
 const float DrillDartSeconds = 2.0f;
@@ -110,11 +110,6 @@ const float DrillTimeLimitSeconds = 120.0f;
 const sint32 DrillImpulseTicks = 5;
 
 namespace {
-TGameCycle ticksFromSeconds(float seconds)
-{
-	return (TGameCycle)(seconds * 10.0f + 0.5f);
-}
-
 // Clamp a skill-report factor to lo..hi; NaN takes lo.
 float clampedFloat(float value, float lo, float hi)
 {
@@ -149,30 +144,20 @@ uint8 extractionLevel(sint32 skillValue)
 	return (uint8)(std::min((sint32)(skillValue * 15 / 250), (sint32)14) + 1);
 }
 
-// The bite impulse of msg.xml (FISHING:BITE): the spot position in millimetres, so that the client
-// plays the ripple where the fish took the bait. A client whose msg.xml has no FISHING branch logs
-// one "no valid sequence found" per bite and does nothing else.
-void sendBiteFx(const CCharacter *player, const CFishingSpot *spot)
+// Start a fishing FX impulse with its msg.xml name; logs and returns false when the name is missing.
+bool pushFishingName(CBitMemStream &bms, const char *msgName, const char *context)
 {
-	if (player == NULL || spot == NULL)
-		return;
+	if (GenericMsgManager.pushNameToStream(msgName, bms))
+		return true;
+	nlwarning("%s msg name %s not found", context, msgName);
+	return false;
+}
 
-	CBitMemStream bms;
-	if (!GenericMsgManager.pushNameToStream("FISHING:BITE", bms))
-	{
-		nlwarning("<CFishingPhrase::onSessionEvent> msg name FISHING:BITE not found");
-		return;
-	}
-	sint32 x = (sint32)(spot->pos().x * 1000.0f);
-	sint32 y = (sint32)(spot->pos().y * 1000.0f);
-	bms.serial(x);
-	bms.serial(y);
-
-	CEntityId id = player->getId();
-	NLNET::CMessage msgout("IMPULSION_ID");
-	msgout.serial(id);
-	msgout.serialBufferWithSize((uint8 *)bms.buffer(), bms.length());
-	NLNET::CUnifiedNetwork::getInstance()->send(NLNET::TServiceId(id.getDynamicId()), msgout);
+// Spot position of a fishing FX impulse (msg.xml CAST/BITE/STRIKE fields): millimetres.
+void serialSpotMm(CBitMemStream &bms, const CFishingSpot *spot)
+{
+	bms.serial(FISHING::spotPositionMm(spot->pos().x));
+	bms.serial(FISHING::spotPositionMm(spot->pos().y));
 }
 
 // FI-73: send a fully built fishing FX impulse stream (name already pushed, fields serialized
@@ -190,22 +175,42 @@ void sendFishingFx(const CCharacter *player, const CBitMemStream &bms)
 	NLNET::CUnifiedNetwork::getInstance()->send(NLNET::TServiceId(id.getDynamicId()), msgout);
 }
 
+// The bite impulse of msg.xml (FISHING:BITE): the spot position in millimetres, so that the client
+// plays the ripple where the fish took the bait.
+void sendBiteFx(const CCharacter *player, const CFishingSpot *spot)
+{
+	if (player == NULL || spot == NULL)
+		return;
+
+	CBitMemStream bms;
+	if (!pushFishingName(bms, "FISHING:BITE", "<CFishingPhrase::onSessionEvent>"))
+		return;
+	serialSpotMm(bms, spot);
+	sendFishingFx(player, bms);
+}
+
+// Player world position in metres from the mirror state (stored in millimetres).
+CVector2f playerPosition(const CEntityState &state)
+{
+	return CVector2f((float)state.X / 1000.0f, (float)state.Y / 1000.0f);
+}
+
 FISHING::SConfig buildSessionConfig(const FISHING::SMethodProfile &profile)
 {
 	FISHING::SConfig config;
 	// FI-58: the method window factor scales the bite strike window and the drill fight window.
-	config.StrikeWindow = FISHING::scaleByMethodFactor(ticksFromSeconds(StrikeWindowSeconds), profile.WindowFactor);
-	config.StrikeSlack = ticksFromSeconds(StrikeSlackSeconds);
-	config.MaxDuration = ticksFromSeconds(MaxDurationSeconds);
+	config.StrikeWindow = FISHING::scaleByMethodFactor(FISHING::ticksFromSeconds(StrikeWindowSeconds), profile.WindowFactor);
+	config.StrikeSlack = FISHING::ticksFromSeconds(StrikeSlackSeconds);
+	config.MaxDuration = FISHING::ticksFromSeconds(MaxDurationSeconds);
 
-	config.FightWindow = FISHING::scaleByMethodFactor(ticksFromSeconds(FightWindowSeconds), profile.WindowFactor);
-	config.FightRestDelay = ticksFromSeconds(FightRestDelaySeconds);
+	config.FightWindow = FISHING::scaleByMethodFactor(FISHING::ticksFromSeconds(FightWindowSeconds), profile.WindowFactor);
+	config.FightRestDelay = FISHING::ticksFromSeconds(FightRestDelaySeconds);
 	config.FightWear = FightRodWearPerPull;
 	config.FightPulls = DefaultFightPulls;
 
 	// FI-73: tension drill values.
 	config.DrillTensionStart = DrillTensionStart;
-	config.DrillDartTicks = ticksFromSeconds(DrillDartSeconds);
+	config.DrillDartTicks = FISHING::ticksFromSeconds(DrillDartSeconds);
 	config.DrillRunRate = DrillRunRate;
 	config.DrillSulkRate = DrillSulkRate;
 	config.DrillTiredRate = DrillTiredPerSecond;
@@ -213,10 +218,10 @@ FISHING::SConfig buildSessionConfig(const FISHING::SMethodProfile &profile)
 	config.DrillGreenHalfWidth = DrillGreenStart;
 	config.DrillSnapTension = DrillSnapTension;
 	config.DrillSlackTension = DrillSlackTension;
-	config.DrillSlackGrace = ticksFromSeconds(DrillSlackGraceSeconds);
+	config.DrillSlackGrace = FISHING::ticksFromSeconds(DrillSlackGraceSeconds);
 	// FI-90: one short stroke bar per accepted click and the hard drill deadline.
-	config.DrillActionTicks = ticksFromSeconds(DrillActionSeconds);
-	config.DrillTimeLimitTicks = ticksFromSeconds(DrillTimeLimitSeconds);
+	config.DrillActionTicks = FISHING::ticksFromSeconds(DrillActionSeconds);
+	config.DrillTimeLimitTicks = FISHING::ticksFromSeconds(DrillTimeLimitSeconds);
 	return config;
 }
 
@@ -234,15 +239,15 @@ struct SFightProfile
 SFightProfile defaultFightProfile()
 {
 	SFightProfile profile;
-	profile.Window = ticksFromSeconds(FightWindowSeconds);
+	profile.Window = FISHING::ticksFromSeconds(FightWindowSeconds);
 	profile.XpFactor = FightXpFactor;
-	profile.WeightGrams = 0; // 0 when the species entry carries none: the title falls back to the sheet
+	profile.WeightGrams = 0;
 	profile.Pulls = DefaultFightPulls;
 	return profile;
 }
 
-// Per-species override lookup in 'sheet:pulls:windowSeconds:maxMissed:xpFactor[:weightGrams]'
-// entries separated by ';' (FISHING::parseFightProfileEntry parses and clamps the fields).
+// Per-species override lookup in 'sheet:pulls:windowSeconds:xpFactor:weightGrams' entries
+// separated by ';' (FISHING::parseFightProfileEntry parses and clamps the fields).
 // Malformed entries are skipped with a warning; an empty list means "all defaults".
 bool fightProfileForSheet(const string &list, const CSheetId &sheet, SFightProfile &out)
 {
@@ -260,7 +265,7 @@ bool fightProfileForSheet(const string &list, const CSheetId &sheet, SFightProfi
 		if (!FISHING::parseFightProfileEntry(token, parsed))
 		{
 			nlwarning("<CFishingPhrase> FishingFightProfiles entry '%s' is malformed (want "
-			          "sheet:pulls:window:maxMissed:xp[:weightGrams])",
+			          "sheet:pulls:window:xp:weightGrams)",
 			    token.c_str());
 			continue;
 		}
@@ -295,6 +300,18 @@ CSheetId firstFishSheet(const CStaticLootSet &lootSet)
 // FI-80: outcome byte of msg.xml FISHING:STRIKE (client fishing_strike_fx.cpp).
 const uint8 StrikeOutcomeHooked = 0;
 const uint8 StrikeOutcomeSpooked = 1;
+
+// Bait and chum share the raw-material rule: stack > 0, RAW_MATERIAL with an mp family on the
+// allowlist.
+bool isAcceptableRawMaterial(const CGameItemPtr &item, const string &allowlist)
+{
+	if (item == 0 || item->getStackSize() == 0)
+		return false;
+	const CStaticItem *staticItem = CSheets::getForm(item->getSheetId());
+	if (staticItem == 0 || staticItem->Family != ITEMFAMILY::RAW_MATERIAL || staticItem->Mp == 0)
+		return false;
+	return FISHING::mpFamilyAllowed(allowlist, (uint32)staticItem->Mp->Family);
+}
 }
 
 namespace FISHING {
@@ -309,27 +326,15 @@ bool isAcceptableRod(const CGameItemPtr &item)
 
 bool isAcceptableBait(const CGameItemPtr &item)
 {
-	if (item == 0 || item->getStackSize() == 0)
-		return false;
 	// FI-48: a raw material is bait only when its mp family is on the bait allowlist.
 	// Wood, bark, amber, blood, dried or dead variants and any unknown family are refused.
-	const CSheetId sheet = item->getSheetId();
-	const CStaticItem *staticItem = CSheets::getForm(sheet);
-	if (staticItem == 0 || staticItem->Family != ITEMFAMILY::RAW_MATERIAL || staticItem->Mp == 0)
-		return false;
-	return FISHING::mpFamilyAllowed(BaitFamilies, (uint32)staticItem->Mp->Family);
+	return isAcceptableRawMaterial(item, BaitFamilies);
 }
 
 bool isAcceptableChum(const CGameItemPtr &item)
 {
-	// FI-57: same shape as the bait rule but its own allowlist (bait families plus blood): a raw
-	// material is chum only when its mp family is on the chum allowlist.
-	if (item == 0 || item->getStackSize() == 0)
-		return false;
-	const CStaticItem *staticItem = CSheets::getForm(item->getSheetId());
-	if (staticItem == 0 || staticItem->Family != ITEMFAMILY::RAW_MATERIAL || staticItem->Mp == 0)
-		return false;
-	return FISHING::mpFamilyAllowed(ChumFamilies, (uint32)staticItem->Mp->Family);
+	// FI-57: the bait rule with its own allowlist (bait families plus blood).
+	return isAcceptableRawMaterial(item, ChumFamilies);
 }
 }
 
@@ -414,7 +419,6 @@ void CFishingPhrase::resetBuildState()
 	_Method = FISHING::MethodFloat;
 	_MethodProfile = FISHING::SMethodProfile();
 	// FI-73: drill impulse and STA weight-factor state belong to one clicked stanza / one fight.
-	_FightFishSheet = NLMISC::CSheetId::Unknown;
 	_FightWeightGrams = 0;
 	_StaWeightFactor = 0.0f;
 	_StaWeightConst = 0;
@@ -779,8 +783,7 @@ bool CFishingPhrase::validate()
 		return false;
 	}
 
-	const CEntityState &state = player->getState();
-	const CVector2f playerPos((float)state.X / 1000.0f, (float)state.Y / 1000.0f);
+	const CVector2f playerPos = playerPosition(player->getState());
 	if (!spot->isInRange(playerPos, RangeMeters))
 	{
 		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_TOO_FAR");
@@ -839,8 +842,8 @@ void CFishingPhrase::execute()
 
 	// FI-58: the method profile scales the rolled bite delay and the session windows.
 	const float delayFactor = _MethodProfile.BiteDelayFactor;
-	const TGameCycle minBite = FISHING::scaleByMethodFactor(ticksFromSeconds(BiteMinDelaySeconds), delayFactor);
-	const TGameCycle maxBite = FISHING::scaleByMethodFactor(ticksFromSeconds(BiteMaxDelaySeconds), delayFactor);
+	const TGameCycle minBite = FISHING::scaleByMethodFactor(FISHING::ticksFromSeconds(BiteMinDelaySeconds), delayFactor);
+	const TGameCycle maxBite = FISHING::scaleByMethodFactor(FISHING::ticksFromSeconds(BiteMaxDelaySeconds), delayFactor);
 	const TGameCycle biteDelay = minBite + (TGameCycle)RandomGenerator.rand((uint32)(maxBite - minBite));
 	FISHING::SConfig config = buildSessionConfig(_MethodProfile);
 	config.FightDartSeed = RandomGenerator.rand(); // FI-73: dart rolls of this session start here
@@ -871,8 +874,6 @@ void CFishingPhrase::execute()
 		if (lootSet != NULL)
 		{
 			const CSheetId fishSheet = firstFishSheet(*lootSet);
-			// FI-73: the species of the fight drives the DRILL and LANDED title class.
-			_FightFishSheet = fishSheet;
 			SFightProfile profile = defaultFightProfile();
 			fightProfileForSheet(FishingFightProfiles.get(), fishSheet, profile);
 			config.FightWindow = profile.Window;
@@ -892,9 +893,7 @@ void CFishingPhrase::execute()
 	// the drill hard deadline too, so the phrase deadline stays strictly after the session expiry
 	// and the validate() guard is only a last-resort safety net.
 	const NLMISC::TGameCycle drillBudget = std::max(FISHING::fightBudgetTicks(config), config.DrillTimeLimitTicks);
-	NLMISC::TGameCycle waitBudget = FISHING::saturatingTickAdd(biteDelay, config.StrikeWindow);
-	waitBudget = FISHING::saturatingTickAdd(waitBudget, config.StrikeSlack);
-	waitBudget = FISHING::saturatingTickAdd(waitBudget, 1);
+	const NLMISC::TGameCycle waitBudget = FISHING::castWaitBudgetTicks(biteDelay, config);
 	const NLMISC::TGameCycle sessionBudget = FISHING::saturatingTickAdd(waitBudget, drillBudget);
 	_ExecutionEndDate = FISHING::saturatingTickAdd(FISHING::saturatingTickAdd(time, std::max(config.MaxDuration, sessionBudget)), 10);
 
@@ -947,7 +946,7 @@ void CFishingPhrase::executeChum(CCharacter *player)
 	const TGameCycle now = CTickEventHandler::getGameCycle();
 	CGameItemPtr chum = player->getItem(INVENTORIES::handling, INVENTORIES::left);
 	const uint16 power = chumPowerForItem(chum);
-	const TGameCycle duration = ticksFromSeconds(ChumDurationSeconds);
+	const TGameCycle duration = FISHING::ticksFromSeconds(ChumDurationSeconds);
 	if (!spot->applyChum(power, duration, now))
 	{
 		// An equal or stronger chum became active since validate(): refuse without consuming.
@@ -977,7 +976,7 @@ void CFishingPhrase::executeChum(CCharacter *player)
 	// EXTRACTING animation; update() ends the phrase after it. The prospection fields stay
 	// zero (the CBehaviour constructor clears Data) so the client FX has no range or level.
 	_ChumExecuted = true;
-	_ExecutionEndDate = FISHING::saturatingTickAdd(now, ticksFromSeconds(2.0f));
+	_ExecutionEndDate = FISHING::saturatingTickAdd(now, FISHING::ticksFromSeconds(2.0f));
 	player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, _ExecutionEndDate);
 	player->staticActionInProgress(true, STATIC_ACT_TYPES::Forage);
 	MBEHAV::CBehaviour behav(MBEHAV::PROSPECTING);
@@ -1022,8 +1021,7 @@ bool CFishingPhrase::sessionPreconditionsHold(CCharacter *player, CFishingSpot *
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NEED_ROD");
 		return false;
 	}
-	const CEntityState &state = player->getState();
-	const CVector2f playerPos((float)state.X / 1000.0f, (float)state.Y / 1000.0f);
+	const CVector2f playerPos = playerPosition(player->getState());
 	if (!spot->isInRange(playerPos, RangeMeters + 1.0f))
 	{
 		if (announce)
@@ -1221,15 +1219,9 @@ void CFishingPhrase::sendCastFx(CCharacter *player)
 		return;
 
 	CBitMemStream bms;
-	if (!GenericMsgManager.pushNameToStream("FISHING:CAST", bms))
-	{
-		nlwarning("<CFishingPhrase::sendCastFx> msg name FISHING:CAST not found");
+	if (!pushFishingName(bms, "FISHING:CAST", "<CFishingPhrase::sendCastFx>"))
 		return;
-	}
-	sint32 x = (sint32)(spot->pos().x * 1000.0f);
-	sint32 y = (sint32)(spot->pos().y * 1000.0f);
-	bms.serial(x);
-	bms.serial(y);
+	serialSpotMm(bms, spot);
 	uint8 method = (uint8)_Method;
 	bms.serial(method);
 	sendFishingFx(player, bms);
@@ -1245,15 +1237,9 @@ void CFishingPhrase::sendStrikeFx(CCharacter *player, const CFishingSpot *spot, 
 		return;
 
 	CBitMemStream bms;
-	if (!GenericMsgManager.pushNameToStream("FISHING:STRIKE", bms))
-	{
-		nlwarning("<CFishingPhrase::sendStrikeFx> msg name FISHING:STRIKE not found");
+	if (!pushFishingName(bms, "FISHING:STRIKE", "<CFishingPhrase::sendStrikeFx>"))
 		return;
-	}
-	sint32 x = (sint32)(spot->pos().x * 1000.0f);
-	sint32 y = (sint32)(spot->pos().y * 1000.0f);
-	bms.serial(x);
-	bms.serial(y);
+	serialSpotMm(bms, spot);
 	bms.serial(outcome);
 	sendFishingFx(player, bms);
 }
@@ -1273,19 +1259,16 @@ void CFishingPhrase::sendDrillImpulse(CCharacter *player, bool finalSnapshot, bo
 		return;
 
 	CBitMemStream bms;
-	if (!GenericMsgManager.pushNameToStream("FISHING:DRILL", bms))
-	{
-		nlwarning("<CFishingPhrase::sendDrillImpulse> msg name FISHING:DRILL not found");
+	if (!pushFishingName(bms, "FISHING:DRILL", "<CFishingPhrase::sendDrillImpulse>"))
 		return;
-	}
 
 	float lo = 0.0f;
 	float hi = 0.0f;
 	_Session.greenBand(lo, hi);
-	uint16 tension = (uint16)std::min(std::max(_Session.tension() * 10.0f, 0.0f), 1000.0f);
-	uint16 tiredness = (uint16)std::min(std::max(_Session.tiredness() * 10.0f, 0.0f), 1000.0f);
-	uint16 greenLo = (uint16)std::min(std::max(lo * 10.0f, 0.0f), 1000.0f);
-	uint16 greenHi = (uint16)std::min(std::max(hi * 10.0f, 0.0f), 1000.0f);
+	const uint16 tension = FISHING::drillGaugeX10(_Session.tension());
+	const uint16 tiredness = FISHING::drillGaugeX10(_Session.tiredness());
+	const uint16 greenLo = FISHING::drillGaugeX10(lo);
+	const uint16 greenHi = FISHING::drillGaugeX10(hi);
 	uint8 flags = 0;
 	if (_Session.tiredEnough())
 		flags |= 1;
@@ -1297,9 +1280,9 @@ void CFishingPhrase::sendDrillImpulse(CCharacter *player, bool finalSnapshot, bo
 		flags |= 8;
 	if (fightEndedWithoutCatch)
 		flags |= 16;
-	uint8 titleClass = titleClassForCatch(_FightFishSheet);
-	// FI-90: tenths of a second left on the drill deadline; drillTimeLeftDs saturates at 6000,
-	// which stands for a drill without a limit (msg.xml FISHING:DRILL, client agrees on 6000).
+	uint8 titleClass = titleClassForCatch();
+	// FI-90: tenths of a second left on the drill deadline; drillTimeLeftDs saturates at
+	// DrillTimeLeftDsMax, which stands for a drill without a limit.
 	uint16 timeLeftDs = _Session.drillTimeLeftDs(CTickEventHandler::getGameCycle());
 
 	bms.serial(tension);
@@ -1316,19 +1299,16 @@ void CFishingPhrase::sendDrillImpulse(CCharacter *player, bool finalSnapshot, bo
 }
 
 // FI-73: msg.xml FISHING:LANDED - catch quality (1..250) and the fish title class.
-void CFishingPhrase::sendLandedFx(CCharacter *player, const NLMISC::CSheetId &fishSheet, sint32 quality)
+void CFishingPhrase::sendLandedFx(CCharacter *player, sint32 quality)
 {
 	if (player == NULL)
 		return;
 
 	CBitMemStream bms;
-	if (!GenericMsgManager.pushNameToStream("FISHING:LANDED", bms))
-	{
-		nlwarning("<CFishingPhrase::sendLandedFx> msg name FISHING:LANDED not found");
+	if (!pushFishingName(bms, "FISHING:LANDED", "<CFishingPhrase::sendLandedFx>"))
 		return;
-	}
-	uint16 q = (uint16)std::min(std::max(quality, (sint32)1), (sint32)250);
-	uint8 titleClass = titleClassForCatch(fishSheet);
+	uint16 q = FISHING::capCatchQuality(quality, 0);
+	uint8 titleClass = titleClassForCatch();
 	bms.serial(q);
 	bms.serial(titleClass);
 	sendFishingFx(player, bms);
@@ -1337,21 +1317,14 @@ void CFishingPhrase::sendLandedFx(CCharacter *player, const NLMISC::CSheetId &fi
 /*
  * FI-73: fish title class 0..8 for the FX impulses (the client shows it as 'size x behaviour').
  * FI-123: the size class comes from the species profile weight in grams of the armed fight
- * (FishingFightProfiles weightGrams), falling back to the fish sheet weight when the species entry
- * carries none (< 200 g small, 200..399 g medium, >= 400 g big); the behaviour class comes from the
- * species fight window in ticks (a tight window is a quick fish). Both mappings are the pure
- * FISHING::titleSizeForWeightGrams / FISHING::titleBehaviourForWindowTicks helpers.
+ * (FishingFightProfiles weightGrams) (< 200 g small, 200..399 g medium, >= 400 g big); the
+ * behaviour class comes from the species fight window in ticks (a tight window is a quick fish).
+ * Both mappings are the pure FISHING::titleSizeForWeightGrams /
+ * FISHING::titleBehaviourForWindowTicks helpers.
  */
-uint8 CFishingPhrase::titleClassForCatch(const NLMISC::CSheetId &fishSheet) const
+uint8 CFishingPhrase::titleClassForCatch() const
 {
-	uint32 weightGrams = _FightWeightGrams;
-	if (weightGrams == 0)
-	{
-		const CStaticItem *form = (fishSheet != NLMISC::CSheetId::Unknown) ? CSheets::getForm(fishSheet) : NULL;
-		if (form != NULL && form->Weight > 0)
-			weightGrams = (uint32)form->Weight;
-	}
-	return FISHING::fishTitleClass(weightGrams, _FightConfig.FightWindow);
+	return FISHING::fishTitleClass(_FightWeightGrams, _FightConfig.FightWindow);
 }
 
 /*
@@ -1508,12 +1481,9 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 		break;
 
 	case FISHING::EventDrillTiredReached:
-		_DrillStarted = true;
-		sendDrillImpulse(player, false);
-		break;
-
 	case FISHING::EventDrillStrokeCompleted:
-		// FI-90: the stroke bar ended and the tension step applied; send the fresh snapshot.
+		// FI-90: the fish tired or the stroke bar ended and its step applied; send the fresh snapshot.
+		_DrillStarted = true;
 		sendDrillImpulse(player, false);
 		break;
 
@@ -1766,7 +1736,7 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 	refundCastFocus(player);
 
 	// FI-73: the LANDED impulse carries the quality of the first granted fish and its title class.
-	sendLandedFx(player, landedFish[0].first, landedFish[0].second);
+	sendLandedFx(player, landedFish[0].second);
 
 	// The achievements: one count per fish landed, a flag per species, the best quality ever landed.
 	for (uint i = 0; i < landedFish.size(); ++i)

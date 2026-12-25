@@ -110,7 +110,7 @@ private:
 	/// FI-57: spot-wide chum buff (power and absolute end cycle), expired in update().
 	FISHING::SChumState _Chum;
 
-	/// FI-59: region of the spot; an empty primitive region property defaults to desert.
+	/// FI-59: region of the spot; an empty or unknown primitive region property is refused.
 	FISHING::ESpotRegion _Region;
 };
 

@@ -53,8 +53,7 @@ public:
 	/// Z at which the fish of a fishing spot are drawn, from the water surface height.
 	static float fishZ(float waterHeight);
 
-	/// Display name of a fishing spot: the mpFishingSpot phrase, or the regular source
-	/// name while that phrase is not deployed (CI18N::get returns a "<NotExist:...>" marker).
+	/// Display name of a fishing spot (mpFishingSpot phrase).
 	static std::string spotName();
 
 	/// Create or move the ripple ring of a visible fishing spot at the water surface.
@@ -78,6 +77,10 @@ public:
 	bool surfaceZNear(float x, float y, float &waterHeight);
 
 private:
+	/// Nearest ring to a world position (metres). 'includeSuppressed' also searches the rings
+	/// hidden by a strike; returns false when no ring is within the search radius.
+	bool nearestRing(float x, float y, bool includeSuppressed, const CEntityCL *&entity, NLMISC::CVector &position);
+
 	/// Water surface height at the position of an entity, false when the entity is not on water.
 	static bool waterHeightAt(const CEntityCL *entity, float &waterHeight);
 

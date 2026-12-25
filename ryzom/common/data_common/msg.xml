@@ -1,5 +1,5 @@
 <client_messages_description>
-  <!-- deployed_signature content="63c9e3f97459211ec080c0d56a61d0bd" md5="96dcbcda3d5c5b21e4cb0e42ab3cd783" (what this file says, and the MD5 of the file as it is deployed: CGenericXmlMsgHeaderManager::findDeployedSignature) -->
+  <!-- deployed_signature content="bed72f0796950947991ac93fd39d9069" md5="5977e0205050df6184a6f141c68a1aaa" (what this file says, and the MD5 of the file as it is deployed: CGenericXmlMsgHeaderManager::findDeployedSignature) -->
   <!-- stream_class:
     The classes of messages that the frontend sends on QUIC streams instead of in the datagrams, to the clients of
     protocol level ryzomcore/4.2. Each class is one stream, in this order, of which a client allows 16. A branch or a
@@ -566,7 +566,6 @@
   <!-- Classic+ fishing FX (entities_game_service/fishing_phrase.cpp, client fishing_bite_fx.cpp): BITE carries sint32 x and sint32 y of the fishing spot in millimetres; CAST adds uint8 method (0 Float, 1 Bottom, 2 Lure); DRILL carries uint16 tension, tiredness, green band lo and hi as x10 (0..1000), uint8 flags (bit0 tired enough, bit1 dart shore, bit2 dart sea, bit3 snap warning, bit4 fight ended without a catch on the final snapshot), uint8 title class (0..8) and uint16 time left on the drill limit in tenths of a second (0 gone, 6000 for a drill without a limit); LANDED carries uint16 quality (1..250) and uint8 title class; STRIKE carries sint32 x and sint32 y of the spot in millimetres and uint8 outcome (0 hooked, 1 spooked) -->
   <branch name="FISHING">
     <leaf name="BITE" description="the server says that a fish took the bait, at the spot the character fishes in (play the bite FX there)" />
-    <leaf name="UNUSED" description="placeholder: a branch with a single leaf gets 0 bits per child and the message cannot be sent" />
     <leaf name="CAST" description="the character cast the line: spot position in millimetres and the cast method (play the cast ripple with the method's shape)" />
     <leaf name="DRILL" description="tension drill snapshot: tension, tiredness and green band edges x10, state flags (bit4 marks the final snapshot of a fight that ended without a catch, the client closes its drill window then), the fish title class and the tenths of a second left on the drill time limit (drives the tension bar, the fish behaviour and the fight timer)" />
     <leaf name="LANDED" description="a fish landed: its quality (1..250) and title class (plays the landing FX of that fish size)" />

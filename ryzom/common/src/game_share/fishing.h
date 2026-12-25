@@ -70,6 +70,37 @@ enum ESpotRegion
 /// FI-64: number of fishing regions; sizes the candidate pools of the EGS spot manager.
 static const uint32 SpotRegionCount = SpotRegionRoots + 1;
 
+/// Wire position of FISHING:CAST/BITE/STRIKE in millimetres: |value| <= 100000000 (100000 m).
+static const sint32 MaxSpotPositionMm = 100000000;
+
+/// Wire millimetres of a world position in metres.
+sint32 spotPositionMm(float metres);
+
+/// Decode and validate a wire spot position; false when either coordinate is outside
+/// [-MaxSpotPositionMm, MaxSpotPositionMm].
+bool decodeSpotPositionMm(sint32 xMm, sint32 yMm, float &xMetres, float &yMetres);
+
+/// Game ticks for 'seconds' (1 tick = 100 ms), rounded to the nearest tick; a non-positive
+/// duration yields 0. Callers apply their own upper bound where the field has one.
+NLMISC::TGameCycle ticksFromSeconds(double seconds);
+
+/// FI-90: tenths-of-a-second cap of the DRILL timeLeftDs field (6000 = no drill limit sentinel).
+static const uint16 DrillTimeLeftDsMax = 6000;
+
+/// FI-73: wire scale of the DRILL tension, tiredness and green band gauges (x10).
+static const uint16 DrillGaugeX10Max = 1000;
+
+/// Wire bounds of FISHING:LANDED/DRILL: catch quality 1..250 and fish title class 0..8.
+static const uint16 MinCatchQuality = 1;
+static const uint16 MaxCatchQuality = 250;
+static const uint8 MaxTitleClass = 8;
+
+/// Wire x10 of a gauge value 0..100, clamped to 0..DrillGaugeX10Max.
+uint16 drillGaugeX10(float value);
+
+/// Gauge value 0..100 from its wire x10 value.
+float drillGaugeFromX10(uint16 value);
+
 /// FI-73: dart direction of the tension drill. Shore drifts the line tension toward the rod
 /// (100), Sea lets the fish sulk toward the slack end (0), Neutral holds it.
 enum EDartDirection
@@ -236,14 +267,12 @@ struct SMethodProfile
 	float FocusDrainFactor;
 	float BiteDelayFactor;
 	float WindowFactor;
-	float ProgressFactor;
 	sint32 QualityBias;
 
 	SMethodProfile()
 	    : FocusDrainFactor(1.0f)
 	    , BiteDelayFactor(1.0f)
 	    , WindowFactor(1.0f)
-	    , ProgressFactor(1.0f)
 	    , QualityBias(0)
 	{
 	}
@@ -367,7 +396,7 @@ EMethod methodFromRootIndex(uint8 rootIndex);
 SMethodProfile defaultMethodProfile(EMethod method);
 
 /// FI-58: look up the profile of 'method' in a ';' separated list of
-/// 'method:focusDrainFactor:biteDelayFactor:windowFactor:progressFactor:qualityBias' entries.
+/// 'method:focusDrainFactor:biteDelayFactor:windowFactor:qualityBias' entries.
 /// Method names are case-insensitive (float|bottom|lure or 1|2|3) and malformed entries are
 /// skipped with a warning. Factors are clamped to safe bounds; a missing entry keeps the
 /// built-in default, so an empty or broken list leaves Float neutral.
@@ -508,25 +537,22 @@ ETitleBehaviour titleBehaviourForWindowTicks(NLMISC::TGameCycle windowTicks);
 uint8 fishTitleClass(uint32 weightGrams, NLMISC::TGameCycle windowTicks);
 
 /**
- * FI-123: one parsed entry of the FishingFightProfiles CVar. The shipped format is
- * 'sheet:pulls:windowSeconds:maxMissed:xpFactor'; the optional 6th field 'weightGrams' is the
- * species title size source (grams, the CStaticItem weight unit). Window is stored in ticks
- * (10 per second, as the phrase ticksFromSeconds does), WeightGrams is 0 when the entry does not
- * carry it (no size source: the title falls back to the sheet weight).
+ * FI-123: one parsed entry of the FishingFightProfiles CVar. Format:
+ * 'sheet:pulls:windowSeconds:xpFactor:weightGrams'; weightGrams is the species title size
+ * source (grams, the CStaticItem weight unit). Window is stored in ticks (10 per second, as
+ * ticksFromSeconds does).
  */
 struct SFightProfileEntry
 {
 	std::string Sheet;
 	sint32 Pulls;
 	NLMISC::TGameCycle Window;
-	sint32 MaxMissed;
 	float XpFactor;
 	uint32 WeightGrams;
 
 	SFightProfileEntry()
 	    : Pulls(0)
 	    , Window(0)
-	    , MaxMissed(0)
 	    , XpFactor(0.0f)
 	    , WeightGrams(0)
 	{
@@ -535,10 +561,10 @@ struct SFightProfileEntry
 
 /**
  * FI-123: parse one FishingFightProfiles entry (the ';' split is done by the caller). Values are
- * clamped to the safe bounds: pulls and maxMissed 0..100, window 0..100000 s,
- * xpFactor 0..1000, weightGrams 0..100000; a non-numeric or out-of-range number takes the lower
- * bound. False when the entry has too few fields or a blank sheet
- * (the caller warns and skips it). An entry without the 6th field is valid and keeps WeightGrams 0.
+ * clamped to the safe bounds: pulls 0..100, window 0..100000 s, xpFactor 0..1000,
+ * weightGrams 0..100000; a non-numeric or out-of-range number takes the lower bound. False
+ * when the entry does not have exactly 5 fields or has a blank sheet (the caller warns and
+ * skips it).
  */
 bool parseFightProfileEntry(const std::string &entry, SFightProfileEntry &out);
 
@@ -548,6 +574,10 @@ bool parseFightProfileEntry(const std::string &entry, SFightProfileEntry &out);
  * values cannot wrap.
  */
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config);
+
+/// Ticks from cast start to the last tick the bite strike can be accepted, plus one closing
+/// tick: rolled bite delay, strike window and strike slack (saturating).
+NLMISC::TGameCycle castWaitBudgetTicks(NLMISC::TGameCycle biteDelay, const SConfig &config);
 
 /// FI-90/FI-109: green band half-width at 'tiredness': static DrillGreenHalfWidth while the fish is not
 /// tired enough, 100 (whole bar) once it is; clamped to 0..100.
@@ -606,7 +636,7 @@ struct SSpotDef
 	uint16 Stock;
 	uint32 RespawnSeconds;
 	std::string LootTable;
-	/// FI-59: region of the spot; an empty region text defaults to desert.
+	/// FI-59: region of the spot; empty or unknown region text is refused by parseSpotDef.
 	ESpotRegion Region;
 };
 
@@ -617,7 +647,7 @@ struct SSpotDef
  * 100000 m and non-finite numbers are refused; radius <= 0 means the 2 m default, above 100 m
  * is clamped to 100; stock is clamped to 0..65535, negative is refused; respawnSeconds is
  * clamped to 604800 (7 days), negative is refused. The region (FI-59) must be
- * forest|desert|jungle|lake|roots; an empty region defaults to desert, an unknown name is refused.
+ * forest|desert|jungle|lake|roots; an empty or unknown name is refused.
  */
 bool parseSpotDef(const std::string &visualSheet, const std::string &lootTable, double x, double y, const std::string &radius, const std::string &stock, const std::string &respawnSeconds, const std::string &region, SSpotDef &spot, std::string &error);
 
@@ -719,6 +749,13 @@ private:
 
 	/// FI-73: re-roll the dart direction (deterministic LCG) and set the next dart end cycle.
 	void rollDart(NLMISC::TGameCycle now);
+
+	/// End the session with 'outcome' and return the event reporting it.
+	SEvent finish(EEventType type, EOutcome outcome);
+
+	/// Track the slack grace timer for the current line tension. With 'enforceGrace' true,
+	/// returns true once the tension stayed at or below the slack limit for the grace time.
+	bool updateSlack(NLMISC::TGameCycle now, bool enforceGrace);
 
 	EPhase _Phase;
 	EOutcome _Outcome;

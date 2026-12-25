@@ -1078,21 +1078,18 @@ TEST(FishingMethods, DefaultProfilesKeepFloatNeutral)
 	EXPECT_FLOAT_EQ(1.0f, floatProfile.FocusDrainFactor);
 	EXPECT_FLOAT_EQ(1.0f, floatProfile.BiteDelayFactor);
 	EXPECT_FLOAT_EQ(1.0f, floatProfile.WindowFactor);
-	EXPECT_FLOAT_EQ(1.0f, floatProfile.ProgressFactor);
 	EXPECT_EQ(0, floatProfile.QualityBias);
 
 	const SMethodProfile bottom = defaultMethodProfile(MethodBottom);
 	EXPECT_FLOAT_EQ(1.25f, bottom.FocusDrainFactor);
 	EXPECT_FLOAT_EQ(1.3f, bottom.BiteDelayFactor);
 	EXPECT_FLOAT_EQ(0.85f, bottom.WindowFactor);
-	EXPECT_FLOAT_EQ(1.25f, bottom.ProgressFactor);
 	EXPECT_EQ(15, bottom.QualityBias);
 
 	const SMethodProfile lure = defaultMethodProfile(MethodLure);
 	EXPECT_FLOAT_EQ(1.5f, lure.FocusDrainFactor);
 	EXPECT_FLOAT_EQ(0.7f, lure.BiteDelayFactor);
 	EXPECT_FLOAT_EQ(0.75f, lure.WindowFactor);
-	EXPECT_FLOAT_EQ(1.15f, lure.ProgressFactor);
 	EXPECT_EQ(0, lure.QualityBias);
 
 	// An empty list keeps the built-in defaults; Float stays neutral.
@@ -1100,51 +1097,46 @@ TEST(FishingMethods, DefaultProfilesKeepFloatNeutral)
 	EXPECT_FLOAT_EQ(1.0f, emptyFloat.FocusDrainFactor);
 	EXPECT_FLOAT_EQ(1.0f, emptyFloat.BiteDelayFactor);
 	EXPECT_FLOAT_EQ(1.0f, emptyFloat.WindowFactor);
-	EXPECT_FLOAT_EQ(1.0f, emptyFloat.ProgressFactor);
 	EXPECT_EQ(0, emptyFloat.QualityBias);
 	EXPECT_FLOAT_EQ(1.25f, lookupMethodProfile("", MethodBottom).FocusDrainFactor);
 }
 
 TEST(FishingMethods, ProfileListParsesCaseWhitespaceNumericKeysAndSkipsMalformed)
 {
-	const SMethodProfile numeric = lookupMethodProfile(" 2 : 1.1 : 1.2 : 1.3 : 1.4 : 5 ", MethodBottom);
+	const SMethodProfile numeric = lookupMethodProfile(" 2 : 1.1 : 1.2 : 1.3 : 5 ", MethodBottom);
 	EXPECT_FLOAT_EQ(1.1f, numeric.FocusDrainFactor);
 	EXPECT_FLOAT_EQ(1.2f, numeric.BiteDelayFactor);
 	EXPECT_FLOAT_EQ(1.3f, numeric.WindowFactor);
-	EXPECT_FLOAT_EQ(1.4f, numeric.ProgressFactor);
 	EXPECT_EQ(5, numeric.QualityBias);
 
 	// Case-insensitive names; a malformed entry is skipped and a later valid entry applies.
 	const SMethodProfile good = lookupMethodProfile(
-	    "bottom:1.25:1.3:0.85:1.25:15x; junk; BOTTOM : 2.0 : 0.5 : 1.5 : 0.5 : -50", MethodBottom);
+	    "bottom:1.25:1.3:0.85:15x; junk; BOTTOM : 2.0 : 0.5 : 1.5 : -50", MethodBottom);
 	EXPECT_FLOAT_EQ(2.0f, good.FocusDrainFactor);
 	EXPECT_FLOAT_EQ(0.5f, good.BiteDelayFactor);
 	EXPECT_FLOAT_EQ(1.5f, good.WindowFactor);
-	EXPECT_FLOAT_EQ(0.5f, good.ProgressFactor);
 	EXPECT_EQ(-50, good.QualityBias);
 
 	// Unknown methods, missing fields and non-numeric values leave the default untouched.
-	EXPECT_FLOAT_EQ(1.0f, lookupMethodProfile("bogus:2:2:2:2:10", MethodFloat).FocusDrainFactor);
+	EXPECT_FLOAT_EQ(1.0f, lookupMethodProfile("bogus:2:2:2:10", MethodFloat).FocusDrainFactor);
 	EXPECT_FLOAT_EQ(1.0f, lookupMethodProfile("float:2:2", MethodFloat).FocusDrainFactor);
-	EXPECT_FLOAT_EQ(1.0f, lookupMethodProfile("float:abc:1:1:1:0", MethodFloat).FocusDrainFactor);
-	EXPECT_FLOAT_EQ(1.25f, lookupMethodProfile("lure:2:2:2:2:10", MethodBottom).FocusDrainFactor);
-	EXPECT_EQ(15, lookupMethodProfile("lure:2:2:2:2:10", MethodBottom).QualityBias);
+	EXPECT_FLOAT_EQ(1.0f, lookupMethodProfile("float:abc:1:1:0", MethodFloat).FocusDrainFactor);
+	EXPECT_FLOAT_EQ(1.25f, lookupMethodProfile("lure:2:2:2:10", MethodBottom).FocusDrainFactor);
+	EXPECT_EQ(15, lookupMethodProfile("lure:2:2:2:10", MethodBottom).QualityBias);
 }
 
 TEST(FishingMethods, ProfileValuesAreClamped)
 {
-	const SMethodProfile clamped = lookupMethodProfile("float:99:0.0:99:-5:999", MethodFloat);
+	const SMethodProfile clamped = lookupMethodProfile("float:99:0.0:99:999", MethodFloat);
 	EXPECT_FLOAT_EQ(10.0f, clamped.FocusDrainFactor);
 	EXPECT_FLOAT_EQ(0.1f, clamped.BiteDelayFactor);
 	EXPECT_FLOAT_EQ(4.0f, clamped.WindowFactor);
-	EXPECT_FLOAT_EQ(0.25f, clamped.ProgressFactor);
 	EXPECT_EQ(250, clamped.QualityBias);
 
-	const SMethodProfile low = lookupMethodProfile("float:-1:99:0.01:99:-999", MethodFloat);
+	const SMethodProfile low = lookupMethodProfile("float:-1:99:0.01:-999", MethodFloat);
 	EXPECT_FLOAT_EQ(0.1f, low.FocusDrainFactor);
 	EXPECT_FLOAT_EQ(10.0f, low.BiteDelayFactor);
 	EXPECT_FLOAT_EQ(0.25f, low.WindowFactor);
-	EXPECT_FLOAT_EQ(4.0f, low.ProgressFactor);
 	EXPECT_EQ(-250, low.QualityBias);
 }
 
@@ -1159,7 +1151,7 @@ TEST(FishingMethods, FocusDrainFactorScalesWaitingDrain)
 	EXPECT_EQ(30, focusDrainForTicks(40, lure.FocusDrainFactor, 8.0f, 40));
 }
 
-TEST(FishingMethods, DelayWindowAndProgressFactorsScaleSafely)
+TEST(FishingMethods, DelayAndWindowFactorsScaleSafely)
 {
 	const SMethodProfile floatProfile = defaultMethodProfile(MethodFloat);
 	const SMethodProfile bottom = defaultMethodProfile(MethodBottom);
@@ -1176,15 +1168,6 @@ TEST(FishingMethods, DelayWindowAndProgressFactorsScaleSafely)
 	EXPECT_EQ((TGameCycle)1000000, scaleByMethodFactor(1000000, 2.0f));
 	EXPECT_EQ((TGameCycle)15, scaleByMethodFactor(15, 0.0f)); // neutral fallback
 	EXPECT_EQ((TGameCycle)15, scaleByMethodFactor(15, std::numeric_limits<float>::quiet_NaN()));
-
-	// FI-73: the drill step travels in the Reel/Give impulse, so ProgressFactor only has to
-	// survive parsing; the CVar profile clamps it to 0.25..4 like the other factors.
-	const SMethodProfile parsed = lookupMethodProfile("2:1:1:1:99:0", MethodBottom);
-	EXPECT_FLOAT_EQ(4.0f, parsed.ProgressFactor); // clamped to the ceiling
-	const SMethodProfile tiny = lookupMethodProfile("2:1:1:1:0.01:0", MethodBottom);
-	EXPECT_FLOAT_EQ(0.25f, tiny.ProgressFactor); // clamped to the floor
-	const SMethodProfile neutral = lookupMethodProfile("2:1:1:1:0:0", MethodBottom);
-	EXPECT_FLOAT_EQ(0.25f, neutral.ProgressFactor); // 0 parses to the floor, not a crash
 }
 
 TEST(FishingMethods, TensionDrillBudgetFollowsTiredRateAndStartsMidBar)
@@ -1298,26 +1281,24 @@ TEST(FishingTitleClasses, TitleClassCombinesSizeAndBehaviour)
 	}
 }
 
-// FI-123: the FishingFightProfiles entry parser keeps the shipped 5 fields and gains the optional
-// 6th field weightGrams (grams), so an old cfg string still parses.
-TEST(FishingFightProfileEntries, ShippedFiveFieldEntryStillParses)
+// FI-123: the FishingFightProfiles entry parser requires the 5 fields
+// sheet:pulls:windowSeconds:xpFactor:weightGrams.
+TEST(FishingFightProfileEntries, EntryParses)
 {
 	SFightProfileEntry entry;
-	ASSERT_TRUE(parseFightProfileEntry("it_fishing_marro.sitem:2:1.5:1:7.0", entry));
+	ASSERT_TRUE(parseFightProfileEntry("it_fishing_marro.sitem:2:1.2:7.0:520", entry));
 	EXPECT_EQ("it_fishing_marro.sitem", entry.Sheet);
 	EXPECT_EQ(2, entry.Pulls);
-	EXPECT_EQ((TGameCycle)15, entry.Window); // 1.5 s at 10 ticks per second
-	EXPECT_EQ(1, entry.MaxMissed);
+	EXPECT_EQ((TGameCycle)12, entry.Window); // 1.2 s at 10 ticks per second
 	EXPECT_EQ(7.0f, entry.XpFactor);
-	// No weight field: no size source, the title stays small like before FI-123.
-	EXPECT_EQ(0u, entry.WeightGrams);
-	EXPECT_EQ(0, fishTitleClass(entry.WeightGrams, entry.Window));
+	EXPECT_EQ(520u, entry.WeightGrams);
+	EXPECT_EQ(4, fishTitleClass(entry.WeightGrams, entry.Window));
 }
 
 TEST(FishingFightProfileEntries, WeightFieldGivesTheTitleSizeSource)
 {
 	SFightProfileEntry entry;
-	ASSERT_TRUE(parseFightProfileEntry(" it_fishing_marro.sitem:2:0.8:1:7.0:900 ", entry));
+	ASSERT_TRUE(parseFightProfileEntry(" it_fishing_marro.sitem:2:0.8:7.0:900 ", entry));
 	EXPECT_EQ("it_fishing_marro.sitem", entry.Sheet);
 	EXPECT_EQ((TGameCycle)8, entry.Window); // 0.8 s: the agile band
 	EXPECT_EQ(900u, entry.WeightGrams);
@@ -1328,18 +1309,16 @@ TEST(FishingFightProfileEntries, WeightFieldGivesTheTitleSizeSource)
 TEST(FishingFightProfileEntries, FieldsClampToTheCVarBounds)
 {
 	SFightProfileEntry entry;
-	ASSERT_TRUE(parseFightProfileEntry("it_fishing_skorvax.sitem:900:-3:1000:2000:900000", entry));
+	ASSERT_TRUE(parseFightProfileEntry("it_fishing_skorvax.sitem:900:-3:2000:900000", entry));
 	EXPECT_EQ(100, entry.Pulls);
 	EXPECT_EQ((TGameCycle)0, entry.Window); // a non-positive window is 0 ticks
-	EXPECT_EQ(100, entry.MaxMissed);
 	EXPECT_EQ(1000.0f, entry.XpFactor);
 	EXPECT_EQ(100000u, entry.WeightGrams);
 	// A non-numeric field reads as the lower bound, like the phrase clamp helpers do.
-	ASSERT_TRUE(parseFightProfileEntry("it_fishing_skorvax.sitem:x:1.5:y:5.0:abc", entry));
+	ASSERT_TRUE(parseFightProfileEntry("it_fishing_skorvax.sitem:x:1.5:y:abc", entry));
 	EXPECT_EQ(0, entry.Pulls);
 	EXPECT_EQ((TGameCycle)15, entry.Window);
-	EXPECT_EQ(0, entry.MaxMissed);
-	EXPECT_EQ(5.0f, entry.XpFactor);
+	EXPECT_EQ(0.0f, entry.XpFactor);
 	EXPECT_EQ(0u, entry.WeightGrams);
 }
 
@@ -1347,8 +1326,8 @@ TEST(FishingFightProfileEntries, MalformedEntriesAreRefused)
 {
 	SFightProfileEntry entry;
 	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:1.5:1", entry));         // too few fields
-	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:1.5:1:7.0:120:9", entry)); // too many fields
-	EXPECT_FALSE(parseFightProfileEntry(":2:1.5:1:7.0", entry));                             // blank sheet
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:1.5:7.0:120:9", entry)); // too many fields
+	EXPECT_FALSE(parseFightProfileEntry(":2:1.5:7.0:120", entry));                           // blank sheet
 	EXPECT_FALSE(parseFightProfileEntry("   ", entry));
 	// A refused entry must not touch the caller's profile.
 	EXPECT_EQ(0, entry.Pulls);

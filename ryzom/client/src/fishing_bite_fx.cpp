@@ -23,6 +23,7 @@
 
 #include "nel/misc/string_mapper.h"
 
+#include "game_share/fishing.h"
 #include "fishing_spot_visual.h"
 #include "fishing_presentation.h"
 #include "fx_manager.h"
@@ -47,26 +48,27 @@ void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 {
 	try
 	{
-		sint32 x = 0;
-		sint32 y = 0;
-		impulse.serial(x);
-		impulse.serial(y);
+		sint32 xMm = 0;
+		sint32 yMm = 0;
+		impulse.serial(xMm);
+		impulse.serial(yMm);
 
-		// the body is untrusted: a spot is far inside this box, ignore anything else
-		const sint32 maxMM = 100000000;
-		if (x < -maxMM || x > maxMM || y < -maxMM || y > maxMM)
+		// the body is untrusted: a spot is far inside the wire box, ignore anything else
+		float x = 0.f;
+		float y = 0.f;
+		if (!FISHING::decodeSpotPositionMm(xMm, yMm, x, y))
 			return;
 
 		if (UserEntity == nullptr)
 			return;
 
 		// FI-117: arm the strike cue on the bite onset, before the FX and sound layers
-		FishingPresentation.onBite((float)x / 1000.0f, (float)y / 1000.0f);
+		FishingPresentation.onBite(x, y);
 
 		// FI-55: the ripple rides the water surface. The ring of the spot at that position is the live
 		// water height; without a ring (spot off screen) fall back to the user's own height.
 		float waterZ = 0.f;
-		const bool onWater = FishingSpotVisual.surfaceZNear((float)x / 1000.0f, (float)y / 1000.0f, waterZ);
+		const bool onWater = FishingSpotVisual.surfaceZNear(x, y, waterZ);
 		if (!onWater)
 			waterZ = UserEntity->pos().z;
 
@@ -77,11 +79,11 @@ void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 				fx.setZBias(0.2f);
 			fx.setScale(BiteFxScale, BiteFxScale, BiteFxScale);
 			fx.setClusterSystem(UserEntity->getClusterSystem());
-			fx.setPos(CVector((float)x / 1000.0f, (float)y / 1000.0f, waterZ));
+			fx.setPos(CVector(x, y, waterZ));
 			// FI-125: hand the live ripple to the presentation, the strike ends it
 			FishingPresentation.onBiteRipple(fx);
 			nlinfo("FI-55: bite ripple at the fishing spot (%.1f, %.1f), z %.2f, FX '%s', scale %.2f",
-			    (float)x / 1000.0f, (float)y / 1000.0f, waterZ, BiteFxName, BiteFxScale);
+			    x, y, waterZ, BiteFxName, BiteFxScale);
 		}
 		else
 		{
@@ -92,9 +94,9 @@ void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 		if (SoundMngr != nullptr)
 		{
 			const NLMISC::TStringId soundId = NLMISC::CStringMapper::map(BiteSound);
-			if (SoundMngr->spawnSource(soundId, CVector((float)x / 1000.0f, (float)y / 1000.0f, waterZ)))
+			if (SoundMngr->spawnSource(soundId, CVector(x, y, waterZ)))
 				nlinfo("FI-115: bite sound '%s' at the fishing spot (%.1f, %.1f), z %.2f",
-				    BiteSound, (float)x / 1000.0f, (float)y / 1000.0f, waterZ);
+				    BiteSound, x, y, waterZ);
 			else
 				nlwarning("<impulseFishingBiteFx> bite sound '%s' not spawned (unknown sheet?)",
 				    BiteSound);

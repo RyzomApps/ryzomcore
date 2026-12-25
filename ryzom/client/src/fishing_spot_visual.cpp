@@ -47,6 +47,21 @@ const float RingZBias = 0.2f;
 // few metres of the character, so a spot further than this is not the one being fished.
 const float SplashSpotSearchRadius = 10.0f;
 
+// Track the nearest ring to (x, y): a candidate closer than bestDist replaces the match.
+void considerRing(const CEntityCL *entity, const CVector &ringPos, float x, float y, float &bestDist,
+    const CEntityCL *&bestEntity, CVector &bestPos, bool &found)
+{
+	const float dx = ringPos.x - x;
+	const float dy = ringPos.y - y;
+	const float dist = sqrtf(dx * dx + dy * dy);
+	if (dist >= bestDist)
+		return;
+	bestDist = dist;
+	bestEntity = entity;
+	bestPos = ringPos;
+	found = true;
+}
+
 } // namespace //
 
 /// Half size of the selection box of a fishing spot (FI-39).
@@ -85,13 +100,29 @@ float CFishingSpotVisual::fishZ(float waterHeight)
  */
 std::string CFishingSpotVisual::spotName()
 {
-	const std::string &name = CI18N::get("mpFishingSpot");
+	return CI18N::get("mpFishingSpot");
+}
 
-	// While the mpFishingSpot phrase is not deployed, CI18N::get returns a "<NotExist:...>" marker.
-	if (name.empty() || name.compare(0, 10, "<NotExist:") == 0)
-		return CI18N::get("mpSource");
+/*
+ * Nearest ripple ring to a world position in metres (FI-55/FI-125). Active rings are searched
+ * first, then the hidden ones when 'includeSuppressed' is set; a hidden ring keeps its recorded
+ * position so the fight spot still reports its water height.
+ */
+bool CFishingSpotVisual::nearestRing(float x, float y, bool includeSuppressed, const CEntityCL *&entity, CVector &position)
+{
+	float bestDist = SplashSpotSearchRadius;
+	bool found = false;
 
-	return name;
+	for (TRings::iterator it = _Rings.begin(); it != _Rings.end(); ++it)
+		considerRing(it->first, it->second.getPos(), x, y, bestDist, entity, position, found);
+
+	if (includeSuppressed)
+	{
+		for (TSuppressedRings::iterator it = _SuppressedRings.begin(); it != _SuppressedRings.end(); ++it)
+			considerRing(it->first, it->second, x, y, bestDist, entity, position, found);
+	}
+
+	return found;
 }
 
 /*
@@ -195,29 +226,16 @@ void CFishingSpotVisual::removeRing(const CEntityCL *entity)
  */
 bool CFishingSpotVisual::suppressRingNear(float x, float y)
 {
-	float bestDist = SplashSpotSearchRadius;
-	bool found = false;
-	TRings::iterator best = _Rings.end();
-
-	for (TRings::iterator it = _Rings.begin(); it != _Rings.end(); ++it)
-	{
-		const CVector ringPos = it->second.getPos();
-		const float dx = ringPos.x - x;
-		const float dy = ringPos.y - y;
-		const float dist = sqrtf(dx * dx + dy * dy);
-		if (dist < bestDist)
-		{
-			bestDist = dist;
-			best = it;
-			found = true;
-		}
-	}
-
-	if (!found)
+	const CEntityCL *entity = nullptr;
+	CVector ringPos;
+	if (!nearestRing(x, y, false, entity, ringPos))
+		return false;
+	TRings::iterator best = _Rings.find(entity);
+	if (best == _Rings.end())
 		return false;
 
 	// read the position before the instance is gone
-	_SuppressedRings[best->first] = best->second.getPos();
+	_SuppressedRings[entity] = best->second.getPos();
 	if (Scene && !best->second.empty())
 		Scene->deleteInstance(best->second);
 	_Rings.erase(best);
@@ -248,38 +266,12 @@ void CFishingSpotVisual::releaseSuppressedRings()
  */
 bool CFishingSpotVisual::surfaceZNear(float x, float y, float &waterHeight)
 {
-	float bestDist = SplashSpotSearchRadius;
-	bool found = false;
-
-	for (TRings::iterator it = _Rings.begin(); it != _Rings.end(); ++it)
-	{
-		const CVector ringPos = it->second.getPos();
-		const float dx = ringPos.x - x;
-		const float dy = ringPos.y - y;
-		const float dist = sqrtf(dx * dx + dy * dy);
-		if (dist < bestDist)
-		{
-			bestDist = dist;
-			waterHeight = ringPos.z;
-			found = true;
-		}
-	}
-
-	for (TSuppressedRings::iterator it = _SuppressedRings.begin(); it != _SuppressedRings.end(); ++it)
-	{
-		const CVector ringPos = it->second;
-		const float dx = ringPos.x - x;
-		const float dy = ringPos.y - y;
-		const float dist = sqrtf(dx * dx + dy * dy);
-		if (dist < bestDist)
-		{
-			bestDist = dist;
-			waterHeight = ringPos.z;
-			found = true;
-		}
-	}
-
-	return found;
+	const CEntityCL *entity = nullptr;
+	CVector position;
+	if (!nearestRing(x, y, true, entity, position))
+		return false;
+	waterHeight = position.z;
+	return true;
 }
 
 // Global manager for the ripple rings of fishing spots.

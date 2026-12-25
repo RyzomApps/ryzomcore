@@ -21,6 +21,7 @@
 #include "stdpch.h"
 #include "fishing_cast_fx.h"
 
+#include "game_share/fishing.h"
 #include "fishing_presentation.h"
 
 /*
@@ -36,25 +37,25 @@ void impulseFishingCastFx(NLMISC::CBitMemStream &impulse)
 {
 	try
 	{
-		sint32 x = 0;
-		sint32 y = 0;
+		sint32 xMm = 0;
+		sint32 yMm = 0;
 		uint8 method = 0;
-		impulse.serial(x);
-		impulse.serial(y);
+		impulse.serial(xMm);
+		impulse.serial(yMm);
 		impulse.serial(method);
 
-		// untrusted body: the spot is far inside this box and the method is 0..2,
+		// untrusted body: the spot is far inside the wire box and the method is 0..2,
 		// a short or malformed impulse is ignored
-		const sint32 maxMM = 100000000;
-		if (x < -maxMM || x > maxMM || y < -maxMM || y > maxMM || method > 2)
+		float x = 0.f;
+		float y = 0.f;
+		if (!FISHING::decodeSpotPositionMm(xMm, yMm, x, y) || method > 2)
 			return;
 
 		static const char *const methodNames[] = { "Float", "Bottom", "Lure" };
-		nlinfo("FI-74: cast impulse at the fishing spot (%.1f, %.1f), method %s",
-		    (float)x / 1000.0f, (float)y / 1000.0f, methodNames[method]);
+		nlinfo("FI-74: cast impulse at the fishing spot (%.1f, %.1f), method %s", x, y, methodNames[method]);
 
 		// FI-74 task 4: one cast travel FX towards the spot, splash and ripple on arrival
-		FishingPresentation.onCast((float)x / 1000.0f, (float)y / 1000.0f, method);
+		FishingPresentation.onCast(x, y, method);
 	}
 	catch (const NLMISC::Exception &e)
 	{

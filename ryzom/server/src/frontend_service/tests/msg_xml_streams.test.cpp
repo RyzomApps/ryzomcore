@@ -127,7 +127,7 @@ TEST(MsgXmlStreams, SignatureLeavesTheClassesOut)
 	// stream classes. What this branch's msg.xml says is more than core4's (the Classic+ messages are appended to it),
 	// so its MD5 is that of this text; ryzom_xml_signature prints both, and the file's record names them
 	const std::string old = stripped(now);
-	CHECK(md5Of(old).toString() == "96dcbcda3d5c5b21e4cb0e42ab3cd783");
+	CHECK(md5Of(old).toString() == "5977e0205050df6184a6f141c68a1aaa");
 	const std::string before = dir + "/before.xml";
 	writeFile(before, old);
 	CHECK(!now.empty() && !old.empty() && now != old);
@@ -163,8 +163,8 @@ TEST(MsgXmlStreams, SignatureLeavesTheClassesOut)
 	// The file of the repository names that signature for what it says, so it has it whatever its line ends are,
 	// and will have it in another layout
 	CHECK(repository != now);
-	CHECK(CGenericXmlMsgHeaderManager::getSignature(RYZOM_MSG_XML, false).toString() == "96dcbcda3d5c5b21e4cb0e42ab3cd783");
-	CHECK(CGenericXmlMsgHeaderManager::getSignature(RYZOM_MSG_XML, true).toString() == "96dcbcda3d5c5b21e4cb0e42ab3cd783");
+	CHECK(CGenericXmlMsgHeaderManager::getSignature(RYZOM_MSG_XML, false).toString() == "5977e0205050df6184a6f141c68a1aaa");
+	CHECK(CGenericXmlMsgHeaderManager::getSignature(RYZOM_MSG_XML, true).toString() == "5977e0205050df6184a6f141c68a1aaa");
 	CHECK(CGenericXmlMsgHeaderManager::checkStreamClassesText(RYZOM_MSG_XML).empty());
 	std::string repositoryCrlf;
 	for (size_t i = 0; i < repository.size(); ++i)

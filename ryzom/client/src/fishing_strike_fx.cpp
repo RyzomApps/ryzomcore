@@ -21,6 +21,7 @@
 #include "stdpch.h"
 #include "fishing_strike_fx.h"
 
+#include "game_share/fishing.h"
 #include "fishing_presentation.h"
 
 /*
@@ -40,23 +41,24 @@ void impulseFishingStrikeFx(NLMISC::CBitMemStream &impulse)
 {
 	try
 	{
-		sint32 x = 0;
-		sint32 y = 0;
+		sint32 xMm = 0;
+		sint32 yMm = 0;
 		uint8 outcome = 0;
-		impulse.serial(x);
-		impulse.serial(y);
+		impulse.serial(xMm);
+		impulse.serial(yMm);
 		impulse.serial(outcome);
 
-		const sint32 maxMM = 100000000;
-		if (x < -maxMM || x > maxMM || y < -maxMM || y > maxMM || outcome > 1)
+		float x = 0.f;
+		float y = 0.f;
+		if (!FISHING::decodeSpotPositionMm(xMm, yMm, x, y) || outcome > 1)
 			return;
 
 		const bool hooked = (outcome == 0);
 
-		FishingPresentation.onStrike((float)x / 1000.0f, (float)y / 1000.0f, hooked);
+		FishingPresentation.onStrike(x, y, hooked);
 
 		nlinfo("FI-80: strike %s at the fishing spot (%.1f, %.1f), no strike FX",
-		    hooked ? "hooked" : "spooked", (float)x / 1000.0f, (float)y / 1000.0f);
+		    hooked ? "hooked" : "spooked", x, y);
 	}
 	catch (const NLMISC::Exception &e)
 	{

@@ -151,11 +151,11 @@ private:
 	void sendCastFx(CCharacter *player);
 	void sendStrikeFx(CCharacter *player, const CFishingSpot *spot, uint8 outcome);
 	void sendDrillImpulse(CCharacter *player, bool finalSnapshot, bool fightEndedWithoutCatch = false);
-	void sendLandedFx(CCharacter *player, const NLMISC::CSheetId &fishSheet, sint32 quality);
+	void sendLandedFx(CCharacter *player, sint32 quality);
 
-	/// FI-73: fish title class 0..8 for the FX impulses: size class (from the fish sheet weight)
-	/// times 3 plus behaviour class (from the species fight tier).
-	uint8 titleClassForCatch(const NLMISC::CSheetId &fishSheet) const;
+	/// FI-73: fish title class 0..8 for the FX impulses: size class (from the species profile
+	/// weightGrams) times 3 plus behaviour class (from the species fight window).
+	uint8 titleClassForCatch() const;
 
 	/// FI-56: refund a share of the drained cast focus on a landed catch, capped at max focus.
 	void refundCastFocus(CCharacter *player);
@@ -219,12 +219,7 @@ private:
 	/// FI-71: the session config cached at cast time; the fight title class reads its window timer.
 	FISHING::SConfig _FightConfig;
 
-	/// FI-73: species fish sheet rolled at cast time (CSheetId::Unknown when no drill armed); the
-	/// title class of the DRILL and LANDED impulses derives from it.
-	NLMISC::CSheetId _FightFishSheet;
-
-	/// FI-123: title size source of that species in grams (the species weight entry
-	/// field); 0 when the species entry carries none, so the sheet weight is used instead.
+	/// FI-123: title size source of the rolled species in grams (FishingFightProfiles weightGrams).
 	uint32 _FightWeightGrams;
 
 	/// FI-73: BFCA STA_WEIGHT_FACTOR summed over the clicked stanza (factor * rod weight + const).

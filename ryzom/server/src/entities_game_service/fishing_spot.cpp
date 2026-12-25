@@ -66,8 +66,8 @@ bool CFishingSpot::spawn()
 	// Position in the mirror is in millimetres.
 	CMirrorPropValue<TYPE_POSX> posX(TheDataset, _RowId, DSPropertyPOSX);
 	CMirrorPropValue<TYPE_POSY> posY(TheDataset, _RowId, DSPropertyPOSY);
-	posX = (TYPE_POSX)(_Pos.x * 1000.0f);
-	posY = (TYPE_POSY)(_Pos.y * 1000.0f);
+	posX = (TYPE_POSX)FISHING::spotPositionMm(_Pos.x);
+	posY = (TYPE_POSY)FISHING::spotPositionMm(_Pos.y);
 
 	// Same visibility rule as a harvest source: 80 m around the spot.
 	uint32 nbBitsOn = 80 * 32 / 250;
@@ -205,7 +205,7 @@ bool CFishingSpotManager::addSpot(const FISHING::SSpotDef &def)
 	spot->setVisualSheet(CSheetId(def.VisualSheet));
 	spot->setPosition(CVector2f(def.X, def.Y));
 	spot->setStock(def.Stock, def.Stock);
-	spot->setRespawnTicks((TGameCycle)(def.RespawnSeconds * 10));
+	spot->setRespawnTicks(FISHING::ticksFromSeconds((double)def.RespawnSeconds));
 	spot->setLootTable(CSheetId(def.LootTable));
 	spot->setRegion(def.Region);
 	if (spot->visualSheet() == CSheetId::Unknown)
