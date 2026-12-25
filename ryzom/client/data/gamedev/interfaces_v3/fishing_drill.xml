@@ -25,10 +25,11 @@
 	global_color="false">
 
 	<!-- title line above the panel, as the forage_source window puts its Forage_Source line above
-	     the jauge panel (written by CFishingPresentation: the fight classification, and the landed
-	     quality when the fight ends). It takes the group top and 14 px above it: y 46..60 -->
+	     the jauge panel, with the same theme colour rule (global_color="true", widgets.xml:129); it
+	     takes the group top and its own height above it: y 46..60. Written by CFishingPresentation:
+	     the fight classification, and the landed quality when the fight ends -->
 	<view type="text" id="title" posref="TC TC" x="0" y="0" fontsize="12" fontsize_coef="false"
-		shadow="true" color="255 255 255 255" global_color="false"/>
+		shadow="true" color="255 255 255 255" global_color="true"/>
 
 	<!-- the panel, stacked from the group bottom like the forage_source jauge panel:
 	     5 px bottom cap, stretched body, 4 px top cap (plate occupies y 0..46) -->
