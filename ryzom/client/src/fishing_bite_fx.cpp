@@ -21,26 +21,22 @@
 #include "stdpch.h"
 #include "fishing_bite_fx.h"
 
-#include "nel/misc/string_mapper.h"
-
 #include "game_share/fishing.h"
 #include "fishing_spot_visual.h"
 #include "fishing_presentation.h"
 #include "fx_manager.h"
-#include "sound_manager.h"
 #include "user_entity.h"
 
 /*
- * Bite cue at the spot (FI-55/FI-115): the surface wake around a swimming character
+ * Bite cue at the spot (FI-55): the surface wake around a swimming character
  * (StepSwimIdle.ps, the water FX picked by ground_fx_manager.cpp when an entity is idle in
- * water) at scale 2.0 for the strike window (2.5 s + 0.3 s slack), with the water_fish onset
- * sound (one-shot effects:game sheet). Owner finding 2026-12-25: eauripple.ps blended into the
- * always-on spot ring and the eauwaves.ps trial read as a strike splash instead.
+ * water) at scale 2.0 for the strike window (2.5 s + 0.3 s slack). Owner finding 2026-12-25:
+ * eauripple.ps blended into the always-on spot ring and the eauwaves.ps trial read as a strike
+ * splash instead. The old water_fish onset sound moved to the cast splash (fishing_presentation).
  */
 const char *const BiteFxName = "StepSwimIdle.ps";
 const float BiteFxSeconds = 2.8f;
 const float BiteFxScale = 2.0f;
-const char *const BiteSound = "water_fish";
 
 /*
  * msg.xml FISHING:BITE (EGS CFishingPhrase::sendBiteFx): two sint32, the spot position in millimetres.
@@ -91,18 +87,6 @@ void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 		else
 		{
 			nlwarning("<impulseFishingBiteFx> can't create the bite FX '%s'", BiteFxName);
-		}
-
-		// FI-115: the onset sound on the same impulse, once per bite, at the spot water surface
-		if (SoundMngr != nullptr)
-		{
-			const NLMISC::TStringId soundId = NLMISC::CStringMapper::map(BiteSound);
-			if (SoundMngr->spawnSource(soundId, CVector(x, y, waterZ)))
-				nlinfo("FI-115: bite sound '%s' at the fishing spot (%.1f, %.1f), z %.2f",
-				    BiteSound, x, y, waterZ);
-			else
-				nlwarning("<impulseFishingBiteFx> bite sound '%s' not spawned (unknown sheet?)",
-				    BiteSound);
 		}
 	}
 	catch (const NLMISC::Exception &e)
