@@ -222,7 +222,8 @@ struct SConfig
 	/// while the tension stays inside the green band. Rates are per second (1 tick = 100 ms).
 	float DrillTensionStart; // tension when the fight opens (50)
 	NLMISC::TGameCycle DrillDartTicks; // ticks between dart re-rolls (20 = 2.0 s)
-	float DrillRunRate; // tension per second toward the rod side (8)
+	// FI-139: shore drift matches the sea recovery rate so counterplay with Give line holds.
+	float DrillRunRate; // tension per second toward the rod side (6)
 	float DrillSulkRate; // tension per second toward the sea side (6)
 	float DrillTiredRate; // tiredness per second inside the green band (4)
 	float DrillTiredEnough; // tiredness needed before the fish can land (100)
@@ -248,7 +249,7 @@ struct SConfig
 	    , FightDartSeed(0)
 	    , DrillTensionStart(50.0f)
 	    , DrillDartTicks(20)
-	    , DrillRunRate(8.0f)
+	    , DrillRunRate(6.0f)
 	    , DrillSulkRate(6.0f)
 	    , DrillTiredRate(4.0f)
 	    , DrillTiredEnough(100.0f)

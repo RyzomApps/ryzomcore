@@ -1499,6 +1499,17 @@ TEST(FishingBiteTiming, WaitClosedTicksIsTheFixedBarBudget)
 	EXPECT_EQ(maxTick, waitClosedTicks(maxTick, config));
 }
 
+TEST(FishingDrillBalance, ShoreDriftMatchesSeaRecovery)
+{
+	// FI-139 (owner 2026-12-25): the fight was hard to win because the shore-side drift (8/s)
+	// outpaced the Give-line sea recovery (6/s). The defaults must stay balanced: a shore dart
+	// must never raise tension faster than a sea dart lowers it, so counterplay can hold.
+	const SConfig config;
+	EXPECT_FLOAT_EQ(6.0f, config.DrillRunRate);
+	EXPECT_FLOAT_EQ(6.0f, config.DrillSulkRate);
+	EXPECT_LE(config.DrillRunRate, config.DrillSulkRate);
+}
+
 TEST(FishingRegionSkill, AppendedSkillsStayAfterSFI)
 {
 	EXPECT_EQ((uint8)225, (uint8)SKILLS::SFI);

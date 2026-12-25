@@ -95,7 +95,9 @@ CVariable<string> FishingFightProfiles("egs", "FishingFightProfiles",
     string(), 0, true);
 const float DrillTensionStart = 50.0f;
 const float DrillDartSeconds = 2.0f;
-const float DrillRunRate = 8.0f;
+// FI-139 (owner 2026-12-25): the fight is hard to win because the shore-side drift outpaces
+// the Give-line recovery; the run rate matches the sulk rate (both 6/s).
+const float DrillRunRate = 6.0f;
 const float DrillSulkRate = 6.0f;
 const float DrillTiredPerSecond = 4.0f;
 const float DrillTiredEnough = 100.0f;
