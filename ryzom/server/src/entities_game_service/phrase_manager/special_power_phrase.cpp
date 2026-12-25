@@ -41,6 +41,7 @@
 #include "special_power_mod_range_success.h"
 #include "special_power_mod_magic_success.h"
 #include "special_power_mod_forage_success.h"
+#include "special_power_mod_fishing_success.h"
 #include "special_power_mod_magic_protection.h"
 
 #include "entity_manager/entity_manager.h"
@@ -641,6 +642,21 @@ void CSpecialPowerPhrase::processParams(const vector<TBrickParam::IIdPtr> &param
 				// $*-f float	Duration			// duration in seconds
 				const CSBrickParamModForageSuccess *cp = (CSBrickParamModForageSuccess*) (param);
 				CSpecialPowerModForageSuccess *power = new CSpecialPowerModForageSuccess(_ActorRowId, this, cp->Duration, cp->Ecosystem, cp->ModifierCoefficient*quality, cp->ModifierConstant );
+				if (power)
+				{
+					_Powers.push_back(power);
+				}
+			}
+			break;
+
+		case TBrickParam::SP_MOD_FISHING_SUCCESS:
+			{
+				// $*STRUCT CSBrickParamModFishingSuccess: public TBrickParam::CId <TBrickParam::SP_MOD_FISHING_SUCCESS>
+				// $*-f float	ModifCoef			// coefficient to modify fishing success proportionally to item level
+				// $*-i float	ModifConst			// constant modifier
+				// $*-f float	Duration			// duration in seconds
+				const CSBrickParamModFishingSuccess *cp = (CSBrickParamModFishingSuccess*) (param);
+				CSpecialPowerModFishingSuccess *power = new CSpecialPowerModFishingSuccess(_ActorRowId, this, cp->Duration, cp->ModifierCoefficient*quality, cp->ModifierConstant );
 				if (power)
 				{
 					_Powers.push_back(power);

@@ -580,6 +580,14 @@ inline sint32 CCharacter::forageSuccessModifier( ECOSYSTEM::EECosystem eco) cons
 
 //------------------------------------------------------------------------------
 
+// FI-134: fishing success modifier from timed effects (0 = neutral).
+inline float CCharacter::fishingSuccessModifier() const
+{
+	return _FishingSuccessModifier;
+}
+
+//------------------------------------------------------------------------------
+
 inline SLOT_EQUIPMENT::TSlotEquipment CCharacter::protectedSlot() const
 {
 	return _ProtectedSlot; 

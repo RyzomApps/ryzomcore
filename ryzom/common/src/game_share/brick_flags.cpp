@@ -79,6 +79,7 @@ namespace BRICK_FLAGS
 		NL_STRING_CONVERSION_TABLE_ENTRY (HealSap)
 		NL_STRING_CONVERSION_TABLE_ENTRY (HealSta)
 		NL_STRING_CONVERSION_TABLE_ENTRY (HealFocus)
+		NL_STRING_CONVERSION_TABLE_ENTRY (ModFishingSuccess)
 
 		NL_STRING_CONVERSION_TABLE_ENTRY (Aura)
 
@@ -113,6 +114,7 @@ namespace BRICK_FLAGS
 		case POWERS::HealSap:		return HealSap;
 		case POWERS::HealSta:		return HealSta;
 		case POWERS::HealFocus:		return HealFocus;
+		case POWERS::ModFishingSkill:	return ModFishingSuccess;
 		default: break;
 		}
 

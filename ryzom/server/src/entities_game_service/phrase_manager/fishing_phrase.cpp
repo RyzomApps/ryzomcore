@@ -384,6 +384,7 @@ CFishingPhrase::CFishingPhrase()
 	_IsStatic = true;
 	_ForageTime = 0;
 	_FocusCost = FocusCostPerCast;
+	_FightTitleWindow = FISHING::ticksFromSeconds(FightWindowSeconds);
 }
 
 /*
@@ -440,6 +441,7 @@ void CFishingPhrase::resetBuildState()
 	_StaWeightFactor = 0.0f;
 	_StaWeightConst = 0;
 	_LastDrillImpulseCycle = 0;
+	_FightTitleWindow = FISHING::ticksFromSeconds(FightWindowSeconds);
 }
 
 /*
@@ -866,6 +868,11 @@ void CFishingPhrase::execute()
 	// delay hidden behind the fixed cast bar).
 	const TGameCycle biteDelay = FISHING::rollBiteDelayTicks(RandomGenerator, minBite, maxBite - minBite);
 	FISHING::SConfig config = buildSessionConfig(_MethodProfile);
+	// FI-134: the character success modifier widens the strike and fight windows of this cast.
+	const float successFactor = FISHING::fishingSuccessFactor(player->fishingSuccessModifier());
+	config.StrikeWindow = FISHING::scaleByMethodFactor(config.StrikeWindow, successFactor);
+	config.FightWindow = FISHING::scaleByMethodFactor(config.FightWindow, successFactor);
+	config.DrillDartTicks = FISHING::scaleByMethodFactor(config.DrillDartTicks, successFactor);
 	config.FightDartSeed = RandomGenerator.rand(); // FI-73: dart rolls of this session start here
 
 	// A cast is not a catch: roll whether a fish takes the bait. The cast still takes the full
@@ -878,7 +885,7 @@ void CFishingPhrase::execute()
 	bool biteWillCome = false;
 	if (spot != NULL)
 	{
-		biteRollChance = biteChance(*spot);
+		biteRollChance = biteChance(*spot, successFactor);
 		biteWillCome = RandomGenerator.frand(1.0) < biteRollChance;
 	}
 
@@ -896,7 +903,9 @@ void CFishingPhrase::execute()
 			const CSheetId fishSheet = firstFishSheet(*lootSet);
 			SFightProfile profile = defaultFightProfile();
 			fightProfileForSheet(FishingFightProfiles.get(), fishSheet, profile);
-			config.FightWindow = profile.Window;
+			// FI-134: the success factor widens the fight window; the title keeps the species window.
+			_FightTitleWindow = profile.Window;
+			config.FightWindow = FISHING::scaleByMethodFactor(profile.Window, successFactor);
 			config.FightPulls = profile.Pulls;
 			_XpFactorForCatch = profile.XpFactor;
 			_FightWeightGrams = profile.WeightGrams; // FI-123: title size source of this species
@@ -1344,7 +1353,7 @@ void CFishingPhrase::sendLandedFx(CCharacter *player, sint32 quality)
  */
 uint8 CFishingPhrase::titleClassForCatch() const
 {
-	return FISHING::fishTitleClass(_FightWeightGrams, _FightConfig.FightWindow);
+	return FISHING::fishTitleClass(_FightWeightGrams, _FightTitleWindow);
 }
 
 /*
@@ -1589,7 +1598,7 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
  * Chance that a fish takes the bait on this cast: the base plus the skill bonus and the
  * spot richness bonus, multiplied by the chum factor, clamped to 0..1.
  */
-float CFishingPhrase::biteChance(const CFishingSpot &spot) const
+float CFishingPhrase::biteChance(const CFishingSpot &spot, float successFactor) const
 {
 	float chance = BiteChanceBase;
 	chance += BiteChanceSkillBonus * ((float)_SkillValue / 250.0f);
@@ -1597,11 +1606,8 @@ float CFishingPhrase::biteChance(const CFishingSpot &spot) const
 		chance += BiteChanceStockBonus * ((float)spot.stock() / (float)spot.maxStock());
 	// FI-57: the chum power captured at cast time raises the chance for this cast.
 	chance *= FISHING::chumBiteChanceFactor(_ChumPowerAtCast, ChumBiteBonus);
-	if (chance < 0.0f)
-		return 0.0f;
-	if (chance > 1.0f)
-		return 1.0f;
-	return chance;
+	// FI-134: the character success modifier scales the final bite chance.
+	return FISHING::successAdjustedBiteChance(chance, successFactor);
 }
 
 /*
@@ -1609,12 +1615,13 @@ float CFishingPhrase::biteChance(const CFishingSpot &spot) const
  * caps the landed quality like a forage tool caps the harvested material; the strike grade,
  * method (FI-58) and chum (FI-57) bonuses apply before the cast band clamp and the rod cap.
  */
-FISHING::SCatchQualityInputs CFishingPhrase::catchQualityInputs(const CGameItemPtr &rod) const
+FISHING::SCatchQualityInputs CFishingPhrase::catchQualityInputs(const CGameItemPtr &rod, float successFactor) const
 {
 	FISHING::SCatchQualityInputs inputs;
 	inputs.RodQuality = (rod != 0) ? rod->quality() : (uint16)0;
 	inputs.SkillValue = _SkillValue;
 	inputs.MethodBias = _MethodProfile.QualityBias;
+	inputs.SuccessFactor = successFactor;
 
 	// FI-57: quality bonus of the chum captured at cast time, capped at ChumMax.
 	inputs.ChumBonus = std::min(FISHING::chumQualityBonus(_ChumPowerAtCast, ChumQualityBonus), ChumMax);
@@ -1724,7 +1731,8 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 		return;
 	}
 
-	const FISHING::SCatchQualityInputs qualityInputs = catchQualityInputs(rod);
+	const float successFactor = FISHING::fishingSuccessFactor(player->fishingSuccessModifier());
+	const FISHING::SCatchQualityInputs qualityInputs = catchQualityInputs(rod, successFactor);
 
 	// Landed fish go to the temporary inventory (forage pattern). Enter its mode before
 	// consuming stock so a busy temporary inventory cannot cost the spot a fish; the take-all

@@ -1758,6 +1758,13 @@ bool addParam(const std::string &paramStr, std::vector<TBrickParam::IIdPtr> &Par
 		// $*STRUCT CSBrickParamFishingChumTag TBrickParam::FISHING_CHUM
 		Params.push_back(new CSBrickParamFishingChumTag(tail));
 		break;
+	case TBrickParam::SP_MOD_FISHING_SUCCESS:
+		// $*STRUCT CSBrickParamModFishingSuccess TBrickParam::SP_MOD_FISHING_SUCCESS
+		// $*-f float		ModifCoef			// coefficient to modify fishing success proportionately to item level
+		// $*-i float		ModifConst			// value added to fishing success
+		// $*-f float		Duration			// duration in seconds
+		Params.push_back(new CSBrickParamModFishingSuccess(tail));
+		break;
 	}
 
 	if (Params.size() == nbParamsBefore)

@@ -4387,6 +4387,7 @@ void CCharacter::initDatabase()
 	_ForageSuccessModifiers.resize( ECOSYSTEM::NUM_ECOSYSTEM );
 	for(uint8 i = 0; i < (uint8)ECOSYSTEM::NUM_ECOSYSTEM; ++i )
 		forageSuccessModifier((ECOSYSTEM::EECosystem)i,0);
+	fishingSuccessModifier(0.0f);
 
 //	_PropertyDatabase.setProp("USER:DEFAULT_WEIGHT_HANDS", DefaultWeightHands);
 	CBankAccessor_PLR::getUSER().setDEFAULT_WEIGHT_HANDS(_PropertyDatabase, DefaultWeightHands);
@@ -23173,6 +23174,13 @@ void CCharacter::forageSuccessModifier( ECOSYSTEM::EECosystem eco, sint32 mod )
 //		_PropertyDatabase.setProp( NLMISC::toString("CHARACTER_INFO:SUCCESS_MODIFIER:ECO:%u:FORAGE",(uint8)eco), mod );
 		CBankAccessor_PLR::getCHARACTER_INFO().getSUCCESS_MODIFIER().getECO().getArray(eco).setFORAGE(_PropertyDatabase, (sint16)mod );
 	}
+}
+
+//------------------------------------------------------------------------------
+// FI-134: fishing success modifier, set by CModFishingSuccessEffect and reset to 0 on removal.
+void CCharacter::fishingSuccessModifier( float mod )
+{
+	_FishingSuccessModifier = mod;
 }
 
 

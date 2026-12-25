@@ -227,6 +227,9 @@ namespace EFFECT_FAMILIES
 			TotemMiscMov,
 		EndTotemEffects = TotemMiscMov,
 
+		// FI-134: fishing success modifier, appended after the existing families so their ids stay stable.
+		PowerModFishingSkill,
+
 		NbEffectFamilies,
 		Unknown = NbEffectFamilies,
 	};

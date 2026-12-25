@@ -1799,6 +1799,10 @@ public:
 	void forageSuccessModifier( ECOSYSTEM::EECosystem eco, sint32 mod );
 	sint32 forageSuccessModifier( ECOSYSTEM::EECosystem eco) const;
 
+	// FI-134: used to modify fishing success chance (raw modifier units, converted by FISHING rules)
+	void fishingSuccessModifier( float mod );
+	float fishingSuccessModifier() const;
+
 	/// set the protected slot
 	virtual void protectedSlot( SLOT_EQUIPMENT::TSlotEquipment slot) NL_OVERRIDE;
 	SLOT_EQUIPMENT::TSlotEquipment protectedSlot() const;
@@ -4044,6 +4048,8 @@ private:
 	sint32 _RangeSuccessModifier;
 	sint32 _MagicSuccessModifier;
 	std::vector<sint32> _ForageSuccessModifiers;
+	/// FI-134: fishing success modifier from timed effects (0 = neutral).
+	float _FishingSuccessModifier;
 
 	
 public:

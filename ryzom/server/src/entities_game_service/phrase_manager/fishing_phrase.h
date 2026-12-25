@@ -157,15 +157,16 @@ private:
 
 	/// FI-56: refund a share of the drained cast focus on a landed catch, capped at max focus.
 	void refundCastFocus(CCharacter *player);
-	/// FI-120: build the landed-quality roll inputs once from the cast state and rod.
-	FISHING::SCatchQualityInputs catchQualityInputs(const CGameItemPtr &rod) const;
+	/// FI-120/FI-134: build the landed-quality roll inputs once from the cast state, rod and the
+	/// live success factor of the character.
+	FISHING::SCatchQualityInputs catchQualityInputs(const CGameItemPtr &rod, float successFactor) const;
 	/// Roll the loot entries of a landed catch into the player's temporary inventory; returns the
 	/// granted fish (sheet, quality) and sets bestQuality; empty means nothing landed.
 	std::vector<std::pair<NLMISC::CSheetId, sint32>> grantCatch(CCharacter *player, const CStaticLootSet &lootSet, const FISHING::SCatchQualityInputs &qualityInputs, sint32 &bestQuality);
 
 	/// Chance that a fish takes the bait on this cast: base chance plus skill and spot richness
-	/// bonuses, multiplied by the chum factor, clamped to 0..1.
-	float biteChance(const CFishingSpot &spot) const;
+	/// bonuses, multiplied by the chum factor and the success factor, clamped to 0..1.
+	float biteChance(const CFishingSpot &spot, float successFactor) const;
 
 
 	/// A landed catch: enter the fishing temporary inventory, claim the spot stock, roll the loot
@@ -214,8 +215,12 @@ private:
 	/// XP factor used for the grant: the species fight profile when the drill armed.
 	float _XpFactorForCatch;
 
-	/// FI-71: the session config cached at cast time; the fight title class reads its window timer.
+	/// FI-71: the session config cached at cast time (success-factor scaled windows).
 	FISHING::SConfig _FightConfig;
+
+	/// FI-123/FI-134: unscaled species fight window used as the title behaviour source, so a
+	/// success modifier does not reclassify the fish title while it widens the fight window.
+	NLMISC::TGameCycle _FightTitleWindow;
 
 	/// FI-123: title size source of the rolled species in grams (FishingFightProfiles weightGrams).
 	uint32 _FightWeightGrams;

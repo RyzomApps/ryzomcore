@@ -90,7 +90,9 @@ namespace BRICK_FLAGS
 			HealSap,
 			HealSta,
 			HealFocus,
-		EndPowerFlags = HealFocus,
+			// FI-134: fishing success modifier power flag (appended before the explicit Aura value).
+			ModFishingSuccess,
+		EndPowerFlags = ModFishingSuccess,
 
 		NbPowerFlags = EndPowerFlags - 31,
 

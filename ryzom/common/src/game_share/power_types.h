@@ -87,6 +87,9 @@ namespace POWERS
 		HealSta,
 		HealFocus,
 
+		// FI-134: fishing success modifier power (fishing counterpart of ModForageSkill).
+		ModFishingSkill,
+
 		NbTypes,
 		UnknownType = NbTypes,
 	};

@@ -953,6 +953,49 @@ TEST(FishingCatchQuality, SharedFormulaAppliesSkillChumStrikeAndBand)
 	EXPECT_EQ((uint16)80, catchQualityForEntry(inputs, 0)); // rod quality cap
 }
 
+// FI-134: fishing success modifier (forage-style timed effect): neutral 0, clamped factor,
+// applied to the bite chance, the quality roll and the session windows.
+TEST(FishingSuccessModifier, FactorIsNeutralAtZeroAndClamped)
+{
+	EXPECT_FLOAT_EQ(1.0f, fishingSuccessFactor(0.0f));
+	EXPECT_FLOAT_EQ(1.25f, fishingSuccessFactor(25.0f));
+	EXPECT_FLOAT_EQ(0.75f, fishingSuccessFactor(-25.0f));
+	EXPECT_FLOAT_EQ(4.0f, fishingSuccessFactor(1000.0f));
+	EXPECT_FLOAT_EQ(0.25f, fishingSuccessFactor(-1000.0f));
+	// A broken value must not poison the outcome: it reads as the neutral factor.
+	EXPECT_FLOAT_EQ(1.0f, fishingSuccessFactor(std::numeric_limits<float>::quiet_NaN()));
+	EXPECT_FLOAT_EQ(1.0f, fishingSuccessFactor(std::numeric_limits<float>::infinity()));
+}
+
+TEST(FishingSuccessModifier, FactorAppliesToBiteQualityAndWindows)
+{
+	const float bonus = fishingSuccessFactor(25.0f); // +25 -> 1.25
+	EXPECT_FLOAT_EQ(0.5f, successAdjustedBiteChance(0.4f, bonus));
+	EXPECT_FLOAT_EQ(1.0f, successAdjustedBiteChance(0.9f, MaxFishingSuccessFactor));
+	EXPECT_FLOAT_EQ(0.0f, successAdjustedBiteChance(-1.0f, bonus));
+	EXPECT_FLOAT_EQ(0.4f, successAdjustedBiteChance(0.4f, 0.0f)); // neutral fallback
+	EXPECT_FLOAT_EQ(0.4f, successAdjustedBiteChance(0.4f, std::numeric_limits<float>::quiet_NaN()));
+
+	SCatchQualityInputs inputs;
+	inputs.SkillValue = 40;
+	inputs.SkillQuality = 10;
+	inputs.BandMin = 1;
+	inputs.BandMax = 250;
+	inputs.RodQuality = 0;
+	EXPECT_EQ((uint16)50, catchQualityForEntry(inputs, 0)); // default SuccessFactor 1.0
+	inputs.SuccessFactor = bonus;
+	EXPECT_EQ((uint16)63, catchQualityForEntry(inputs, 0)); // 50 * 1.25 = 62.5 rounds to 63
+	inputs.SuccessFactor = fishingSuccessFactor(-50.0f); // 0.5
+	EXPECT_EQ((uint16)25, catchQualityForEntry(inputs, 0));
+	// Expired effect: the character modifier is reset to 0, which must stay neutral.
+	inputs.SuccessFactor = fishingSuccessFactor(0.0f);
+	EXPECT_EQ((uint16)50, catchQualityForEntry(inputs, 0));
+
+	// Fight/strike windows use the same factor through the shared window scaler.
+	EXPECT_EQ((TGameCycle)25, scaleByMethodFactor(20, bonus)); // 20 * 1.25
+	EXPECT_EQ((TGameCycle)10, scaleByMethodFactor(20, fishingSuccessFactor(-50.0f)));
+}
+
 TEST(FishingFocus, DrainAndRefundMath)
 {
 	EXPECT_EQ(0, focusDrainForTicks(20, 1.0f, 8.0f, 0));

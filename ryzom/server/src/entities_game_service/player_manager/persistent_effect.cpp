@@ -36,6 +36,7 @@
 #include "phrase_manager/mod_range_success_effect.h"
 #include "phrase_manager/mod_magic_success_effect.h"
 #include "phrase_manager/mod_forage_success_effect.h"
+#include "phrase_manager/mod_fishing_success_effect.h"
 #include "phrase_manager/aura_effect.h"
 #include "phrase_manager/bleed_effect.h"
 #include "phrase_manager/bounce_effect.h"
@@ -84,6 +85,7 @@ CPersistentEffect::CPersistentEffect(CCharacter* theCharacter)
 		NLMISC_REGISTER_CLASS(CModCraftSuccessEffect)
 		NLMISC_REGISTER_CLASS(CModDefenseEffect)
 		NLMISC_REGISTER_CLASS(CModForageSuccessEffect)
+		NLMISC_REGISTER_CLASS(CModFishingSuccessEffect)
 		NLMISC_REGISTER_CLASS(CModMagicProtectionEffect)
 		NLMISC_REGISTER_CLASS(CModMagicSuccessEffect)
 		NLMISC_REGISTER_CLASS(CModMeleeSuccessEffect)
@@ -112,7 +114,8 @@ void CPersistentEffect::collectPersistentEffect()
 	std::vector< CSEffectPtr >& activeEffect = const_cast<std::vector< CSEffectPtr >&>(_TheCharacter->getAllActiveEffects());
 	for(uint32 i = 0; i < activeEffect.size(); ++i)
 	{
-		if(activeEffect[i]->getFamily() >= EFFECT_FAMILIES::BeginPowerEffects && activeEffect[i]->getFamily() <= EFFECT_FAMILIES::EndPowerEffects)
+		if((activeEffect[i]->getFamily() >= EFFECT_FAMILIES::BeginPowerEffects && activeEffect[i]->getFamily() <= EFFECT_FAMILIES::EndPowerEffects)
+			|| activeEffect[i]->getFamily() == EFFECT_FAMILIES::PowerModFishingSkill)
 		{
 			CSTimedEffect * effect = dynamic_cast<CSTimedEffect *>(&(*activeEffect[i]));
 			if(effect)

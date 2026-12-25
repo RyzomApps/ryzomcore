@@ -708,12 +708,42 @@ uint16 applyBandQuality(sint32 natural, sint32 strikeBonus, sint32 bandMin, sint
 	return capCatchQuality(quality, rodQuality);
 }
 
+namespace {
+float clampedFishingSuccessFactor(float factor)
+{
+	if (!std::isfinite(factor) || !(factor > 0.0f))
+		return 1.0f;
+	return std::min(std::max(factor, MinFishingSuccessFactor), MaxFishingSuccessFactor);
+}
+}
+
+float fishingSuccessFactor(float modifier)
+{
+	if (!std::isfinite(modifier))
+		return 1.0f;
+	return clampedFishingSuccessFactor(1.0f + modifier / 100.0f);
+}
+
+float successAdjustedBiteChance(float chance, float factor)
+{
+	if (!std::isfinite(chance))
+		return 0.0f;
+	const float scaled = chance * clampedFishingSuccessFactor(factor);
+	if (!(scaled > 0.0f))
+		return 0.0f;
+	return std::min(scaled, 1.0f);
+}
+
 uint16 catchQualityForEntry(const SCatchQualityInputs &inputs, sint32 entryLevel)
 {
 	sint32 natural = entryLevel;
 	if (natural == 0)
 		natural = inputs.SkillValue;
 	natural += inputs.SkillQuality;
+	// FI-134: the success modifier scales the natural quality roll before additive bonuses.
+	const float factor = clampedFishingSuccessFactor(inputs.SuccessFactor);
+	if (factor != 1.0f)
+		natural = (sint32)std::lround((double)natural * (double)factor);
 	return applyBandQuality(natural + inputs.ChumBonus, inputs.StrikeBonus + inputs.MethodBias, inputs.BandMin, inputs.BandMax, inputs.RodQuality);
 }
 
@@ -858,7 +888,6 @@ NLMISC::TGameCycle waitClosedTicks(NLMISC::TGameCycle biteDelay, const SConfig &
 	return castWaitBudgetTicks(biteDelay, config);
 }
 
-
 NLMISC::TGameCycle rollBiteDelayTicks(NLMISC::CRandom &rng, NLMISC::TGameCycle minBite, uint32 range)
 {
 	// FI-105: CRandom::rand(mod) is inclusive 0..mod, so the rolled delay covers minBite..maxBite.
@@ -867,6 +896,7 @@ NLMISC::TGameCycle rollBiteDelayTicks(NLMISC::CRandom &rng, NLMISC::TGameCycle m
 	const uint32 span = std::min(range, (uint32)std::numeric_limits<uint16>::max());
 	return minBite + (NLMISC::TGameCycle)rng.rand((uint16)span);
 }
+
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config)
 {
 	// FI-73 tension drill worst case: ticks to tire the fish, two dart turns and the slack grace tail.

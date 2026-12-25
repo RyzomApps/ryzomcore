@@ -178,6 +178,8 @@ public:
 		// Fishing item tags (FI-48)
 		FISHING_BAIT,
 		FISHING_CHUM,
+		// Fishing success modifier power param (FI-134)
+		SP_MOD_FISHING_SUCCESS,
 		NUM_VALUES,
 		BAD_VALUE = NUM_VALUES
 	};
@@ -395,6 +397,11 @@ public:
 		if (copyOfStr == "fishing_chum")
 		{
 			_Value = FISHING_CHUM;
+			return *this;
+		}
+		if (copyOfStr == "sp_mod_fishing_success")
+		{
+			_Value = SP_MOD_FISHING_SUCCESS;
 			return *this;
 		}
 
@@ -5993,6 +6000,48 @@ struct CSBrickParamFishingChumTag : public TBrickParam::IId
 		convertInput(args, input);
 
 		if (args.size() != 0)
+			return *this;
+
+		ParsedOk = true;
+		return *this;
+	}
+};
+
+struct CSBrickParamModFishingSuccess : public TBrickParam::IId
+{
+	// coefficient to modify fishing success proportionally to item level
+	float ModifierCoefficient;
+	// value added to fishing success
+	float ModifierConstant;
+	// duration in seconds
+	float Duration;
+
+	CSBrickParamModFishingSuccess()
+	    : ModifierCoefficient(0.0f)
+	    , ModifierConstant(0.0f)
+	    , Duration(0.0f)
+	{
+		_Id = TBrickParam::SP_MOD_FISHING_SUCCESS;
+	}
+
+	CSBrickParamModFishingSuccess(const std::string &str)
+	{
+		*this = CSBrickParamModFishingSuccess();
+		*this = str;
+	}
+
+	const CSBrickParamModFishingSuccess &operator=(const std::string &input)
+	{
+		std::vector<std::string> args;
+		convertInput(args, input);
+
+		if (args.size() != 3)
+			return *this;
+		if (!NLMISC::fromString(args[0], ModifierCoefficient))
+			return *this;
+		if (!NLMISC::fromString(args[1], ModifierConstant))
+			return *this;
+		if (!NLMISC::fromString(args[2], Duration))
 			return *this;
 
 		ParsedOk = true;

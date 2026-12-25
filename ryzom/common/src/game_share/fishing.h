@@ -459,14 +459,44 @@ struct SCatchQualityInputs
 	sint32 BandMin;
 	sint32 BandMax;
 	uint16 RodQuality;
+	/// FI-134: success modifier factor (1.0 neutral), scales the natural quality roll.
+	float SuccessFactor;
+
+	SCatchQualityInputs()
+	    : SkillValue(0)
+	    , SkillQuality(0)
+	    , ChumBonus(0)
+	    , StrikeBonus(0)
+	    , MethodBias(0)
+	    , BandMin(1)
+	    , BandMax(250)
+	    , RodQuality(0)
+	    , SuccessFactor(1.0f)
+	{
+	}
 };
 
 /**
- * FI-120: quality of one landed loot entry: entryLevel (or SkillValue when 0) + SkillQuality +
- * ChumBonus, plus StrikeBonus + MethodBias, clamped to the cast band and capped at
- * the rod quality.
+ * FI-120: quality of one landed loot entry: entryLevel (or SkillValue when 0) + SkillQuality,
+ * scaled by SuccessFactor, plus ChumBonus, plus StrikeBonus + MethodBias, clamped to the cast
+ * band and capped at the rod quality.
  */
 uint16 catchQualityForEntry(const SCatchQualityInputs &inputs, sint32 entryLevel);
+
+/**
+ * FI-134: success modifier factor of a fishing success effect. The modifier uses the same
+ * percentage-point units as the forage success effect: 0 is neutral (1.0), +25 gives 1.25.
+ * Clamped to MinFishingSuccessFactor..MaxFishingSuccessFactor; non-finite values are neutral.
+ */
+static const float MinFishingSuccessFactor = 0.25f;
+static const float MaxFishingSuccessFactor = 4.0f;
+float fishingSuccessFactor(float modifier);
+
+/**
+ * FI-134: apply a success factor to a bite chance (0..1) and clamp the result to 0..1.
+ * A non-positive or non-finite factor is treated as neutral (1.0).
+ */
+float successAdjustedBiteChance(float chance, float factor);
 
 /**
  * Focus drained for 'elapsedTicks' in Waiting: budget * methodFactor * elapsed / drainSeconds,
@@ -587,13 +617,13 @@ NLMISC::TGameCycle castWaitBudgetTicks(NLMISC::TGameCycle biteDelay, const SConf
  */
 NLMISC::TGameCycle waitClosedTicks(NLMISC::TGameCycle biteDelay, const SConfig &config);
 
-
 /**
  * FI-105: one bite delay per cast, rolled inclusively from 'minBite'..('minBite' + range) with
  * the shard-wide generator; consecutive calls advance the generator state so repeated casts
  * differ. The rolled delay stays hidden from the client (FI-71 fixed cast bar).
  */
 NLMISC::TGameCycle rollBiteDelayTicks(NLMISC::CRandom &rng, NLMISC::TGameCycle minBite, uint32 range);
+
 /// FI-90/FI-109: green band half-width at 'tiredness': static DrillGreenHalfWidth while the fish is not
 /// tired enough, 100 (whole bar) once it is; clamped to 0..100.
 float drillGreenHalfWidth(const SConfig &config, float tiredness);

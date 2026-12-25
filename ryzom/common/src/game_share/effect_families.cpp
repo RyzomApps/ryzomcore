@@ -186,6 +186,8 @@ namespace EFFECT_FAMILIES
 		NL_STRING_CONVERSION_TABLE_ENTRY( TotemCombatPoZ )
 		NL_STRING_CONVERSION_TABLE_ENTRY( TotemMiscMov )
 
+		NL_STRING_CONVERSION_TABLE_ENTRY( PowerModFishingSkill )
+
 		NL_STRING_CONVERSION_TABLE_ENTRY (Unknown)
 
 	NL_END_STRING_CONVERSION_TABLE(TEffectFamily, EffectFamilyConversion, Unknown)
@@ -245,6 +247,10 @@ namespace EFFECT_FAMILIES
 			return true;
 
 		if (family == EFFECT_FAMILIES::ProcShootAgain)
+			return true;
+
+		// FI-134: the fishing success modifier is a positive power effect outside the old range.
+		if (family == EFFECT_FAMILIES::PowerModFishingSkill)
 			return true;
 
 		return false;
@@ -337,6 +343,7 @@ namespace EFFECT_FAMILIES
 		{ "mod_lacustre_forage_success.sbrick",	PowerModLacustreForageSkill },
 		{ "mod_jungle_forage_success.sbrick",		PowerModJungleForageSkill },
 		{ "mod_primary_root_forage_success.sbrick",		PowerModPrimaryRootForageSkill },
+		{ "mod_fishing_success.sbrick",			PowerModFishingSkill },
 		{ "mod_protect_magic.sbrick",	PowerModMagicProtection },
 		{ "speeding_up.sbrick",			PowerSpeedingUp },
 		{ "berserk.sbrick",				PowerBerserker},
