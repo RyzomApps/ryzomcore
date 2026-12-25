@@ -1572,7 +1572,7 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 			reportMissedCast(player, NoBiteXpFactor);
 			break;
 		case FISHING::OutcomeAborted:
-			// Reel in while waiting cancels the cast.
+			// Reel in or Strike while waiting ends the cast (FI-113/FI-121: no XP, no wear).
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_REELED_IN");
 			break;
 		default:
