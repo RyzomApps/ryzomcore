@@ -1579,9 +1579,10 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 			break;
 		case FISHING::OutcomeTimeout: {
 			// FI-90: the drill hit its hard limit with the fish still hooked. Pick one of the
-			// three timeout flavors at random.
+			// three timeout flavors at random; CRandom::rand(mod) is inclusive 0..mod, so the
+			// index argument is the last valid index, not the array size (FI-148).
 			static const char *flavors[3] = { "FISHING_FIGHT_TIMEOUT_HOOK", "FISHING_FIGHT_TIMEOUT_KNOT", "FISHING_FIGHT_TIMEOUT_FREE" };
-			const uint32 flavorId = PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, flavors[RandomGenerator.rand(3)]);
+			const uint32 flavorId = PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, flavors[RandomGenerator.rand(2)]);
 			if (flavorId == 0)
 				PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_LOST");
 			// FI-124: the fish was hooked until the drill limit: a few XP for the fight.
