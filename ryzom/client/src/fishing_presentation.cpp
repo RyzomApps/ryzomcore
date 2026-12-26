@@ -45,7 +45,11 @@ using namespace NL3D;
 extern CMatrix MainSceneViewMatrix;
 
 // Presentation constants of the FI-74 layers.
-const float CastTravelSeconds = 0.7f;
+// Owner finding 2026-12-26 (FI-146): the cast splash and its sound read too early - they landed
+// about half a second before the visible rod throw reached its release point. The cast travel is the
+// one parameter that times the impact (splash burst, surface ripple and the splash sound all fire on
+// its arrival tick), so it gets the 500 ms the owner asked for.
+const float CastTravelSeconds = 1.2f;
 const std::string SplashFxName = "eauripple.ps";
 const float SplashFxSeconds = 2.5f;
 const std::string CastSplashFxName = "clapclapsplash.ps";
