@@ -48,9 +48,9 @@ struct SFishingDrillSnapshot
  * Client-side drill state fed only by the server impulses (the client never simulates the
  * drill). It opens on the first FISHING:DRILL of a fight, interpolates the displayed gauges
  * between the last two snapshots (the server sends one every 5 server ticks), and closes on
- * FISHING:LANDED, on the final snapshot that carries flags
- * bit4 (fight lost: snap, slack, timeout) or when snapshots stop arriving (watchdog, e.g. a
- * disconnected shard). The drill window UI draws from displaySnapshot(); the controls are the
+ * FISHING:LANDED or on the final snapshot that carries flags
+ * bit4 (fight lost: snap, slack, timeout); a new cast clears a drill state left over from the
+ * previous fight. The drill window UI draws from displaySnapshot(); the controls are the
  * Action stanzas, the window has no buttons.
  */
 class CFishingDrillWindow
@@ -70,7 +70,8 @@ public:
 	// dismiss a still visible landed catch display
 	void clearLanded();
 
-	// true while a fight is in progress and snapshots stay fresh
+	// true while a fight is in progress: closed by the server final snapshot (flags bit4),
+	// by FISHING:LANDED, or by a new cast
 	bool isActive() const;
 
 	// what the window draws now (previous snapshot -> current, clamped 0..1)

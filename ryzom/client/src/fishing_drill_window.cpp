@@ -24,10 +24,10 @@
 #include "game_share/fishing.h"
 
 /*
- * Timing of the drill window: close after 5 s without a snapshot, interpolate the gauges over
- * 0.5 s, and keep a landed result on screen for 4 s.
+ * Timing of the drill window: interpolate the gauges over 0.5 s, and keep a landed result on
+ * screen for 4 s. The window has no timeout of its own: the server final snapshot (flags bit4)
+ * closes a lost fight, FISHING:LANDED closes a catch, and onCast clears a stale state.
  */
-const float DrillTimeoutSeconds = 5.0f;
 const float DrillInterpSeconds = 0.5f;
 const float LandedShowSeconds = 4.0f;
 
@@ -73,8 +73,9 @@ void CFishingDrillWindow::onDrillSnapshot(const SFishingDrillSnapshot &snapshot)
 		return;
 	}
 
-	// first snapshot of a fight, or a stale one after a lost fight: open the state fresh
-	if (!_Active || elapsedSeconds() > DrillTimeoutSeconds)
+	// first snapshot of a fight: open the state fresh. A drill state left over from a previous
+	// fight is cleared by onCast, and a lost fight is closed by its final snapshot (flags bit4).
+	if (!_Active)
 	{
 		_Active = true;
 		_Previous = snapshot;
@@ -150,9 +151,9 @@ void CFishingDrillWindow::clearLanded()
 
 bool CFishingDrillWindow::isActive() const
 {
-	if (!_Active)
-		return false;
-	return elapsedSeconds() <= DrillTimeoutSeconds;
+	// the close is the server final snapshot (flags bit4) or FISHING:LANDED; a new cast clears
+	// a state left over from the previous fight. There is no timeout close of the client's own.
+	return _Active;
 }
 
 SFishingDrillSnapshot CFishingDrillWindow::displaySnapshot() const

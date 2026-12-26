@@ -131,12 +131,11 @@ private:
 	NLGUI::CViewBitmap *_FightRight;
 	NLGUI::CFishingFishView *_Fish;
 
-	// cast travel
+	// cast travel: _TravelTo is the impact point on the water of the accepted spot (onCast
+	// resolves it from the spot ring and only starts the travel when it resolved)
 	bool _TravelActive;
 	NLMISC::TTime _TravelTickStamp;
 	NLMISC::CVector _TravelTo;
-	float _TravelWaterZ;
-	bool _TravelWaterZKnown;
 	float _TravelElapsed;
 	bool _CastSpotKnown; // a cast spot was accepted: the landed splash uses it
 

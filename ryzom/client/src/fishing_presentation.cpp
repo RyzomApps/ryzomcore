@@ -194,8 +194,6 @@ CFishingPresentation::CFishingPresentation()
 	_Fish = nullptr;
 	_TravelActive = false;
 	_TravelTickStamp = 0;
-	_TravelWaterZ = 0.f;
-	_TravelWaterZKnown = false;
 	_TravelElapsed = 0.f;
 	_CastSpotKnown = false;
 	_FightSpot = CVector::Null;
@@ -251,14 +249,16 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 	_FightSpotKnown = false;
 	_AnchorLogged = false;
 
-	// travel from the caster to the accepted spot
-	if (UserEntity == nullptr)
+	// travel to the accepted spot; the impact lands on its water surface. The spot ring is the
+	// only water height: without a ring the cast FX has no valid impact position and the travel
+	// is skipped, the caster height is never substituted.
+	float waterZ = 0.f;
+	if (!FishingSpotVisual.surfaceZNear(x, y, waterZ))
+	{
+		nlwarning("Fishing presentation: no spot ring at (%.1f, %.1f): water height unknown, cast travel skipped", x, y);
 		return;
-
-	const CVector from = UserEntity->pos();
-	_TravelTo = CVector(x, y, 0.f);
-	_TravelWaterZKnown = FishingSpotVisual.surfaceZNear(x, y, _TravelWaterZ);
-	_TravelTo.z = _TravelWaterZKnown ? _TravelWaterZ : from.z;
+	}
+	_TravelTo = CVector(x, y, waterZ);
 
 	_TravelElapsed = 0.f;
 	_TravelActive = true;
@@ -292,25 +292,33 @@ bool CFishingPresentation::findWindow()
 	_FightRight = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fight_right"));
 	_Fish = dynamic_cast<CFishingFishView *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fish"));
 
-	// the plate, its frame and the bar outline are static drawings of the design: the fight layer
-	// moves the three zones and the marker. A null marker means the fishing_fish view type was not
-	// registered, in which case the bar reads as a plain band with no fish in it.
-	if (_Fish == nullptr)
-		nlwarning("Fishing presentation: fish marker view not found in fishing_drill.xml.");
+	// the deployed fishing_drill.xml must carry the complete view set: the state line, the plate
+	// and the fight layer (three zones and the fish marker). A missing or wrongly typed element is
+	// a broken deployment; a partial window must not be drawn.
+	if (_Cue == nullptr || _BarBack == nullptr || _FightLeft == nullptr || _FightMid == nullptr
+	    || _FightRight == nullptr || _Fish == nullptr)
+	{
+		nlwarning("Fishing presentation: fishing_drill.xml misses a required view (cue, bar_back, "
+		    "fight_left, fight_mid, fight_right, fish), redeploy the template.");
+		_Window = nullptr;
+		_Cue = nullptr;
+		_BarBack = nullptr;
+		_FightLeft = nullptr;
+		_FightMid = nullptr;
+		_FightRight = nullptr;
+		_Fish = nullptr;
+		return false;
+	}
 	return true;
 }
 
 void CFishingPresentation::setDrillControlsVisible(bool visible)
 {
-	// the plate stays; only the fight bar comes and goes
+	// the plate stays; only the fight bar comes and goes (findWindow guarantees these views)
 	CViewBitmap *const barViews[] = { _BarBack, _FightLeft, _FightMid, _FightRight };
 	for (size_t i = 0; i < sizeof(barViews) / sizeof(barViews[0]); ++i)
-	{
-		if (barViews[i] != nullptr)
-			barViews[i]->setActive(visible);
-	}
-	if (_Fish != nullptr)
-		_Fish->setActive(visible);
+		barViews[i]->setActive(visible);
+	_Fish->setActive(visible);
 }
 
 void CFishingPresentation::drawDrill()
@@ -323,20 +331,17 @@ void CFishingPresentation::drawDrill()
 
 	// FI-145 (owner decision 2026-12-25): the fight carries no text. The marker on the bar shows what
 	// the classification title used to spell out: its size is the size class, its colour the state.
-	if (_Cue != nullptr)
-		// Owner decision 2026-12-25: no fight advice text while the drill runs. The state line
-		// carries the landed quality only (FI-74).
-		_Cue->setActive(false);
+	// Owner decision 2026-12-25: no fight advice text while the drill runs. The state line
+	// carries the landed quality only (FI-74).
+	_Cue->setActive(false);
 
 	// FI-91: the countdown is not drawn. The design has no timer and the drill ends on the server
 	// side (snap, slack, timeout); s.TimeLeftDs stays in the snapshot for the proof lines only.
 
 	// FI-91: the static red edges are hidden once the fish is tired, the safe band takes the bar
 	const bool showEdges = !s.TiredEnough;
-	if (_FightLeft != nullptr)
-		_FightLeft->setActive(showEdges);
-	if (_FightRight != nullptr)
-		_FightRight->setActive(showEdges);
+	_FightLeft->setActive(showEdges);
+	_FightRight->setActive(showEdges);
 	if (_EdgesShown != showEdges)
 	{
 		_EdgesShown = showEdges;
@@ -356,50 +361,40 @@ void CFishingPresentation::drawDrill()
 	if (greenRight < greenLeft)
 		greenRight = greenLeft;
 	const sint32 barRight = BarOriginX + FightBarWidth;
-	if (_FightLeft != nullptr)
-		_FightLeft->setWAndInvalidateCoords(greenLeft - BarOriginX);
-	if (_FightMid != nullptr)
+	_FightLeft->setWAndInvalidateCoords(greenLeft - BarOriginX);
+	// FI-91: a tired enough fish makes the safe band the whole bar
+	if (s.TiredEnough)
 	{
-		// FI-91: a tired enough fish makes the safe band the whole bar
-		if (s.TiredEnough)
-		{
-			_FightMid->setXAndInvalidateCoords(BarOriginX);
-			_FightMid->setWAndInvalidateCoords(FightBarWidth);
-		}
-		else
-		{
-			_FightMid->setXAndInvalidateCoords(greenLeft);
-			_FightMid->setWAndInvalidateCoords(greenRight - greenLeft);
-		}
+		_FightMid->setXAndInvalidateCoords(BarOriginX);
+		_FightMid->setWAndInvalidateCoords(FightBarWidth);
 	}
-	if (_FightRight != nullptr)
+	else
 	{
-		_FightRight->setXAndInvalidateCoords(greenRight);
-		_FightRight->setWAndInvalidateCoords(barRight - greenRight);
+		_FightMid->setXAndInvalidateCoords(greenLeft);
+		_FightMid->setWAndInvalidateCoords(greenRight - greenLeft);
 	}
+	_FightRight->setXAndInvalidateCoords(greenRight);
+	_FightRight->setWAndInvalidateCoords(barRight - greenRight);
 
-	if (_Fish != nullptr)
-	{
-		// FI-145: the size of the marker is the size class of the fish, the rect grows about the
-		// design rect of the template so the marker stays centred on the bar band
-		const sint32 markerW = fishMarkerWidth(s.TitleClass);
-		const sint32 markerH = fishMarkerHeight(s.TitleClass);
-		_Fish->setWAndInvalidateCoords(markerW);
-		_Fish->setHAndInvalidateCoords(markerH);
-		_Fish->setYAndInvalidateCoords(FishMarkerOriginY + (FishMarkerHeight - markerH) / 2);
+	// FI-145: the size of the marker is the size class of the fish, the rect grows about the
+	// design rect of the template so the marker stays centred on the bar band
+	const sint32 markerW = fishMarkerWidth(s.TitleClass);
+	const sint32 markerH = fishMarkerHeight(s.TitleClass);
+	_Fish->setWAndInvalidateCoords(markerW);
+	_Fish->setHAndInvalidateCoords(markerH);
+	_Fish->setYAndInvalidateCoords(FishMarkerOriginY + (FishMarkerHeight - markerH) / 2);
 
-		// the marker centre follows the tension; the marker itself never leaves the bar
-		sint32 x = barValueX(s.Tension) - markerW / 2;
-		clamp(x, BarOriginX, BarOriginX + FightBarWidth - markerW);
-		_Fish->setXAndInvalidateCoords(x);
+	// the marker centre follows the tension; the marker itself never leaves the bar
+	sint32 x = barValueX(s.Tension) - markerW / 2;
+	clamp(x, BarOriginX, BarOriginX + FightBarWidth - markerW);
+	_Fish->setXAndInvalidateCoords(x);
 
-		// FI-145: white while the fish is calm, red while it thrashes; the dark edge follows
-		const float thrash = fishThrashFactor(s);
-		_Fish->setFillColor(fishBodyColor(thrash));
-		_Fish->setOutlineColor(fishEdgeColor(thrash));
-		// head sea side by default, turned rod side when the fish runs for the shore
-		_Fish->setMirror(s.DartShore);
-	}
+	// FI-145: white while the fish is calm, red while it thrashes; the dark edge follows
+	const float thrash = fishThrashFactor(s);
+	_Fish->setFillColor(fishBodyColor(thrash));
+	_Fish->setOutlineColor(fishEdgeColor(thrash));
+	// head sea side by default, turned rod side when the fish runs for the shore
+	_Fish->setMirror(s.DartShore);
 }
 
 void CFishingPresentation::updateWindowVisibility()
@@ -453,19 +448,22 @@ void CFishingPresentation::updateWindowVisibility()
 void CFishingPresentation::updateWindowAnchor()
 {
 	// FI-145 (owner decision 2026-12-25): the fight panel is drawn in scene at the fishing spot,
-	// the way the forage window is. The anchor is the water of the accepted strike; where no strike
-	// spot was decoded it falls back to the spot of the accepted cast, and to the player. The
-	// in-scene offset of fishing_drill.xml lifts the plate above the anchor on screen, and the group
-	// recomputes its screen position itself each frame (CGroupInScene::onFrameUpdateWindowPos).
-	CVector anchor;
-	if (_FightSpotKnown)
-		anchor = _FightSpot;
-	else if (_CastSpotKnown)
-		anchor = _TravelTo;
-	else if (UserEntity != nullptr)
-		anchor = UserEntity->pos();
-	else
+	// the way the forage window is. The only anchor is the decoded strike water position
+	// (_FightSpot); without it the panel is kept inactive, no cast spot or player position is
+	// substituted. The in-scene offset of fishing_drill.xml lifts the plate above the anchor on
+	// screen, and the group recomputes its screen position itself each frame
+	// (CGroupInScene::onFrameUpdateWindowPos).
+	if (!_FightSpotKnown)
+	{
+		if (!_AnchorLogged)
+		{
+			_AnchorLogged = true;
+			nlwarning("FI-145: fight panel has no valid strike anchor, kept inactive");
+		}
+		_Window->setActive(false);
 		return;
+	}
+	const CVector anchor = _FightSpot;
 
 	if (!_AnchorLogged)
 	{
@@ -517,18 +515,13 @@ void CFishingPresentation::onStrike(float x, float y, bool hooked)
 
 	silenceSpotFx();
 
-	// FI-145: the fight panel of this strike belongs to this spot. Its anchor is the strike point at
-	// the water surface there; where the spot visual cannot say the water height the anchor keeps
-	// the height of the accepted cast, and failing that the height of the player.
-	float waterHeight = 0.f;
+	// FI-145: the fight panel of this strike belongs to this spot, anchored at the water surface
+	// there. The spot ring is the only source; without a ring the anchor stays invalid and the
+	// panel is kept hidden (updateWindowAnchor).
 	_FightSpot = CVector(x, y, 0.f);
-	if (FishingSpotVisual.surfaceZNear(x, y, waterHeight))
-		_FightSpot.z = waterHeight;
-	else if (_CastSpotKnown)
-		_FightSpot.z = _TravelTo.z;
-	else if (UserEntity != nullptr)
-		_FightSpot.z = UserEntity->pos().z;
-	_FightSpotKnown = true;
+	_FightSpotKnown = FishingSpotVisual.surfaceZNear(x, y, _FightSpot.z);
+	if (!_FightSpotKnown)
+		nlwarning("Fishing presentation: no spot ring at (%.1f, %.1f): water height unknown, fight panel anchor invalid", x, y);
 	_AnchorLogged = false;
 
 	_StrikeStamp = CTime::getLocalTime();
@@ -624,9 +617,9 @@ void CFishingPresentation::updateCastTravel(float dt)
 	_TravelActive = false;
 	_CastSplashFx = playFx(CastSplashFxName, CastSplashFxSeconds,
 	    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z), "cast impact", CastSplashScale);
-	if (_TravelWaterZKnown)
-		_CastRippleFx = playFx(SplashFxName, SplashFxSeconds,
-		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z), "cast impact ripple");
+	// travel is only active when the spot water height resolved (onCast), so the ripple is certain
+	_CastRippleFx = playFx(SplashFxName, SplashFxSeconds,
+	    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z), "cast impact ripple");
 	// FI-84: the splash sound on the same impact tick, once per accepted cast
 	const NLMISC::TStringId soundId = NLMISC::CStringMapper::map(CastSplashSound);
 	if (SoundMngr != nullptr && SoundMngr->spawnSource(soundId, _TravelTo))
@@ -677,11 +670,8 @@ void CFishingPresentation::updateLanded()
 		// classification is not written as text any more, the size and colour of the marker carried
 		// it during the fight, and the fight is over here.
 		setDrillControlsVisible(false);
-		if (_Cue != nullptr)
-		{
-			_Cue->setActive(true);
-			_Cue->setText(CI18N::get("uiFishingLandedQuality") + " " + toString((uint32)quality));
-		}
+		_Cue->setActive(true);
+		_Cue->setText(CI18N::get("uiFishingLandedQuality") + " " + toString((uint32)quality));
 	}
 	nlinfo("FI-74: catch display, quality %u, title class %u, splash %s, scale %.2f, fight window %s",
 	    (uint32)quality, (uint32)titleClass,

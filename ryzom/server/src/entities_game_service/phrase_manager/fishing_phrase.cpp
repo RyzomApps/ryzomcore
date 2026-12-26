@@ -1269,7 +1269,7 @@ void CFishingPhrase::sendStrikeFx(CCharacter *player, const CFishingSpot *spot, 
  * side, bit3 snap warning, bit4 fight ended without a catch) and the fish title class.
  * 'finalSnapshot' sends the last state when the fight ends; 'fightEndedWithoutCatch' marks a
  * final snapshot of a lost fight (snap, slack, timeout), so the client closes its drill window
- * at once instead of waiting for the no-snapshot watchdog. Otherwise it stamps
+ * at once: the client has no timeout close of its own. Otherwise it stamps
  * _LastDrillImpulseCycle for the update() cadence.
  */
 void CFishingPhrase::sendDrillImpulse(CCharacter *player, bool finalSnapshot, bool fightEndedWithoutCatch)

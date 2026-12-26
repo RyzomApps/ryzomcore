@@ -40,8 +40,8 @@ const float BiteFxScale = 2.0f;
 
 /*
  * msg.xml FISHING:BITE (EGS CFishingPhrase::sendBiteFx): two sint32, the spot position in millimetres.
- * The height is the user's own: the server only sends the impulse to a character fishing in that spot,
- * and RangeMeters keeps the spot within a few metres of it. FXMngr removes the FX after the timeout.
+ * The water height comes from the spot ring (CFishingSpotVisual::surfaceZNear); without a ring the
+ * ripple is skipped, the caster height is never substituted. FXMngr removes the FX after the timeout.
  */
 void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 {
@@ -64,12 +64,15 @@ void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 		// FI-117: arm the strike cue on the bite onset, before the FX and sound layers
 		FishingPresentation.onBite(x, y);
 
-		// FI-55: the ripple rides the water surface. The ring of the spot at that position is the live
-		// water height; without a ring (spot off screen) fall back to the user's own height.
+		// FI-55: the ripple rides the water surface. The ring of the spot at that position is the
+		// only source of the live water height; without a ring (spot off screen) the ripple is
+		// skipped rather than placed at the caster height.
 		float waterZ = 0.f;
-		const bool onWater = FishingSpotVisual.surfaceZNear(x, y, waterZ);
-		if (!onWater)
-			waterZ = UserEntity->pos().z;
+		if (!FishingSpotVisual.surfaceZNear(x, y, waterZ))
+		{
+			nlwarning("<impulseFishingBiteFx> no spot ring at (%.1f, %.1f): water height unknown, bite ripple skipped", x, y);
+			return;
+		}
 
 		NL3D::UParticleSystemInstance fx = FXMngr.instantFX(BiteFxName, BiteFxSeconds);
 		if (!fx.empty())
@@ -78,8 +81,7 @@ void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 			// bias pulls the flat ripple in front of the water surface (a positive bias pushes it
 			// behind), ordering layer 2 draws it with the above-water FX, and forced instanciation
 			// makes it emit from the first frame instead of when it enters the frustum.
-			if (onWater)
-				fx.setZBias(-0.2f);
+			fx.setZBias(-0.2f);
 			fx.setOrderingLayer(2);
 			fx.setScale(BiteFxScale, BiteFxScale, BiteFxScale);
 			fx.setClusterSystem(UserEntity->getClusterSystem());
