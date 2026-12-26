@@ -934,8 +934,6 @@ void CFishingPhrase::execute()
 	config.DrillDartTicks = FISHING::scaleByMethodFactor(config.DrillDartTicks, successFactor);
 	config.FightDartSeed = RandomGenerator.rand(); // FI-73: dart rolls of this session start here
 
-	// validate() required a live spot for this cast; execute() runs in the same tick.
-	const CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
 	// A cast is not a catch: roll whether a fish takes the bait. The cast still takes the full
 	// wait either way, so the player cannot tell a poor roll from an empty spot by timing alone.
 	// FI-57: capture the spot chum at cast time; the bite and quality bonus of this cast stay

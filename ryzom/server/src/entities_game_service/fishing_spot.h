@@ -140,6 +140,7 @@ public:
 
 	/// Load the spot definitions and publish all spots when fishing is enabled. Called once by
 	/// the mirror ready callback; a second call loads and publishes again.
+	bool init();
 
 	/// Tick respawn of all spots. Called from the EGS update after the harvest sources.
 	void tickUpdate();
