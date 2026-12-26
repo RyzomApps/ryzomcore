@@ -375,6 +375,13 @@ NLMISC::TGameCycle CFishingSession::strikeDeadlineCycle() const
 	return saturatingTickAdd(_WindowEndCycle, _Config.StrikeSlack);
 }
 
+NLMISC::TGameCycle CFishingSession::waitClosedCycle() const
+{
+	// Same tick update() closes a no-bite cast at (FI-121), exposed so the phrase can end the
+	// cast FOCUS drain there instead of at the hidden rolled bite cycle.
+	return saturatingTickAdd(_StartCycle, waitClosedTicks(_Config));
+}
+
 SEvent CFishingSession::finish(EEvent type, EOutcome outcome)
 {
 	_Phase = PhaseDone;

@@ -1137,8 +1137,12 @@ bool CFishingPhrase::drainCastFocus(CCharacter *player, NLMISC::TGameCycle now)
 	if (player == NULL || !_Session.isActive() || _Session.phase() != FISHING::PhaseWaiting)
 		return false;
 
-	// Drain only up to the bite cycle: a late tick that notices the bite must not keep draining.
-	const NLMISC::TGameCycle until = std::min(now, _Session.biteCycle());
+	// Drain only up to the tick the waiting phase really ends at: the bite cycle while a bite is
+	// coming (a late tick that notices the bite must not keep draining); for a no-bite cast the
+	// fixed wait close (waitClosedCycle). Capping a no-bite cast at the hidden rolled bite tick
+	// froze the drain mid-bar and made the focus cost depend on the roll.
+	NLMISC::TGameCycle until = _Session.biteWillCome() ? _Session.biteCycle() : _Session.waitClosedCycle();
+	until = std::min(now, until);
 	if (until <= _FocusDrainStartCycle)
 		return false;
 	const NLMISC::TGameCycle elapsed = until - _FocusDrainStartCycle;

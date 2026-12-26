@@ -274,6 +274,40 @@ TEST(FishingSession, NoBiteCloseIgnoresTheRolledDelay)
 	EXPECT_EQ(OutcomeNoBite, outcome.Outcome);
 }
 
+TEST(FishingSession, NoBiteFocusDrainEndIgnoresTheRolledBiteCycle)
+{
+	// Review finding 2026-12-26: CFishingPhrase::drainCastFocus caps the cast FOCUS drain at
+	// biteCycle() only while a bite is coming (biteWillCome()); a no-bite cast drains to
+	// waitClosedCycle(), the fixed bar end. Two no-bite casts with the same config must pay the
+	// same focus whatever the hidden rolled bite delay was.
+	CFishingSession earlyRoll, lateRoll;
+	ASSERT_TRUE(earlyRoll.begin(makeConfig(), 0, 2, false));
+	ASSERT_TRUE(lateRoll.begin(makeConfig(), 1000, 9, false));
+
+	// The hidden rolled bite ticks differ and neither bite ever opens.
+	EXPECT_FALSE(earlyRoll.biteWillCome());
+	EXPECT_FALSE(lateRoll.biteWillCome());
+	EXPECT_EQ(2u, earlyRoll.biteCycle());
+	EXPECT_EQ(1009u, lateRoll.biteCycle());
+
+	// The drain end is the fixed wait close for both casts: same elapsed ticks, same focus cost.
+	const TGameCycle barEnd = waitClosedTicks(makeConfig());
+	EXPECT_EQ(29u, barEnd);
+	EXPECT_EQ(earlyRoll.startCycle() + barEnd, earlyRoll.waitClosedCycle());
+	EXPECT_EQ(lateRoll.startCycle() + barEnd, lateRoll.waitClosedCycle());
+	const sint32 earlyDrain = focusDrainForTicks(40, 1.5f, 8.0f, earlyRoll.waitClosedCycle() - earlyRoll.startCycle());
+	const sint32 lateDrain = focusDrainForTicks(40, 1.5f, 8.0f, lateRoll.waitClosedCycle() - lateRoll.startCycle());
+	EXPECT_EQ(earlyDrain, lateDrain);
+	// Regression guard: the old bite-cycle cap made the late-roll cast drain far less focus.
+	EXPECT_GT(lateDrain, focusDrainForTicks(40, 1.5f, 8.0f, lateRoll.biteCycle() - lateRoll.startCycle()));
+
+	// A bite cast keeps the bite-tick cap: biteWillCome() is true while it counts toward a bite.
+	CFishingSession biteCast;
+	ASSERT_TRUE(biteCast.begin(makeConfig(), 0, 10));
+	EXPECT_TRUE(biteCast.biteWillCome());
+	EXPECT_EQ(10u, biteCast.biteCycle());
+}
+
 TEST(FishingSession, StrikeWhileWaitingAbortsBeforeTheBarEnd)
 {
 	// FI-121: an early Strike closes the waiting phase on its own tick, without waiting for the

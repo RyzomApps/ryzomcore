@@ -768,6 +768,15 @@ public:
 	NLMISC::TGameCycle windowEndCycle() const { return _WindowEndCycle; }
 	NLMISC::TGameCycle endCycle() const { return _EndCycle; }
 
+	/// True while the rolled bite is still expected (begin() biteWillCome argument). A no-bite
+	/// cast keeps the rolled bite cycle hidden; callers that end timers on the real cast close
+	/// must use waitClosedCycle() for those casts instead.
+	bool biteWillCome() const { return _BiteWillCome; }
+
+	/// Cycle the waiting phase closes on: the fixed cast bar budget from the start cycle
+	/// (waitClosedTicks, FI-121). This is the tick a no-bite cast actually ends at.
+	NLMISC::TGameCycle waitClosedCycle() const;
+
 	/// FI-113: cycle a nominal-grade (FI_STRIKE_WINDOW factor 1.0) strike stops being accepted:
 	/// window end plus the ping slack. A stanza with a wider factor silently keeps more time.
 	NLMISC::TGameCycle strikeDeadlineCycle() const;
