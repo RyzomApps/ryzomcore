@@ -138,9 +138,8 @@ public:
 	static CFishingSpotManager *getInstance();
 	static void release();
 
-	/// Load the spot definitions and publish all spots when fishing is enabled. Idempotent:
-	/// a later call never loads or publishes the spots again.
-	bool init();
+	/// Load the spot definitions and publish all spots when fishing is enabled. Called once by
+	/// the mirror ready callback; a second call loads and publishes again.
 
 	/// Tick respawn of all spots. Called from the EGS update after the harvest sources.
 	void tickUpdate();
@@ -152,7 +151,6 @@ public:
 
 private:
 	CFishingSpotManager()
-	    : _Initialized(false)
 	{
 	}
 	~CFishingSpotManager();
@@ -162,9 +160,6 @@ private:
 	bool addSpot(const FISHING::SSpotDef &spot);
 
 	static CFishingSpotManager *_Instance;
-
-	// init() guard: the spots are loaded and published at most once per process.
-	bool _Initialized;
 
 	/// All loaded spots in load order (owns the spots).
 	std::vector<CFishingSpot *> _AllSpots;

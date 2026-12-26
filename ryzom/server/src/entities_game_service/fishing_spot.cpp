@@ -150,12 +150,6 @@ bool CFishingSpotManager::init()
 	if (!FishingEnabled)
 		return false;
 
-	// Idempotent: a second call must not publish the spots a second time. Today mirror.cpp
-	// latches the ready callback once per process; this guard keeps init() safe without it.
-	if (_Initialized)
-		return !_Spots.empty();
-	_Initialized = true;
-
 	const CPrimitivesParser::TPrimitivesList &primsList = CPrimitivesParser::getInstance().getPrimitives();
 	for (CPrimitivesParser::TPrimitivesList::const_iterator it = primsList.begin(); it != primsList.end(); ++it)
 		parsePrimitive(it->Primitive.RootNode, 0);

@@ -236,9 +236,6 @@ private:
 	/// fixed even if the spot buff expires mid-fight. 0 when the spot had no active chum.
 	uint16 _ChumPowerAtCast;
 
-	/// FI-57: True once a chum click executed; keeps the session-less phrase alive for its brief action.
-	bool _ChumExecuted;
-
 	/// True once the drill has started: a session that expires in the fight reads as a lost fish.
 	bool _DrillStarted;
 

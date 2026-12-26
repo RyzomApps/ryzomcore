@@ -378,7 +378,6 @@ CFishingPhrase::CFishingPhrase()
     , _FocusDrainTarget(0)
     , _XpFactorForCatch(0.0f)
     , _ChumPowerAtCast(0)
-    , _ChumExecuted(false)
     , _DrillStarted(false)
     , _PendingReelStrokeCycle(0)
     , _UsedSkill(SKILLS::SFI)
@@ -430,7 +429,6 @@ void CFishingPhrase::resetBuildState()
 	_DrillStarted = false;
 	_PendingReelStrokeCycle = 0;
 	_ChumPowerAtCast = 0;
-	_ChumExecuted = false;
 	_Action = FISHING::ActionCast;
 	_ActionParams = FISHING::SActionParams();
 	_HasBand = false;
@@ -700,24 +698,12 @@ bool CFishingPhrase::validate()
 		return false;
 	}
 
-	// FI-107: a non-cyclic fishing phrase never renews. If the framework reaches its execution
-	// deadline while the session is still active, resolve the normal expiry outcome here instead
-	// of running the idle cast checks (the bait is already consumed). Returning false makes the
-	// framework call stop()/cleanup(), which releases the spot registration, bar and behaviour.
-	if (_ExecutionEndDate != 0 && _Session.isActive())
-	{
-		CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
-		onSessionEvent(FISHING::SEvent(FISHING::EventOutcome, FISHING::OutcomeExpired), player, spot);
-		return false;
-	}
-
-	// FI-57: a chum click has no session; once its buff is applied the framework's deadline
-	// re-validation must not run the idle chum preconditions again - the chum item is already
-	// consumed and the applied buff counts as active, so the checks would send a spurious
-	// FISHING_NEED_CHUM or FISHING_CHUM_ACTIVE two seconds after a successful click. End
-	// silently; cleanup() sends PROSPECTING_END once.
-	if (_ChumExecuted)
-		return false;
+	// FI-57: a chum click has no session. Its item and FOCUS are already consumed, so the
+	// framework's deadline re-validation (state ExecutionInProgress) must not run the click
+	// preconditions again. Returning true ends the phrase through launch()/apply()/end();
+	// cleanup() sends PROSPECTING_END once.
+	if (state() == ExecutionInProgress && _Action == FISHING::ActionChum)
+		return true;
 
 	if (!player->canEntityUseAction())
 		return false;
@@ -889,43 +875,33 @@ void CFishingPhrase::execute()
 	config.DrillDartTicks = FISHING::scaleByMethodFactor(config.DrillDartTicks, successFactor);
 	config.FightDartSeed = RandomGenerator.rand(); // FI-73: dart rolls of this session start here
 
+	// validate() required a live spot for this cast; execute() runs in the same tick.
+	const CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
 	// A cast is not a catch: roll whether a fish takes the bait. The cast still takes the full
 	// wait either way, so the player cannot tell a poor roll from an empty spot by timing alone.
-	const CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
 	// FI-57: capture the spot chum at cast time; the bite and quality bonus of this cast stay
 	// fixed even if the spot buff expires mid-fight.
-	_ChumPowerAtCast = (spot != NULL) ? spot->chumPower(time) : 0;
-	float biteRollChance = 0.0f;
-	bool biteWillCome = false;
-	if (spot != NULL)
-	{
-		biteRollChance = biteChance(*spot, successFactor);
-		biteWillCome = RandomGenerator.frand(1.0) < biteRollChance;
-	}
+	_ChumPowerAtCast = spot->chumPower(time);
+	const float biteRollChance = biteChance(*spot, successFactor);
+	const bool biteWillCome = RandomGenerator.frand(1.0) < biteRollChance;
 
 	// FI-56: roll the spot loot set at cast time for every cast; the fish that fights is the fish
-	// that lands and the cast band applies to its quality.
-	const CStaticLootSet *lootSet = (spot != NULL) ? rollSpotLootSet(spot, _LootSetId) : NULL;
-	if (lootSet == NULL)
-		_LootSetId = CSheetId::Unknown;
+	// that lands and the cast band applies to its quality. NULL loot data leaves the set Unknown:
+	// the landing reports it like a missed bite.
+	const CStaticLootSet *lootSet = rollSpotLootSet(spot, _LootSetId);
 
 	// The rolled species profile decides the fight window and XP factor of this cast.
-	if (biteWillCome)
+	if (biteWillCome && lootSet != NULL)
 	{
-		if (lootSet != NULL)
-		{
-			const CSheetId fishSheet = firstFishSheet(*lootSet);
-			SFightProfile profile = defaultFightProfile();
-			fightProfileForSheet(FishingFightProfiles.get(), fishSheet, profile);
-			// FI-134: the success factor widens the fight window; the title keeps the species window.
-			_FightTitleWindow = profile.Window;
-			config.FightWindow = FISHING::scaleByMethodFactor(profile.Window, successFactor);
-			config.FightPulls = profile.Pulls;
-			_XpFactorForCatch = profile.XpFactor;
-			_FightWeightGrams = profile.WeightGrams; // FI-123: title size source of this species
-		}
-		else
-			_LootSetId = CSheetId::Unknown; // broken loot data: the landing reports it like a missed bite
+		const CSheetId fishSheet = firstFishSheet(*lootSet);
+		SFightProfile profile = defaultFightProfile();
+		fightProfileForSheet(FishingFightProfiles.get(), fishSheet, profile);
+		// FI-134: the success factor widens the fight window; the title keeps the species window.
+		_FightTitleWindow = profile.Window;
+		config.FightWindow = FISHING::scaleByMethodFactor(profile.Window, successFactor);
+		config.FightPulls = profile.Pulls;
+		_XpFactorForCatch = profile.XpFactor;
+		_FightWeightGrams = profile.WeightGrams; // FI-123: title size source of this species
 	}
 
 	_Session.begin(config, time, biteDelay, biteWillCome);
@@ -934,7 +910,7 @@ void CFishingPhrase::execute()
 	// Keep the phrase alive until the session finishes; update() ends it earlier. The drill needs
 	// its full answer budget on top of the wait, or the phrase would stop mid-fight. FI-107: include
 	// the drill hard deadline too, so the phrase deadline stays strictly after the session expiry
-	// and the validate() guard is only a last-resort safety net.
+	// and update() always emits the session outcome before the deadline re-validation runs.
 	const NLMISC::TGameCycle drillBudget = std::max(FISHING::fightBudgetTicks(config), config.DrillTimeLimitTicks);
 	const NLMISC::TGameCycle waitBudget = FISHING::castWaitBudgetTicks(config);
 	const NLMISC::TGameCycle sessionBudget = FISHING::saturatingTickAdd(waitBudget, drillBudget);
@@ -979,12 +955,8 @@ uint16 CFishingPhrase::chumPowerForItem(const CGameItemPtr &item) const
  */
 void CFishingPhrase::executeChum(CCharacter *player)
 {
+	// validate() required a live spot for this click; execute() runs in the same tick.
 	CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
-	if (spot == NULL)
-	{
-		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_SPOT");
-		return;
-	}
 
 	const TGameCycle now = CTickEventHandler::getGameCycle();
 	CGameItemPtr chum = player->getItem(INVENTORIES::handling, INVENTORIES::left);
@@ -1018,7 +990,6 @@ void CFishingPhrase::executeChum(CCharacter *player)
 	// FI-83: brief forage search (prospecting) pose so the click is visible without the rod
 	// EXTRACTING animation; update() ends the phrase after it. The prospection fields stay
 	// zero (the CBehaviour constructor clears Data) so the client FX has no range or level.
-	_ChumExecuted = true;
 	_ExecutionEndDate = FISHING::saturatingTickAdd(now, FISHING::ticksFromSeconds(2.0f));
 	player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, _ExecutionEndDate);
 	player->staticActionInProgress(true, STATIC_ACT_TYPES::Forage);
@@ -1096,8 +1067,9 @@ bool CFishingPhrase::update()
 
 	if (!_Session.isActive())
 	{
-		// FI-57: a chum click has no session; the phrase stays alive for its brief action.
-		return _ChumExecuted && now < _ExecutionEndDate;
+		// FI-57: a chum click has no session; the phrase stays alive for its brief action and the
+		// framework ends it at the execution deadline (validate() returns true in ExecutionInProgress).
+		return _Action == FISHING::ActionChum && now < _ExecutionEndDate;
 	}
 
 	// Abort on movement away from the spot, swimming, death, melee engage, a lost spot or a
@@ -1558,10 +1530,7 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 		switch (event.Outcome)
 		{
 		case FISHING::OutcomeLanded:
-			if (player && spot)
-				landCatch(player, spot);
-			else
-				PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_CAUGHT");
+			landCatch(player, spot);
 			break;
 		case FISHING::OutcomeSpooked:
 			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_SPOOKED");
@@ -1725,8 +1694,6 @@ void CFishingPhrase::landCatch(CCharacter *player, CFishingSpot *spot)
 {
 	H_AUTO(CFishingPhrase_landCatch);
 
-	if (player == NULL || spot == NULL)
-		return;
 	// The rod must still be in hand at landing: an emptied right hand cannot bypass the rod
 	// quality cap and land a fish without a rod.
 	const CGameItemPtr rod = player->getItem(INVENTORIES::handling, INVENTORIES::right);
@@ -1875,7 +1842,7 @@ void CFishingPhrase::cleanup()
 		// FI-83: a started chum click ends the forage search pose with PROSPECTING_END; casts and
 		// drill strokes keep the rod use shutdown (EXTRACTING_END).
 		const MBEHAV::EBehaviour behav = player->getBehaviour().Behaviour;
-		if (_ChumExecuted)
+		if (_Action == FISHING::ActionChum)
 		{
 			if (_ExecutionEndDate != 0 || behav == MBEHAV::PROSPECTING)
 				PHRASE_UTILITIES::sendUpdateBehaviour(_ActorRowId, MBEHAV::PROSPECTING_END);
