@@ -646,14 +646,17 @@ void CFishingPresentation::updateLanded()
 	_ShownLandedQuality = quality;
 	_ShownLandedTitleClass = titleClass;
 
-	// the landed body carries no coordinates: splash at the spot of the last accepted cast
-	if (_CastSpotKnown)
-		playFx(CatchSplashFxName, CatchSplashSeconds,
-		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z + ImpactZBias), "catch splash", CatchSplashScale);
+	// the landed body carries no coordinates: splash at the spot of the last accepted cast. Only a
+	// fought catch (the drill opened the window) lands with the catch splash; a direct catch on the
+	// accepted strike never opened the window and lands without any splash.
+	bool splashPlayed = false;
+	if (_WindowShown && _CastSpotKnown)
+		splashPlayed = !playFx(CatchSplashFxName, CatchSplashSeconds,
+		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z + ImpactZBias), "catch splash", CatchSplashScale).empty();
 
 	// FI-130: a catch that fought keeps the panel the drill opened and writes the result into it. A
-	// direct catch never opened the window and must not open one: its result is the splash above and
-	// the server FISHING_CAUGHT system chat line.
+	// direct catch never opened the window and must not open one: its result is the server
+	// FISHING_CAUGHT system chat line.
 	if (_WindowShown && findWindow())
 	{
 		// keep the plate and the state line for the catch result; drop the fight bar. FI-145: the
@@ -666,9 +669,10 @@ void CFishingPresentation::updateLanded()
 			_Cue->setText(CI18N::get("uiFishingLandedQuality") + " " + toString((uint32)quality));
 		}
 	}
-	nlinfo("FI-74: catch display, quality %u, title class %u, splash scale %.2f, fight window %s",
-	    (uint32)quality, (uint32)titleClass, CatchSplashScale,
-	    _WindowShown ? "open" : "kept closed (direct catch)");
+	nlinfo("FI-74: catch display, quality %u, title class %u, splash %s, scale %.2f, fight window %s",
+	    (uint32)quality, (uint32)titleClass,
+	    splashPlayed ? "played" : (_WindowShown ? "not played" : "skipped (direct catch)"),
+	    CatchSplashScale, _WindowShown ? "open" : "kept closed (direct catch)");
 }
 
 void CFishingPresentation::update()

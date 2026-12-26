@@ -101,7 +101,8 @@ private:
 	/// Play the cast impact (FX and the FI-84 splash sound) at the spot when the cast travel ends.
 	void updateCastTravel(float dt);
 
-	/// Rod-up and catch splash on FISHING:LANDED, proof line; once per landed result.
+	/// Catch display and catch splash on FISHING:LANDED, proof line; once per landed result. Only a
+	/// fought catch (drill window open) plays the splash; a direct catch lands without one.
 	void updateLanded();
 
 	/// Play one short particle FX at a world position; scale 1 keeps the authored size. Returns
