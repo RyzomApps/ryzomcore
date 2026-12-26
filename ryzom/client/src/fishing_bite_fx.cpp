@@ -74,11 +74,17 @@ void impulseFishingBiteFx(NLMISC::CBitMemStream &impulse)
 		NL3D::UParticleSystemInstance fx = FXMngr.instantFX(BiteFxName, BiteFxSeconds);
 		if (!fx.empty())
 		{
+			// FI-55: the same above-water setup ground_fx_manager.cpp gives the swim wake: negative z
+			// bias pulls the flat ripple in front of the water surface (a positive bias pushes it
+			// behind), ordering layer 2 draws it with the above-water FX, and forced instanciation
+			// makes it emit from the first frame instead of when it enters the frustum.
 			if (onWater)
-				fx.setZBias(0.2f);
+				fx.setZBias(-0.2f);
+			fx.setOrderingLayer(2);
 			fx.setScale(BiteFxScale, BiteFxScale, BiteFxScale);
 			fx.setClusterSystem(UserEntity->getClusterSystem());
 			fx.setPos(CVector(x, y, waterZ));
+			fx.forceInstanciate();
 			// FI-125: hand the live ripple to the presentation, the strike ends it
 			FishingPresentation.onBiteRipple(fx);
 			nlinfo("FI-55: bite ripple at the fishing spot (%.1f, %.1f), z %.2f, FX '%s', scale %.2f",
