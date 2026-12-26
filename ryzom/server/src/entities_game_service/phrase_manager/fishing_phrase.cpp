@@ -711,6 +711,14 @@ bool CFishingPhrase::validate()
 		return false;
 	}
 
+	// FI-57: a chum click has no session; once its buff is applied the framework's deadline
+	// re-validation must not run the idle chum preconditions again - the chum item is already
+	// consumed and the applied buff counts as active, so the checks would send a spurious
+	// FISHING_NEED_CHUM or FISHING_CHUM_ACTIVE two seconds after a successful click. End
+	// silently; cleanup() sends PROSPECTING_END once.
+	if (_ChumExecuted)
+		return false;
+
 	if (!player->canEntityUseAction())
 		return false;
 
