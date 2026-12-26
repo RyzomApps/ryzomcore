@@ -876,7 +876,7 @@ bool parseFightProfileEntry(const std::string &entry, SFightProfileEntry &out)
 	out.Sheet = sheet;
 	out.Pulls = clampedProfileInt(fields[1], 0, 100);
 	out.Window = profileTicksFromSeconds(fields[2]);
-	out.XpFactor = (float)std::min(std::max(xp, 0.0), 1000.0);
+	out.XpFactor = (float)std::min(std::max(xp, 0.0), (double)XpFactorMax);
 	out.WeightGrams = clampedProfileWeightGrams(fields[4]);
 	return true;
 }

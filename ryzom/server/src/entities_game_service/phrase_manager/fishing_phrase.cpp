@@ -1490,7 +1490,7 @@ void CFishingPhrase::reportMissedCast(CCharacter *player, float factor)
 	report.ActorRowId = _ActorRowId;
 	report.ActionNature = ACTNATURE::HARVEST;
 	report.DeltaLvl = player->getSkillBaseValue(_UsedSkill);
-	report.factor = clampedFloat(factor, 0.0f, 100.0f);
+	report.factor = clampedFloat(factor, 0.0f, XpFactorMax);
 	report.Skill = _UsedSkill;
 	_DeltaLvlAction = report.DeltaLvl;
 	PROGRESSIONPVE::CCharacterProgressionPVE::getInstance()->actionReport(report, true, false);

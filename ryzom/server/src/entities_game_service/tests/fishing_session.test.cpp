@@ -1350,13 +1350,24 @@ TEST(FishingFightProfileEntries, WeightFieldGivesTheTitleSizeSource)
 	EXPECT_EQ(8, fishTitleClass(entry.WeightGrams, entry.Window));
 }
 
+TEST(FishingFightProfileEntries, XpFactorClampsToTheSharedMaximum)
+{
+	SFightProfileEntry entry;
+	ASSERT_TRUE(parseFightProfileEntry("it_fishing_marro.sitem:2:1.2:500:520", entry));
+	EXPECT_EQ(FISHING::XpFactorMax, entry.XpFactor);
+	ASSERT_TRUE(parseFightProfileEntry("it_fishing_marro.sitem:2:1.2:7.0:520", entry));
+	EXPECT_EQ(7.0f, entry.XpFactor);
+	ASSERT_TRUE(parseFightProfileEntry("it_fishing_marro.sitem:2:1.2:-3:520", entry));
+	EXPECT_EQ(0.0f, entry.XpFactor);
+}
+
 TEST(FishingFightProfileEntries, FieldsClampToTheCVarBounds)
 {
 	SFightProfileEntry entry;
 	ASSERT_TRUE(parseFightProfileEntry("it_fishing_skorvax.sitem:900:-3:2000:900000", entry));
 	EXPECT_EQ(100, entry.Pulls);
 	EXPECT_EQ((TGameCycle)0, entry.Window); // a non-positive window is 0 ticks
-	EXPECT_EQ(1000.0f, entry.XpFactor);
+	EXPECT_EQ(FISHING::XpFactorMax, entry.XpFactor);
 	EXPECT_EQ(100000u, entry.WeightGrams);
 	// A non-numeric field reads as the lower bound, like the phrase clamp helpers do.
 	ASSERT_TRUE(parseFightProfileEntry("it_fishing_skorvax.sitem:x:1.5:y:abc", entry));

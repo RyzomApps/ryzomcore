@@ -96,6 +96,10 @@ static const uint16 MinCatchQuality = 1;
 static const uint16 MaxCatchQuality = 250;
 static const uint8 MaxTitleClass = 8;
 
+/// Upper clamp of a fishing XP factor (catch 5.0, fight 7.0 are tuned multiples of a harvest
+/// action); the clamp only guards the FishingFightProfiles CVar path against typos.
+static const float XpFactorMax = 20.0f;
+
 /// Wire x10 of a gauge value 0..100, clamped to 0..DrillGaugeX10Max.
 uint16 drillGaugeX10(float value);
 
@@ -598,7 +602,7 @@ struct SFightProfileEntry
 
 /**
  * FI-123: parse one FishingFightProfiles entry (the ';' split is done by the caller). Values are
- * clamped to the safe bounds: pulls 0..100, window 0..100000 s, xpFactor 0..1000,
+ * clamped to the safe bounds: pulls 0..100, window 0..100000 s, xpFactor 0..XpFactorMax,
  * weightGrams 0..100000; a non-numeric or out-of-range number takes the lower bound. False
  * when the entry does not have exactly 5 fields or has a blank sheet (the caller warns and
  * skips it).
