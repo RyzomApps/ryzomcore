@@ -539,7 +539,7 @@ void CFishingPresentation::onStrike(float x, float y, bool hooked)
 
 void CFishingPresentation::silenceSpotFx()
 {
-	UParticleSystemInstance *const spotFx[] = { &_CastSplashFx, &_CastRippleFx, &_BiteRippleFx };
+	UParticleSystemInstance *const spotFx[] = { &_CastSplashFx, &_CastRippleFx, &_BiteRippleFx, &_CatchSplashFx };
 	for (size_t i = 0; i < sizeof(spotFx) / sizeof(spotFx[0]); ++i)
 	{
 		if (spotFx[i]->empty())
@@ -660,8 +660,13 @@ void CFishingPresentation::updateLanded()
 	// accepted strike never opened the window and lands without any splash.
 	bool splashPlayed = false;
 	if (_WindowShown && _CastSpotKnown)
-		splashPlayed = !playFx(CatchSplashFxName, CatchSplashSeconds,
-		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z), "catch splash", CatchSplashScale).empty();
+	{
+		// keep the handle: a recast or strike that silences the spot must end this burst too,
+		// not only its own timeout (fishing-catch-splash-handle review fix).
+		_CatchSplashFx = playFx(CatchSplashFxName, CatchSplashSeconds,
+		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z), "catch splash", CatchSplashScale);
+		splashPlayed = !_CatchSplashFx.empty();
+	}
 
 	// FI-130: a catch that fought keeps the panel the drill opened and writes the result into it. A
 	// direct catch never opened the window and must not open one: its result is the server

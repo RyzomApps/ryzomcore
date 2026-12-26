@@ -111,8 +111,8 @@ private:
 	    const NLMISC::CVector &pos, const char *tag, float scale = 1.f);
 
 	/// FI-125: end every one-shot FX the client still runs at the spot (cast splash, cast impact
-	/// ripple, bite ripple). FXMngr deletes the instances; handles it already expired on their
-	/// own timeout match nothing there and are simply dropped.
+	/// ripple, bite ripple, catch splash). FXMngr deletes the instances; handles it already expired
+	/// on their own timeout match nothing there and are simply dropped.
 	void silenceSpotFx();
 
 	/// FI-125: restore the ring of the fight spot once the fight is over.
@@ -149,6 +149,7 @@ private:
 	NL3D::UParticleSystemInstance _CastSplashFx; // cast splash burst
 	NL3D::UParticleSystemInstance _CastRippleFx; // cast impact ripple
 	NL3D::UParticleSystemInstance _BiteRippleFx; // bite ripple
+	NL3D::UParticleSystemInstance _CatchSplashFx; // landed catch splash burst
 	bool _SpotRingSuppressed; // the ring of the fight spot is hidden
 	NLMISC::TTime _StrikeStamp; // CTime::getLocalTime() of FISHING:STRIKE, 0 when no strike
 
