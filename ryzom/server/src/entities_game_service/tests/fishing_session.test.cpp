@@ -592,12 +592,12 @@ TEST(FishingActionStanzas, TensionDrillStrokeLockAppliesStepAtBarEnd)
 	EXPECT_EQ(EventDrillStrokeCompleted, session.update(84).Type);
 	EXPECT_FLOAT_EQ(59.0f, session.tension()); // 60 - 1
 
-	// FI-90 static green band while not tired: 35..65; tension near 90 warns about the snap.
+	// FI-140 green band at fight start (tiredness 0): 28..72; tension near 90 warns about the snap.
 	float lo = 0.0f;
 	float hi = 0.0f;
 	session.greenBand(lo, hi);
-	EXPECT_FLOAT_EQ(35.0f, lo);
-	EXPECT_FLOAT_EQ(65.0f, hi);
+	EXPECT_FLOAT_EQ(28.0f, lo);
+	EXPECT_FLOAT_EQ(72.0f, hi);
 	EXPECT_FALSE(session.snapWarning());
 	reel.ReelProgress = 25;
 	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 85).Type);
@@ -742,18 +742,22 @@ TEST(FishingActionStanzas, TensionDrillTiresInsideTheBandAndLandsOnOneReel)
 	SActionParams params;
 	ASSERT_EQ(EventDrillDartChanged, session.onAction(ActionStrike, params, 20).Type);
 
-	// Inside the static band the fish tires; outside it (tension 75) it freezes.
+	// Inside the band the fish tires; at tiredness 50 the FI-140 band has grown to 22 +
+	// 0.5 * 78 = 61 half-width, i.e. the whole bar, so even tension 75 keeps tiring.
 	EXPECT_EQ(EventNone, session.update(70).Type); // 50 ticks: tiredness 50
 	EXPECT_FLOAT_EQ(50.0f, session.tiredness());
 	SActionParams reel;
 	reel.ReelProgress = 25;
 	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 71).Type);
-	EXPECT_EQ(EventDrillStrokeCompleted, session.update(86).Type); // tension 75, outside 35..65
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(86).Type); // tension 75
 	EXPECT_EQ(EventNone, session.update(91).Type);
-	EXPECT_FLOAT_EQ(50.0f, session.tiredness());
+	// The completion update resolves the stroke and returns before the drill tick, so the 21
+	// ticks 71..91 advance in one lump at 91: 50 + 2.1 * 10 = 71 (was frozen outside the old
+	// static 35..65 band).
+	EXPECT_FLOAT_EQ(71.0f, session.tiredness());
 
-	// Back inside the band the fish tires to the threshold and reports it once. The FI-90 band
-	// is static until tired, then the whole bar.
+	// Back inside the band the fish tires to the threshold and reports it once; at this
+	// tiredness the FI-140 band already covers the whole bar.
 	SActionParams give;
 	give.GiveProgress = 25;
 	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionGive, give, 92).Type);
