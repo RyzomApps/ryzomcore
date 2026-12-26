@@ -98,38 +98,9 @@ const float ImpactZBias = 0.2f;
 const float RedrawPeriod = 0.1f;
 
 // Fish size and behaviour classes of FISHING:DRILL / FISHING:LANDED titleClass (size class * 3 +
-// behaviour class, validated 0..8 by CFishingDrillWindow). The title line above the panel spells
-// the classification out; the fish marker also carries it by size and colour. The texts are
-// localized through CI18N keys in the seven .uxt files, with the English title as fallback.
-const char *const FightTitleKeys[] = {
-	"uiFishingFightSmallSluggish", "uiFishingFightSmallNormal", "uiFishingFightSmallAgile",
-	"uiFishingFightMediumSluggish", "uiFishingFightMediumNormal", "uiFishingFightMediumAgile",
-	"uiFishingFightBigSluggish", "uiFishingFightBigNormal", "uiFishingFightBigAgile"
-};
-
-std::string i18nText(const char *key, const char *fallback)
-{
-	if (CI18N::hasTranslation(key))
-		return CI18N::get(key);
-	return fallback;
-}
-
-std::string drillTitle(uint8 titleClass)
-{
-	static const char *const FightTitles[] = {
-		"Fishing fight: small sluggish fish", "Fishing fight: small normal fish", "Fishing fight: small agile fish",
-		"Fishing fight: medium sluggish fish", "Fishing fight: medium normal fish", "Fishing fight: medium agile fish",
-		"Fishing fight: big sluggish fish", "Fishing fight: big normal fish", "Fishing fight: big agile fish"
-	};
-	uint8 size = titleClass / 3;
-	uint8 behaviour = titleClass % 3;
-	if (size > 2)
-		size = 2;
-	if (behaviour > 2)
-		behaviour = 2;
-	const uint32 index = size * 3 + behaviour;
-	return i18nText(FightTitleKeys[index], FightTitles[index]);
-}
+// behaviour class, validated 0..8 by CFishingDrillWindow). FI-145: the fight panel shows them as the
+// size and the colour of the fish marker; the only text left on the panel is the landed quality line,
+// localized through the uiFishingLandedQuality key in the seven .uxt files.
 
 // FI-145: the size of the marker carries the size class of the title class (0 small, 1 medium, 2
 // big). It scales the design silhouette of fishing_drill.xml; a small fish draws smaller, a big
@@ -215,7 +186,6 @@ CFishingPresentation FishingPresentation;
 CFishingPresentation::CFishingPresentation()
 {
 	_Window = nullptr;
-	_Title = nullptr;
 	_Cue = nullptr;
 	_BarBack = nullptr;
 	_FightLeft = nullptr;
@@ -315,7 +285,6 @@ bool CFishingPresentation::findWindow()
 	}
 
 	// ids of the template fishing_drill.xml, all under ui:interface:fishing_drill
-	_Title = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:title"));
 	_Cue = dynamic_cast<CViewText *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:cue"));
 	_BarBack = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:bar_back"));
 	_FightLeft = dynamic_cast<CViewBitmap *>(CWidgetManager::getInstance()->getElementFromId("ui:interface:fishing_drill:fight_left"));
@@ -333,7 +302,7 @@ bool CFishingPresentation::findWindow()
 
 void CFishingPresentation::setDrillControlsVisible(bool visible)
 {
-	// the plate and the title stay; only the fight bar comes and goes
+	// the plate stays; only the fight bar comes and goes
 	CViewBitmap *const barViews[] = { _BarBack, _FightLeft, _FightMid, _FightRight };
 	for (size_t i = 0; i < sizeof(barViews) / sizeof(barViews[0]); ++i)
 	{
@@ -352,13 +321,8 @@ void CFishingPresentation::drawDrill()
 	setDrillControlsVisible(true);
 	const SFishingDrillSnapshot s = FishingDrillWindow.displaySnapshot();
 
-	if (_Title != nullptr)
-	{
-		// the classification line above the panel, as the forage_source window puts its
-		// source name above the jauge panel
-		_Title->setActive(true);
-		_Title->setText(drillTitle(s.TitleClass));
-	}
+	// FI-145 (owner decision 2026-12-25): the fight carries no text. The marker on the bar shows what
+	// the classification title used to spell out: its size is the size class, its colour the state.
 	if (_Cue != nullptr)
 		// Owner decision 2026-12-25: no fight advice text while the drill runs. The state line
 		// carries the landed quality only (FI-74).
@@ -702,14 +666,10 @@ void CFishingPresentation::updateLanded()
 	// FISHING_CAUGHT system chat line.
 	if (_WindowShown && findWindow())
 	{
-		// keep the plate, the classification title and the state line for the catch result; drop
-		// the fight bar and the fish marker
+		// keep the plate and the state line for the catch result; drop the fight bar. FI-145: the
+		// classification is not written as text any more, the size and colour of the marker carried
+		// it during the fight, and the fight is over here.
 		setDrillControlsVisible(false);
-		if (_Title != nullptr)
-		{
-			_Title->setActive(true);
-			_Title->setText(drillTitle(titleClass));
-		}
 		if (_Cue != nullptr)
 		{
 			_Cue->setActive(true);
