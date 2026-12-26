@@ -8,7 +8,11 @@
      (nel/src/gui/widget_manager.cpp sortWorldSpaceGroup). CFishingPresentation sets its world
      Position to the water of the strike spot every tick (fishing_presentation.cpp, updateWindowAnchor
      with the group z bias FightWindowZBias); in_scene_offset_y lifts the plate above that point on
-     screen. A group in scene is only drawn while its anchor is farther than 1 m from the camera
+     screen. The root group posref must be "BL BM" like the forage_source window in widgets.xml:
+     CInterfaceElement::updateCoords adds the parent root width/2 for a "BM" parent hotspot, which
+     would offset the panel from the projected spot by half the screen width; parent "BL" adds
+     nothing and own "BM" centers the 220 px plate on the spot. A group in scene is only drawn
+     while its anchor is farther than 1 m from the camera
      (CGroupInScene::NearDrawClip) and it has no screen position while the anchor is behind the
      camera, so the presentation keeps the group inactive in both cases.
      The plate is the non-modal in-scene panel style of forage_source in widgets.xml: the 152 px caps
@@ -38,7 +42,7 @@
      (CGroupInScene::onFrameUpdateWindowPos), which is what keeps it pinned to the spot. -->
 <interface_config>
 
-<group id="fishing_drill" type="in_scene" w="220" h="46" posref="BM BM" x="0" y="0"
+<group id="fishing_drill" type="in_scene" w="220" h="46" posref="BL BM" x="0" y="0"
 	active="false" global_color="false" options="no_bordure" savable="false" movable="false"
 	right_button="false" use_cursor="false" win_priority="%win_priority_world_space"
 	in_scene_offset_x="0" in_scene_offset_y="34">
