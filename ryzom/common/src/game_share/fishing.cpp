@@ -29,28 +29,15 @@
 
 namespace FISHING {
 namespace {
-// Strike grade window bounds (FI-56): Easy 1.5, Medium 1.0, Hard 0.65; bad values fall back to 1.0.
+// Strike grade window bounds (FI-56): Easy 1.5, Medium 1.0, Hard 0.65.
 const float MinStrikeWindowFactor = 0.65f;
 const float MaxStrikeWindowFactor = 1.5f;
 
 float clampedStrikeFactor(float factor)
 {
 	if (!(factor > 0.0f))
-		return 1.0f;
-	if (factor < MinStrikeWindowFactor)
 		return MinStrikeWindowFactor;
-	if (factor > MaxStrikeWindowFactor)
-		return MaxStrikeWindowFactor;
-	return factor;
-}
-
-sint32 clampedDrillStep(sint32 step)
-{
-	if (step < 1)
-		return 1;
-	if (step > 25)
-		return 25;
-	return step;
+	return std::min(std::max(factor, MinStrikeWindowFactor), MaxStrikeWindowFactor);
 }
 
 std::string trimmedText(const std::string &text)
@@ -95,37 +82,35 @@ bool parseStrictDouble(const std::string &text, double &value)
 	return end != field.c_str() && *end == '\0' && std::isfinite(value);
 }
 
-float clampProfileFactor(float value, float lo, float hi)
+bool parseMethodName(const std::string &name, EMethod &method)
 {
-	if (!(value == value)) // NaN keeps the neutral factor
-		return 1.0f;
-	return std::min(std::max(value, lo), hi);
-}
-
-sint32 roundedClamped(double value, double lo, double hi)
-{
-	const double clamped = std::min(std::max(value, lo), hi);
-	return (sint32)(clamped >= 0.0 ? clamped + 0.5 : clamped - 0.5);
-}
-
-sint32 clampProfileBias(double value)
-{
-	if (!(value == value)) // NaN keeps the neutral bias
-		return 0;
-	return roundedClamped(value, -250.0, 250.0);
-}
-
-bool methodNameMatches(const std::string &name, EMethod method)
-{
-	switch (method)
+	const std::string text = lowerText(name);
+	if (text == "float" || text == "1")
 	{
-	case MethodBottom:
-		return name == "bottom" || name == "2";
-	case MethodLure:
-		return name == "lure" || name == "3";
-	default:
-		return name == "float" || name == "1";
+		method = MethodFloat;
+		return true;
 	}
+	if (text == "bottom" || text == "2")
+	{
+		method = MethodBottom;
+		return true;
+	}
+	if (text == "lure" || text == "3")
+	{
+		method = MethodLure;
+		return true;
+	}
+	return false;
+}
+
+bool parseStrictInt(const std::string &text, sint64 &value)
+{
+	std::istringstream in(text);
+	in >> value;
+	if (in.fail())
+		return false;
+	std::string trailing;
+	return !(in >> trailing);
 }
 }
 
@@ -163,50 +148,29 @@ float drillGaugeFromX10(uint16 value)
 	return (float)value / 10.0f;
 }
 
-EMethod methodFromRootIndex(uint8 rootIndex)
+bool methodFromRootIndex(uint8 rootIndex, EMethod &method)
 {
 	switch (rootIndex)
 	{
 	case 1:
-		return MethodFloat;
+		method = MethodFloat;
+		return true;
 	case 2:
-		return MethodBottom;
+		method = MethodBottom;
+		return true;
 	case 3:
-		return MethodLure;
+		method = MethodLure;
+		return true;
 	default:
-		nlwarning("<FISHING::methodFromRootIndex> invalid BFIA root index %u (want 1..3), falling back to Float", (unsigned)rootIndex);
-		return MethodFloat;
+		nlwarning("<FISHING::methodFromRootIndex> invalid BFIA root index %u (want 1..3)", (unsigned)rootIndex);
+		return false;
 	}
 }
 
-SMethodProfile defaultMethodProfile(EMethod method)
+bool lookupMethodProfile(const std::string &list, EMethod method, SMethodProfile &profile)
 {
-	SMethodProfile profile;
-	switch (method)
-	{
-	case MethodBottom:
-		profile.FocusDrainFactor = 1.25f;
-		profile.BiteDelayFactor = 1.3f;
-		profile.WindowFactor = 0.85f;
-		profile.QualityBias = 15;
-		break;
-	case MethodLure:
-		profile.FocusDrainFactor = 1.5f;
-		profile.BiteDelayFactor = 0.7f;
-		profile.WindowFactor = 0.75f;
-		profile.QualityBias = 0;
-		break;
-	default:
-		break;
-	}
-	return profile;
-}
-
-SMethodProfile lookupMethodProfile(const std::string &list, EMethod method)
-{
-	SMethodProfile profile = defaultMethodProfile(method);
 	if (list.empty())
-		return profile;
+		return false;
 
 	std::istringstream entries(list);
 	std::string entry;
@@ -221,16 +185,16 @@ SMethodProfile lookupMethodProfile(const std::string &list, EMethod method)
 		if (fields.size() != 5)
 		{
 			nlwarning("<FISHING::lookupMethodProfile> entry '%s' is malformed (want method:focusDrain:delay:window:qualityBias)", text.c_str());
-			continue;
+			return false;
 		}
 
-		const std::string name = lowerText(trimmedText(fields[0]));
-		if (name != "float" && name != "1" && name != "bottom" && name != "2" && name != "lure" && name != "3")
+		EMethod entryMethod = MethodFloat;
+		if (!parseMethodName(trimmedText(fields[0]), entryMethod))
 		{
 			nlwarning("<FISHING::lookupMethodProfile> entry '%s' has unknown method '%s'", text.c_str(), fields[0].c_str());
-			continue;
+			return false;
 		}
-		if (!methodNameMatches(name, method))
+		if (entryMethod != method)
 			continue;
 
 		double drain = 0.0, delay = 0.0, window = 0.0, bias = 0.0;
@@ -238,23 +202,28 @@ SMethodProfile lookupMethodProfile(const std::string &list, EMethod method)
 		    || !parseStrictDouble(fields[3], window) || !parseStrictDouble(fields[4], bias))
 		{
 			nlwarning("<FISHING::lookupMethodProfile> entry '%s' has a non-numeric field", text.c_str());
-			continue;
+			return false;
 		}
-		profile.FocusDrainFactor = clampProfileFactor((float)drain, 0.1f, 10.0f);
-		profile.BiteDelayFactor = clampProfileFactor((float)delay, 0.1f, 10.0f);
-		profile.WindowFactor = clampProfileFactor((float)window, 0.25f, 4.0f);
-		profile.QualityBias = clampProfileBias(bias);
-		return profile;
+		if (drain < 0.1 || drain > 10.0 || delay < 0.1 || delay > 10.0
+		    || window < 0.25 || window > 4.0 || bias < -250.0 || bias > 250.0)
+		{
+			nlwarning("<FISHING::lookupMethodProfile> entry '%s' is out of range", text.c_str());
+			return false;
+		}
+
+		profile.FocusDrainFactor = (float)drain;
+		profile.BiteDelayFactor = (float)delay;
+		profile.WindowFactor = (float)window;
+		profile.QualityBias = (sint32)std::lround(bias);
+		return true;
 	}
-	return profile;
+	return false;
 }
 
 NLMISC::TGameCycle scaleByMethodFactor(NLMISC::TGameCycle ticks, float factor)
 {
 	if (ticks == 0)
 		return 0;
-	if (!(factor > 0.0f) || !(factor == factor))
-		return ticks;
 	const double scaled = (double)ticks * (double)factor;
 	if (scaled >= 1000000.0)
 		return (NLMISC::TGameCycle)1000000;
@@ -269,9 +238,9 @@ float drillGreenHalfWidth(const SConfig &config, float tiredness)
 	// FI-140: the band starts at DrillGreenHalfWidth and grows continuously with tiredness to
 	// the whole bar; a tired fish has the whole bar (FI-90 behaviour kept at the threshold).
 	const float base = std::min(std::max(config.DrillGreenHalfWidth, 0.0f), 100.0f);
-	if (tiredness >= config.DrillTiredEnough)
+	if (config.DrillTiredEnough <= 0.0f || tiredness >= config.DrillTiredEnough)
 		return 100.0f;
-	const float frac = (config.DrillTiredEnough > 0.0f) ? std::max(tiredness, 0.0f) / config.DrillTiredEnough : 0.0f;
+	const float frac = std::max(tiredness, 0.0f) / config.DrillTiredEnough;
 	return base + frac * (100.0f - base);
 }
 
@@ -297,7 +266,7 @@ sint32 actionStaminaCost(const SActionParams &params, EAction action, EPhase pha
 		return 0; // cancelling a cast is free
 	if (!isNominalAction(action, phase))
 		return 0;
-	return std::max(params.StaminaCost, (sint32)0);
+	return params.StaminaCost;
 }
 
 NLMISC::TGameCycle saturatingTickAdd(NLMISC::TGameCycle now, NLMISC::TGameCycle ticks)
@@ -342,6 +311,8 @@ bool CFishingSession::begin(const SConfig &config, NLMISC::TGameCycle now, sint3
 	if (isActive())
 		return false;
 	if (biteDelay < 0)
+		return false;
+	if (config.DrillTimeLimitTicks <= 0)
 		return false;
 
 	_Config = config;
@@ -444,7 +415,7 @@ SEvent CFishingSession::update(NLMISC::TGameCycle now)
 			if (ev.Type != EventNone)
 				return ev;
 		}
-		if (_DrillEndCycle != 0 && now >= _DrillEndCycle)
+		if (now >= _DrillEndCycle)
 		{
 			// FI-90: the fight ran out of time with the fish still hooked. A stroke that has not
 			// ended yet is cancelled; nothing applies after the fight is over.
@@ -514,7 +485,7 @@ SEvent CFishingSession::onAction(EAction action, const SActionParams &params, NL
 
 		if (accepted && params.StaminaAvailable)
 		{
-			_StrikeQualityBonus = std::min(std::max(params.StrikeQuality, (sint32)0), (sint32)30);
+			_StrikeQualityBonus = params.StrikeQuality;
 			if (_Config.FightPulls <= 0)
 			{
 				// FI-128: zero-pull species (common/bait) land directly on the accepted strike.
@@ -551,9 +522,13 @@ SEvent CFishingSession::onDrillAction(EAction action, const SActionParams &param
 	if (_StrokePending)
 		return resolveStroke(now);
 
+	const sint32 progress = (action == ActionReel) ? params.ReelProgress : params.GiveProgress;
+	if (progress < 1 || progress > 25)
+		return SEvent();
+
 	_StrokePending = true;
 	_StrokeAction = action;
-	_StrokeStep = (action == ActionReel) ? clampedDrillStep(params.ReelProgress) : -clampedDrillStep(params.GiveProgress);
+	_StrokeStep = (action == ActionReel) ? progress : -progress;
 	_StrokeEndCycle = saturatingTickAdd(now, _Config.DrillActionTicks);
 	return SEvent(EventDrillStrokeStarted);
 }
@@ -589,15 +564,13 @@ SEvent CFishingSession::resolveStroke(NLMISC::TGameCycle now)
 
 /*
  * FI-90: ticks left on the drill deadline for the DRILL snapshot's trailing timeLeftDs.
- * The client rejects values above 6000, so the field saturates there: 6000 stands for a
- * drill without a limit, 0 outside a drill or once expired.
+ * The client rejects values above DrillTimeLeftDsMax, so the field saturates at the wire cap;
+ * 0 outside a drill or once expired.
  */
 uint16 CFishingSession::drillTimeLeftDs(NLMISC::TGameCycle now) const
 {
 	if (_Phase != PhaseDrill)
 		return 0;
-	if (_DrillEndCycle == 0)
-		return DrillTimeLeftDsMax;
 	if (now >= _DrillEndCycle)
 		return 0;
 	const NLMISC::TGameCycle left = _DrillEndCycle - now;
@@ -614,7 +587,7 @@ SEvent CFishingSession::enterDrill(NLMISC::TGameCycle now)
 	_EndCycle = std::max(_EndCycle, saturatingTickAdd(now, needed));
 
 	// FI-73 tension drill: the fight opens mid-bar with a fresh dart; the first impulse follows.
-	_Tension = std::min(std::max(_Config.DrillTensionStart, 0.0f), 100.0f);
+	_Tension = _Config.DrillTensionStart;
 	_Tiredness = 0.0f;
 	_DrillTickCycle = now;
 	_SlackCycle = 0;
@@ -622,9 +595,8 @@ SEvent CFishingSession::enterDrill(NLMISC::TGameCycle now)
 	_StrokeEndCycle = 0;
 	_StrokeStep = 0;
 	// FI-90: hard drill deadline; the session timer must not expire the fight earlier.
-	_DrillEndCycle = (_Config.DrillTimeLimitTicks != 0) ? saturatingTickAdd(now, _Config.DrillTimeLimitTicks) : 0;
-	if (_DrillEndCycle != 0)
-		_EndCycle = std::max(_EndCycle, saturatingTickAdd(_DrillEndCycle, 1));
+	_DrillEndCycle = saturatingTickAdd(now, _Config.DrillTimeLimitTicks);
+	_EndCycle = std::max(_EndCycle, saturatingTickAdd(_DrillEndCycle, 1));
 	rollDart(now);
 	return SEvent(EventDrillDartChanged);
 }
@@ -719,22 +691,13 @@ uint16 applyBandQuality(sint32 natural, sint32 strikeBonus, sint32 bandMin, sint
 	return capCatchQuality(quality, rodQuality);
 }
 
-namespace {
-float clampedFishingSuccessFactor(float factor)
-{
-	if (!std::isfinite(factor) || !(factor > 0.0f))
-		return 1.0f;
-	return std::min(std::max(factor, MinFishingSuccessFactor), MaxFishingSuccessFactor);
-}
-}
-
 float fishingSuccessFactor(float modifier)
 {
-	if (!std::isfinite(modifier))
-		return 1.0f;
 	// The modifier is in percentage points; a negative modifier may drive the raw factor below
-	// zero, which clamps to MinFishingSuccessFactor instead of falling back to neutral.
+	// zero, which clamps to MinFishingSuccessFactor.
 	const float factor = 1.0f + modifier / 100.0f;
+	if (factor != factor)
+		return MinFishingSuccessFactor;
 	return std::min(std::max(factor, MinFishingSuccessFactor), MaxFishingSuccessFactor);
 }
 
@@ -742,7 +705,7 @@ float successAdjustedBiteChance(float chance, float factor)
 {
 	if (!std::isfinite(chance))
 		return 0.0f;
-	const float scaled = chance * clampedFishingSuccessFactor(factor);
+	const float scaled = chance * factor;
 	if (!(scaled > 0.0f))
 		return 0.0f;
 	return std::min(scaled, 1.0f);
@@ -755,7 +718,7 @@ uint16 catchQualityForEntry(const SCatchQualityInputs &inputs, sint32 entryLevel
 		natural = inputs.SkillValue;
 	natural += inputs.SkillQuality;
 	// FI-134: the success modifier scales the natural quality roll before additive bonuses.
-	const float factor = clampedFishingSuccessFactor(inputs.SuccessFactor);
+	const float factor = inputs.SuccessFactor;
 	if (factor != 1.0f)
 		natural = (sint32)std::lround((double)natural * (double)factor);
 	return applyBandQuality(natural + inputs.ChumBonus, inputs.StrikeBonus + inputs.MethodBias, inputs.BandMin, inputs.BandMax, inputs.RodQuality);
@@ -831,36 +794,6 @@ uint8 fishTitleClass(uint32 weightGrams, NLMISC::TGameCycle windowTicks)
 	return (uint8)(sizeClass * 3u + behaviourClass);
 }
 
-// FI-123: field clamps of one FishingFightProfiles entry.
-namespace {
-sint32 clampedProfileInt(const std::string &text, sint32 lo, sint32 hi)
-{
-	double value = 0.0;
-	if (!parseStrictDouble(text, value))
-		return lo; // a non-numeric field reads as the lower bound
-	return roundedClamped(value, (double)lo, (double)hi);
-}
-
-uint32 clampedProfileWeightGrams(const std::string &text)
-{
-	double value = 0.0;
-	if (!parseStrictDouble(text, value) || value <= 0.0)
-		return 0; // 0 reads as the small size class
-	return (uint32)roundedClamped(value, 0.0, 100000.0);
-}
-
-// Profile windows are capped at 100000 s (1e6 ticks); ticksFromSeconds does the conversion.
-NLMISC::TGameCycle profileTicksFromSeconds(const std::string &text)
-{
-	double seconds = 0.0;
-	if (!parseStrictDouble(text, seconds) || !(seconds > 0.0))
-		return 0;
-	if (seconds >= 100000.0)
-		return 1000000;
-	return ticksFromSeconds(seconds);
-}
-}
-
 bool parseFightProfileEntry(const std::string &entry, SFightProfileEntry &out)
 {
 	const std::string trimmed = trimmedText(entry);
@@ -876,15 +809,20 @@ bool parseFightProfileEntry(const std::string &entry, SFightProfileEntry &out)
 	if (sheet.empty())
 		return false;
 
-	double xp = 0.0;
-	if (!parseStrictDouble(fields[3], xp))
-		xp = 0.0;
+	sint64 pulls = 0, weightGrams = 0;
+	double seconds = 0.0, xp = 0.0;
+	if (!parseStrictInt(trimmedText(fields[1]), pulls) || !parseStrictDouble(fields[2], seconds)
+	    || !parseStrictDouble(fields[3], xp) || !parseStrictInt(trimmedText(fields[4]), weightGrams))
+		return false;
+	if (pulls < 0 || pulls > 100 || seconds <= 0.0 || seconds > 100000.0
+	    || xp < 0.0 || xp > 1000.0 || weightGrams < 0 || weightGrams > 100000)
+		return false;
 
 	out.Sheet = sheet;
-	out.Pulls = clampedProfileInt(fields[1], 0, 100);
-	out.Window = profileTicksFromSeconds(fields[2]);
-	out.XpFactor = (float)std::min(std::max(xp, 0.0), (double)XpFactorMax);
-	out.WeightGrams = clampedProfileWeightGrams(fields[4]);
+	out.Pulls = (sint32)pulls;
+	out.Window = ticksFromSeconds(seconds);
+	out.XpFactor = (float)xp;
+	out.WeightGrams = (uint32)weightGrams;
 	return true;
 }
 
@@ -904,21 +842,19 @@ NLMISC::TGameCycle waitClosedTicks(const SConfig &config)
 	return castWaitBudgetTicks(config);
 }
 
-NLMISC::TGameCycle rollBiteDelayTicks(NLMISC::CRandom &rng, NLMISC::TGameCycle minBite, uint32 range)
+NLMISC::TGameCycle rollBiteDelayTicks(NLMISC::CRandom &rng, NLMISC::TGameCycle minBite, uint16 range)
 {
 	// FI-105: CRandom::rand(mod) is inclusive 0..mod, so the rolled delay covers minBite..maxBite.
-	// The tick range fits in uint16 (bite delays are seconds-scale); a wider configured range
-	// clamps to the largest inclusive span instead of wrapping.
-	const uint32 span = std::min(range, (uint32)std::numeric_limits<uint16>::max());
-	return minBite + (NLMISC::TGameCycle)rng.rand((uint16)span);
+	return minBite + (NLMISC::TGameCycle)rng.rand(range);
 }
 
 NLMISC::TGameCycle fightBudgetTicks(const SConfig &config)
 {
 	// FI-73 tension drill worst case: ticks to tire the fish, two dart turns and the slack grace tail.
 	const unsigned long long maxBudget = 2000000000ULL;
-	const float rate = (config.DrillTiredRate > 0.0f) ? config.DrillTiredRate : 4.0f;
-	const double tiredTicks = (double)std::max(config.DrillTiredEnough, 0.0f) * 10.0 / (double)rate;
+	if (!(config.DrillTiredRate > 0.0f))
+		return (NLMISC::TGameCycle)maxBudget; // a fish that never tires is bounded by the drill deadline
+	const double tiredTicks = (double)std::max(config.DrillTiredEnough, 0.0f) * 10.0 / (double)config.DrillTiredRate;
 	const unsigned long long steps = (unsigned long long)(tiredTicks + 2.0 * (double)config.DrillDartTicks + (double)config.DrillSlackGrace + 1.0);
 	if (steps == 0 || steps > maxBudget)
 		return (NLMISC::TGameCycle)maxBudget;
@@ -956,30 +892,17 @@ bool parseSpotRegion(const std::string &text, ESpotRegion &region)
 	return true;
 }
 
-SKILLS::ESkills regionSkill(ESpotRegion region)
+bool regionSkill(ESpotRegion region, SKILLS::ESkills &skill)
 {
 	switch (region)
 	{
-	case SpotRegionForest: return SKILLS::SFIFFAEM;
-	case SpotRegionDesert: return SKILLS::SFIFDAEM;
-	case SpotRegionJungle: return SKILLS::SFIFJAEM;
-	case SpotRegionLake: return SKILLS::SFIFLAEM;
-	case SpotRegionRoots: return SKILLS::SFIFPAEM;
-	default: return SKILLS::SFI;
+	case SpotRegionForest: skill = SKILLS::SFIFFAEM; return true;
+	case SpotRegionDesert: skill = SKILLS::SFIFDAEM; return true;
+	case SpotRegionJungle: skill = SKILLS::SFIFJAEM; return true;
+	case SpotRegionLake: skill = SKILLS::SFIFLAEM; return true;
+	case SpotRegionRoots: skill = SKILLS::SFIFPAEM; return true;
 	}
-}
-
-namespace {
-// Strict integer field reader: a field must hold one integer and nothing else.
-bool parseSpotSInt64(const std::string &text, sint64 &value)
-{
-	std::istringstream in(text);
-	in >> value;
-	if (in.fail())
-		return false;
-	std::string trailing;
-	return !(in >> trailing);
-}
+	return false;
 }
 
 bool parseSpotDef(const std::string &visualSheet, const std::string &lootTable, double x, double y, const std::string &radiusText, const std::string &stockText, const std::string &respawnText, const std::string &regionText, SSpotDef &spot, std::string &error)
@@ -997,7 +920,7 @@ bool parseSpotDef(const std::string &visualSheet, const std::string &lootTable, 
 
 	double radius = 0.0;
 	sint64 stock = 0, respawnSeconds = 0;
-	if (!parseStrictDouble(radiusText, radius) || !parseSpotSInt64(stockText, stock) || !parseSpotSInt64(respawnText, respawnSeconds))
+	if (!parseStrictDouble(radiusText, radius) || !parseStrictInt(stockText, stock) || !parseStrictInt(respawnText, respawnSeconds))
 	{
 		error = "malformed spot field (radius, stock and respawn_seconds must be numbers)";
 		return false;
@@ -1033,16 +956,21 @@ bool parseSpotDef(const std::string &visualSheet, const std::string &lootTable, 
 		error = "spot respawn_seconds is negative";
 		return false;
 	}
-
-	// Soft bounds clamp instead of refusing: 604800 s * 10 still fits in a TGameCycle.
-	if (radius <= 0.0)
-		radius = 2.0;
-	else if (radius > 100.0)
-		radius = 100.0;
+	if (radius <= 0.0 || radius > 100.0)
+	{
+		error = "spot radius out of range (0 < radius <= 100 m)";
+		return false;
+	}
 	if (stock > 0xffff)
-		stock = 0xffff;
+	{
+		error = "spot stock out of range (max 65535)";
+		return false;
+	}
 	if (respawnSeconds > 604800)
-		respawnSeconds = 604800;
+	{
+		error = "spot respawn_seconds out of range (max 604800 s)";
+		return false;
+	}
 
 	spot.VisualSheet = visualSheet;
 	spot.X = (float)x;

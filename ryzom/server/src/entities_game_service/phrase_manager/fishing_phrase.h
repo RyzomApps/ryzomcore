@@ -100,7 +100,7 @@ private:
 	void wearFightRod(CCharacter *player);
 
 	/// FI-57: effective chum power of the left-hand item for this phrase: item quality +
-	/// 25 * (grade - 1), clamped 1..250 and capped at ChumMax.
+	/// 10 * (grade - 1), clamped 1..250. The caller validated the chum item.
 	uint16 chumPowerForItem(const CGameItemPtr &item) const;
 
 	/// FI-57: run a chum click: apply the spot buff, consume one chum unit and the FOCUS credit,
@@ -119,8 +119,9 @@ private:
 	bool collectBricks(const std::vector<const CStaticBrick *> &bricks);
 	/// Dispatch a clicked stanza to the running fishing session; true when it claimed the build.
 	bool dispatchRunningAction();
-	/// Resolve the idle cast/chum target spot and regional skill branch.
-	void resolveIdleTarget();
+	/// Resolve the idle cast/chum target spot and regional skill branch; false on an invalid
+	/// spot region or a missing player.
+	bool resolveIdleTarget();
 
 	/// Warn when the clicked stanza is not the expected answer for the current session phase.
 	void announceWrongStanza(FISHING::EAction action, FISHING::EPhase phase) const;

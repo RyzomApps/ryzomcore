@@ -85,27 +85,39 @@ TEST(FishingSpotDef, CoordinatesOutOfRange)
 	EXPECT_FALSE(parse("s", "l.loot", 0.0, std::numeric_limits<double>::infinity(), "7.0", "5", "60", "desert", spot));
 }
 
-TEST(FishingSpotDef, RespawnSecondsClamped)
+TEST(FishingSpotDef, RespawnSecondsOutOfRangeRefused)
 {
-	// 1e9 can no longer reach the (TGameCycle)(respawnSeconds * 10) math unbounded.
+	// 1e9 can no longer reach the (TGameCycle)(respawnSeconds * 10) math unbounded: an oversized
+	// value refuses the definition instead of being clamped. The bound itself parses.
+	EXPECT_NE("", errorOf("7.0", "5", "100000000", "desert"));
+	EXPECT_NE("", errorOf("7.0", "5", "604801", "desert"));
 	SSpotDef spot;
-	ASSERT_TRUE(parse("s", "l.loot", 0.0, 0.0, "7.0", "5", "100000000", "desert", spot));
+	ASSERT_TRUE(parse("s", "l.loot", 0.0, 0.0, "7.0", "5", "604800", "desert", spot));
 	EXPECT_EQ(604800u, spot.RespawnSeconds); // 604800 * 10 still fits in a sint32 TGameCycle
 }
 
-TEST(FishingSpotDef, StockClamped)
+TEST(FishingSpotDef, StockOutOfRangeRefused)
 {
+	// The wire stock is a uint16: an oversized value is refused, not clamped down.
+	EXPECT_NE("", errorOf("7.0", "70000", "60", "desert"));
+	EXPECT_NE("", errorOf("7.0", "65536", "60", "desert"));
 	SSpotDef spot;
-	ASSERT_TRUE(parse("s", "l.loot", 0.0, 0.0, "7.0", "70000", "60", "desert", spot));
+	ASSERT_TRUE(parse("s", "l.loot", 0.0, 0.0, "7.0", "65535", "60", "desert", spot));
 	EXPECT_EQ(65535, spot.Stock);
+	// A spot with no stock left is valid data: it simply holds no fish.
+	ASSERT_TRUE(parse("s", "l.loot", 0.0, 0.0, "7.0", "0", "60", "desert", spot));
+	EXPECT_EQ(0, spot.Stock);
 }
 
-TEST(FishingSpotDef, RadiusDefaultAndClamp)
+TEST(FishingSpotDef, RadiusOutOfRangeRefused)
 {
+	// There is no silent default radius anymore: a non-positive or oversized radius refuses the
+	// definition instead of being repaired into the 0 < radius <= 100 range.
+	EXPECT_NE("", errorOf("0", "5", "60", "desert"));
+	EXPECT_NE("", errorOf("-1", "5", "60", "desert"));
+	EXPECT_NE("", errorOf("5000", "5", "60", "desert"));
 	SSpotDef spot;
-	ASSERT_TRUE(parse("s", "l.loot", 0.0, 0.0, "0", "5", "60", "desert", spot));
-	EXPECT_FLOAT_EQ(2.0f, spot.Radius); // non-positive radius keeps the documented default
-	ASSERT_TRUE(parse("s", "l.loot", 0.0, 0.0, "5000", "5", "60", "desert", spot));
+	ASSERT_TRUE(parse("s", "l.loot", 0.0, 0.0, "100", "5", "60", "desert", spot));
 	EXPECT_FLOAT_EQ(100.0f, spot.Radius);
 }
 
@@ -158,19 +170,29 @@ TEST(FishingSpotDef, RegionParserBounds)
 	EXPECT_EQ(SpotRegionRoots, region); // a refused name leaves the output untouched
 }
 
-// FI-59: region -> master skill branch and the SFI fallback.
+// FI-59: region -> master skill branch. An unknown region is refused, there is no SFI fallback.
 
 TEST(FishingRegionSkill, MapsEachRegionToMasterBranch)
 {
-	EXPECT_EQ(SKILLS::SFIFFAEM, regionSkill(SpotRegionForest));
-	EXPECT_EQ(SKILLS::SFIFDAEM, regionSkill(SpotRegionDesert));
-	EXPECT_EQ(SKILLS::SFIFJAEM, regionSkill(SpotRegionJungle));
-	EXPECT_EQ(SKILLS::SFIFLAEM, regionSkill(SpotRegionLake));
-	EXPECT_EQ(SKILLS::SFIFPAEM, regionSkill(SpotRegionRoots));
+	SKILLS::ESkills skill = SKILLS::unknown;
+	ASSERT_TRUE(regionSkill(SpotRegionForest, skill));
+	EXPECT_EQ(SKILLS::SFIFFAEM, skill);
+	ASSERT_TRUE(regionSkill(SpotRegionDesert, skill));
+	EXPECT_EQ(SKILLS::SFIFDAEM, skill);
+	ASSERT_TRUE(regionSkill(SpotRegionJungle, skill));
+	EXPECT_EQ(SKILLS::SFIFJAEM, skill);
+	ASSERT_TRUE(regionSkill(SpotRegionLake, skill));
+	EXPECT_EQ(SKILLS::SFIFLAEM, skill);
+	ASSERT_TRUE(regionSkill(SpotRegionRoots, skill));
+	EXPECT_EQ(SKILLS::SFIFPAEM, skill);
 }
 
-TEST(FishingRegionSkill, InvalidRegionFallsBackToSFI)
+TEST(FishingRegionSkill, InvalidRegionIsRefused)
 {
-	EXPECT_EQ(SKILLS::SFI, regionSkill((ESpotRegion)-1));
-	EXPECT_EQ(SKILLS::SFI, regionSkill((ESpotRegion)99));
+	// A spot region the parser cannot produce has no skill branch: the caller is told instead of
+	// silently getting the generic SFI skill.
+	SKILLS::ESkills skill = SKILLS::SFIFPAEM;
+	EXPECT_FALSE(regionSkill((ESpotRegion)-1, skill));
+	EXPECT_FALSE(regionSkill((ESpotRegion)99, skill));
+	EXPECT_EQ(SKILLS::SFIFPAEM, skill); // a refused region leaves the output untouched
 }

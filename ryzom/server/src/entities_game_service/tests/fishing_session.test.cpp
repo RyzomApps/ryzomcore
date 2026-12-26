@@ -534,6 +534,23 @@ TEST(FishingActionStanzas, StrikeGradeScalesWindowAndAddsQuality)
 		EXPECT_EQ(EventOutcome, spooked.Type);
 		EXPECT_EQ(OutcomeSpooked, spooked.Outcome);
 	}
+	{
+		// A broken window factor (0, negative, NaN) is read as the Hard grade: the tightest window
+		// 15 x 0.65 = 10 ticks, bite at 10 -> accepted through 23, spooked at 24.
+		SConfig config = makeConfig();
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		SActionParams broken;
+		broken.StrikeWindowFactor = 0.0f;
+		EXPECT_EQ(EventDrillDartChanged, session.onAction(ActionStrike, broken, 23).Type);
+		// The window is not widened into the slack: 24 is already outside it.
+		CFishingSession missed;
+		ASSERT_TRUE(missed.begin(config, 0, 10));
+		ASSERT_EQ(EventBiteStarted, missed.update(10).Type);
+		broken.StrikeWindowFactor = std::numeric_limits<float>::quiet_NaN();
+		EXPECT_EQ(OutcomeSpooked, missed.onAction(ActionStrike, broken, 24).Outcome);
+	}
 }
 
 // FI-73 / FI-90 tension drill: Reel and Give start a short stroke bar whose tension step applies
@@ -582,14 +599,24 @@ TEST(FishingActionStanzas, TensionDrillStrokeLockAppliesStepAtBarEnd)
 	EXPECT_EQ(EventDrillStrokeCompleted, session.update(52).Type);
 	EXPECT_FLOAT_EQ(35.0f, session.tension());
 
-	// Steps clamp to 1..25 before touching the tension (untrusted impulse values).
+	// FI-90: progress outside 1..25 is refused before it can move the line (untrusted impulse
+	// values): there is no silent clamp into the valid range anymore.
+	reel.ReelProgress = 0;
+	EXPECT_EQ(EventNone, session.onAction(ActionReel, reel, 53).Type);
 	reel.ReelProgress = 100;
-	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 53).Type);
-	EXPECT_EQ(EventDrillStrokeCompleted, session.update(68).Type);
-	EXPECT_FLOAT_EQ(60.0f, session.tension()); // 35 + 25
+	EXPECT_EQ(EventNone, session.onAction(ActionReel, reel, 54).Type);
 	give.GiveProgress = -5;
-	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionGive, give, 69).Type);
-	EXPECT_EQ(EventDrillStrokeCompleted, session.update(84).Type);
+	EXPECT_EQ(EventNone, session.onAction(ActionGive, give, 55).Type);
+	EXPECT_FLOAT_EQ(35.0f, session.tension()); // the refused clicks never touched the bar
+
+	// The edges of the accepted range still start a stroke: 1 and 25.
+	reel.ReelProgress = 25;
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 56).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(71).Type);
+	EXPECT_FLOAT_EQ(60.0f, session.tension()); // 35 + 25
+	give.GiveProgress = 1;
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionGive, give, 72).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(87).Type);
 	EXPECT_FLOAT_EQ(59.0f, session.tension()); // 60 - 1
 
 	// FI-140 green band at fight start (tiredness 0): 28..72; tension near 90 warns about the snap.
@@ -600,11 +627,11 @@ TEST(FishingActionStanzas, TensionDrillStrokeLockAppliesStepAtBarEnd)
 	EXPECT_FLOAT_EQ(72.0f, hi);
 	EXPECT_FALSE(session.snapWarning());
 	reel.ReelProgress = 25;
-	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 85).Type);
-	EXPECT_EQ(EventDrillStrokeCompleted, session.update(100).Type); // 59 -> 84
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 88).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(103).Type); // 59 -> 84
 	reel.ReelProgress = 6;
-	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 101).Type);
-	EXPECT_EQ(EventDrillStrokeCompleted, session.update(116).Type); // 84 -> 90
+	EXPECT_EQ(EventDrillStrokeStarted, session.onAction(ActionReel, reel, 104).Type);
+	EXPECT_EQ(EventDrillStrokeCompleted, session.update(119).Type); // 84 -> 90
 	EXPECT_TRUE(session.snapWarning());
 	EXPECT_EQ(PhaseDrill, session.phase()); // the snap only fires at the snap tension itself
 }
@@ -840,15 +867,22 @@ TEST(FishingActionStanzas, DrillTimeLimitEndsTiredFightWithTimeoutOutcome)
 	EXPECT_FALSE(session.drillStrokeRunning(50));
 	EXPECT_EQ((uint16)0, session.drillTimeLeftDs(50));
 
-	// No limit: the snapshot reports the field maximum 6000; outside the drill it reports 0.
-	SConfig unlimited = config;
-	unlimited.DrillTimeLimitTicks = 0;
+	// FI-90: there is no unlimited-drill sentinel anymore - begin() refuses a config without a
+	// positive drill deadline. Outside the drill the snapshot reports 0.
+	SConfig noDeadline = config;
+	noDeadline.DrillTimeLimitTicks = 0;
+	CFishingSession refused;
+	EXPECT_FALSE(refused.begin(noDeadline, 0, 10));
+	EXPECT_FALSE(refused.isActive());
+
+	// The default config carries the 1200 tick (120 s) deadline; waiting still reports 0.
+	const SConfig defaulted = makeTensionDrillConfig();
 	CFishingSession idle;
-	ASSERT_TRUE(idle.begin(unlimited, 0, 10));
+	ASSERT_TRUE(idle.begin(defaulted, 0, 10));
 	EXPECT_EQ((uint16)0, idle.drillTimeLeftDs(5)); // waiting: no drill yet
 	ASSERT_EQ(EventBiteStarted, idle.update(10).Type);
 	ASSERT_EQ(EventDrillDartChanged, idle.onAction(ActionStrike, params, 20).Type);
-	EXPECT_EQ((uint16)6000, idle.drillTimeLeftDs(25));
+	EXPECT_EQ((uint16)1200, idle.drillTimeLeftDs(20));
 
 	// A limit longer than the field saturates at 6000 instead of wrapping: the client rejects
 	// anything above it.
@@ -1018,9 +1052,11 @@ TEST(FishingSuccessModifier, FactorIsNeutralAtZeroAndClamped)
 	EXPECT_FLOAT_EQ(0.75f, fishingSuccessFactor(-25.0f));
 	EXPECT_FLOAT_EQ(4.0f, fishingSuccessFactor(1000.0f));
 	EXPECT_FLOAT_EQ(MinFishingSuccessFactor, fishingSuccessFactor(-1000.0f));
-	// A broken value must not poison the outcome: it reads as the neutral factor.
-	EXPECT_FLOAT_EQ(1.0f, fishingSuccessFactor(std::numeric_limits<float>::quiet_NaN()));
-	EXPECT_FLOAT_EQ(1.0f, fishingSuccessFactor(std::numeric_limits<float>::infinity()));
+	// A broken value never reads as the neutral factor: NaN clamps to the minimum, infinity to
+	// the maximum.
+	EXPECT_FLOAT_EQ(MinFishingSuccessFactor, fishingSuccessFactor(std::numeric_limits<float>::quiet_NaN()));
+	EXPECT_FLOAT_EQ(MaxFishingSuccessFactor, fishingSuccessFactor(std::numeric_limits<float>::infinity()));
+	EXPECT_FLOAT_EQ(MinFishingSuccessFactor, fishingSuccessFactor(-std::numeric_limits<float>::infinity()));
 }
 
 TEST(FishingSuccessModifier, FactorAppliesToBiteQualityAndWindows)
@@ -1029,8 +1065,11 @@ TEST(FishingSuccessModifier, FactorAppliesToBiteQualityAndWindows)
 	EXPECT_FLOAT_EQ(0.5f, successAdjustedBiteChance(0.4f, bonus));
 	EXPECT_FLOAT_EQ(1.0f, successAdjustedBiteChance(0.9f, MaxFishingSuccessFactor));
 	EXPECT_FLOAT_EQ(0.0f, successAdjustedBiteChance(-1.0f, bonus));
-	EXPECT_FLOAT_EQ(0.4f, successAdjustedBiteChance(0.4f, 0.0f)); // neutral fallback
-	EXPECT_FLOAT_EQ(0.4f, successAdjustedBiteChance(0.4f, std::numeric_limits<float>::quiet_NaN()));
+	// A factor that is not a usable multiplier gives no bite chance: there is no neutral fallback.
+	EXPECT_FLOAT_EQ(0.0f, successAdjustedBiteChance(0.4f, 0.0f));
+	EXPECT_FLOAT_EQ(0.0f, successAdjustedBiteChance(0.4f, -1.0f));
+	EXPECT_FLOAT_EQ(0.0f, successAdjustedBiteChance(0.4f, std::numeric_limits<float>::quiet_NaN()));
+	EXPECT_FLOAT_EQ(0.0f, successAdjustedBiteChance(std::numeric_limits<float>::quiet_NaN(), bonus));
 
 	SCatchQualityInputs inputs;
 	inputs.SkillValue = 40;
@@ -1144,89 +1183,107 @@ TEST(FishingActionStanzas, ActionPhaseMatrixFollowsDesign)
 }
 
 // FI-58: cast methods from the BFIA root index and their method profiles.
-TEST(FishingMethods, RootIndexSelectsMethodAndInvalidFallsBackToFloat)
+TEST(FishingMethods, RootIndexSelectsMethodOrRefusesInvalidIndex)
 {
-	EXPECT_EQ(MethodFloat, methodFromRootIndex(1));
-	EXPECT_EQ(MethodBottom, methodFromRootIndex(2));
-	EXPECT_EQ(MethodLure, methodFromRootIndex(3));
-	EXPECT_EQ(MethodFloat, methodFromRootIndex(0));
-	EXPECT_EQ(MethodFloat, methodFromRootIndex(4));
-	EXPECT_EQ(MethodFloat, methodFromRootIndex(255));
+	EMethod method = MethodLure;
+	ASSERT_TRUE(methodFromRootIndex(1, method));
+	EXPECT_EQ(MethodFloat, method);
+	ASSERT_TRUE(methodFromRootIndex(2, method));
+	EXPECT_EQ(MethodBottom, method);
+	ASSERT_TRUE(methodFromRootIndex(3, method));
+	EXPECT_EQ(MethodLure, method);
+
+	// An invalid BFIA root index is refused and never overwrites the caller's method.
+	EXPECT_FALSE(methodFromRootIndex(0, method));
+	EXPECT_FALSE(methodFromRootIndex(4, method));
+	EXPECT_FALSE(methodFromRootIndex(255, method));
+	EXPECT_EQ(MethodLure, method);
 }
 
-TEST(FishingMethods, DefaultProfilesKeepFloatNeutral)
+TEST(FishingMethods, MissingProfileIsRefusedInsteadOfADefault)
 {
-	const SMethodProfile floatProfile = defaultMethodProfile(MethodFloat);
-	EXPECT_FLOAT_EQ(1.0f, floatProfile.FocusDrainFactor);
-	EXPECT_FLOAT_EQ(1.0f, floatProfile.BiteDelayFactor);
-	EXPECT_FLOAT_EQ(1.0f, floatProfile.WindowFactor);
-	EXPECT_EQ(0, floatProfile.QualityBias);
+	SMethodProfile profile;
+	// There is no built-in profile: an empty or blank list refuses the method.
+	EXPECT_FALSE(lookupMethodProfile("", MethodFloat, profile));
+	EXPECT_FALSE(lookupMethodProfile("   ", MethodFloat, profile));
+	// A list without an entry for the requested method refuses that method.
+	EXPECT_FALSE(lookupMethodProfile("bottom:1.25:1.3:0.85:15", MethodFloat, profile));
 
-	const SMethodProfile bottom = defaultMethodProfile(MethodBottom);
-	EXPECT_FLOAT_EQ(1.25f, bottom.FocusDrainFactor);
-	EXPECT_FLOAT_EQ(1.3f, bottom.BiteDelayFactor);
-	EXPECT_FLOAT_EQ(0.85f, bottom.WindowFactor);
-	EXPECT_EQ(15, bottom.QualityBias);
-
-	const SMethodProfile lure = defaultMethodProfile(MethodLure);
-	EXPECT_FLOAT_EQ(1.5f, lure.FocusDrainFactor);
-	EXPECT_FLOAT_EQ(0.7f, lure.BiteDelayFactor);
-	EXPECT_FLOAT_EQ(0.75f, lure.WindowFactor);
-	EXPECT_EQ(0, lure.QualityBias);
-
-	// An empty list keeps the built-in defaults; Float stays neutral.
-	const SMethodProfile emptyFloat = lookupMethodProfile("", MethodFloat);
-	EXPECT_FLOAT_EQ(1.0f, emptyFloat.FocusDrainFactor);
-	EXPECT_FLOAT_EQ(1.0f, emptyFloat.BiteDelayFactor);
-	EXPECT_FLOAT_EQ(1.0f, emptyFloat.WindowFactor);
-	EXPECT_EQ(0, emptyFloat.QualityBias);
-	EXPECT_FLOAT_EQ(1.25f, lookupMethodProfile("", MethodBottom).FocusDrainFactor);
+	// A valid entry fills the caller's profile.
+	ASSERT_TRUE(lookupMethodProfile("float:1:1:1:0;bottom:1.25:1.3:0.85:15;lure:1.5:0.7:0.75:0", MethodBottom, profile));
+	EXPECT_FLOAT_EQ(1.25f, profile.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(1.3f, profile.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(0.85f, profile.WindowFactor);
+	EXPECT_EQ(15, profile.QualityBias);
 }
 
-TEST(FishingMethods, ProfileListParsesCaseWhitespaceNumericKeysAndSkipsMalformed)
+TEST(FishingMethods, ProfileListParsesCaseWhitespaceAndNumericKeys)
 {
-	const SMethodProfile numeric = lookupMethodProfile(" 2 : 1.1 : 1.2 : 1.3 : 5 ", MethodBottom);
-	EXPECT_FLOAT_EQ(1.1f, numeric.FocusDrainFactor);
-	EXPECT_FLOAT_EQ(1.2f, numeric.BiteDelayFactor);
-	EXPECT_FLOAT_EQ(1.3f, numeric.WindowFactor);
-	EXPECT_EQ(5, numeric.QualityBias);
+	SMethodProfile profile;
+	ASSERT_TRUE(lookupMethodProfile(" 2 : 1.1 : 1.2 : 1.3 : 5 ", MethodBottom, profile));
+	EXPECT_FLOAT_EQ(1.1f, profile.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(1.2f, profile.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(1.3f, profile.WindowFactor);
+	EXPECT_EQ(5, profile.QualityBias);
 
-	// Case-insensitive names; a malformed entry is skipped and a later valid entry applies.
-	const SMethodProfile good = lookupMethodProfile(
-	    "bottom:1.25:1.3:0.85:15x; junk; BOTTOM : 2.0 : 0.5 : 1.5 : -50", MethodBottom);
-	EXPECT_FLOAT_EQ(2.0f, good.FocusDrainFactor);
-	EXPECT_FLOAT_EQ(0.5f, good.BiteDelayFactor);
-	EXPECT_FLOAT_EQ(1.5f, good.WindowFactor);
-	EXPECT_EQ(-50, good.QualityBias);
+	// Case-insensitive names; entries of other methods are skipped.
+	ASSERT_TRUE(lookupMethodProfile("lure:1.5:0.7:0.75:0; BOTTOM : 2.0 : 0.5 : 1.5 : -50", MethodBottom, profile));
+	EXPECT_FLOAT_EQ(2.0f, profile.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(0.5f, profile.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(1.5f, profile.WindowFactor);
+	EXPECT_EQ(-50, profile.QualityBias);
 
-	// Unknown methods, missing fields and non-numeric values leave the default untouched.
-	EXPECT_FLOAT_EQ(1.0f, lookupMethodProfile("bogus:2:2:2:10", MethodFloat).FocusDrainFactor);
-	EXPECT_FLOAT_EQ(1.0f, lookupMethodProfile("float:2:2", MethodFloat).FocusDrainFactor);
-	EXPECT_FLOAT_EQ(1.0f, lookupMethodProfile("float:abc:1:1:0", MethodFloat).FocusDrainFactor);
-	EXPECT_FLOAT_EQ(1.25f, lookupMethodProfile("lure:2:2:2:10", MethodBottom).FocusDrainFactor);
-	EXPECT_EQ(15, lookupMethodProfile("lure:2:2:2:10", MethodBottom).QualityBias);
+	// Unknown method names, missing fields and non-numeric values refuse the whole list: a
+	// malformed entry is never skipped in favour of a later one, even a valid entry of the same
+	// method that follows it.
+	EXPECT_FALSE(lookupMethodProfile("bogus:2:2:2:10", MethodFloat, profile));
+	EXPECT_FALSE(lookupMethodProfile("float:2:2", MethodFloat, profile));
+	EXPECT_FALSE(lookupMethodProfile("float:abc:1:1:0", MethodFloat, profile));
+	EXPECT_FALSE(lookupMethodProfile("bottom:1.25:1.3:0.85:15x", MethodBottom, profile));
+	EXPECT_FALSE(lookupMethodProfile("junk; bottom:2:0.5:1.5:-50", MethodBottom, profile));
+	// A refused list leaves the caller's profile untouched.
+	EXPECT_FLOAT_EQ(1.5f, profile.WindowFactor);
+	EXPECT_EQ(-50, profile.QualityBias);
 }
 
-TEST(FishingMethods, ProfileValuesAreClamped)
+TEST(FishingMethods, OutOfRangeProfileValuesAreRefused)
 {
-	const SMethodProfile clamped = lookupMethodProfile("float:99:0.0:99:999", MethodFloat);
-	EXPECT_FLOAT_EQ(10.0f, clamped.FocusDrainFactor);
-	EXPECT_FLOAT_EQ(0.1f, clamped.BiteDelayFactor);
-	EXPECT_FLOAT_EQ(4.0f, clamped.WindowFactor);
-	EXPECT_EQ(250, clamped.QualityBias);
+	SMethodProfile profile;
+	// Out-of-range factors are refused instead of clamped: a typo in the CVar list never silently
+	// retunes a method. Bounds: drain and delay 0.1..10, window 0.25..4, bias -250..250.
+	EXPECT_FALSE(lookupMethodProfile("float:99:1:1:0", MethodFloat, profile));
+	EXPECT_FALSE(lookupMethodProfile("float:-1:1:1:0", MethodFloat, profile));
+	EXPECT_FALSE(lookupMethodProfile("float:1:0.0:1:0", MethodFloat, profile));
+	EXPECT_FALSE(lookupMethodProfile("float:1:99:1:0", MethodFloat, profile));
+	EXPECT_FALSE(lookupMethodProfile("float:1:1:99:0", MethodFloat, profile));
+	EXPECT_FALSE(lookupMethodProfile("float:1:1:0.01:0", MethodFloat, profile));
+	EXPECT_FALSE(lookupMethodProfile("float:1:1:1:999", MethodFloat, profile));
+	EXPECT_FALSE(lookupMethodProfile("float:1:1:1:-999", MethodFloat, profile));
 
-	const SMethodProfile low = lookupMethodProfile("float:-1:99:0.01:-999", MethodFloat);
-	EXPECT_FLOAT_EQ(0.1f, low.FocusDrainFactor);
-	EXPECT_FLOAT_EQ(10.0f, low.BiteDelayFactor);
-	EXPECT_FLOAT_EQ(0.25f, low.WindowFactor);
-	EXPECT_EQ(-250, low.QualityBias);
+	// The bounds themselves are accepted.
+	ASSERT_TRUE(lookupMethodProfile("float:0.1:0.1:0.25:-250", MethodFloat, profile));
+	EXPECT_FLOAT_EQ(0.1f, profile.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(0.1f, profile.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(0.25f, profile.WindowFactor);
+	EXPECT_EQ(-250, profile.QualityBias);
+	ASSERT_TRUE(lookupMethodProfile("float:10:10:4:250", MethodFloat, profile));
+	EXPECT_FLOAT_EQ(10.0f, profile.FocusDrainFactor);
+	EXPECT_FLOAT_EQ(10.0f, profile.BiteDelayFactor);
+	EXPECT_FLOAT_EQ(4.0f, profile.WindowFactor);
+	EXPECT_EQ(250, profile.QualityBias);
 }
+
+// The tuned shard list the phrase uses (FI-58): the profiles the timing tests below rely on.
+static const char *const MethodProfileList = "float:1:1:1:0;bottom:1.25:1.3:0.85:15;lure:1.5:0.7:0.75:0";
 
 TEST(FishingMethods, FocusDrainFactorScalesWaitingDrain)
 {
-	const SMethodProfile floatProfile = defaultMethodProfile(MethodFloat);
-	const SMethodProfile bottom = defaultMethodProfile(MethodBottom);
-	const SMethodProfile lure = defaultMethodProfile(MethodLure);
+	SMethodProfile floatProfile;
+	SMethodProfile bottom;
+	SMethodProfile lure;
+	ASSERT_TRUE(lookupMethodProfile(MethodProfileList, MethodFloat, floatProfile));
+	ASSERT_TRUE(lookupMethodProfile(MethodProfileList, MethodBottom, bottom));
+	ASSERT_TRUE(lookupMethodProfile(MethodProfileList, MethodLure, lure));
 	// 40 focus over 8 s: 4 s (40 ticks) drains 20 / 25 / 30 by method factor.
 	EXPECT_EQ(20, focusDrainForTicks(40, floatProfile.FocusDrainFactor, 8.0f, 40));
 	EXPECT_EQ(25, focusDrainForTicks(40, bottom.FocusDrainFactor, 8.0f, 40));
@@ -1235,9 +1292,12 @@ TEST(FishingMethods, FocusDrainFactorScalesWaitingDrain)
 
 TEST(FishingMethods, DelayAndWindowFactorsScaleSafely)
 {
-	const SMethodProfile floatProfile = defaultMethodProfile(MethodFloat);
-	const SMethodProfile bottom = defaultMethodProfile(MethodBottom);
-	const SMethodProfile lure = defaultMethodProfile(MethodLure);
+	SMethodProfile floatProfile;
+	SMethodProfile bottom;
+	SMethodProfile lure;
+	ASSERT_TRUE(lookupMethodProfile(MethodProfileList, MethodFloat, floatProfile));
+	ASSERT_TRUE(lookupMethodProfile(MethodProfileList, MethodBottom, bottom));
+	ASSERT_TRUE(lookupMethodProfile(MethodProfileList, MethodLure, lure));
 
 	EXPECT_EQ((TGameCycle)80, scaleByMethodFactor(80, floatProfile.BiteDelayFactor));
 	EXPECT_EQ((TGameCycle)104, scaleByMethodFactor(80, bottom.BiteDelayFactor)); // 80 * 1.3
@@ -1248,8 +1308,11 @@ TEST(FishingMethods, DelayAndWindowFactorsScaleSafely)
 	EXPECT_EQ((TGameCycle)11, scaleByMethodFactor(15, lure.WindowFactor)); // 11.25 rounds to 11
 	EXPECT_EQ((TGameCycle)0, scaleByMethodFactor(0, 2.0f));
 	EXPECT_EQ((TGameCycle)1000000, scaleByMethodFactor(1000000, 2.0f));
-	EXPECT_EQ((TGameCycle)15, scaleByMethodFactor(15, 0.0f)); // neutral fallback
-	EXPECT_EQ((TGameCycle)15, scaleByMethodFactor(15, std::numeric_limits<float>::quiet_NaN()));
+	// A factor that is not a usable multiplier clamps to one tick instead of keeping the base.
+	EXPECT_EQ((TGameCycle)1, scaleByMethodFactor(15, 0.0f));
+	EXPECT_EQ((TGameCycle)1, scaleByMethodFactor(15, -2.0f));
+	EXPECT_EQ((TGameCycle)1, scaleByMethodFactor(15, std::numeric_limits<float>::quiet_NaN()));
+	EXPECT_EQ((TGameCycle)0, scaleByMethodFactor(0, std::numeric_limits<float>::quiet_NaN()));
 }
 
 TEST(FishingMethods, TensionDrillBudgetFollowsTiredRateAndStartsMidBar)
@@ -1267,26 +1330,29 @@ TEST(FishingMethods, TensionDrillBudgetFollowsTiredRateAndStartsMidBar)
 	EXPECT_FLOAT_EQ(50.0f, session.tension());
 	EXPECT_FLOAT_EQ(0.0f, session.tiredness());
 
-	// An out-of-range start tension clamps into the bar instead of leaking into the drill.
-	SConfig broken = makeTensionDrillConfig();
-	broken.DrillTensionStart = 100000.0f;
-	CFishingSession clamped;
-	ASSERT_TRUE(clamped.begin(broken, 0, 10));
-	ASSERT_EQ(EventBiteStarted, clamped.update(10).Type);
-	ASSERT_EQ(EventDrillDartChanged, clamped.onAction(ActionStrike, params, 20).Type);
-	EXPECT_FLOAT_EQ(100.0f, clamped.tension());
+	// The start tension is the config value, used as given: the session does not clamp a
+	// configured fight into the bar (the phrase owns the tuned fight constants).
+	SConfig tuned = makeTensionDrillConfig();
+	tuned.DrillTensionStart = 20.0f;
+	CFishingSession other;
+	ASSERT_TRUE(other.begin(tuned, 0, 10));
+	ASSERT_EQ(EventBiteStarted, other.update(10).Type);
+	ASSERT_EQ(EventDrillDartChanged, other.onAction(ActionStrike, params, 20).Type);
+	EXPECT_FLOAT_EQ(20.0f, other.tension());
 }
 
 TEST(FishingMethods, QualityBiasIsAdditiveBeforeBandClampAndRodCap)
 {
-	const SMethodProfile bottom = defaultMethodProfile(MethodBottom);
+	SMethodProfile bottom;
+	SMethodProfile floatProfile;
+	ASSERT_TRUE(lookupMethodProfile(MethodProfileList, MethodBottom, bottom));
+	ASSERT_TRUE(lookupMethodProfile(MethodProfileList, MethodFloat, floatProfile));
 	// Natural 50 + method bias 15 = 65 inside band 51..100.
 	EXPECT_EQ((uint16)65, applyBandQuality(50, 0 + bottom.QualityBias, 51, 100, 0));
 	// The band still clamps the biased value; the rod cap still caps it.
 	EXPECT_EQ((uint16)100, applyBandQuality(95, bottom.QualityBias, 51, 100, 0));
 	EXPECT_EQ((uint16)70, applyBandQuality(90, bottom.QualityBias, 51, 100, 70));
-	// Float bias 0 reproduces the old neutral quality.
-	const SMethodProfile floatProfile = defaultMethodProfile(MethodFloat);
+	// Float bias 0 reproduces the neutral quality.
 	EXPECT_EQ((uint16)50, applyBandQuality(50, 0 + floatProfile.QualityBias, 1, 250, 0));
 }
 
@@ -1388,39 +1454,42 @@ TEST(FishingFightProfileEntries, WeightFieldGivesTheTitleSizeSource)
 	EXPECT_EQ(8, fishTitleClass(entry.WeightGrams, entry.Window));
 }
 
-TEST(FishingFightProfileEntries, XpFactorClampsToTheSharedMaximum)
+TEST(FishingFightProfileEntries, OutOfRangeFieldsAreRefused)
 {
 	SFightProfileEntry entry;
-	ASSERT_TRUE(parseFightProfileEntry("it_fishing_marro.sitem:2:1.2:500:520", entry));
-	EXPECT_EQ(FISHING::XpFactorMax, entry.XpFactor);
-	ASSERT_TRUE(parseFightProfileEntry("it_fishing_marro.sitem:2:1.2:7.0:520", entry));
-	EXPECT_EQ(7.0f, entry.XpFactor);
-	ASSERT_TRUE(parseFightProfileEntry("it_fishing_marro.sitem:2:1.2:-3:520", entry));
-	EXPECT_EQ(0.0f, entry.XpFactor);
-}
+	// Out-of-range fields refuse the entry instead of clamping: a typo in the CVar list never
+	// silently retunes a species. Bounds: pulls 0..100, 0 < windowSeconds <= 100000,
+	// xp 0..1000, weightGrams 0..100000.
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:900:-3:2000:900000", entry));
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:-1:1.5:7.0:120", entry));
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:0:7.0:120", entry)); // no fight window
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:-1.5:7.0:120", entry));
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:1.5:-7.0:120", entry));
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:1.5:1001:120", entry));
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:1.5:7.0:-120", entry));
 
-TEST(FishingFightProfileEntries, FieldsClampToTheCVarBounds)
-{
-	SFightProfileEntry entry;
-	ASSERT_TRUE(parseFightProfileEntry("it_fishing_skorvax.sitem:900:-3:2000:900000", entry));
-	EXPECT_EQ(100, entry.Pulls);
-	EXPECT_EQ((TGameCycle)0, entry.Window); // a non-positive window is 0 ticks
-	EXPECT_EQ(FISHING::XpFactorMax, entry.XpFactor);
-	EXPECT_EQ(100000u, entry.WeightGrams);
-	// A non-numeric field reads as the lower bound, like the phrase clamp helpers do.
-	ASSERT_TRUE(parseFightProfileEntry("it_fishing_skorvax.sitem:x:1.5:y:abc", entry));
+	// A non-numeric field is refused, not read as the lower bound.
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:x:1.5:y:abc", entry));
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:1.5:7.0:120x", entry));
+	// Nothing above filled the caller's profile.
+	EXPECT_TRUE(entry.Sheet.empty());
 	EXPECT_EQ(0, entry.Pulls);
-	EXPECT_EQ((TGameCycle)15, entry.Window);
-	EXPECT_EQ(0.0f, entry.XpFactor);
 	EXPECT_EQ(0u, entry.WeightGrams);
+
+	// The bounds themselves parse.
+	ASSERT_TRUE(parseFightProfileEntry("it_fishing_skorvax.sitem:100:0.1:1000.0:100000", entry));
+	EXPECT_EQ(100, entry.Pulls);
+	EXPECT_EQ((TGameCycle)1, entry.Window); // 0.1 s is one tick
+	EXPECT_EQ(1000.0f, entry.XpFactor);
+	EXPECT_EQ(100000u, entry.WeightGrams);
 }
 
 TEST(FishingFightProfileEntries, MalformedEntriesAreRefused)
 {
 	SFightProfileEntry entry;
-	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:1.5:1", entry));         // too few fields
+	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:1.5:1", entry)); // too few fields
 	EXPECT_FALSE(parseFightProfileEntry("it_fishing_skorvax.sitem:2:1.5:7.0:120:9", entry)); // too many fields
-	EXPECT_FALSE(parseFightProfileEntry(":2:1.5:7.0:120", entry));                           // blank sheet
+	EXPECT_FALSE(parseFightProfileEntry(":2:1.5:7.0:120", entry)); // blank sheet
 	EXPECT_FALSE(parseFightProfileEntry("   ", entry));
 	// A refused entry must not touch the caller's profile.
 	EXPECT_EQ(0, entry.Pulls);
@@ -1515,7 +1584,7 @@ TEST(FishingBiteTiming, RolledDelayCoversTheInclusiveRange)
 	// rolls differ (the generator state advances per call).
 	NLMISC::CRandom rng;
 	const TGameCycle minBite = 80;
-	const uint32 range = 120;
+	const uint16 range = 120;
 	bool sawMin = false;
 	bool sawMax = false;
 	uint32 changes = 0;
@@ -1541,7 +1610,7 @@ TEST(FishingBiteTiming, BiteOpensAtEachRolledDelay)
 	// update() opens the bite exactly at cast start + the rolled delay, for any delay in the range.
 	NLMISC::CRandom rng;
 	const TGameCycle minBite = 4;
-	const uint32 range = 60;
+	const uint16 range = 60;
 	for (uint32 i = 0; i < 40; ++i)
 	{
 		const TGameCycle rolled = rollBiteDelayTicks(rng, minBite, range);

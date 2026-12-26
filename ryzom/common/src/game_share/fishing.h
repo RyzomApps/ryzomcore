@@ -85,7 +85,7 @@ bool decodeSpotPositionMm(sint32 xMm, sint32 yMm, float &xMetres, float &yMetres
 /// duration yields 0. Callers apply their own upper bound where the field has one.
 NLMISC::TGameCycle ticksFromSeconds(double seconds);
 
-/// FI-90: tenths-of-a-second cap of the DRILL timeLeftDs field (6000 = no drill limit sentinel).
+/// FI-90: cap of the DRILL timeLeftDs field in tenths of a second (wire ceiling 6000).
 static const uint16 DrillTimeLeftDsMax = 6000;
 
 /// FI-73: wire scale of the DRILL tension, tiredness and green band gauges (x10).
@@ -95,10 +95,6 @@ static const uint16 DrillGaugeX10Max = 1000;
 static const uint16 MinCatchQuality = 1;
 static const uint16 MaxCatchQuality = 250;
 static const uint8 MaxTitleClass = 8;
-
-/// Upper clamp of a fishing XP factor (catch 5.0, fight 7.0 are tuned multiples of a harvest
-/// action); the clamp only guards the FishingFightProfiles CVar path against typos.
-static const float XpFactorMax = 20.0f;
 
 /// Wire x10 of a gauge value 0..100, clamped to 0..DrillGaugeX10Max.
 uint16 drillGaugeX10(float value);
@@ -219,7 +215,7 @@ struct SConfig
 	/// Rod wear the phrase applies for one accepted Reel stroke (0 keeps the rod untouched).
 	float FightWear;
 	/// FI-128: pulls > 0 opens the FI-73 tension drill after an accepted strike; 0 lands the fish
-	/// directly on that strike (common/bait species with pulls=0). Default 2 keeps the drill.
+	/// directly on that strike (common/bait species with pulls=0).
 	sint32 FightPulls;
 	/// FI-73: seed of the deterministic dart LCG (0 = default roll), set per rolled fish so tests
 	/// and shard logs reproduce the dart sequence.
@@ -242,8 +238,8 @@ struct SConfig
 	/// FI-90: ticks of one short drill action bar; a stroke applies its tension step at the bar
 	/// end and locks further drill clicks while it runs (15 = 1.5 s).
 	NLMISC::TGameCycle DrillActionTicks;
-	/// FI-90: ticks of the hard drill deadline measured from fight entry, 0 keeps the drill
-	/// unlimited (1200 = 120 s). At expiry the fight ends with OutcomeTimeout.
+	/// FI-90: ticks of the hard drill deadline measured from fight entry (1200 = 120 s). Must be
+	/// positive; begin() refuses a session config without a drill deadline.
 	NLMISC::TGameCycle DrillTimeLimitTicks;
 
 	SConfig()
@@ -267,26 +263,19 @@ struct SConfig
 	    , DrillSlackTension(5)
 	    , DrillSlackGrace(5)
 	    , DrillActionTicks(15)
-	    , DrillTimeLimitTicks(0)
+	    , DrillTimeLimitTicks(1200)
 	{
 	}
 };
 
-/// FI-58: tuning profile of one cast method. The default constructor is neutral (Float behavior).
+/// FI-58: tuning profile of one cast method, filled by lookupMethodProfile from the configured
+/// profile list. There is no built-in neutral profile: a method without a valid entry is refused.
 struct SMethodProfile
 {
 	float FocusDrainFactor;
 	float BiteDelayFactor;
 	float WindowFactor;
 	sint32 QualityBias;
-
-	SMethodProfile()
-	    : FocusDrainFactor(1.0f)
-	    , BiteDelayFactor(1.0f)
-	    , WindowFactor(1.0f)
-	    , QualityBias(0)
-	{
-	}
 };
 
 /// FI-57: chum state of one spot, shared by all players. Power 0 means no active chum.
@@ -400,21 +389,17 @@ struct SStockState
 };
 
 /// FI-58: map the BFIA root IndexInFamily to a cast method. Only 1 (Float), 2 (Bottom) and
-/// 3 (Lure) are valid; any other index warns and falls back to Float.
-EMethod methodFromRootIndex(uint8 rootIndex);
-
-/// FI-58: built-in defaults per method (Float neutral; Bottom/Lure from the default list).
-SMethodProfile defaultMethodProfile(EMethod method);
+/// 3 (Lure) are valid; any other index warns and returns false.
+bool methodFromRootIndex(uint8 rootIndex, EMethod &method);
 
 /// FI-58: look up the profile of 'method' in a ';' separated list of
 /// 'method:focusDrainFactor:biteDelayFactor:windowFactor:qualityBias' entries.
-/// Method names are case-insensitive (float|bottom|lure or 1|2|3) and malformed entries are
-/// skipped with a warning. Factors are clamped to safe bounds; a missing entry keeps the
-/// built-in default, so an empty or broken list leaves Float neutral.
-SMethodProfile lookupMethodProfile(const std::string &list, EMethod method);
+/// Method names are case-insensitive (float|bottom|lure or 1|2|3). Malformed entries and
+/// out-of-range factors are refused (false); there is no built-in neutral profile.
+bool lookupMethodProfile(const std::string &list, EMethod method, SMethodProfile &profile);
 
 /// FI-58: scale ticks by a method factor (rounded, clamped to 1..1000000 when ticks > 0).
-/// A non-positive or non-finite factor keeps the base ticks unchanged.
+/// Zero ticks yields 0; a non-positive or NaN factor clamps to 1 tick.
 NLMISC::TGameCycle scaleByMethodFactor(NLMISC::TGameCycle ticks, float factor);
 
 /// Event with the outcome of the session when there is one.
@@ -496,7 +481,8 @@ uint16 catchQualityForEntry(const SCatchQualityInputs &inputs, sint32 entryLevel
 /**
  * FI-134: success modifier factor of a fishing success effect. The modifier uses the same
  * percentage-point units as the forage success effect: 0 is neutral (1.0), +25 gives 1.25.
- * Clamped to MinFishingSuccessFactor..MaxFishingSuccessFactor; non-finite values are neutral.
+ * Clamped to MinFishingSuccessFactor..MaxFishingSuccessFactor; NaN clamps to the minimum and
+ * infinity to the maximum.
  */
 static const float MinFishingSuccessFactor = 0.25f;
 static const float MaxFishingSuccessFactor = 4.0f;
@@ -504,7 +490,7 @@ float fishingSuccessFactor(float modifier);
 
 /**
  * FI-134: apply a success factor to a bite chance (0..1) and clamp the result to 0..1.
- * A non-positive or non-finite factor is treated as neutral (1.0).
+ * A non-finite chance or a non-positive/NaN factor yields 0.
  */
 float successAdjustedBiteChance(float chance, float factor);
 
@@ -601,11 +587,10 @@ struct SFightProfileEntry
 };
 
 /**
- * FI-123: parse one FishingFightProfiles entry (the ';' split is done by the caller). Values are
- * clamped to the safe bounds: pulls 0..100, window 0..100000 s, xpFactor 0..XpFactorMax,
- * weightGrams 0..100000; a non-numeric or out-of-range number takes the lower bound. False
- * when the entry does not have exactly 5 fields or has a blank sheet (the caller warns and
- * skips it).
+ * FI-123: parse one FishingFightProfiles entry (the ';' split is done by the caller). Requires
+ * exactly 5 fields and a non-empty sheet; every number must be strict decimal text inside its
+ * bounds: pulls 0..100, window 0 < s <= 100000, xpFactor 0..1000, weightGrams 0..100000.
+ * Malformed or out-of-range entries are refused without touching 'out'.
  */
 bool parseFightProfileEntry(const std::string &entry, SFightProfileEntry &out);
 
@@ -634,7 +619,7 @@ NLMISC::TGameCycle waitClosedTicks(const SConfig &config);
  * the shard-wide generator; consecutive calls advance the generator state so repeated casts
  * differ. The rolled delay stays hidden from the client (FI-71 fixed cast bar).
  */
-NLMISC::TGameCycle rollBiteDelayTicks(NLMISC::CRandom &rng, NLMISC::TGameCycle minBite, uint32 range);
+NLMISC::TGameCycle rollBiteDelayTicks(NLMISC::CRandom &rng, NLMISC::TGameCycle minBite, uint16 range);
 
 /// FI-90/FI-109/FI-140: green band half-width at 'tiredness': DrillGreenHalfWidth at fight
 /// start, growing linearly with tiredness to 100 (whole bar); exactly 100 once tired enough;
@@ -684,9 +669,9 @@ bool parseSpotRegion(const std::string &text, ESpotRegion &region);
 
 /**
  * FI-59: master skill branch of a region (the AEM node, like CForagePhrase::getForageSkillByEcotype).
- * Any value outside ESpotRegion falls back to SKILLS::SFI, the fishing root.
+ * Returns false for a value outside ESpotRegion without touching 'skill'.
  */
-SKILLS::ESkills regionSkill(ESpotRegion region);
+bool regionSkill(ESpotRegion region, SKILLS::ESkills &skill);
 
 /**
  * One fishing spot definition: the validated fields of a `fishing_spot` primitive node (point
@@ -710,9 +695,8 @@ struct SSpotDef
  * Parse and validate the data fields of one fishing spot. Pure: no file, no entities, no logging.
  * Numeric fields are strict decimal text, no trailing characters; a malformed field or an
  * out-of-range value yields false with a short reason in 'error'. Bounds (FI-52): |x|,|y| <=
- * 100000 m and non-finite numbers are refused; radius <= 0 means the 2 m default, above 100 m
- * is clamped to 100; stock is clamped to 0..65535, negative is refused; respawnSeconds is
- * clamped to 604800 (7 days), negative is refused. The region (FI-59) must be
+ * 100000 m and non-finite numbers are refused; radius must be 0 < r <= 100 m; stock must be
+ * 0..65535; respawnSeconds must be 0..604800 (7 days). The region (FI-59) must be
  * forest|desert|jungle|lake|roots; an empty or unknown name is refused.
  */
 bool parseSpotDef(const std::string &visualSheet, const std::string &lootTable, double x, double y, const std::string &radius, const std::string &stock, const std::string &respawnSeconds, const std::string &region, SSpotDef &spot, std::string &error);
@@ -734,7 +718,8 @@ public:
 	/// When 'biteWillCome' is false the cast still takes the full wait but no bite ever opens:
 	/// update() reports OutcomeNoBite when the fixed wait budget runs out (waitClosedTicks),
 	/// not at the rolled bite cycle.
-	/// Returns false if the session is already active or the delay is negative.
+	/// Returns false if the session is already active, the delay is negative or the config has
+	/// no positive drill time limit.
 	bool begin(const SConfig &config, NLMISC::TGameCycle now, sint32 biteDelay, bool biteWillCome = true);
 
 	/// Advance the absolute timers to 'now'. Returns EventBiteStarted when the bite opens,
@@ -793,8 +778,7 @@ public:
 	/// FI-90: true while a drill stroke bar runs; further drill clicks are refused while it does.
 	bool drillStrokeRunning(NLMISC::TGameCycle now) const { return _StrokePending && now < _StrokeEndCycle; }
 	/// FI-90: ticks (tenths of a second) left on the drill deadline for the DRILL snapshot;
-	/// saturated to 6000 (the client rejects more), 0 outside the drill or once expired,
-	/// 6000 when the drill has no limit.
+	/// saturated to DrillTimeLeftDsMax (wire cap), 0 outside the drill or once expired.
 	uint16 drillTimeLeftDs(NLMISC::TGameCycle now) const;
 	/// FI-73: tension near the snap limit while the fish is not tired enough yet (impulse warning).
 	bool snapWarning() const { return !tiredEnough() && _Tension >= (float)(_Config.DrillSnapTension - 10); }

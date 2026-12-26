@@ -45,6 +45,7 @@
 #include "nel/net/unified_network.h"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 #include <sstream>
 #include <string>
@@ -68,13 +69,11 @@ const float BiteMaxDelaySeconds = 20.0f;
 const float StrikeWindowSeconds = 2.5f; // FI-114 live tuning
 const float StrikeSlackSeconds = 0.3f;
 const float MaxDurationSeconds = 60.0f;
-const sint32 FocusCostPerCast = 10;
 const float RangeMeters = 3.0f;
 const float BiteChanceBase = 0.75f;
 const float BiteChanceSkillBonus = 0.4f;
 const float BiteChanceStockBonus = 0.1f;
 const float QualitySkillRatio = 0.2f;
-const float XpFactorPerCatch = 5.0f;
 const float NoBiteXpFactor = 1.0f;
 const float LostXpFactor = 1.0f;
 const float FocusDrainSeconds = 40.0f;
@@ -84,16 +83,13 @@ const float ChumBiteBonus = 0.2f;
 const float ChumQualityBonus = 25.0f;
 const float ChumDurationSeconds = 300.0f;
 const sint32 ChumMax = 250;
-const float FightWindowSeconds = 1.5f;
 const float FightRestDelaySeconds = 1.0f;
-const float FightXpFactor = 7.0f;
 const float FightRodWearPerPull = 0.1f;
-// FI-128: default pulls of a species without a profile entry; pulls=0 lands the fish directly.
-const sint32 DefaultFightPulls = 2;
 // Per-species fight shape: sheet:pulls:windowSeconds:xpFactor:weightGrams entries separated by
-// ';'. Empty = all species use the defaults above.
+// ';'. Every rolled species needs a valid entry; a missing or malformed list fails the cast
+// without a bite.
 CVariable<string> FishingFightProfiles("egs", "FishingFightProfiles",
-    "Fishing: per-species fight overrides as 'sheet:pulls:windowSeconds:xpFactor:weightGrams' entries separated by ';'",
+    "Fishing: per-species fight profiles as 'sheet:pulls:windowSeconds:xpFactor:weightGrams' entries separated by ';'",
     string(), 0, true);
 const float DrillTensionStart = 50.0f;
 const float DrillDartSeconds = 2.0f;
@@ -113,31 +109,32 @@ const float DrillTimeLimitSeconds = 120.0f;
 const sint32 DrillImpulseTicks = 5;
 
 namespace {
-// Clamp a skill-report factor to lo..hi; NaN takes lo.
-float clampedFloat(float value, float lo, float hi)
-{
-	if (!(value == value))
-		return lo;
-	return std::min(std::max(value, lo), hi);
-}
-
-// Warn and clamp one graded brick value to lo..hi (out-of-range sheet data). NaN takes lo.
-sint32 clampedBrickValue(const CStaticBrick &brick, const char *paramName, sint32 value, sint32 lo, sint32 hi)
+// Refuse one graded brick value outside lo..hi instead of clamping bad sheet data.
+bool brickValueInRange(const CStaticBrick &brick, const char *paramName, sint32 value, sint32 lo, sint32 hi)
 {
 	if (value >= lo && value <= hi)
-		return value;
-	nlwarning("<CFishingPhrase::build> brick %s %s %d out of range (%d..%d), clamped",
+		return true;
+	nlwarning("<CFishingPhrase::build> brick %s %s %d out of range (%d..%d), refused",
 	    brick.SheetId.toString().c_str(), paramName, value, lo, hi);
-	return std::min(std::max(value, lo), hi);
+	return false;
 }
 
-float clampedBrickFactor(const CStaticBrick &brick, const char *paramName, float value, float lo, float hi)
+bool brickFactorInRange(const CStaticBrick &brick, const char *paramName, float value, float lo, float hi)
 {
 	if (value >= lo && value <= hi)
-		return value;
-	nlwarning("<CFishingPhrase::build> brick %s %s %.3f out of range (%.2f..%.2f), clamped",
+		return true;
+	nlwarning("<CFishingPhrase::build> brick %s %s %.3f out of range (%.2f..%.2f), refused",
 	    brick.SheetId.toString().c_str(), paramName, (double)value, (double)lo, (double)hi);
-	return value >= lo ? hi : lo; // NaN and values below lo take lo
+	return false;
+}
+
+bool brickParamParsed(const CStaticBrick &brick, const TBrickParam::IId &param, const char *paramName)
+{
+	if (param.ParsedOk)
+		return true;
+	nlwarning("<CFishingPhrase::build> brick %s %s was not parsed",
+	    brick.SheetId.toString().c_str(), paramName);
+	return false;
 }
 
 // Forage extraction level encoding reused by fishing (cast and drill reel cycle): skill
@@ -203,15 +200,13 @@ CVector2f playerPosition(const CEntityState &state)
 FISHING::SConfig buildSessionConfig(const FISHING::SMethodProfile &profile)
 {
 	FISHING::SConfig config;
-	// FI-58: the method window factor scales the bite strike window and the drill fight window.
+	// FI-58: the method window factor scales the bite strike window.
 	config.StrikeWindow = FISHING::scaleByMethodFactor(FISHING::ticksFromSeconds(StrikeWindowSeconds), profile.WindowFactor);
 	config.StrikeSlack = FISHING::ticksFromSeconds(StrikeSlackSeconds);
 	config.MaxDuration = FISHING::ticksFromSeconds(MaxDurationSeconds);
 
-	config.FightWindow = FISHING::scaleByMethodFactor(FISHING::ticksFromSeconds(FightWindowSeconds), profile.WindowFactor);
 	config.FightRestDelay = FISHING::ticksFromSeconds(FightRestDelaySeconds);
 	config.FightWear = FightRodWearPerPull;
-	config.FightPulls = DefaultFightPulls;
 
 	// FI-73: tension drill values.
 	config.DrillTensionStart = DrillTensionStart;
@@ -240,20 +235,10 @@ struct SFightProfile
 	sint32 Pulls;
 };
 
-// Default fight profile of a species.
-SFightProfile defaultFightProfile()
-{
-	SFightProfile profile;
-	profile.Window = FISHING::ticksFromSeconds(FightWindowSeconds);
-	profile.XpFactor = FightXpFactor;
-	profile.WeightGrams = 0;
-	profile.Pulls = DefaultFightPulls;
-	return profile;
-}
-
-// Per-species override lookup in 'sheet:pulls:windowSeconds:xpFactor:weightGrams' entries
-// separated by ';' (FISHING::parseFightProfileEntry parses and clamps the fields).
-// Malformed entries are skipped with a warning; an empty list means "all defaults".
+// Per-species fight profile lookup in 'sheet:pulls:windowSeconds:xpFactor:weightGrams' entries
+// separated by ';'. Every entry is parsed strictly (FISHING::parseFightProfileEntry); a malformed
+// entry fails the whole list, and only a valid entry for 'sheet' fills 'out'. There is no
+// default profile: an empty list or a missing species returns false.
 bool fightProfileForSheet(const string &list, const CSheetId &sheet, SFightProfile &out)
 {
 	if (list.empty() || sheet == CSheetId::Unknown)
@@ -261,6 +246,7 @@ bool fightProfileForSheet(const string &list, const CSheetId &sheet, SFightProfi
 
 	istringstream iss(list);
 	string token;
+	bool found = false;
 	while (std::getline(iss, token, ';'))
 	{
 		if (token.find_first_not_of(" \t") == string::npos)
@@ -272,18 +258,30 @@ bool fightProfileForSheet(const string &list, const CSheetId &sheet, SFightProfi
 			nlwarning("<CFishingPhrase> FishingFightProfiles entry '%s' is malformed (want "
 			          "sheet:pulls:window:xp:weightGrams)",
 			    token.c_str());
-			continue;
+			return false;
 		}
-		if (CSheetId(parsed.Sheet) != sheet)
+		const CSheetId entrySheet(parsed.Sheet);
+		if (entrySheet == CSheetId::Unknown)
+		{
+			nlwarning("<CFishingPhrase> FishingFightProfiles entry '%s' names an unknown item sheet",
+			    token.c_str());
+			return false;
+		}
+		if (entrySheet != sheet)
 			continue;
+		if (found)
+		{
+			nlwarning("<CFishingPhrase> FishingFightProfiles repeats sheet %s", parsed.Sheet.c_str());
+			return false;
+		}
 
+		found = true;
 		out.Window = parsed.Window;
 		out.XpFactor = parsed.XpFactor;
 		out.WeightGrams = parsed.WeightGrams; // FI-123: the title size source of this species
 		out.Pulls = parsed.Pulls; // FI-128: pulls=0 lands directly on the accepted strike
-		return true;
 	}
-	return false;
+	return found;
 }
 
 // The first real item of a loot set names the species of the cast (by-catch entries come after it).
@@ -387,8 +385,8 @@ CFishingPhrase::CFishingPhrase()
 	_PhraseType = BRICK_TYPE::FISHING;
 	_IsStatic = true;
 	_ForageTime = 0;
-	_FocusCost = FocusCostPerCast;
-	_FightTitleWindow = FISHING::ticksFromSeconds(FightWindowSeconds);
+	_FocusCost = 0;
+	_FightTitleWindow = 0;
 }
 
 /*
@@ -419,13 +417,13 @@ void CFishingPhrase::resetBuildState()
 {
 	_PhraseType = BRICK_TYPE::FISHING;
 	_IsStatic = true;
-	_FocusCost = FocusCostPerCast;
+	_FocusCost = 0;
 	_SpotRowId = TDataSetRow::createFromRawIndex(INVALID_DATASET_ROW);
 	_UsedSkill = SKILLS::SFI;
 	_SkillValue = 0;
 	_DeltaLvlAction = 0;
 	_LootSetId = CSheetId::Unknown;
-	_XpFactorForCatch = XpFactorPerCatch;
+	_XpFactorForCatch = 0.0f;
 	_DrillStarted = false;
 	_PendingReelStrokeCycle = 0;
 	_ChumPowerAtCast = 0;
@@ -444,7 +442,7 @@ void CFishingPhrase::resetBuildState()
 	_StaWeightFactor = 0.0f;
 	_StaWeightConst = 0;
 	_LastDrillImpulseCycle = 0;
-	_FightTitleWindow = FISHING::ticksFromSeconds(FightWindowSeconds);
+	_FightTitleWindow = 0;
 }
 
 /*
@@ -478,12 +476,14 @@ bool CFishingPhrase::resolveRootAction(const CStaticBrick &root)
 	else
 		return false;
 
-	// FI-58: the BFIA root index selects Float/Bottom/Lure; any invalid index falls back to Float
-	// inside methodFromRootIndex().
+	// FI-58: the BFIA root index selects Float/Bottom/Lure; an invalid index or a method without
+	// a valid profile refuses the build.
 	if (root.Family == BRICK_FAMILIES::BFIA)
 	{
-		_Method = FISHING::methodFromRootIndex(root.IndexInFamily);
-		_MethodProfile = FISHING::lookupMethodProfile(MethodProfiles, _Method);
+		if (!FISHING::methodFromRootIndex(root.IndexInFamily, _Method))
+			return false;
+		if (!FISHING::lookupMethodProfile(MethodProfiles, _Method, _MethodProfile))
+			return false;
 	}
 	return true;
 }
@@ -515,45 +515,84 @@ bool CFishingPhrase::collectBricks(const std::vector<const CStaticBrick *> &bric
 			switch (param->id())
 			{
 			case TBrickParam::FOCUS:
-				focusFromBricks += ((CSBrickParamFocus *)param)->Focus;
+				if (!brickParamParsed(brick, *param, "FOCUS"))
+					return false;
+				focusFromBricks += (sint32)((CSBrickParamFocus *)param)->Focus;
 				break;
 			case TBrickParam::STA:
+				if (!brickParamParsed(brick, *param, "STA"))
+					return false;
 				_ActionParams.StaminaCost += (sint32)((CSBrickParamSta *)param)->Sta;
 				break;
 			case TBrickParam::STA_WEIGHT_FACTOR: {
 				// FI-73: BFCA standard credit: cost = factor * rod weight (mm) + const, applied
 				// per accepted drill action in effectiveStaminaCost().
 				const CSBrickParamStaWeightFactor *p = (const CSBrickParamStaWeightFactor *)param;
-				_StaWeightFactor += std::max(p->StaFactor, 0.0f);
+				if (!brickParamParsed(brick, *param, "STA_WEIGHT_FACTOR")
+				    || !std::isfinite(p->StaFactor) || !(p->StaFactor >= 0.0f))
+				{
+					nlwarning("<CFishingPhrase::build> brick %s STA_WEIGHT_FACTOR %.3f is invalid, refused",
+					    brick.SheetId.toString().c_str(), (double)p->StaFactor);
+					return false;
+				}
+				_StaWeightFactor += p->StaFactor;
 				_StaWeightConst += p->StaConst;
 				break;
 			}
 			case TBrickParam::FI_QUALITY: {
 				// FI-73 quality ladder: cast Q 10..250 in 10-step bands (10..20 .. 240..250).
-				const sint32 bandMax = clampedBrickValue(brick, "FI_QUALITY", ((CSBrickParamFishingQuality *)param)->Quality, 10, 250);
+				const CSBrickParamFishingQuality *p = (const CSBrickParamFishingQuality *)param;
+				if (!brickParamParsed(brick, *param, "FI_QUALITY")
+				    || !brickValueInRange(brick, "FI_QUALITY", p->Quality, 10, 250))
+					return false;
 				_HasBand = true;
-				_BandMax = bandMax;
-				_BandMin = (sint32)FISHING::bandMinForQualityMax(bandMax);
+				_BandMax = p->Quality;
+				_BandMin = (sint32)FISHING::bandMinForQualityMax(_BandMax);
 				break;
 			}
-			case TBrickParam::FI_STRIKE_WINDOW:
-				_ActionParams.StrikeWindowFactor = clampedBrickFactor(brick, "FI_STRIKE_WINDOW", ((CSBrickParamFishingStrikeWindow *)param)->Factor, 0.65f, 1.5f);
+			case TBrickParam::FI_STRIKE_WINDOW: {
+				const CSBrickParamFishingStrikeWindow *p = (const CSBrickParamFishingStrikeWindow *)param;
+				if (!brickParamParsed(brick, *param, "FI_STRIKE_WINDOW")
+				    || !brickFactorInRange(brick, "FI_STRIKE_WINDOW", p->Factor, 0.65f, 1.5f))
+					return false;
+				_ActionParams.StrikeWindowFactor = p->Factor;
 				break;
-			case TBrickParam::FI_STRIKE_QUALITY:
+			}
+			case TBrickParam::FI_STRIKE_QUALITY: {
 				// FI-73: the strike bonus is 0..30 quality points on the ladder.
-				_ActionParams.StrikeQuality = clampedBrickValue(brick, "FI_STRIKE_QUALITY", ((CSBrickParamFishingStrikeQuality *)param)->Quality, 0, 30);
+				const CSBrickParamFishingStrikeQuality *p = (const CSBrickParamFishingStrikeQuality *)param;
+				if (!brickParamParsed(brick, *param, "FI_STRIKE_QUALITY")
+				    || !brickValueInRange(brick, "FI_STRIKE_QUALITY", p->Quality, 0, 30))
+					return false;
+				_ActionParams.StrikeQuality = p->Quality;
 				break;
-			case TBrickParam::FI_REEL:
+			}
+			case TBrickParam::FI_REEL: {
 				// FI-73: reel stroke tension step 1..25 (10-step drill ladder).
-				_ActionParams.ReelProgress = clampedBrickValue(brick, "FI_REEL", ((CSBrickParamFishingReel *)param)->Progress, 1, 25);
+				const CSBrickParamFishingReel *p = (const CSBrickParamFishingReel *)param;
+				if (!brickParamParsed(brick, *param, "FI_REEL")
+				    || !brickValueInRange(brick, "FI_REEL", p->Progress, 1, 25))
+					return false;
+				_ActionParams.ReelProgress = p->Progress;
 				break;
-			case TBrickParam::FI_GIVE:
-				_ActionParams.GiveProgress = clampedBrickValue(brick, "FI_GIVE", ((CSBrickParamFishingGive *)param)->Progress, 1, 25);
+			}
+			case TBrickParam::FI_GIVE: {
+				const CSBrickParamFishingGive *p = (const CSBrickParamFishingGive *)param;
+				if (!brickParamParsed(brick, *param, "FI_GIVE")
+				    || !brickValueInRange(brick, "FI_GIVE", p->Progress, 1, 25))
+					return false;
+				_ActionParams.GiveProgress = p->Progress;
 				break;
-			case TBrickParam::FI_CHUM:
+			}
+			case TBrickParam::FI_CHUM: {
 				// FI-73: chum grade 1..25 adds 10 quality points per step above 1.
-				_ActionParams.ChumGrade = clampedBrickValue(brick, "FI_CHUM", ((CSBrickParamFishingChum *)param)->Grade, 1, 25);
+				const CSBrickParamFishingChum *p = (const CSBrickParamFishingChum *)param;
+				if (!brickParamParsed(brick, *param, "FI_CHUM")
+				    || !brickValueInRange(brick, "FI_CHUM", p->Grade, 1, 25))
+					return false;
+				_ActionParams.ChumGrade = p->Grade;
 				break;
+			}
 			default:
 				break;
 			}
@@ -562,18 +601,27 @@ bool CFishingPhrase::collectBricks(const std::vector<const CStaticBrick *> &bric
 
 	// FI-110: FOCUS credits are paid only by Cast and Chum; Strike/Reel/Give dispatch through
 	// the clicked phrase and discard _FocusCost. Warn once per brick sheet, not once per click.
-	if (focusFromBricks > 0 && _Action != FISHING::ActionCast && _Action != FISHING::ActionChum)
+	if (_Action == FISHING::ActionCast || _Action == FISHING::ActionChum)
 	{
-		const CSheetId firstSheet = bricks.front()->SheetId;
-		static std::set<CSheetId> warnedSheets;
-		if (warnedSheets.insert(firstSheet).second)
-			nlwarning("<CFishingPhrase::collectBricks> stanza %s carries FOCUS %d on a non-cast action; FOCUS is paid only by Cast and Chum and is ignored here",
-			    firstSheet.toString().c_str(), focusFromBricks);
+		if (focusFromBricks <= 0)
+		{
+			nlwarning("<CFishingPhrase::collectBricks> stanza %s carries no FOCUS credit", bricks.front()->SheetId.toString().c_str());
+			return false;
+		}
+		_FocusCost = focusFromBricks;
 	}
-
-	if (_ActionParams.StaminaCost < 0)
-		_ActionParams.StaminaCost = 0;
-	_FocusCost = focusFromBricks > 0 ? focusFromBricks : FocusCostPerCast;
+	else
+	{
+		if (focusFromBricks > 0)
+		{
+			const CSheetId firstSheet = bricks.front()->SheetId;
+			static std::set<CSheetId> warnedSheets;
+			if (warnedSheets.insert(firstSheet).second)
+				nlwarning("<CFishingPhrase::collectBricks> stanza %s carries FOCUS %d on a non-cast action; FOCUS is paid only by Cast and Chum and is ignored here",
+				    firstSheet.toString().c_str(), focusFromBricks);
+		}
+		_FocusCost = 0;
+	}
 
 	return testSabrinaBalance((sint32)(sabrinaCredit * sabrinaRelativeCredit), (sint32)(sabrinaCost * sabrinaRelativeCost));
 }
@@ -601,27 +649,30 @@ bool CFishingPhrase::dispatchRunningAction()
 
 /*
  * Resolve the idle cast/chum target: the player's target spot picks the spot row and the
- * regional skill branch (FI-59, AEM node like forage; an unresolved branch falls back to SFI).
- * A missing spot is reported in validate(); build must still succeed for the client to get the
- * system message instead of a silent rejection.
+ * regional skill branch (FI-59, AEM node like forage). A missing spot is reported in validate()
+ * (the SKILLS::SFI root is only the lookup skill until the spot is known); an invalid spot
+ * region or a missing player refuses the build.
  */
-void CFishingPhrase::resolveIdleTarget()
+bool CFishingPhrase::resolveIdleTarget()
 {
 	CCharacter *player = dynamic_cast<CCharacter *>(CEntityBaseManager::getEntityBasePtr(_ActorRowId));
 	if (player == NULL)
-		return;
+		return false;
 	_SpotRowId = player->getTargetDataSetRow();
 	_UsedSkill = SKILLS::SFI;
 	const CFishingSpot *targetSpot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
 	if (targetSpot)
 	{
-		_UsedSkill = FISHING::regionSkill(targetSpot->region());
-		if (_UsedSkill == SKILLS::SFI)
-			nlwarning("<CFishingPhrase::build> spot E%u has invalid region %d, using SFI", _SpotRowId.getIndex(), (sint32)targetSpot->region());
+		if (!FISHING::regionSkill(targetSpot->region(), _UsedSkill))
+		{
+			nlwarning("<CFishingPhrase::build> spot E%u has invalid region %d", _SpotRowId.getIndex(), (sint32)targetSpot->region());
+			return false;
+		}
 	}
 	const sint32 skillValue = player->getSkillValue(_UsedSkill);
 	_SkillValue = (uint8)std::min(std::max(skillValue, (sint32)0), (sint32)250);
 	_DeltaLvlAction = 0;
+	return true;
 }
 
 /*
@@ -667,7 +718,8 @@ bool CFishingPhrase::build(const TDataSetRow &actorRowId, const std::vector<cons
 			return false;
 		if (_Action != FISHING::ActionCast && _Action != FISHING::ActionChum)
 			return false; // idle builds a Cast (session) or a Chum (spot buff, FI-57); the other roots need a running session
-		resolveIdleTarget();
+		if (!resolveIdleTarget())
+			return false;
 	}
 
 	return true;
@@ -843,6 +895,14 @@ void CFishingPhrase::execute()
 		return;
 	}
 
+	const CFishingSpot *spot = CFishingSpotManager::getInstance()->getSpot(_SpotRowId);
+	if (spot == NULL)
+	{
+		nlwarning("<CFishingPhrase::execute> spot E%u vanished before execute", _SpotRowId.getIndex());
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NO_SPOT");
+		return;
+	}
+
 	// Consume one bait from the left hand.
 	CGameItemPtr bait = player->getItem(INVENTORIES::handling, INVENTORIES::left);
 	if (bait != 0)
@@ -865,13 +925,12 @@ void CFishingPhrase::execute()
 	// FI-105: one roll per cast over the inclusive range minBite..maxBite; the shard-wide
 	// generator advances per call, so consecutive casts at the same spot differ (FI-71 keeps the
 	// delay hidden behind the fixed cast bar).
-	const TGameCycle biteDelay = FISHING::rollBiteDelayTicks(RandomGenerator, minBite, maxBite - minBite);
+	const TGameCycle biteDelay = FISHING::rollBiteDelayTicks(RandomGenerator, minBite, (uint16)(maxBite - minBite));
 	FISHING::SConfig config = buildSessionConfig(_MethodProfile);
 	config.BiteMaxTicks = maxBite; // the fixed cast bar budget of this method (FI-121)
-	// FI-134: the character success modifier widens the strike and fight windows of this cast.
+	// FI-134: the character success modifier widens the strike and drill windows of this cast.
 	const float successFactor = FISHING::fishingSuccessFactor(player->fishingSuccessModifier());
 	config.StrikeWindow = FISHING::scaleByMethodFactor(config.StrikeWindow, successFactor);
-	config.FightWindow = FISHING::scaleByMethodFactor(config.FightWindow, successFactor);
 	config.DrillDartTicks = FISHING::scaleByMethodFactor(config.DrillDartTicks, successFactor);
 	config.FightDartSeed = RandomGenerator.rand(); // FI-73: dart rolls of this session start here
 
@@ -883,28 +942,49 @@ void CFishingPhrase::execute()
 	// fixed even if the spot buff expires mid-fight.
 	_ChumPowerAtCast = spot->chumPower(time);
 	const float biteRollChance = biteChance(*spot, successFactor);
-	const bool biteWillCome = RandomGenerator.frand(1.0) < biteRollChance;
+	bool biteWillCome = RandomGenerator.frand(1.0) < biteRollChance;
 
 	// FI-56: roll the spot loot set at cast time for every cast; the fish that fights is the fish
-	// that lands and the cast band applies to its quality. NULL loot data leaves the set Unknown:
-	// the landing reports it like a missed bite.
+	// that lands and the cast band applies to its quality. A promised bite without a usable loot
+	// set or fight profile is refused at cast time instead of falling back to a default fish.
 	const CStaticLootSet *lootSet = rollSpotLootSet(spot, _LootSetId);
-
-	// The rolled species profile decides the fight window and XP factor of this cast.
-	if (biteWillCome && lootSet != NULL)
+	if (lootSet == NULL)
+	{
+		if (biteWillCome)
+		{
+			nlwarning("<CFishingPhrase::execute> spot E%u has no usable loot set for the bite roll, cast has no fish",
+			    spot->rowId().getIndex());
+			biteWillCome = false;
+		}
+	}
+	else if (biteWillCome)
 	{
 		const CSheetId fishSheet = firstFishSheet(*lootSet);
-		SFightProfile profile = defaultFightProfile();
-		fightProfileForSheet(FishingFightProfiles.get(), fishSheet, profile);
-		// FI-134: the success factor widens the fight window; the title keeps the species window.
-		_FightTitleWindow = profile.Window;
-		config.FightWindow = FISHING::scaleByMethodFactor(profile.Window, successFactor);
-		config.FightPulls = profile.Pulls;
-		_XpFactorForCatch = profile.XpFactor;
-		_FightWeightGrams = profile.WeightGrams; // FI-123: title size source of this species
+		SFightProfile profile;
+		if (fishSheet == CSheetId::Unknown
+		    || !fightProfileForSheet(FishingFightProfiles.get(), fishSheet, profile))
+		{
+			nlwarning("<CFishingPhrase::execute> no valid FishingFightProfiles entry for rolled species %s, cast has no fish",
+			    fishSheet.toString().c_str());
+			biteWillCome = false;
+			_LootSetId = CSheetId::Unknown;
+		}
+		else
+		{
+			// FI-134: the success factor widens the fight window; the title keeps the species window.
+			_FightTitleWindow = profile.Window;
+			config.FightWindow = FISHING::scaleByMethodFactor(profile.Window, successFactor);
+			config.FightPulls = profile.Pulls;
+			_XpFactorForCatch = profile.XpFactor;
+			_FightWeightGrams = profile.WeightGrams; // FI-123: title size source of this species
+		}
 	}
 
-	_Session.begin(config, time, biteDelay, biteWillCome);
+	if (!_Session.begin(config, time, biteDelay, biteWillCome))
+	{
+		nlwarning("<CFishingPhrase::execute> session refused config (drill time limit %u ticks)", (uint32)config.DrillTimeLimitTicks);
+		return;
+	}
 	nlinfo("FI-105: cast bite roll chance %.2f bite %u, bite delay %u ticks", (double)biteRollChance, biteWillCome ? 1u : 0u, (uint32)biteDelay);
 
 	// Keep the phrase alive until the session finishes; update() ends it earlier. The drill needs
@@ -939,13 +1019,11 @@ void CFishingPhrase::execute()
 
 /*
  * Effective chum power of the left-hand item for this phrase (FI-57): item quality plus the
- * FI_CHUM grade step, clamped 1..250 and capped at ChumMax.
+ * FI_CHUM grade step, clamped 1..250. The caller validated the chum item.
  */
 uint16 CFishingPhrase::chumPowerForItem(const CGameItemPtr &item) const
 {
-	const uint16 quality = (item != 0) ? item->quality() : (uint16)0;
-	const uint16 power = FISHING::chumPowerFor(quality, _ActionParams.ChumGrade);
-	return (uint16)std::min((sint32)power, ChumMax);
+	return FISHING::chumPowerFor(item->quality(), _ActionParams.ChumGrade);
 }
 
 /*
@@ -960,6 +1038,11 @@ void CFishingPhrase::executeChum(CCharacter *player)
 
 	const TGameCycle now = CTickEventHandler::getGameCycle();
 	CGameItemPtr chum = player->getItem(INVENTORIES::handling, INVENTORIES::left);
+	if (!FISHING::isAcceptableChum(chum))
+	{
+		PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_NEED_CHUM");
+		return;
+	}
 	const uint16 power = chumPowerForItem(chum);
 	const TGameCycle duration = FISHING::ticksFromSeconds(ChumDurationSeconds);
 	if (!spot->applyChum(power, duration, now))
@@ -970,22 +1053,14 @@ void CFishingPhrase::executeChum(CCharacter *player)
 	}
 
 	// Consume one chum unit from the left hand.
-	if (chum != 0)
-	{
-		if (chum->getStackSize() > 1)
-			chum->setStackSize(chum->getStackSize() - 1);
-		else
-			chum.deleteItem();
-	}
+	if (chum->getStackSize() > 1)
+		chum->setStackSize(chum->getStackSize() - 1);
+	else
+		chum.deleteItem();
 
 	// Chum pays its FOCUS credit upfront: there is no waiting drain for a buff action.
 	SCharacteristicsAndScores &focus = player->getScores()._PhysicalScores[SCORES::focus];
-	if (focus.Current != 0)
-	{
-		focus.Current = focus.Current - _FocusCost;
-		if (focus.Current < 0)
-			focus.Current = 0;
-	}
+	focus.Current = focus.Current - _FocusCost;
 
 	// FI-83: brief forage search (prospecting) pose so the click is visible without the rod
 	// EXTRACTING animation; update() ends the phrase after it. The prospection fields stay
@@ -1178,7 +1253,7 @@ void CFishingPhrase::chargeStamina(CCharacter *player, sint32 staminaCost)
 	if (player == NULL || staminaCost <= 0)
 		return;
 	SCharacteristicsAndScores &sta = player->getScores()._PhysicalScores[SCORES::stamina];
-	sta.Current = std::max(sta.Current - staminaCost, (sint32)0);
+	sta.Current = sta.Current - staminaCost;
 }
 
 /*
@@ -1220,11 +1295,11 @@ void CFishingPhrase::sendPendingReelStroke(NLMISC::TGameCycle now)
  */
 sint32 CFishingPhrase::effectiveStaminaCost(const FISHING::SActionParams &params, const CGameItemPtr &rod) const
 {
-	sint32 cost = std::max(params.StaminaCost, (sint32)0);
-	if (rod != 0 && _StaWeightFactor > 0.0f)
+	sint32 cost = params.StaminaCost;
+	if (_StaWeightFactor > 0.0f)
 		cost += (sint32)(_StaWeightFactor * (float)rod->weight() / 1000.0f);
 	cost += (sint32)_StaWeightConst;
-	return std::max(cost, (sint32)0);
+	return cost;
 }
 
 // FI-73: msg.xml FISHING:CAST - spot position in millimetres and the cast method (0 Float,
@@ -1392,16 +1467,10 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 	// refusal gives no progress and does not toggle the drill window. Only the Waiting-cancel
 	// Reel is free. FI-73: the STA_WEIGHT_FACTOR credit adds the rod-weight term.
 	const bool nominal = FISHING::isNominalAction(action, phase);
-	const CGameItemPtr rod = (player != NULL) ? player->getItem(INVENTORIES::handling, INVENTORIES::right) : CGameItemPtr(0);
+	const CGameItemPtr rod = player->getItem(INVENTORIES::handling, INVENTORIES::right);
 	const sint32 staminaCost = nominal ? effectiveStaminaCost(params, rod) : 0;
-	bool staminaAvailable = true;
-	if (staminaCost > 0)
-	{
-		if (player == NULL)
-			staminaAvailable = false;
-		else
-			staminaAvailable = player->getScores()._PhysicalScores[SCORES::stamina].Current >= staminaCost;
-	}
+	const bool staminaAvailable = (staminaCost <= 0)
+	    || (player->getScores()._PhysicalScores[SCORES::stamina].Current >= staminaCost);
 	FISHING::SActionParams effective = params;
 	effective.StaminaAvailable = staminaAvailable;
 
@@ -1433,7 +1502,7 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 		chargeStamina(player, staminaCost);
 
 	// Rod wear only on an accepted Reel stroke (Give adds none).
-	if (action == FISHING::ActionReel && accepted && player != NULL)
+	if (action == FISHING::ActionReel && accepted)
 		wearFightRod(player);
 
 	if (event.Type != FISHING::EventNone)
@@ -1443,8 +1512,7 @@ FISHING::SEvent CFishingPhrase::onPlayerAction(FISHING::EAction action, const FI
 			sendReelStroke();
 			// FI-90: the tension drill arms a short forage-like bar per stroke; the session
 			// applies the tension step at its end. Idle between strokes.
-			if (player != NULL)
-				player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, FISHING::saturatingTickAdd(now, _FightConfig.DrillActionTicks));
+			player->setCurrentAction(CLIENT_ACTION_TYPE::Forage, FISHING::saturatingTickAdd(now, _FightConfig.DrillActionTicks));
 		}
 		if (strikeHooked)
 			sendStrikeFx(player, spot, StrikeOutcomeHooked);
@@ -1466,7 +1534,7 @@ void CFishingPhrase::reportMissedCast(CCharacter *player, float factor)
 	report.ActorRowId = _ActorRowId;
 	report.ActionNature = ACTNATURE::HARVEST;
 	report.DeltaLvl = player->getSkillBaseValue(_UsedSkill);
-	report.factor = clampedFloat(factor, 0.0f, XpFactorMax);
+	report.factor = factor;
 	report.Skill = _UsedSkill;
 	_DeltaLvlAction = report.DeltaLvl;
 	PROGRESSIONPVE::CCharacterProgressionPVE::getInstance()->actionReport(report, true, false);
@@ -1552,12 +1620,9 @@ void CFishingPhrase::onSessionEvent(const FISHING::SEvent &event, CCharacter *pl
 			break;
 		case FISHING::OutcomeTimeout: {
 			// FI-90: the drill hit its hard limit with the fish still hooked. Pick one of the
-			// three timeout flavors at random; CRandom::rand(mod) is inclusive 0..mod, so the
-			// index argument is the last valid index, not the array size (FI-148).
+			// three timeout flavors at random (CRandom::rand is inclusive 0..2).
 			static const char *flavors[3] = { "FISHING_FIGHT_TIMEOUT_HOOK", "FISHING_FIGHT_TIMEOUT_KNOT", "FISHING_FIGHT_TIMEOUT_FREE" };
-			const uint32 flavorId = PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, flavors[RandomGenerator.rand(2)]);
-			if (flavorId == 0)
-				PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, "FISHING_FIGHT_LOST");
+			PHRASE_UTILITIES::sendDynamicSystemMessage(_ActorRowId, flavors[RandomGenerator.rand(2)]);
 			// FI-124: the fish was hooked until the drill limit: a few XP for the fight.
 			reportMissedCast(player, LostXpFactor);
 			break;
