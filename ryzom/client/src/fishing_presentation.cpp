@@ -649,7 +649,9 @@ void CFishingPresentation::updateLanded()
 		return;
 
 	_CatchPlayed = true;
-	_CloseWasCatch = true;
+	// FI-74: only a catch that writes into a shown drill window closes it as a landed catch; a
+	// direct catch leaves the flag false so the next fight close is not logged as a catch.
+	_CloseWasCatch = _WindowShown;
 	_ShownLandedQuality = quality;
 	_ShownLandedTitleClass = titleClass;
 

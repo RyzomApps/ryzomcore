@@ -2071,6 +2071,7 @@ void CTempInvManager::open(TEMP_INV_MODE::TInventoryMode m)
 			case TEMP_INV_MODE::Loot:			pGC->setTitle(WIN_TEMPINV_TITLE_WAIT_LOOT); break;
 			case TEMP_INV_MODE::Quarter:		pGC->setTitle(WIN_TEMPINV_TITLE_WAIT_QUARTERING); break;
 			case TEMP_INV_MODE::Forage:			pGC->setTitle(WIN_TEMPINV_TITLE_WAIT_FORAGING); break;
+			case TEMP_INV_MODE::Fishing:		pGC->setTitle(WIN_TEMPINV_TITLE_WAIT_FORAGING); break;
 			case TEMP_INV_MODE::BagFull:		pGC->setTitle(WIN_TEMPINV_TITLE_WAIT_BAGFULL); break;
 			case TEMP_INV_MODE::Craft:			pGC->setTitle(WIN_TEMPINV_TITLE_WAIT_CRAFT); break;
 			case TEMP_INV_MODE::MissionReward:	pGC->setTitle(WIN_TEMPINV_TITLE_WAIT_MISSIONREWARD); break;
