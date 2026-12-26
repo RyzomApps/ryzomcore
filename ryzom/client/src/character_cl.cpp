@@ -4839,22 +4839,6 @@ void CCharacterCL::applyBehaviourFlyingHPs(const CBehaviourContext &bc, const MB
 // Apply the behaviour.
 // \param behaviour : the behaviour to apply.
 //-----------------------------------------------
-// FI-37: the tool-use families of the character animation sets (fishing rod, pickaxe,
-// sickle) define no 'use_init' state; their tool-use start animation lives under
-// 'use_begin'. Ask for the state that carries an animation and exists in the automaton,
-// so a stationary action shows its start animation instead of nothing at all.
-static TAnimStateKey toolUseStartState(const CAnimationSet *animSet, const std::string &automaton)
-{
-	const TAnimStateKey candidates[2] = { CAnimationStateSheet::UseInit, CAnimationStateSheet::UseBegin };
-	for (uint32 i = 0; i < 2; ++i)
-	{
-		const CAnimationState *state = animSet ? animSet->getAnimationState(candidates[i]) : nullptr;
-		if (state && state->getNumAnimation() > 0 && EAM->mState(automaton, candidates[i]))
-			return candidates[i];
-	}
-	return CAnimationStateSheet::UseInit;
-}
-
 void CCharacterCL::applyBehaviour(const CBehaviourContext &bc)	// virtual
 {
 	// Backup the current behaviour.
@@ -5181,7 +5165,7 @@ void CCharacterCL::applyBehaviour(const CBehaviourContext &bc)	// virtual
 			{
 				// FI-132: a fishing drill stroke (Reel in / Give line) arrives as a level-0
 				// EXTRACTING right after the EXTRACTING_END that already played the rod return
-				// animation (FY_HOM_Peche_End). Replaying the tool-use start state here re-ran the
+				// animation (FY_HOM_Peche_End). Replaying the start animation here re-ran the
 				// whole cast animation (FY_HOM_Peche_Init) on every accepted stroke, so the drill
 				// looked like repeated casts. A stroke keeps the rod in the fishing ready loop
 				// (FY_HOM_Peche_Loop); the visible part of the stroke is the rod pull of the
@@ -5190,7 +5174,10 @@ void CCharacterCL::applyBehaviour(const CBehaviourContext &bc)	// virtual
 				if ( behaviour.ForageExtraction.Level == 0 && previousBehaviour.Behaviour == MBEHAV::EXTRACTING_END )
 					setAnim(CAnimationStateSheet::UseLoop);
 				else
-					setAnim(toolUseStartState(_CurrentAnimSet[MOVE], _CurrentAutomaton));
+					// FI-37: the extraction tool-use animation sets (fishing rod, pickaxe, sickle)
+					// carry their start animation in 'use_begin'; 'use_init' is declared empty in
+					// these sets. Request the start state directly.
+					setAnim(CAnimationStateSheet::UseBegin);
 			}
 			break;
 		// Extracting End
