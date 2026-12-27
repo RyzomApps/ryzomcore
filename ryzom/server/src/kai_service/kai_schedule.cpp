@@ -798,7 +798,7 @@ SKaiRoutineSlot::SKaiRoutineSlot()
 }
 
 CKaiRoutineController::CKaiRoutineController()
-: _Schedule(NULL), _Alias(0), _Freepoints(NULL), _CellId(0), _HeldSpot(0), _Interrupted(false), _Active()
+: _Schedule(NULL), _Alias(0), _Freepoints(NULL), _CellId(0), _HeldSpot(0), _LastTick(0), _Interrupted(false), _Active()
 {
 }
 
@@ -806,8 +806,9 @@ void CKaiRoutineController::releaseSpot()
 {
 	if (_HeldSpot != 0)
 	{
+		// The spot stays reserved for this NPC for its retention grace.
 		if (_Freepoints != NULL)
-			_Freepoints->release(_CellId, _HeldSpot, _Alias);
+			_Freepoints->release(_CellId, _HeldSpot, _Alias, _LastTick);
 		_HeldSpot = 0;
 	}
 }
@@ -830,6 +831,7 @@ void CKaiRoutineController::setFreepoints(KAI_FREEPOINT::CKaiFreepoints *freepoi
 
 CKaiRoutineController::EEvent CKaiRoutineController::enterSlotAt(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks, bool resumed)
 {
+	_LastTick = nowTick;
 	if (_Schedule == NULL)
 	{
 		_Active = SKaiRoutineSlot();
@@ -912,8 +914,9 @@ CKaiRoutineController::EEvent CKaiRoutineController::onBoundary(uint16 minuteOfD
 	return enterSlotAt(minuteOfDay, dayType, nowTick, leaseTicks, false);
 }
 
-CKaiRoutineController::EEvent CKaiRoutineController::interrupt()
+CKaiRoutineController::EEvent CKaiRoutineController::interrupt(uint64 nowTick)
 {
+	_LastTick = nowTick;
 	if (_Schedule == NULL || _Interrupted)
 		return KAI_ROUTINE_NONE;
 	if (!_Active.Active && _HeldSpot == 0)
@@ -943,8 +946,9 @@ CKaiRoutineController::EEvent CKaiRoutineController::resume(uint16 minuteOfDay, 
 	return event;
 }
 
-CKaiRoutineController::EEvent CKaiRoutineController::stop()
+CKaiRoutineController::EEvent CKaiRoutineController::stop(uint64 nowTick)
 {
+	_LastTick = nowTick;
 	const bool hadRoutine = _Active.Active || _HeldSpot != 0 || _Interrupted;
 	releaseSpot();
 	_Active = SKaiRoutineSlot();
@@ -956,6 +960,7 @@ CKaiRoutineController::EEvent CKaiRoutineController::stop()
 
 bool CKaiRoutineController::renewLease(uint64 nowTick, uint32 leaseTicks)
 {
+	_LastTick = nowTick;
 	if (_Freepoints == NULL || _HeldSpot == 0)
 		return false;
 	if (!_Freepoints->renew(_CellId, _HeldSpot, _Alias, nowTick, leaseTicks))

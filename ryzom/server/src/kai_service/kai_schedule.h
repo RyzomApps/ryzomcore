@@ -315,14 +315,16 @@ namespace KAI_SCHEDULE
 		/// dataSave; no slot index, activity or interrupt flag is stored.
 		EEvent deriveFromTick(uint64 nowRyzomTick, uint8 dayType, uint32 leaseTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_LEASE_TICKS);
 
-		/// Higher-priority activity (combat, dialogue): leave the slot and
-		/// release the spot. Routine stays interrupted until resume().
-		EEvent interrupt();
+		/// Higher-priority activity (combat, dialogue) at nowTick: leave the
+		/// slot and release the spot (its retention grace starts at nowTick).
+		/// Routine stays interrupted until resume().
+		EEvent interrupt(uint64 nowTick);
 		/// Back to routine: jump to the slot valid at the resume time and
 		/// claim its spot again.
 		EEvent resume(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_LEASE_TICKS);
-		/// Despawn / leave the routine: release the spot, clear slot and flag.
-		EEvent stop();
+		/// Despawn / leave the routine at nowTick: release the spot (its
+		/// retention grace starts at nowTick), clear slot and flag.
+		EEvent stop(uint64 nowTick);
 
 		/// Extend the lease of the held spot to nowTick + leaseTicks. False
 		/// if no spot is held or the lease already ran out.
@@ -341,6 +343,7 @@ namespace KAI_SCHEDULE
 		KAI_FREEPOINT::CKaiFreepoints *_Freepoints;
 		uint32 _CellId;
 		uint32 _HeldSpot;
+		uint64 _LastTick;
 		bool _Interrupted;
 		SKaiRoutineSlot _Active;
 

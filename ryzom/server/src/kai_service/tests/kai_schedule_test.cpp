@@ -462,22 +462,28 @@ TEST(KaiRoutine, InterruptResumeReclaimsSpot)
 	EXPECT_EQ(spots.ownerOf(100, 1, 10800), (uint32)42);
 	EXPECT_EQ(spots.ownerOf(100, 2, 10800), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
 
-	// Boundary 12:00: switches from work to eat, releases wp_post, claims wp_fire.
+	// Boundary 12:00: switches from work to eat, releases wp_post (retention
+	// grace for 42 until 21900), claims wp_fire.
 	EXPECT_EQ(npc.onBoundary(720, KAI_DAY_WORKDAY, 21600), CKaiRoutineController::KAI_ROUTINE_SWITCH_SLOT);
 	EXPECT_EQ(npc.slot().Row->Activity, (uint8)KAI_ACT_EAT);
 	EXPECT_EQ(npc.heldSpot(), (uint32)2);
-	EXPECT_EQ(spots.ownerOf(100, 1, 21600), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+	EXPECT_EQ(spots.ownerOf(100, 1, 21600), (uint32)42); // grace reservation
+	EXPECT_FALSE(spots.isHeldBy(100, 1, 42, 21600));
+	EXPECT_EQ(spots.ownerOf(100, 1, 21900), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
 	EXPECT_EQ(spots.ownerOf(100, 2, 21600), (uint32)42);
 	EXPECT_EQ(npc.renewLease(21600, 300), true);
 
-	// Combat/dialogue interrupts while in the eat slot: slot left, spot released.
-	EXPECT_EQ(npc.interrupt(), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
+	// Combat/dialogue interrupts while in the eat slot: slot left, spot
+	// released into its retention grace until 21900.
+	EXPECT_EQ(npc.interrupt(21600), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
 	EXPECT_TRUE(npc.isInterrupted());
 	EXPECT_FALSE(npc.hasSlot());
 	EXPECT_EQ(npc.heldSpot(), (uint32)0);
-	EXPECT_EQ(spots.ownerOf(100, 2, 21600), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+	EXPECT_FALSE(spots.isHeldBy(100, 2, 42, 21600));
+	EXPECT_EQ(spots.ownerOf(100, 2, 21600), (uint32)42);
+	EXPECT_EQ(spots.ownerOf(100, 2, 21900), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
 	// A second interrupt is a no-op.
-	EXPECT_EQ(npc.interrupt(), CKaiRoutineController::KAI_ROUTINE_NONE);
+	EXPECT_EQ(npc.interrupt(21600), CKaiRoutineController::KAI_ROUTINE_NONE);
 
 	// While interrupted a boundary does not enter a slot.
 	EXPECT_EQ(npc.onBoundary(780, KAI_DAY_WORKDAY, 23400), CKaiRoutineController::KAI_ROUTINE_NONE);
@@ -499,8 +505,10 @@ TEST(KaiRoutine, InterruptResumeReclaimsSpot)
 	EXPECT_EQ(spots.ownerOf(100, 2, 24300), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
 
 	// Resume from a gap (18:30) is allowed but has no active slot and holds no spot.
-	EXPECT_EQ(npc.interrupt(), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
-	EXPECT_EQ(spots.ownerOf(100, 3, 24300), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+	EXPECT_EQ(npc.interrupt(24300), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
+	EXPECT_FALSE(spots.isHeldBy(100, 3, 42, 24300));
+	EXPECT_EQ(spots.ownerOf(100, 3, 24300), (uint32)42); // grace reservation
+	EXPECT_EQ(spots.ownerOf(100, 3, 24600), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
 	EXPECT_EQ(npc.resume(1110, KAI_DAY_WORKDAY, 33300), CKaiRoutineController::KAI_ROUTINE_RESUMED);
 	EXPECT_FALSE(npc.isInterrupted());
 	EXPECT_FALSE(npc.hasSlot());
@@ -528,15 +536,17 @@ TEST(KaiRoutine, InterruptResumeReclaimsSpot)
 	EXPECT_EQ(npc.heldSpot(), (uint32)0);
 	EXPECT_EQ(spots.ownerOf(100, 1, 54000), (uint32)77);
 
-	// Stop/despawn releases the spot and clears slot and interrupt flag.
-	EXPECT_EQ(npc.interrupt(), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
+	// Stop/despawn releases the spot into grace and clears slot and interrupt flag.
+	EXPECT_EQ(npc.interrupt(54000), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
 	EXPECT_EQ(npc.resume(780, KAI_DAY_WORKDAY, 55800), CKaiRoutineController::KAI_ROUTINE_RESUMED);
 	EXPECT_EQ(npc.heldSpot(), (uint32)3);
-	EXPECT_EQ(npc.stop(), CKaiRoutineController::KAI_ROUTINE_STOPPED);
+	EXPECT_EQ(npc.stop(55800), CKaiRoutineController::KAI_ROUTINE_STOPPED);
 	EXPECT_FALSE(npc.hasSlot());
 	EXPECT_FALSE(npc.isInterrupted());
-	EXPECT_EQ(spots.ownerOf(100, 3, 55800), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
-	EXPECT_EQ(npc.stop(), CKaiRoutineController::KAI_ROUTINE_NONE);
+	EXPECT_FALSE(spots.isHeldBy(100, 3, 42, 55800));
+	EXPECT_EQ(spots.ownerOf(100, 3, 55800), (uint32)42); // grace reservation
+	EXPECT_EQ(spots.ownerOf(100, 3, 56100), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+	EXPECT_EQ(npc.stop(56100), CKaiRoutineController::KAI_ROUTINE_NONE);
 }
 
 TEST(KaiRoutine, RestartAtClockSlot)
@@ -566,7 +576,7 @@ TEST(KaiRoutine, RestartAtClockSlot)
 	EXPECT_EQ(before.deriveFromTick(10800, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
 	ASSERT_TRUE(before.hasSlot());
 	EXPECT_EQ(before.slot().Row->Activity, (uint8)KAI_ACT_WORK);
-	EXPECT_EQ(before.stop(), CKaiRoutineController::KAI_ROUTINE_STOPPED);
+	EXPECT_EQ(before.stop(10800), CKaiRoutineController::KAI_ROUTINE_STOPPED);
 
 	// Restart at 14:00 (840 * 30 = 25200 ticks): the fresh controller derives
 	// the 13:00-18:00 chat slot from the clock alone and claims the chat spot
@@ -587,7 +597,7 @@ TEST(KaiRoutine, RestartAtClockSlot)
 	// Same result after a restart on another day at the same clock time:
 	// day 5 14:00.
 	const uint64 tickDay5 = (uint64)5 * KAI_DAY_IN_TICKS + tick14;
-	restarted.stop();
+	restarted.stop(tick14);
 	CKaiRoutineController day5;
 	day5.setSchedule(&table, 42);
 	day5.setFreepoints(&spots, 100);
@@ -613,8 +623,10 @@ TEST(KaiRoutine, RestartAtClockSlot)
 	EXPECT_FALSE(findSlotRow(table, 1110, KAI_DAY_WORKDAY, rowIndex));
 
 	// Restart into a gap at 18:30: nothing active (and no spot held).
-	day5.stop();
-	EXPECT_EQ(spots.ownerOf(100, 3, tickDay5), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+	day5.stop(tickDay5);
+	EXPECT_FALSE(spots.isHeldBy(100, 3, 42, tickDay5));
+	EXPECT_EQ(spots.ownerOf(100, 3, tickDay5), (uint32)42); // grace reservation
+	EXPECT_EQ(spots.ownerOf(100, 3, tickDay5 + KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_GRACE_TICKS), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
 	CKaiRoutineController gap;
 	gap.setSchedule(&table, 42);
 	gap.setFreepoints(&spots, 100);
