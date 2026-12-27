@@ -18,6 +18,7 @@
 #define KAI_SCHEDULE_H
 
 #include "nel/misc/types_nl.h"
+#include "kai_freepoint.h"
 
 #include <map>
 #include <string>
@@ -238,6 +239,100 @@ namespace KAI_SCHEDULE
 		uint32 _NextGeneration;
 
 		void arm(uint32 alias, SKaiRegistration &reg, uint64 fromTick);
+	};
+
+	// ------------------------------------------------------------------
+	// Routine slot resolution and interruption (NPC-43, NPC-44)
+	// ------------------------------------------------------------------
+	//
+	// The routine is the low-priority default of an NPC: combat or dialogue
+	// takes over (interrupt), the routine stops, leaves its slot and releases
+	// its freepoint spot. On resume the controller derives the slot valid at
+	// the resume time from the clock (never the slot left behind), enters it
+	// and claims its spot again.
+
+	/// First schedule row valid at minuteOfDay for dayType (KAI_DAY_WORKDAY
+	/// or KAI_DAY_FESTIVAL); false in a gap. Row order decides between
+	/// variants until NPC-45 picks by day hash.
+	bool findSlotRow(const SKaiSchedule &schedule, uint16 minuteOfDay, uint8 dayType, size_t &rowIndex);
+
+	/// The routine slot an NPC is in right now. `Row` points into the
+	/// SKaiSchedule it was resolved from and stays valid while the table lives.
+	struct SKaiRoutineSlot
+	{
+		bool Active;
+		size_t RowIndex;
+		uint16 From;
+		uint16 To;
+		const SKaiSlotRow *Row;
+
+		SKaiRoutineSlot();
+	};
+
+	/// Per-NPC routine controller (low priority, interruption, resume).
+	/// Spot id in the freepoint table is the row's waypoint intern id
+	/// (SKaiSlotRow::Waypoint, non-zero); rows with waypoint `-` hold no spot.
+	class CKaiRoutineController
+	{
+	public:
+		enum EEvent
+		{
+			KAI_ROUTINE_NONE = 0,
+			KAI_ROUTINE_ENTER_SLOT,   // entered the first slot
+			KAI_ROUTINE_LEAVE_SLOT,   // left the slot into a gap
+			KAI_ROUTINE_SWITCH_SLOT,  // moved from one slot directly to another
+			KAI_ROUTINE_INTERRUPTED,  // combat/dialogue took over, slot left, spot released
+			KAI_ROUTINE_RESUMED,      // routine resumed in the slot valid at resume time
+			KAI_ROUTINE_STOPPED       // routine stopped (despawn)
+		};
+
+		CKaiRoutineController();
+
+		/// Attach or replace the schedule (NULL detaches). Releases any held
+		/// spot and clears the active slot and interrupt flag.
+		void setSchedule(const SKaiSchedule *schedule, uint32 alias);
+		/// The freepoint table and map cell this routine claims spots in
+		/// (NULL = no spot tracking).
+		void setFreepoints(KAI_FREEPOINT::CKaiFreepoints *freepoints, uint32 cellId);
+
+		/// Spawn, restart or clock resync: derive the slot valid at
+		/// minuteOfDay for dayType from the clock (no stored routine state),
+		/// enter it and claim its spot. Ignored while interrupted.
+		EEvent deriveAt(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_LEASE_TICKS);
+		/// Slot boundary from the runner: same as deriveAt for the new time.
+		EEvent onBoundary(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_LEASE_TICKS);
+
+		/// Higher-priority activity (combat, dialogue): leave the slot and
+		/// release the spot. Routine stays interrupted until resume().
+		EEvent interrupt();
+		/// Back to routine: jump to the slot valid at the resume time and
+		/// claim its spot again.
+		EEvent resume(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_LEASE_TICKS);
+		/// Despawn / leave the routine: release the spot, clear slot and flag.
+		EEvent stop();
+
+		/// Extend the lease of the held spot to nowTick + leaseTicks. False
+		/// if no spot is held or the lease already ran out.
+		bool renewLease(uint64 nowTick, uint32 leaseTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_LEASE_TICKS);
+
+		bool isInterrupted() const { return _Interrupted; }
+		bool hasSlot() const { return _Active.Active; }
+		const SKaiRoutineSlot &slot() const { return _Active; }
+		uint32 alias() const { return _Alias; }
+		const SKaiSchedule *schedule() const { return _Schedule; }
+		uint32 heldSpot() const { return _HeldSpot; }
+
+	private:
+		const SKaiSchedule *_Schedule;
+		uint32 _Alias;
+		KAI_FREEPOINT::CKaiFreepoints *_Freepoints;
+		uint32 _CellId;
+		uint32 _HeldSpot;
+		bool _Interrupted;
+		SKaiRoutineSlot _Active;
+
+		void releaseSpot();
+		EEvent enterSlotAt(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks, bool resumed);
 	};
 
 } // namespace KAI_SCHEDULE

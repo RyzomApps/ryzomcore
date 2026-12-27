@@ -762,4 +762,193 @@ bool CKaiScheduleRunner::update(uint64 nowRyzomTick, TTransitionCallback callbac
 	return fired;
 }
 
+// ----------------------------------------------------------------------
+// Routine slot resolution and interruption (NPC-43, NPC-44)
+// ----------------------------------------------------------------------
+
+bool findSlotRow(const SKaiSchedule &schedule, uint16 minuteOfDay, uint8 dayType, size_t &rowIndex)
+{
+	for (size_t i = 0; i < schedule.Rows.size(); ++i)
+	{
+		const SKaiSlotRow &row = schedule.Rows[i];
+		if (!dayMaskMatches(row.DayMask, dayType))
+			continue;
+		if (minuteOfDay >= row.From && minuteOfDay < row.To)
+		{
+			rowIndex = i;
+			return true;
+		}
+	}
+	return false;
+}
+
+SKaiRoutineSlot::SKaiRoutineSlot()
+: Active(false), RowIndex(0), From(0), To(0), Row(NULL)
+{
+}
+
+CKaiRoutineController::CKaiRoutineController()
+: _Schedule(NULL), _Alias(0), _Freepoints(NULL), _CellId(0), _HeldSpot(0), _Interrupted(false), _Active()
+{
+}
+
+void CKaiRoutineController::releaseSpot()
+{
+	if (_HeldSpot != 0)
+	{
+		if (_Freepoints != NULL)
+			_Freepoints->release(_CellId, _HeldSpot, _Alias);
+		_HeldSpot = 0;
+	}
+}
+
+void CKaiRoutineController::setSchedule(const SKaiSchedule *schedule, uint32 alias)
+{
+	releaseSpot();
+	_Active = SKaiRoutineSlot();
+	_Interrupted = false;
+	_Schedule = schedule;
+	_Alias = schedule != NULL ? alias : 0;
+}
+
+void CKaiRoutineController::setFreepoints(KAI_FREEPOINT::CKaiFreepoints *freepoints, uint32 cellId)
+{
+	releaseSpot();
+	_Freepoints = freepoints;
+	_CellId = cellId;
+}
+
+CKaiRoutineController::EEvent CKaiRoutineController::enterSlotAt(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks, bool resumed)
+{
+	if (_Schedule == NULL)
+	{
+		_Active = SKaiRoutineSlot();
+		return KAI_ROUTINE_NONE;
+	}
+
+	size_t rowIndex = 0;
+	if (!findSlotRow(*_Schedule, minuteOfDay, dayType, rowIndex))
+	{
+		// Gap: leave the old slot and release its spot.
+		if (!_Active.Active)
+			return KAI_ROUTINE_NONE;
+		releaseSpot();
+		_Active = SKaiRoutineSlot();
+		return KAI_ROUTINE_LEAVE_SLOT;
+	}
+
+	const SKaiSlotRow &row = _Schedule->Rows[rowIndex];
+	const bool sameSlot = _Active.Active && _Active.RowIndex == rowIndex;
+	if (sameSlot)
+	{
+		// Same slot again: keep holding the spot, refresh the lease.
+		renewLease(nowTick, leaseTicks);
+		return KAI_ROUTINE_NONE;
+	}
+
+	const bool hadSlot = _Active.Active;
+	const uint32 oldSpot = _HeldSpot;
+	_Active.Active = true;
+	_Active.RowIndex = rowIndex;
+	_Active.From = row.From;
+	_Active.To = row.To;
+	_Active.Row = &row;
+
+	if (row.Waypoint == 0)
+	{
+		releaseSpot();
+	}
+	else if (oldSpot == row.Waypoint)
+	{
+		// Keep the same spot: refresh its lease.
+		renewLease(nowTick, leaseTicks);
+	}
+	else
+	{
+		releaseSpot();
+		if (_Freepoints != NULL)
+		{
+			const KAI_FREEPOINT::EKaiClaimResult claimed = _Freepoints->claim(_CellId, row.Waypoint, _Alias, nowTick, leaseTicks);
+			if (claimed == KAI_FREEPOINT::KAI_CLAIM_OK || claimed == KAI_FREEPOINT::KAI_CLAIM_RENEWED)
+				_HeldSpot = row.Waypoint;
+		}
+	}
+
+	if (resumed)
+		return KAI_ROUTINE_RESUMED;
+	return hadSlot ? KAI_ROUTINE_SWITCH_SLOT : KAI_ROUTINE_ENTER_SLOT;
+}
+
+CKaiRoutineController::EEvent CKaiRoutineController::deriveAt(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks)
+{
+	if (_Interrupted)
+		return KAI_ROUTINE_NONE;
+	if (minuteOfDay >= KAI_MINUTES_PER_DAY)
+		minuteOfDay = normalizeDayMinute(minuteOfDay);
+	return enterSlotAt(minuteOfDay, dayType, nowTick, leaseTicks, false);
+}
+
+CKaiRoutineController::EEvent CKaiRoutineController::onBoundary(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks)
+{
+	if (_Interrupted)
+		return KAI_ROUTINE_NONE;
+	if (minuteOfDay >= KAI_MINUTES_PER_DAY)
+		minuteOfDay = normalizeDayMinute(minuteOfDay);
+	return enterSlotAt(minuteOfDay, dayType, nowTick, leaseTicks, false);
+}
+
+CKaiRoutineController::EEvent CKaiRoutineController::interrupt()
+{
+	if (_Schedule == NULL || _Interrupted)
+		return KAI_ROUTINE_NONE;
+	if (!_Active.Active && _HeldSpot == 0)
+	{
+		// Routine has no slot right now (gap), but the higher-priority
+		// activity still takes over: boundaries must not enter a slot.
+		_Interrupted = true;
+		return KAI_ROUTINE_INTERRUPTED;
+	}
+	releaseSpot();
+	_Active = SKaiRoutineSlot();
+	_Interrupted = true;
+	return KAI_ROUTINE_INTERRUPTED;
+}
+
+CKaiRoutineController::EEvent CKaiRoutineController::resume(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks)
+{
+	if (_Schedule == NULL || !_Interrupted)
+		return KAI_ROUTINE_NONE;
+	if (minuteOfDay >= KAI_MINUTES_PER_DAY)
+		minuteOfDay = normalizeDayMinute(minuteOfDay);
+	_Interrupted = false;
+	_Active = SKaiRoutineSlot();
+	const EEvent event = enterSlotAt(minuteOfDay, dayType, nowTick, leaseTicks, true);
+	if (event == KAI_ROUTINE_NONE)
+		return KAI_ROUTINE_RESUMED; // resumed into a gap: no slot at this time
+	return event;
+}
+
+CKaiRoutineController::EEvent CKaiRoutineController::stop()
+{
+	const bool hadRoutine = _Active.Active || _HeldSpot != 0 || _Interrupted;
+	releaseSpot();
+	_Active = SKaiRoutineSlot();
+	_Interrupted = false;
+	if (!hadRoutine)
+		return KAI_ROUTINE_NONE;
+	return KAI_ROUTINE_STOPPED;
+}
+
+bool CKaiRoutineController::renewLease(uint64 nowTick, uint32 leaseTicks)
+{
+	if (_Freepoints == NULL || _HeldSpot == 0)
+		return false;
+	if (!_Freepoints->renew(_CellId, _HeldSpot, _Alias, nowTick, leaseTicks))
+	{
+		_HeldSpot = 0;
+		return false;
+	}
+	return true;
+}
+
 } // namespace KAI_SCHEDULE

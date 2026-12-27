@@ -434,3 +434,107 @@ TEST(KaiScheduleRunner, OrderRemoveResyncWrap)
 	EXPECT_EQ(lateLog.Events[0].Minute, (uint16)0);
 	EXPECT_EQ(lateRunner.nextWakeTick(42), (uint64)54000);
 }
+
+TEST(KaiRoutine, InterruptResumeReclaimsSpot)
+{
+	// Waypoint intern order: wp_post = 1, wp_fire = 2, wp_well = 3.
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableRunner, "runner.sched", table, error)) << error;
+
+	KAI_FREEPOINT::CKaiFreepoints spots;
+	ASSERT_TRUE(spots.addSpot(100, 1));
+	ASSERT_TRUE(spots.addSpot(100, 2));
+	ASSERT_TRUE(spots.addSpot(100, 3));
+
+	CKaiRoutineController npc;
+	EXPECT_EQ(npc.deriveAt(360, KAI_DAY_WORKDAY, 10800), CKaiRoutineController::KAI_ROUTINE_NONE);
+	npc.setSchedule(&table, 42);
+	npc.setFreepoints(&spots, 100);
+
+	// Spawn at 06:00: enters the work slot and holds wp_post (spot 1).
+	EXPECT_EQ(npc.deriveAt(360, KAI_DAY_WORKDAY, 10800), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	ASSERT_TRUE(npc.hasSlot());
+	EXPECT_EQ(npc.slot().Row->Activity, (uint8)KAI_ACT_WORK);
+	EXPECT_EQ(npc.slot().From, (uint16)360);
+	EXPECT_EQ(npc.slot().To, (uint16)720);
+	EXPECT_EQ(npc.heldSpot(), (uint32)1);
+	EXPECT_EQ(spots.ownerOf(100, 1, 10800), (uint32)42);
+	EXPECT_EQ(spots.ownerOf(100, 2, 10800), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+
+	// Boundary 12:00: switches from work to eat, releases wp_post, claims wp_fire.
+	EXPECT_EQ(npc.onBoundary(720, KAI_DAY_WORKDAY, 21600), CKaiRoutineController::KAI_ROUTINE_SWITCH_SLOT);
+	EXPECT_EQ(npc.slot().Row->Activity, (uint8)KAI_ACT_EAT);
+	EXPECT_EQ(npc.heldSpot(), (uint32)2);
+	EXPECT_EQ(spots.ownerOf(100, 1, 21600), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+	EXPECT_EQ(spots.ownerOf(100, 2, 21600), (uint32)42);
+	EXPECT_EQ(npc.renewLease(21600, 300), true);
+
+	// Combat/dialogue interrupts while in the eat slot: slot left, spot released.
+	EXPECT_EQ(npc.interrupt(), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
+	EXPECT_TRUE(npc.isInterrupted());
+	EXPECT_FALSE(npc.hasSlot());
+	EXPECT_EQ(npc.heldSpot(), (uint32)0);
+	EXPECT_EQ(spots.ownerOf(100, 2, 21600), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+	// A second interrupt is a no-op.
+	EXPECT_EQ(npc.interrupt(), CKaiRoutineController::KAI_ROUTINE_NONE);
+
+	// While interrupted a boundary does not enter a slot.
+	EXPECT_EQ(npc.onBoundary(780, KAI_DAY_WORKDAY, 23400), CKaiRoutineController::KAI_ROUTINE_NONE);
+	EXPECT_FALSE(npc.hasSlot());
+	EXPECT_EQ(npc.heldSpot(), (uint32)0);
+	EXPECT_EQ(spots.ownerOf(100, 2, 23400), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+
+	// Resume at 13:30 (810): not the slot left behind (eat), but the slot
+	// valid now (chat, 13:00-18:00, wp_well = spot 3).
+	EXPECT_EQ(npc.resume(810, KAI_DAY_WORKDAY, 24300), CKaiRoutineController::KAI_ROUTINE_RESUMED);
+	EXPECT_FALSE(npc.isInterrupted());
+	ASSERT_TRUE(npc.hasSlot());
+	EXPECT_EQ(npc.slot().Row->Activity, (uint8)KAI_ACT_CHAT);
+	EXPECT_EQ(npc.slot().From, (uint16)780);
+	EXPECT_EQ(npc.slot().To, (uint16)1080);
+	EXPECT_EQ(npc.slot().Row->Waypoint, (uint16)3);
+	EXPECT_EQ(npc.heldSpot(), (uint32)3);
+	EXPECT_EQ(spots.ownerOf(100, 3, 24300), (uint32)42);
+	EXPECT_EQ(spots.ownerOf(100, 2, 24300), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+
+	// Resume from a gap (18:30) is allowed but has no active slot and holds no spot.
+	EXPECT_EQ(npc.interrupt(), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
+	EXPECT_EQ(spots.ownerOf(100, 3, 24300), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+	EXPECT_EQ(npc.resume(1110, KAI_DAY_WORKDAY, 33300), CKaiRoutineController::KAI_ROUTINE_RESUMED);
+	EXPECT_FALSE(npc.isInterrupted());
+	EXPECT_FALSE(npc.hasSlot());
+	EXPECT_EQ(npc.heldSpot(), (uint32)0);
+	// Calling resume when not interrupted is a no-op.
+	EXPECT_EQ(npc.resume(720, KAI_DAY_WORKDAY, 33300), CKaiRoutineController::KAI_ROUTINE_NONE);
+	EXPECT_FALSE(npc.hasSlot());
+
+	// Entering details:
+	// Boundary into 22:00 sleep (waypoint `-`): enters without a spot.
+	EXPECT_EQ(npc.onBoundary(1320, KAI_DAY_WORKDAY, 39600), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	EXPECT_EQ(npc.slot().Row->Activity, (uint8)KAI_ACT_SLEEP);
+	EXPECT_EQ(npc.heldSpot(), (uint32)0);
+	// Same slot again: no event, no change.
+	EXPECT_EQ(npc.onBoundary(1350, KAI_DAY_WORKDAY, 40500), CKaiRoutineController::KAI_ROUTINE_NONE);
+	EXPECT_EQ(npc.slot().Row->Activity, (uint8)KAI_ACT_SLEEP);
+	// Midnight boundary 00:00: gap (no row 00:00-06:00), leaves the slot.
+	EXPECT_EQ(npc.onBoundary(0, KAI_DAY_WORKDAY, 43200), CKaiRoutineController::KAI_ROUTINE_LEAVE_SLOT);
+	EXPECT_FALSE(npc.hasSlot());
+
+	// A spot held by another NPC at arrival is not stolen: slot active, no spot.
+	EXPECT_EQ(spots.claim(100, 1, 77, 54000, 10000), KAI_FREEPOINT::KAI_CLAIM_OK);
+	EXPECT_EQ(npc.onBoundary(360, KAI_DAY_WORKDAY, 54000), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	EXPECT_EQ(npc.slot().Row->Activity, (uint8)KAI_ACT_WORK);
+	EXPECT_EQ(npc.heldSpot(), (uint32)0);
+	EXPECT_EQ(spots.ownerOf(100, 1, 54000), (uint32)77);
+
+	// Stop/despawn releases the spot and clears slot and interrupt flag.
+	EXPECT_EQ(npc.interrupt(), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
+	EXPECT_EQ(npc.resume(780, KAI_DAY_WORKDAY, 55800), CKaiRoutineController::KAI_ROUTINE_RESUMED);
+	EXPECT_EQ(npc.heldSpot(), (uint32)3);
+	EXPECT_EQ(npc.stop(), CKaiRoutineController::KAI_ROUTINE_STOPPED);
+	EXPECT_FALSE(npc.hasSlot());
+	EXPECT_FALSE(npc.isInterrupted());
+	EXPECT_EQ(spots.ownerOf(100, 3, 55800), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+	EXPECT_EQ(npc.stop(), CKaiRoutineController::KAI_ROUTINE_NONE);
+}

@@ -49,7 +49,8 @@ INSTALL(TARGETS ryzom_kai_service RUNTIME DESTINATION sbin COMPONENT services)
 IF (WITH_TESTING)
     add_test_executable(ryzom_kai_schedule_test
             tests/kai_schedule_test.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
     target_include_directories(ryzom_kai_schedule_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
