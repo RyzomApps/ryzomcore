@@ -1,0 +1,834 @@
+# KAI script format v1
+
+Spec for Phase 7 (NPC-70). Final grammar for packages NPC-71 (lexer and line
+parser), NPC-72 (semantic pass), NPC-73 (compile to the existing state
+machine), NPC-74 (showcase), NPC-75 (hot reload) and NPC-76 (keep `.ai` or v1).
+
+## 1. Scope
+
+KAI gets its own script front end for KAI-owned groups. A `.kai` file compiles
+down to the existing state machine structures (states, event lists, action
+lists, action code) and runs on the existing script VM (`script_vm.cpp`). The
+runtime, the native functions and the protocol are unchanged.
+
+Stays as it is:
+
+- the old `.ai` format and its compiler (`script_parser.lex`,
+  `script_parser.yacc`, `script_compiler.cpp`);
+- `ryzom/server/data_shard/ais_script_compiler.cfg`;
+- all code outside `ryzom/server/src/kai_service/`.
+
+The live grammar of the old `.ai` scripts is the bison parser: `CCompiler::compileCode`
+calls `compileCodeYacc` (`script_compiler.cpp:1148-1158`, `:1241`), which runs
+`aiCompile()` in `script_parser.yacc`. The token/rule table in
+`ais_script_compiler.cfg` is read by the `CCompiler` constructor
+(`script_compiler.cpp:892-960`) and only feeds `compileCodeOld`, the debug
+re-parse. Section 6 lists the old tokens for reference; v1 does not use the
+cfg table.
+
+Not in v1:
+
+- explicit states: there is no `state` section; handlers apply to the whole
+  state machine. State logic comes from the state machine's own events
+  (`start_of_state`, `end_of_state`, `state_timeout`, ...) and from the KAI
+  routine layer (`user_event_9`, section 5.5);
+- declarations, user types, closures, string interpolation, `print`/`log`
+  (use the `info`, `warning`, `debug` natives), old sigils (`$`, `@`),
+  `&&`/`||` (write `and`/`or`), `++`/`--` (write `+= 1`);
+- runtime lists: a list literal is a compile-time constant (section 5.8);
+- recursion: a `fn` may not call itself, directly or indirectly.
+
+## 2. Files, lines and indentation
+
+- One file is one NPC group script, UTF-8 or ASCII, extension `.kai`.
+- Lines end with `\n`; `\r\n` is read and the trailing `\r` ignored.
+- `#` starts a comment to the end of the line, except inside a string.
+- Blank lines and comment-only lines are ignored, inside blocks too.
+- One statement per line. No `;`, no end marker.
+- Indentation is free but not mixed: use spaces or tabs for the whole file.
+  A block or section body is the following lines indented deeper than the
+  header line. The first deeper line sets the block level; a block ends
+  before the first line at the header's indent or less. A line cannot sit
+  between two levels.
+- A header may take its body after `:` on the same line (an inline body, one
+  simple statement), or on the following indented lines (a block). Not both.
+
+## 3. Lexical tokens
+
+- `IDENT`: `[A-Za-z_][A-Za-z0-9_]*`, case sensitive. Names starting with
+  `__kai_` are reserved for the compiler and rejected in source.
+- `NUMBER`: `[0-9]+(\.[0-9]+)?`, no sign; unary `-` is an operator.
+- `DURATION`: `NUMBER` immediately followed by `s`, `m` or `h`; the value is
+  a number of game ticks: `1s` = 10 ticks, `1m` = 600 ticks, `1h` = 36000
+  ticks (tick = 0.1 s, `CTimeInterface::gameCycle()`; one Ryzom minute is
+  `KAI_TICKS_PER_MINUTE` = 30 ticks in `kai_schedule.h`). A duration is a
+  `num` value at runtime.
+- `CLOCK`: `HH:MM` in routine rows only, `00:00`..`24:00`; `24:00` is valid
+  only as the end of a row.
+- `STRING`: `"..."` with the escapes `\"`, `\\`, `\n`, `\t`; no raw newline
+  inside; the value is UTF-8, at most `AIVM::MaxScriptTextSize` bytes.
+- Punctuation and operators: `( ) [ ] , : = += -= *= /= == != < <= > >= + - * / .`
+- Keywords (reserved words): see section 6.1.
+- Contextual words, special only in their grammar slot and usable as
+  identifiers elsewhere: activity names, role names, day types, routine
+  option keys and `immediately` (section 6.2).
+- Predeclared identifiers: `this`, `parent`, `caller` (section 5.7).
+
+## 4. Grammar
+
+EBNF. `NEWLINE` ends a line; `INDENT` is the deeper indentation of a block
+(section 2). `EVENT`, `ACTIVITY`, `TRIGGER_EVENT`, `SET_TIMER_T` and
+`list` are explained below the grammar.
+
+```
+file            = { section } EOF ;
+
+section         = npc_header | routine_section | handler | function ;
+
+npc_header      = "npc" IDENT NEWLINE npc_block ;
+npc_block       = INDENT npc_property NEWLINE { npc_property NEWLINE } ;
+npc_property    = "role" role_name
+                | "post" IDENT
+                | "sheet" IDENT ;
+
+routine_section = "routine" NEWLINE routine_block ;
+routine_block   = INDENT slot_row NEWLINE { slot_row NEWLINE } ;
+slot_row        = CLOCK "-" CLOCK ACTIVITY waypoint [ zone ]
+                  { slot_option } ;
+waypoint        = IDENT | "-" ;
+zone            = IDENT | "-" ;
+slot_option     = "weight" "=" INT
+                | "variant" "=" INT
+                | "day" "=" day_type
+                | "p" "=" NUMBER ;
+day_type        = "any" | "workday" | "festival" ;
+role_name       = "giver" | "trainer" | "merchant" | "guard" | "npc" ;
+
+handler         = "on" EVENT body ;
+function        = "fn" IDENT "(" [ IDENT { "," IDENT } ] ")" body ;
+
+body            = ":" simple_statement NEWLINE
+                | NEWLINE block ;
+block           = INDENT statement NEWLINE
+                  { statement NEWLINE } ;
+
+statement       = simple_statement | compound_statement ;
+simple_statement = assignment | call | verb_stmt
+                 | "break" | return_stmt ;
+compound_statement = if_stmt | while_stmt | for_stmt ;
+
+if_stmt         = "if" expr body [ "else" body ] ;
+while_stmt      = "while" expr body ;
+for_stmt        = "for" IDENT "in" ( IDENT | list_literal ) body ;
+return_stmt     = "return" [ expr ] ;
+
+assignment      = target assign_op ( expr | list_literal ) ;
+assign_op       = "=" | "+=" | "-=" | "*=" | "/=" ;
+target          = IDENT | IDENT "," IDENT { "," IDENT } ;
+
+verb_stmt       = "say" expr
+                | "emote" expr
+                | "sit_down"
+                | "stand_up"
+                | "spawn"
+                | "despawn" [ "immediately" ]
+                | TRIGGER_EVENT
+                | SET_TIMER_T expr ;
+
+call            = IDENT "(" [ expr { "," expr } ] ")"
+                | IDENT "." IDENT "(" [ expr { "," expr } ] ")" ;
+
+expr            = or_expr ;
+or_expr         = and_expr { "or" and_expr } ;
+and_expr        = not_expr { "and" not_expr } ;
+not_expr        = "not" not_expr | comparison ;
+comparison      = sum [ comp_op sum ] ;
+comp_op         = "==" | "!=" | "<" | "<=" | ">" | ">=" ;
+sum             = product { ( "+" | "-" ) product } ;
+product         = unary { ( "*" | "/" ) unary } ;
+unary           = "-" unary | postfix ;
+postfix         = primary { "[" INT "]" } ;
+primary         = NUMBER | DURATION | STRING | "true" | "false"
+                | "(" expr ")" | call | IDENT ;
+
+list_literal    = "[" [ const_item { "," const_item } ] "]" ;
+const_item      = [ "-" ] ( NUMBER | DURATION )
+                | STRING | "true" | "false" ;
+```
+
+- `EVENT`: one name from the event table (section 6.4).
+- `ACTIVITY`: one name from the activity enum (section 6.2), the same six
+  names the NPC-40 table uses (`kai_schedule.h`).
+- `TRIGGER_EVENT`: `trigger_event_0` .. `trigger_event_8` (section 5.4;
+  `trigger_event_9` is reserved for the schedule runner).
+- `SET_TIMER_T`: `set_timer_t0` .. `set_timer_t3`.
+- `INT`: a `NUMBER` with no fractional part in the places the grammar says
+  `INT` (`variant`, `weight`, `postfix` index).
+- A `comparison` does not chain: `a < b < c` is a syntax error, parenthesise.
+- `and`, `or`, `not` return and take `num` values (1 true, 0 false) and do
+  not short-circuit; both operands are evaluated (VM `AND`/`OR`/`NOT`,
+  `script_vm.cpp:313-336`).
+- `+` on two `str` values concatenates (VM `CONCAT`, `script_vm.cpp:1094`).
+  The other arithmetic operators require `num` operands. Comparisons require
+  both operands of the same type: `num` with `num` or `str` with `str`;
+  context values cannot be compared.
+- Call target with a dot (`ctx.call(...)`) runs the call on another group:
+  `ctx` is a context identifier, the call resolves like an unqualified one
+  (VM `PUSH_GROUP` + native call).
+
+## 5. Semantics
+
+### 5.1 File and section order
+
+The first section is `npc <alias>`; `<alias>` is the group alias the script
+binds to (the `npc_group` alias of the group, `KAI-FINDINGS.md` NPC-08). A
+file has exactly one `npc` header. Anything else (comment, blank line, header
+of another section) before it is a load error.
+
+Each further section starts at column 0 with `routine`, `on` or `fn` and may
+appear in any order. Handlers and functions are visible in the whole file,
+independent of order.
+
+### 5.2 NPC properties
+
+`npc` block lines are properties, at most one of each:
+
+- `role <role_name>`: KAI template role (`06 Routine Design.md`, NPC-48
+  `kai_roles.*`); default `npc`.
+- `post <waypoint>`: the waypoint alias of the post. Required for `giver`
+  and `trainer` (the role rules of NPC-48 apply); optional otherwise.
+- `sheet <sheet>`: creature sheet name of the group's bots.
+
+An unknown property name, a duplicate property or an unknown role name is a
+load error.
+
+### 5.3 Routine section
+
+One optional `routine` section per file, at least one row if present. A row
+is one row of the NPC-40 table (`kai_schedule.h`, section "KAI schedule
+table format"), in script syntax:
+
+| script row | table field | values |
+|---|---|---|
+| `HH:MM-HH:MM` | `from;to` | `00:00`..`24:00`, `24:00` only as end, `from < to` |
+| activity name | `activity` | `work`, `eat`, `chat`, `wander`, `look`, `sleep` |
+| waypoint | `waypoint` | alias name `[A-Za-z0-9_.:-]`, max 64 chars, or `-` |
+| zone | `zone` | same name rule, or `-`; the whole field may be omitted (= `-`) |
+| `weight=INT` | `weight` | 1..255, default 1 |
+| `variant=INT` | `variant` | 0..255, default auto, see below |
+| `day=any\|workday\|festival` | `day` | default `any` |
+| `p=NUMBER` | `p` | 0..1, default 1 |
+
+- Duplicate `(from, to, variant)` on day masks that share a day type is a
+  load error, as in the table loader. `variant` without `variant=` is the
+  index of the row inside its `(from, to)` slot in file order, counted from
+  0 (the first row of the slot is 0, the next 1, and so on). Explicit and
+  automatic indices can be mixed if the resulting indices stay unique.
+- Rows of the same `(from, to)` slot are variants of that slot (weighted
+  pick and day hash by NPC-45); rows whose day masks can apply to the same
+  day type must not overlap in time unless they are variants of one slot.
+  Touching end/start times do not overlap. Gaps are allowed.
+- The routine section compiles to one `SKaiSchedule` and passes through the
+  same validation as `KAI_SCHEDULE::parseTable` (`kai_schedule.cpp`); there
+  is no second schedule loader and no second validator. A routine error is
+  reported with the script position (`file:line:col`), not as a table line.
+- A file without a `routine` section has no schedule from the script; the
+  group may still be bound to a table file from NPC-40.
+
+### 5.4 Handlers
+
+`on <event>` adds one reaction to the group's `CStateMachine` for that
+event. `<event>` must be one of the 36 names of
+`CStateMachine::registerEvents()` (section 6.4). An unknown event name and a
+second handler for the same event in the same file are load errors. A
+handler has no state filter: it applies in every state of the state
+machine, and it is compatible with the untyped (single) state an NPC group
+has without authored states.
+
+Events that carry data (user events from `queryEgs` answers, triggers,
+`variable_changed`, ...) are read in the handler with the existing natives
+`getEventParam(index)`: parameter 0 is the first value, parameter 1 the
+second; the type is chosen by the signature resolution of section 5.9.
+
+User events and timers:
+
+- `trigger_event_N` fires `user_event_N` on the same group (N = 0..8).
+  `trigger_event_9` is not available: user event 9 is `KAI_USER_EVENT_SLOT`
+  (`kai_schedule.h`), fired by the routine layer at every schedule slot
+  boundary (`CAIInstance::onKaiScheduleTransition`, `ai_instance.cpp:435`).
+  `on user_event_9` is the hook for "the routine slot changed".
+- `set_timer_tN <expr>` sets user timer N (0..3) to the expression value in
+  game ticks (use a duration literal for readability); it fires
+  `timer_tN_triggered`.
+- `timerDisable`, `timerSuspend`, `timerResume`, `timerAdd`,
+  `timerIsEnabled`, `timerIsSuspended` (natives) stay available as ordinary
+  calls.
+
+### 5.5 Stateless routine
+
+The routine is derived from the clock at spawn, restart, boundary and
+resume (`CKaiRoutineController`, NPC-43/44): the script does not store the
+slot, the activity or the day. The script reacts to changes with
+`on user_event_9` and stores only consequences (state that outlives a
+restart) with the existing persistence natives `dataSetVar`, `dataGetVar`,
+`dataSave` (`nf_static.cpp`).
+
+### 5.6 Functions
+
+- `fn name(a, b)` declares a user function at file level. `name` must be
+  unique in the file, must not be a keyword, a native name or a predeclared
+  identifier. A parameter name must not appear twice. A parameter shadows a
+  variable of the same name inside the function body.
+- Parameters are passed by value. A parameter has no declared type: its
+  type (`num`, `str`, `ctx`) is the type of the argument at every call site
+  in the file. All call sites of one parameter must agree; a parameter with
+  no call site (or with conflicting call-site types) is a load error.
+- `return <expr>` returns a value; `return` without an expression returns
+  nothing; falling off the end returns nothing. A function is either a value
+  function (at least one `return <expr>`, all return expressions of the same
+  type) or a procedure (no `return <expr>`, `return` without a value is
+  allowed). Mixing is a load error.
+- A value function called as a statement discards its value. A procedure
+  cannot be called in an expression.
+- A call to a `fn` of the same file is a direct call. A `fn` may not call
+  itself directly or through another `fn` of the file (recursion is a load
+  error).
+
+### 5.7 Values, variables and contexts
+
+Runtime values have one of three types, the types of the existing VM (`f`,
+`s`, `c` in the native signatures, `script_vm.h:239-302`):
+
+- `num`: float number (includes durations and booleans, 1 = true, 0 = false);
+- `str`: string;
+- `ctx`: group context (a `CGroup` reference, e.g. `this`).
+
+A variable is an identifier assigned in a statement. Variables belong to the
+group (`CStateInstance` logic variable maps, `state_instance.h:151-160`),
+live as long as the group instance and are not saved across restarts. A
+variable gets its type at its first assignment in file order; a read before
+that assignment, or an assignment of another type later, is a load error.
+A variable name may be used in handlers and functions alike (one group, one
+flat namespace of variables).
+
+Predeclared identifiers:
+
+- `this`: the group's own context (the state instance the script runs on);
+- `parent`, `caller`: the call-frame contexts the VM exposes (`script_vm.cpp`
+  `PUSH_GROUP`); reading them is allowed, assigning them is a load error.
+
+Context values come from `this`, context parameters of `fn`, context
+variables and the natives that return a context (`c` in the signature, e.g.
+`context()`, `newNpcChildGroup*`). A handler has no implicit `player`
+context variable: the player of a `player_target_npc` event is read with
+`getCurrentPlayerEid()` (a `str` entity id).
+
+### 5.8 Lists
+
+A list literal is a compile-time constant, not a runtime value:
+
+- A list binding is the statement `name = [ ... ]` with one target name;
+  `name` must not collide with a keyword, a native, a `fn` or a variable.
+  The list is visible to the statements after it in the same block and in
+  nested blocks.
+- Elements are literals: `NUMBER` (with optional unary `-`), `DURATION`,
+  `STRING`, `true`, `false`. A list cannot be passed, returned, compared,
+  modified or used in an expression other than the two forms here.
+- `for x in name` (or `for x in [ ... ]`) unrolls the body once per element
+  in order at compile time. `x` is a variable whose type is the element
+  type; all elements of one list must have the same type. `break` leaves
+  the unrolled loop, `return` leaves the function.
+- `name[INT]` with a constant index inside the list yields the element
+  literal; an index out of range is a load error.
+- Concatenating lists is not possible.
+
+### 5.9 Calls, natives and overload resolution
+
+A call `name(args)` is either a call of a `fn` of the file or a native call.
+A name that is both is a load error at the `fn` declaration. Native names and
+signatures are the existing table (`CCompiler::getNativeFunc`,
+`script_compiler.cpp:1374`; section 6.5). In source the name is written
+without the signature suffix (`emote("smile")` for `emote_s_`,
+`dataSetVar("k", 1)` for `dataSetVar_sf_`).
+
+The semantic pass resolves every call to exactly one signature. In order:
+
+1. The name must exist: a `fn` of the file or a registered native name.
+   Unknown name: load error (`unknown function` / `unknown native`).
+2. Candidate signatures: input length = argument count. Output length:
+   0 when the call is a statement (a native called as a statement must have
+   an empty output part; a value `fn` called as a statement discards its
+   value), 1 for a single target or an expression, k for a tuple target of k
+   names. The right side of a tuple target must be exactly one call.
+3. Argument types: each argument that has a known static type must match the
+   `in` character (`f` = num, `s` = str, `c` = ctx); an argument whose type
+   is not yet known matches any character.
+4. Result type: for an expression, assignment or return, the `out` character
+   must match the expected type when there is one. Expected types come from
+   the assignment target's type, the other operand of a comparison, the
+   argument position of an outer resolved call, or the `num` condition of
+   `if`/`while`. A single assignment to a new variable has no expected type.
+   A `return <expr>` has the type fixed by the other `return` expressions of
+   the same function; the first one has no expected type.
+5. Exactly one candidate must remain. None: `no signature of 'name' matches
+   (types)`. More than one: `ambiguous call 'name'`, unless rule 3 or 4
+   leaves one.
+
+Overloads that need the target type are common and intended to be settled
+by it: `dataGetVar` (`s->s`, `s->f`), `getEventParam` (`f->f`, `f->s`),
+`getNelVar` (`s->f`, `s->s`). Give the target a type first
+(`msg = ""` then `msg = getEventParam(0)` picks `getEventParam_f_s`; a
+numeric variable or `if getEventParam(0) > 0` picks `getEventParam_f_f`).
+Overloads that differ by argument types are settled by the argument:
+`facing(num)` is `facing_f_`, `facing(ctx, str, ctx, str)` is `facing_cscs_`.
+
+Other calls rules:
+
+- Arity of `fn` calls is checked against the declaration, argument types
+  against the parameter types from section 5.6.
+- A value `fn` called as a statement discards its value; a `fn` procedure
+  is a statement call. A native called as a statement must have an empty
+  output part.
+- The argument count of the `verb_stmt` forms is fixed by the verb table
+  (section 6.3) and then checked against the native signature it lowers to.
+
+### 5.10 Statements and control flow
+
+- Statements run in source order.
+- `if`/`while` conditions must be `num`; non-zero is true.
+- `else` must stand on its own line at the same indentation as its `if`; it
+  binds to the nearest preceding `if` at that indentation that has no
+  `else` yet.
+- `break` leaves the innermost `while` or `for` of the same function/handler
+  (outside a loop: load error). `return` leaves the function (outside a
+  `fn`: load error).
+- A `while` with a constant non-zero condition and no `break` in its body is
+  a load error (a script runs on the tick thread and would hang the
+  service).
+- `a, b = call(...)` assigns the outputs of the call in the signature
+  order (`x, y = getMidPos()` for `getMidPos__ff`). All targets on the left
+  of a tuple assignment are written; a target may be new or an existing
+  variable of the matching type.
+- `x += e` (and `-=`, `*=`, `/=`) requires `x` and `e` to be `num`.
+- Strings cannot be changed in place; `s += e` with `str` operands is a
+  load error (concatenation is `+` on two `str` values).
+
+### 5.11 Verb statements
+
+Verb statements are one-line forms for the existing logic actions
+(`CAIEventReaction::newAILogicAction`, `generic_logic_action.cpp:3311`,
+section 6.3) lowered to the existing natives:
+
+| statement | existing action | lowered native call | signature |
+|---|---|---|---|
+| `say <expr>` | `say` / `npc_say` | `npcSay(<expr>, "say")` | `npcSay_ss_` |
+| `emote <expr>` | `emot` | `emote(<expr>)` | `emote_s_` |
+| `sit_down` | `sit_down` | `sitDown()` | `sitDown__` |
+| `stand_up` | `stand_up` | `standUp()` | `standUp__` |
+| `spawn` | `spawn` | `spawn()` | `spawn__` |
+| `despawn` | `despawn` | `despawn(0)` | `despawn_f_` |
+| `despawn immediately` | `despawn` (`immediately`) | `despawn(1)` | `despawn_f_` |
+| `trigger_event_N` (0..8) | `trigger_event_N` | `setEvent(N)` | `setEvent_f_` |
+| `set_timer_tN <expr>` (0..3) | `set_timer_tN` | `setTimer(<expr>, N)` | `setTimer_ff_` |
+
+The verb words are reserved keywords (section 6.1), so a variable cannot be
+named `say` or `spawn`.
+
+`<expr>` in `say` and `emote` must be `str`; `<expr>` in `set_timer_tN` must
+be `num` (ticks, or a duration literal). The action-table names that have
+no verb in v1 are listed in section 6.3; their behaviour is written with
+`if`/`else`, assignment, function calls and handlers instead. In particular
+`code` is the handler body itself, `condition_if`/`if_else` are `if`/`else`,
+`modify_variable` is assignment, `multi_actions` is a block,
+`switch_actions` is `if`/`else`, `null_action` is an empty body.
+
+### 5.12 Diagnostics
+
+Every error is reported at load as
+
+```
+<source>:<line>:<col>: <message>
+```
+
+with `<source>` the name the loader was given, `<line>` 1-based and `<col>`
+1-based counted in characters from the start of the line to the first
+character of the offending token. A file with errors is rejected as a whole;
+nothing of it is loaded. The semantic pass collects all errors it can find
+before rejecting (the parser may continue at the next line after a syntax
+error). Messages name the offending name and, where one exists, the expected
+kind:
+
+```
+trainer_yubo.kai:12:6: unknown event 'player_target'
+trainer_yubo.kai:14:22: unknown native 'getPlayerHP'
+trainer_yubo.kai:15:3: unknown action 'dance'
+trainer_yubo.kai:16:10: call to 'emote' matches no native signature for (num)
+trainer_yubo.kai:18:3: ambiguous call 'getEventParam': give the target a type first
+trainer_yubo.kai:19:8: cannot assign num to variable 'eid' of type str
+trainer_yubo.kai:21:6: unknown function 'helper'
+trainer_yubo.kai:24:1: duplicate handler for event 'user_event_9'
+trainer_yubo.kai:5:3: duplicate property 'role'
+```
+
+## 6. Keyword and name tables
+
+The lists in this section are copies of the code tables named under each
+one. Change the code table, change the list here in the same commit.
+Section 6.6 shows the commands that extract the lists.
+
+### 6.1 Keywords (reserved words)
+
+25 words, from the grammar in section 4:
+
+```
+npc      role     post     sheet
+routine
+on       fn
+return   if       else     while    for      in       break
+and      or       not      true     false
+say      emote    sit_down stand_up spawn    despawn
+```
+
+Reserved word patterns, also keywords (13 words): `trigger_event_0` ..
+`trigger_event_8` and `set_timer_t0` .. `set_timer_t3`. `trigger_event_9` is
+reserved for the schedule runner and rejected in a script (section 5.4).
+
+Keywords cannot be used as identifiers (variables, parameters, function
+names, list names, waypoints, zone names in expressions).
+
+### 6.2 Contextual words
+
+Special only in their grammar slot, usable as identifiers elsewhere:
+
+```
+activities  work eat chat wander look sleep
+roles       giver trainer merchant guard npc
+day types   any workday festival
+routine keys weight variant day p
+verb word   immediately
+```
+
+Activities are the enum `EKaiActivity` of `kai_schedule.h` (NPC-40); roles
+are from `06 Routine Design.md` (NPC-48); day types are the `EKaiDayMask`
+names (any, workday, festival).
+
+### 6.3 Action verbs (existing action table)
+
+The existing action table `CAIEventReaction::newAILogicAction`
+(`generic_logic_action.cpp:3311-3361`) has 44 names. v1 verb statements
+cover 20 of them (19 usable, `trigger_event_9` is reserved for the
+schedule runner, section 5.4):
+
+```
+say  emot  sit_down  stand_up  spawn  despawn
+trigger_event_0 .. trigger_event_9
+set_timer_t0 .. set_timer_t3
+```
+
+In v1 `emot` is written `emote`, and every verb lowers to the native call of
+the table in section 5.11.
+
+The other 24 action-table names are not v1 statements; their work has a v1
+form (section 5.11) or is state-machine/outpost/Ring machinery not exposed
+to v1 scripts:
+
+```
+begin_state  random_select_state  punctual_state  punctual_state_end
+random_select  multi_actions  switch_actions  null_action
+set_state_timeout  set_punctual_state_timeout
+condition_if  condition_if_else  dynamic_if  modify_variable  code
+send_message  facing  npc_say
+set_fauna_activity  set_flags_on_dyn_zones  spawn_dyn_group
+outpost_send_squad_status  outpost_report_squad_leader_death
+outpost_report_squad_death
+```
+
+### 6.4 Event names (36, `CStateMachine::registerEvents`)
+
+`event_reaction_container.h:64-104`, in registration order:
+
+```
+punctual_state_timeout    start_of_state             end_of_state
+state_timeout             timer_t0_triggered         timer_t1_triggered
+timer_t2_triggered        timer_t3_triggered         user_event_0 .. user_event_9
+escort_away               escort_back                variable_changed
+variable_v0_changed       variable_v1_changed        variable_v2_changed
+variable_v3_changed       player_target_npc          player_follow_npc
+bot_begin_fight           bot_target_killed          group_under_attack
+group_attack_end          group_despawned            group_spawned
+egs_up                    player_arrived_trigger_zone
+player_left_trigger_zone
+```
+
+`user_event_9` is fired by the KAI schedule runner at slot boundaries
+(section 5.4). Handler names are case sensitive.
+
+### 6.5 Native functions (228 signatures, 182 names)
+
+Registered by `REGISTER_NATIVE_FUNC` in four files:
+
+| file | registrations | function |
+|---|---|---|
+| `nf_static.cpp:1339` | 50 | `nfGetStaticNativeFunctions()` |
+| `nf_state_instance.cpp:803` | 22 | `nfGetStateInstanceNativeFunctions()` |
+| `nf_grp.cpp:4795` | 101 | `nfGetGroupNativeFunctions()` |
+| `nf_grp_npc.cpp:2788` | 55 | `nfGetNpcGroupNativeFunctions()` |
+
+Signature names are `name_in_out`: `in` and `out` are one character per
+value (`f` = num/float, `s` = str, `c` = ctx); either part may be empty.
+`getAggroListSize_f_f` is `getAggroListSize` with one `f` in and one `f`
+out, `dataSave__` has no argument and no result, `newNpcChildGroup_sssf_c`
+takes `str, str, str, num` and returns a context. The table is consulted by
+`CCompiler::getNativeFunc` / `findNativeFunc` (`script_compiler.cpp:1374-1425`).
+34 names have more than one signature (e.g. `emote` with `s`, `ss`, `css`;
+`facing` with `f`, `cscs`; `dataGetVar` with `s->s`, `s->f`;
+`getEventParam` with `f->f`, `f->s`); section 5.9 resolves the overload.
+
+### 6.6 Legacy `.ai` parser tokens (reference only)
+
+Live lexer keywords (`script_parser.lex:111-119`): `if`, `else`, `while`,
+`print`, `log`, `switch`, `case`, `rand`, `onchildren`. Operators in the
+same lexer: `&&`, `||`, `== >= => <= =< != <> >< > <`, `+= -= *= /=`,
+`++ -- + - * /`, `. , ; : ( ) { }`. Sigils: `$name` string variable,
+`@name` context variable. End marker `!!` (`ais_script_compiler.cfg` `PE`).
+Comments: `#` at line start and `//`. The cfg table adds a `for` token
+(`ais_script_compiler.cfg`) that neither the lexer nor the yacc parser has.
+
+v1 replaces the keywords `print`, `log` (call `info`, `warning`, `debug`),
+`switch`, `case` (if/else), `rand` (`rndm` native) and `onchildren`
+(navigate the group/children with the existing natives and `ctx.call`).
+
+## 7. Examples
+
+Six complete files. Every name, event, verb and signature in them exists in
+the tables of section 6; routine rows follow section 5.3.
+
+### 7.1 Schedule
+
+```kai
+# townsman_well.kai
+# A townsman with a fixed work morning and free afternoons that vary by day.
+npc townsman_well
+  role    npc
+  post    wp_workshop
+  sheet   yubo_townsman
+
+routine
+  06:00-08:00   eat      wp_fire      matis
+  08:00-13:00   work     wp_workshop  matis
+  13:00-18:00   wander   wp_well      matis  weight=5  day=workday
+  13:00-18:00   chat     wp_well      matis  weight=3  day=workday
+  13:00-18:00   look     wp_bridge    matis  weight=1  day=workday
+  13:00-18:00   chat     wp_well      matis  weight=1  day=festival
+  13:00-18:00   look     wp_shrine    matis  day=festival  p=0.2
+  18:00-22:00   chat     wp_well      matis
+  22:00-24:00   sleep    wp_mat       -
+
+on user_event_9
+  # the KAI schedule runner fires user event 9 at every slot boundary
+  emote "smile"
+```
+
+Shows: `npc` block, routine slots with zone, weighted variants per day
+type, a one-shot row (`p=0.2`), omitted zone (`-`) and the slot boundary
+hook.
+
+### 7.2 Event
+
+```kai
+# greeter_plaza.kai
+# Greets a player who targets the NPC.
+npc greeter_plaza
+  role   npc
+  post   wp_plaza
+  sheet  yubo_storyteller
+
+on player_target_npc
+  eid = getCurrentPlayerEid()
+  hp = getPlayerStat(eid, "Hp")
+  if hp < 20:  say "You look hurt, traveller. Rest at the fire."
+  else:        emote "smile"
+```
+
+Shows: event handler, inline `if`/`else` with one statement each, natives
+`getCurrentPlayerEid__s` (str) and `getPlayerStat_ss_f` (num), a `say` and an
+`emote` verb.
+
+### 7.3 Function
+
+```kai
+# guard_gate.kai
+# A helper with a parameter and a return value, used from two handlers.
+npc guard_gate
+  role   guard
+  post   wp_gate
+  sheet  guard_gate
+
+fn hp_of(eid)
+  hp = getPlayerStat(eid, "Hp")
+  return hp
+
+on player_target_npc
+  eid = getCurrentPlayerEid()
+  if hp_of(eid) < 25: say "You should see a healer."
+  else:               say "Stay sharp."
+
+on bot_begin_fight
+  n = getAggroListSize(0)
+  if n > 0:
+    eid = getAggroListElement(0, 0)
+    if hp_of(eid) < 25: emote "smile"
+```
+
+Shows: `fn` with a parameter (`eid` gets type `str` from all call sites) and
+a return value (`num`), a block-form `if`, reuse of one variable across
+handlers.
+
+### 7.4 List
+
+```kai
+# well_lines.kai
+# A fixed list of lines, unrolled at load; no list exists at runtime.
+npc well_crier
+  role   npc
+  post   wp_well
+  sheet  yubo_crier
+
+on start_of_state
+  greetings = ["Good day to you.", "The well is fresh today.", "Rest if you need to."]
+  for line in greetings:
+    say line
+    emote "smile"
+```
+
+Shows: list literal bound to a name, `for` unrolling the block once per
+element (`line` is `str`), verb statements in the loop body.
+
+### 7.5 Break
+
+```kai
+# fight_target.kai
+# Pick the first living player on the aggro list and leave the loop.
+npc guard_well
+  role   guard
+  post   wp_well
+  sheet  guard_well
+
+on bot_begin_fight
+  n = getAggroListSize(0)
+  i = 0
+  target = ""
+  while i < n:
+    eid = getAggroListElement(0, i)
+    if isPlayerAlived(eid):
+      target = eid
+      break
+    i += 1
+  if target != "": say "Back away from the well!"
+```
+
+Shows: `while` with `break` in a nested block, compounds `i += 1`, string
+variable `target`, `str` comparison `!=`, natives `getAggroListSize_f_f`,
+`getAggroListElement_ff_s`, `isPlayerAlived_s_f`.
+
+### 7.6 Event chain
+
+```kai
+# shrine_chain.kai
+# Visitor arrives, the keeper waits on a timer, then a user event
+# continues the scene on the same group.
+npc shrine_keeper
+  role   giver
+  post   wp_shrine
+  sheet  yubo_keeper
+
+on start_of_state
+  step = 0
+
+on player_arrived_trigger_zone
+  if step == 0:
+    say "Welcome, pilgrim."
+    step = 1
+    set_timer_t1 10m
+  else:
+    say "The shrine is busy. Come back later."
+
+on timer_t1_triggered
+  if step == 1:
+    step = 2
+    trigger_event_0
+
+on user_event_0
+  if step == 2:
+    step = 3
+    say "The candles are lit."
+    emote "appreciate"
+```
+
+Shows: a small chain over `start_of_state`, `player_arrived_trigger_zone`,
+a user timer (`set_timer_t1 10m`, answer `timer_t1_triggered`) and
+`trigger_event_0` continuing on `user_event_0`; the group variable `step`
+carries the chain state (consequences can be saved with `dataSetVar`).
+
+## 8. Compile target
+
+What the v1 compiler produces from each section, in the existing structures:
+
+| v1 element | existing structure | evidence |
+|---|---|---|
+| `on <event>` handler | `CAIEventReaction` linked to the `CAIEvent` of `CStateMachine` | `event_reaction.h:39-118`, `event_reaction.cpp:34-54`, `event_reaction_container.h:64-104` |
+| handler body | one `CAILogicActionCode` (the `code` action) holding the compiled bytecode, run via `CStateInstance::interpretCode` | `generic_logic_action.cpp:2762-2786`, `state_instance.cpp:380-410` |
+| `fn` | script callback for the name (`FUNCTION` / `CALL` opcodes) | `script_vm.cpp:883-916`, `state_instance.cpp:96-117` |
+| expression / statement | bytecode of the existing VM opcodes (`JE`, `JUMP`, `SET_VAR_VAL`, `NATIVE_CALL`, ...) | `script_vm.h:239-302`, `script_vm.cpp` |
+| `routine` | `SKaiSchedule` (same rows and validation as the NPC-40 table) | `kai_schedule.h`, `kai_schedule.cpp` (`parseTable`) |
+| `npc` properties | KAI template fields: role/post/sheet (NPC-48 `kai_roles.*`) | `06 Routine Design.md` |
+
+Lowering notes for NPC-73:
+
+- The existing user-function callbacks take no arguments and return no value:
+  `CStateInstance::callScriptCallBack` ignores `inParamsSig`, `outParamsSig`
+  and the stack (`state_instance.cpp:109-117`). The v1 compiler lowers `fn`
+  parameters and the return value into compiler-reserved group variables
+  (`__kai_fn_<name>_<param>`, `__kai_fn_<name>_ret`): caller assigns the
+  arguments, emits `CALL <name>`, reads the return variable. Without
+  recursion (section 5.6) one static slot per function and parameter is
+  enough, and handler re-entry cannot interleave because scripts run to
+  completion on the tick thread.
+- `return` in the middle of a function compiles to assignment of the result
+  and `JUMP` to the end (`EOP`); the VM has no return opcode in a callback.
+- `break` compiles to `JUMP` to the loop end; `while` to a `JE`/`JUMP` pair
+  as in the old compiler.
+- `for` over a list is unrolled before code generation; `name[INT]` is
+  replaced by the element literal.
+- A handler body is compiled to a fresh bytecode block; the handler's
+  bytecode ends with `EOP` like every compiled script.
+- No new opcode, no VM change, no native change.
+
+## 9. Regeneration
+
+The name lists in section 6 are extracted from the code tables:
+
+```sh
+# events (36)
+grep -o 'addEvent("[a-z0-9_]*"' ryzom/server/src/kai_service/event_reaction_container.h | sed 's/addEvent("//;s/"//'
+# action verbs (44)
+grep -o 'BUILD( *"[a-z0-9_]*"' ryzom/server/src/kai_service/generic_logic_action.cpp | sed 's/.*"\([a-z0-9_]*\)"/\1/'
+# native signatures (228)
+grep -h -o 'REGISTER_NATIVE_FUNC(functions, [A-Za-z0-9_]*' ryzom/server/src/kai_service/nf_static.cpp ryzom/server/src/kai_service/nf_state_instance.cpp ryzom/server/src/kai_service/nf_grp.cpp ryzom/server/src/kai_service/nf_grp_npc.cpp | sed 's/.*functions, //'
+```
+
+Counts at the time of NPC-70: 36 events, 44 action names, 228 native
+signatures under 182 names.
+
+## 10. Open points for the next packages
+
+- NPC-71: the parser reports `file:line:col`; `col` counts characters from
+  the start of the line to the first character of the token.
+- NPC-72: the overload rules of section 5.9 are the whole type system; if a
+  common overload stays ambiguous in practice, add a typed helper native
+  name in the KAI copy instead of a cast syntax in the format.
+- NPC-73: equality test against a hand-built group compares the state
+  machine event reactions, the action tree (`code` action with its bytecode
+  source or opcodes) and the compiled `SKaiSchedule`.
+- NPC-76: decide whether KAI-owned groups keep the old `.ai` loader beside
+  v1; this spec assumes yes for existing content.
