@@ -34,6 +34,7 @@
 #include "ring_scenario_guard.h"
 
 #include "sheets.h"
+#include "kai_schedule.h"
 
 #include "game_share/r2_basic_types.h"
 
@@ -197,6 +198,10 @@ public:
 	/// of this instance began (CScenarioWorkScope counts them, update() begins the count again)
 	CRingUpdateBudget &ringUpdateBudget() { return _RingUpdateBudget; }
 
+	/// Per-instance KAI routine schedule runner (NPC-41): a heap of next slot
+	/// boundaries. Empty until KAI-owned NPCs are registered with a schedule.
+	KAI_SCHEDULE::CKaiScheduleRunner &kaiScheduleRunner() { return _KaiScheduleRunner; }
+
 	/// Main squad family accessor
 	COutpostSquadFamily *getSquadFamily() { return _SquadFamily; }
 
@@ -260,6 +265,12 @@ private:
 	TSessionId _RingSession;
 	/// What the scripts of that scenario ran since the update of this instance began
 	CRingUpdateBudget _RingUpdateBudget;
+	/// Next KAI routine slot boundary per registered NPC of this instance
+	KAI_SCHEDULE::CKaiScheduleRunner _KaiScheduleRunner;
+
+	/// Trampoline for the schedule runner callback; fires the slot user event.
+	static void kaiScheduleTransition(void *context, uint32 alias, uint16 minuteOfDay);
+	void onKaiScheduleTransition(uint32 alias, uint16 minuteOfDay);
 	
 	CAIEntity* tryToGetEntity(char const* str);
 	

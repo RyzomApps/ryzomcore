@@ -28,6 +28,7 @@
 #include "ai_bot_easter_egg.h"
 
 #include "ai_instance_inline.h"
+#include "time_interface.h"
 
 #include "commands.h"
 #include "messages.h"
@@ -429,8 +430,35 @@ std::string const& CAIInstance::findMissionName(uint32 alias)
 	return emptyString;
 }
 
+void CAIInstance::kaiScheduleTransition(void *context, uint32 alias, uint16 minuteOfDay)
+{
+	static_cast<CAIInstance*>(context)->onKaiScheduleTransition(alias, minuteOfDay);
+}
+
+void CAIInstance::onKaiScheduleTransition(uint32 alias, uint16 minuteOfDay)
+{
+	(void)minuteOfDay;
+	CGroup *grp = findGroup(alias);
+	if (grp == NULL)
+		return;
+	// A slot boundary came: trigger the new slot's user event. The schedule
+	// itself is derived from the clock, no routine state is stored.
+	grp->setEvent(KAI_SCHEDULE::KAI_USER_EVENT_SLOT);
+}
+
 void CAIInstance::update()
 {
+	// KAI daily routines: one heap-top compare against the Ryzom clock, the
+	// transitions themselves fire at slot boundaries only (NPC-41).
+	{
+		const CRyzomTime &rt = CTimeInterface::getRyzomTime();
+		uint32 dayTick = (uint32)(rt.getRyzomTime() * (float)(KAI_SCHEDULE::KAI_TICKS_PER_MINUTE * 60) + 0.5f);
+		if (dayTick >= KAI_SCHEDULE::KAI_DAY_IN_TICKS)
+			dayTick = 0;
+		const uint64 nowRyzomTick = (uint64)rt.getRyzomDay() * KAI_SCHEDULE::KAI_DAY_IN_TICKS + dayTick;
+		_KaiScheduleRunner.update(nowRyzomTick, &CAIInstance::kaiScheduleTransition, this);
+	}
+
 	// The scripts of the scenario of a Ring session have a number of operations from one update of
 	// the instance to the next: what they run in this update, and for the messages and the tasks
 	// that come before the next one

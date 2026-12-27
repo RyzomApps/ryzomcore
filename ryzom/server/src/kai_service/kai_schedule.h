@@ -19,6 +19,7 @@
 
 #include "nel/misc/types_nl.h"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -125,6 +126,7 @@ namespace KAI_SCHEDULE
 		std::vector<SKaiSlotRow> Rows;
 		std::vector<std::string> Waypoints; // 0 = "", then names in intern order
 		std::vector<std::string> Zones;     // 0 = "", then names in intern order
+		std::vector<uint16> Boundaries;     // sorted unique slot boundaries, 0..1439
 
 		size_t rowCount() const { return Rows.size(); }
 		const std::string &waypointName(uint16 id) const;
@@ -150,6 +152,93 @@ namespace KAI_SCHEDULE
 
 	/// Load and validate a table file.
 	bool loadTableFile(const std::string &path, SKaiSchedule &out, std::string &error);
+
+	// ------------------------------------------------------------------
+	// Schedule runner (NPC-41)
+	// ------------------------------------------------------------------
+	//
+	// The runner works on absolute Ryzom ticks: one Ryzom minute is
+	// KAI_TICKS_PER_MINUTE ticks (RYZOM_HOURS_IN_TICKS = 1800 per hour, so
+	// 30 per minute) and one Ryzom day is KAI_DAY_IN_TICKS = 43200 ticks.
+	// The caller builds nowRyzomTick from the Ryzom clock:
+	//   day * KAI_DAY_IN_TICKS + ticksSinceMidnight
+	// so the heap compare is a plain integer test and does not depend on the
+	// game cycle origin.
+
+	const uint32 KAI_TICKS_PER_MINUTE = 30;
+	const uint32 KAI_DAY_IN_TICKS = KAI_MINUTES_PER_DAY * KAI_TICKS_PER_MINUTE;
+	/// User event id fired on a KAI-owned group when its slot boundary comes
+	/// (CGroupNpc::setEvent, 0..9; 9 is kept free for KAI schedule slots).
+	const uint8 KAI_USER_EVENT_SLOT = 9;
+
+	/// Day minute of a slot boundary with 1440 rolled to 0 (next midnight).
+	inline uint16 normalizeDayMinute(uint16 minute)
+	{
+		return minute >= KAI_MINUTES_PER_DAY ? (uint16)(minute - KAI_MINUTES_PER_DAY) : minute;
+	}
+
+	/// Absolute Ryzom tick of the first slot boundary strictly after
+	/// nowRyzomTick. False if the table has no boundary. boundaryMinute holds
+	/// the minute of day (0..1439) of that boundary.
+	bool nextBoundaryTick(const SKaiSchedule &schedule, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute);
+
+	/// One instance's routine wake-up list: a min-heap of the next boundary per
+	/// registered NPC. update() only compares the heap top with the clock, so
+	/// there is no per-NPC clock test in the tick and nothing happens between
+	/// boundaries. Each due boundary fires the callback once with the alias
+	/// and the new minute of day, then re-arms that alias.
+	class CKaiScheduleRunner
+	{
+	public:
+		typedef void (*TTransitionCallback)(void *context, uint32 alias, uint16 minuteOfDay);
+
+		CKaiScheduleRunner();
+		~CKaiScheduleRunner();
+
+		/// Register or replace an NPC with a compiled schedule. The first
+		/// wake-up is the next boundary strictly after nowRyzomTick. The
+		/// schedule must stay alive while the alias is registered.
+		void registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick);
+		/// Remove an NPC; its heap entries are invalidated lazily.
+		void unregisterNpc(uint32 alias);
+		bool isRegistered(uint32 alias) const;
+		/// Next wake tick of an alias, 0 if not registered.
+		uint64 nextWakeTick(uint32 alias) const;
+
+		/// Recompute all wake-ups against nowRyzomTick (clock jump or sync).
+		void resync(uint64 nowRyzomTick);
+
+		/// Advance to nowRyzomTick. Fires the callback for every boundary due
+		/// (wake tick <= nowRyzomTick, in tick order) and re-arms. Returns true
+		/// if at least one transition fired.
+		bool update(uint64 nowRyzomTick, TTransitionCallback callback, void *context);
+
+		size_t registeredCount() const { return _Registrations.size(); }
+		size_t pendingCount() const { return _Heap.size(); }
+
+	private:
+		struct SKaiWakeEntry
+		{
+			uint64 WakeTick;
+			uint32 Alias;
+			uint32 Generation;
+		};
+		struct SWakeLater
+		{
+			bool operator()(const SKaiWakeEntry &a, const SKaiWakeEntry &b) const;
+		};
+		struct SKaiRegistration
+		{
+			const SKaiSchedule *Schedule;
+			uint64 WakeTick;
+			uint32 Generation;
+		};
+		std::map<uint32, SKaiRegistration> _Registrations;
+		std::vector<SKaiWakeEntry> _Heap;
+		uint32 _NextGeneration;
+
+		void arm(uint32 alias, SKaiRegistration &reg, uint64 fromTick);
+	};
 
 } // namespace KAI_SCHEDULE
 

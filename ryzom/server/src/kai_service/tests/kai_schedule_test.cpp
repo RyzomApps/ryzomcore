@@ -54,6 +54,39 @@ const char *TableDayTypesGap =
 	"12:00;14:00;eat;wp_table;fyros;day=any\n"
 	"19:00;24:00;chat;wp_fire;fyros;day=festival|workday;weight=4\n";
 
+// A table with slot boundaries at 06:00, 12:00, 13:00, 18:00, 22:00 and
+// midnight (24:00 rolled to 0).
+const char *TableRunner =
+	"06:00;12:00;work;wp_post;matis\n"
+	"12:00;13:00;eat;wp_fire;matis\n"
+	"13:00;18:00;chat;wp_well;matis\n"
+	"22:00;24:00;sleep;-;-\n";
+
+const char *TableRunnerEarly =
+	"07:00;08:00;eat;wp_fire;matis\n";
+
+struct STransitionLog
+{
+	struct SEvent
+	{
+		uint32 Alias;
+		uint16 Minute;
+		uint64 Tick;
+	};
+	std::vector<SEvent> Events;
+	uint64 NowTick;
+
+	static void callback(void *context, uint32 alias, uint16 minuteOfDay)
+	{
+		STransitionLog *log = (STransitionLog*)context;
+		SEvent event;
+		event.Alias = alias;
+		event.Minute = minuteOfDay;
+		event.Tick = log->NowTick;
+		log->Events.push_back(event);
+	}
+};
+
 } // namespace
 
 TEST(KaiSchedule, TableGuildDay)
@@ -221,4 +254,183 @@ TEST(KaiSchedule, TableBadRowsRejected)
 		const std::string lineMarker = "bad.sched:" + std::to_string(bad[i].Line) + ":";
 		EXPECT_NE(error.find(lineMarker), std::string::npos) << "case " << i << ": " << error;
 	}
+}
+
+TEST(KaiScheduleRunner, NextBoundaryTick)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableRunner, "runner.sched", table, error)) << error;
+	const uint16 expectedBoundaries[] = { 0, 360, 720, 780, 1080, 1320 };
+	ASSERT_EQ(table.Boundaries.size(), (size_t)6);
+	for (size_t i = 0; i < 6; ++i)
+		EXPECT_EQ(table.Boundaries[i], expectedBoundaries[i]) << "index " << i;
+
+	uint64 wake = 0;
+	uint16 minute = 0;
+	// From the start of the day the next boundary is 06:00 (360 min = 10800 ticks).
+	ASSERT_TRUE(nextBoundaryTick(table, 0, wake, minute));
+	EXPECT_EQ(wake, (uint64)10800);
+	EXPECT_EQ(minute, (uint16)360);
+	// One tick before the boundary: still 06:00.
+	ASSERT_TRUE(nextBoundaryTick(table, 10799, wake, minute));
+	EXPECT_EQ(wake, (uint64)10800);
+	// Exactly on a boundary: strictly the following one (12:00 = 720 min = 21600 ticks).
+	ASSERT_TRUE(nextBoundaryTick(table, 10800, wake, minute));
+	EXPECT_EQ(wake, (uint64)21600);
+	EXPECT_EQ(minute, (uint16)720);
+	ASSERT_TRUE(nextBoundaryTick(table, 21600, wake, minute));
+	EXPECT_EQ(wake, (uint64)23400);
+	EXPECT_EQ(minute, (uint16)780);
+	// 23:59 on day 0: next boundary is midnight (minute 0) at tick 43200.
+	ASSERT_TRUE(nextBoundaryTick(table, 43170, wake, minute));
+	EXPECT_EQ(wake, (uint64)43200);
+	EXPECT_EQ(minute, (uint16)0);
+	// Midnight on day 1: next boundary is 06:00 on day 1.
+	ASSERT_TRUE(nextBoundaryTick(table, 43200, wake, minute));
+	EXPECT_EQ(wake, (uint64)54000);
+	EXPECT_EQ(minute, (uint16)360);
+
+	// A table with no boundary at midnight ends the day at 08:00 and wraps to
+	// 07:00 of the next day.
+	SKaiSchedule early;
+	ASSERT_TRUE(parseTable(TableRunnerEarly, "early.sched", early, error)) << error;
+	ASSERT_EQ(early.Boundaries.size(), (size_t)2);
+	ASSERT_TRUE(nextBoundaryTick(early, 25000, wake, minute)); // 08:00 day 0 was 14400
+	EXPECT_EQ(wake, (uint64)43200 + 12600);
+	EXPECT_EQ(minute, (uint16)420);
+
+	// An empty schedule (only possible on a default-built value) has no boundary.
+	SKaiSchedule empty;
+	EXPECT_FALSE(nextBoundaryTick(empty, 0, wake, minute));
+}
+
+TEST(KaiScheduleRunner, TransitionsFireAtExactTick)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableRunner, "runner.sched", table, error)) << error;
+
+	CKaiScheduleRunner runner;
+	STransitionLog log;
+	log.NowTick = 0;
+	runner.registerNpc(42, &table, 0);
+	EXPECT_TRUE(runner.isRegistered(42));
+	EXPECT_EQ(runner.registeredCount(), (size_t)1);
+	EXPECT_EQ(runner.nextWakeTick(42), (uint64)10800);
+
+	// Walk every tick of one full day plus one tick. A transition fires only
+	// at the exact boundary ticks, never in between.
+	struct SExpected
+	{
+		uint64 Tick;
+		uint16 Minute;
+	};
+	const SExpected expected[] =
+	{
+		{ 10800, 360 },   // 06:00
+		{ 21600, 720 },   // 12:00
+		{ 23400, 780 },   // 13:00
+		{ 32400, 1080 },  // 18:00
+		{ 39600, 1320 },  // 22:00
+		{ 43200, 0 },     // midnight, next day
+		{ 54000, 360 },   // 06:00, day 1
+	};
+	size_t nextExpected = 0;
+	size_t totalEvents = 0;
+	for (uint64 tick = 1; tick <= 54001; ++tick)
+	{
+		log.NowTick = tick;
+		const size_t before = log.Events.size();
+		const bool fired = runner.update(tick, &STransitionLog::callback, &log);
+		const size_t added = log.Events.size() - before;
+		if (nextExpected < sizeof(expected) / sizeof(expected[0]) && tick == expected[nextExpected].Tick)
+		{
+			ASSERT_TRUE(fired) << "tick " << tick;
+			ASSERT_EQ(added, (size_t)1) << "tick " << tick;
+			const STransitionLog::SEvent &event = log.Events.back();
+			EXPECT_EQ(event.Alias, (uint32)42) << "tick " << tick;
+			EXPECT_EQ(event.Minute, expected[nextExpected].Minute) << "tick " << tick;
+			EXPECT_EQ(event.Tick, tick);
+			++nextExpected;
+		}
+		else
+		{
+			EXPECT_FALSE(fired) << "unexpected transition at tick " << tick;
+			EXPECT_EQ(added, (size_t)0) << "unexpected transition at tick " << tick;
+		}
+		totalEvents += added;
+	}
+	EXPECT_EQ(nextExpected, sizeof(expected) / sizeof(expected[0]));
+	EXPECT_EQ(totalEvents, (size_t)7);
+	EXPECT_EQ(runner.nextWakeTick(42), (uint64)54000 + (uint64)21600 - (uint64)10800); // 06:00 -> 12:00 day 1
+}
+
+TEST(KaiScheduleRunner, OrderRemoveResyncWrap)
+{
+	SKaiSchedule table;
+	SKaiSchedule early;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableRunner, "runner.sched", table, error)) << error;
+	ASSERT_TRUE(parseTable(TableRunnerEarly, "early.sched", early, error)) << error;
+
+	CKaiScheduleRunner runner;
+	STransitionLog log;
+	runner.registerNpc(7, &early, 0);   // first boundary 07:00 = 12600 ticks
+	runner.registerNpc(42, &table, 0);  // first boundary 06:00 = 10800 ticks
+	EXPECT_EQ(runner.pendingCount(), (size_t)2);
+
+	// Both are due by 07:00: fired in tick order, not registration order.
+	log.NowTick = 12600;
+	ASSERT_TRUE(runner.update(12600, &STransitionLog::callback, &log));
+	ASSERT_EQ(log.Events.size(), (size_t)2);
+	EXPECT_EQ(log.Events[0].Alias, (uint32)42);
+	EXPECT_EQ(log.Events[0].Minute, (uint16)360);
+	EXPECT_EQ(log.Events[1].Alias, (uint32)7);
+	EXPECT_EQ(log.Events[1].Minute, (uint16)420);
+	EXPECT_EQ(runner.nextWakeTick(42), (uint64)21600); // 12:00 day 0
+	EXPECT_EQ(runner.nextWakeTick(7), (uint64)14400);  // 08:00 day 0
+
+	// Remove alias 7: its stale heap entry is skipped, only alias 42 fires.
+	runner.unregisterNpc(7);
+	EXPECT_FALSE(runner.isRegistered(7));
+	EXPECT_EQ(runner.nextWakeTick(7), (uint64)0);
+	log.Events.clear();
+	log.NowTick = 21600;
+	ASSERT_TRUE(runner.update(21600, &STransitionLog::callback, &log));
+	ASSERT_EQ(log.Events.size(), (size_t)1);
+	EXPECT_EQ(log.Events[0].Alias, (uint32)42);
+	EXPECT_EQ(log.Events[0].Minute, (uint16)720);
+	log.Events.clear();
+	log.NowTick = 55800;
+	runner.update(55800, &STransitionLog::callback, &log);
+	for (size_t i = 0; i < log.Events.size(); ++i)
+		EXPECT_NE(log.Events[i].Alias, (uint32)7);
+
+	// Registering again arms the next boundary strictly after now (07:00 day 2).
+	runner.registerNpc(7, &early, 55800);
+	EXPECT_EQ(runner.nextWakeTick(7), (uint64)86400 + 12600);
+
+	// Replacing a registration keeps only the new schedule's wake-up.
+	runner.registerNpc(7, &table, 55800); // day 1 07:45 -> 12:00 day 1
+	EXPECT_EQ(runner.nextWakeTick(7), (uint64)43200 + 21600);
+
+	// Resync (clock jump): everything is re-armed strictly after now.
+	runner.resync(20000); // day 0 11:06:40
+	EXPECT_EQ(runner.nextWakeTick(42), (uint64)21600); // 12:00
+	EXPECT_EQ(runner.nextWakeTick(7), (uint64)21600);
+	runner.resync(21600); // exactly 12:00 -> next is 13:00
+	EXPECT_EQ(runner.nextWakeTick(42), (uint64)23400);
+	EXPECT_EQ(runner.nextWakeTick(7), (uint64)23400);
+
+	// Registered late in the evening: wraps to midnight of the next day.
+	CKaiScheduleRunner lateRunner;
+	STransitionLog lateLog;
+	lateRunner.registerNpc(42, &table, 41400); // 23:00 day 0
+	EXPECT_EQ(lateRunner.nextWakeTick(42), (uint64)43200);
+	lateLog.NowTick = 43200;
+	lateRunner.update(43200, &STransitionLog::callback, &lateLog);
+	ASSERT_EQ(lateLog.Events.size(), (size_t)1);
+	EXPECT_EQ(lateLog.Events[0].Minute, (uint16)0);
+	EXPECT_EQ(lateRunner.nextWakeTick(42), (uint64)54000);
 }

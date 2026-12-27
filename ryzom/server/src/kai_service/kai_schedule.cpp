@@ -544,6 +544,17 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 		}
 	}
 
+	// Slot boundaries: every start and end, with 24:00 rolled to 0.
+	out.Boundaries.clear();
+	out.Boundaries.reserve(out.Rows.size() * 2);
+	for (size_t i = 0; i < out.Rows.size(); ++i)
+	{
+		out.Boundaries.push_back(normalizeDayMinute(out.Rows[i].From));
+		out.Boundaries.push_back(normalizeDayMinute(out.Rows[i].To));
+	}
+	sort(out.Boundaries.begin(), out.Boundaries.end());
+	out.Boundaries.erase(unique(out.Boundaries.begin(), out.Boundaries.end()), out.Boundaries.end());
+
 	error.clear();
 	return true;
 }
@@ -579,6 +590,176 @@ bool loadTableFile(const string &path, SKaiSchedule &out, string &error)
 		return false;
 	}
 	return parseTable(data, path, out, error);
+}
+
+// ----------------------------------------------------------------------
+// Schedule runner (NPC-41)
+// ----------------------------------------------------------------------
+
+bool CKaiScheduleRunner::SWakeLater::operator()(const SKaiWakeEntry &a, const SKaiWakeEntry &b) const
+{
+	if (a.WakeTick != b.WakeTick)
+		return a.WakeTick > b.WakeTick;
+	return a.Alias > b.Alias;
+}
+
+bool nextBoundaryTick(const SKaiSchedule &schedule, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute)
+{
+	if (schedule.Boundaries.empty())
+		return false;
+
+	const uint64 dayStart = (nowRyzomTick / KAI_DAY_IN_TICKS) * KAI_DAY_IN_TICKS;
+	const uint32 dayTick = (uint32)(nowRyzomTick - dayStart);
+	for (size_t i = 0; i < schedule.Boundaries.size(); ++i)
+	{
+		const uint32 boundaryTick = (uint32)schedule.Boundaries[i] * KAI_TICKS_PER_MINUTE;
+		if (boundaryTick > dayTick)
+		{
+			boundaryMinute = schedule.Boundaries[i];
+			wakeRyzomTick = dayStart + boundaryTick;
+			return true;
+		}
+	}
+	// No boundary left today: the first boundary of the next day.
+	boundaryMinute = schedule.Boundaries[0];
+	wakeRyzomTick = dayStart + KAI_DAY_IN_TICKS + (uint64)boundaryMinute * KAI_TICKS_PER_MINUTE;
+	return true;
+}
+
+CKaiScheduleRunner::CKaiScheduleRunner()
+: _NextGeneration(0)
+{
+}
+
+CKaiScheduleRunner::~CKaiScheduleRunner()
+{
+}
+
+void CKaiScheduleRunner::arm(uint32 alias, SKaiRegistration &reg, uint64 fromTick)
+{
+	uint64 wake = 0;
+	uint16 minute = 0;
+	if (reg.Schedule == NULL || !nextBoundaryTick(*reg.Schedule, fromTick, wake, minute))
+	{
+		reg.WakeTick = 0;
+		return;
+	}
+	reg.WakeTick = wake;
+	SKaiWakeEntry entry;
+	entry.WakeTick = wake;
+	entry.Alias = alias;
+	entry.Generation = reg.Generation;
+	_Heap.push_back(entry);
+	push_heap(_Heap.begin(), _Heap.end(), SWakeLater());
+}
+
+void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick)
+{
+	if (schedule == NULL)
+	{
+		unregisterNpc(alias);
+		return;
+	}
+	SKaiRegistration &reg = _Registrations[alias];
+	reg.Schedule = schedule;
+	reg.WakeTick = 0;
+	++_NextGeneration;
+	if (_NextGeneration == 0)
+		_NextGeneration = 1; // 0 is reserved for "none"
+	reg.Generation = _NextGeneration;
+	arm(alias, reg, nowRyzomTick);
+}
+
+void CKaiScheduleRunner::unregisterNpc(uint32 alias)
+{
+	_Registrations.erase(alias);
+}
+
+bool CKaiScheduleRunner::isRegistered(uint32 alias) const
+{
+	return _Registrations.find(alias) != _Registrations.end();
+}
+
+uint64 CKaiScheduleRunner::nextWakeTick(uint32 alias) const
+{
+	map<uint32, SKaiRegistration>::const_iterator it = _Registrations.find(alias);
+	if (it == _Registrations.end())
+		return 0;
+	return it->second.WakeTick;
+}
+
+void CKaiScheduleRunner::resync(uint64 nowRyzomTick)
+{
+	_Heap.clear();
+	_Heap.reserve(_Registrations.size());
+	for (map<uint32, SKaiRegistration>::iterator it = _Registrations.begin(); it != _Registrations.end(); ++it)
+	{
+		SKaiRegistration &reg = it->second;
+		uint64 wake = 0;
+		uint16 minute = 0;
+		if (reg.Schedule != NULL && nextBoundaryTick(*reg.Schedule, nowRyzomTick, wake, minute))
+		{
+			reg.WakeTick = wake;
+			SKaiWakeEntry entry;
+			entry.WakeTick = wake;
+			entry.Alias = it->first;
+			entry.Generation = reg.Generation;
+			_Heap.push_back(entry);
+		}
+		else
+		{
+			reg.WakeTick = 0;
+		}
+	}
+	make_heap(_Heap.begin(), _Heap.end(), SWakeLater());
+}
+
+bool CKaiScheduleRunner::update(uint64 nowRyzomTick, TTransitionCallback callback, void *context)
+{
+	bool fired = false;
+	for (;;)
+	{
+		if (_Heap.empty())
+			break;
+		if (_Heap.front().WakeTick > nowRyzomTick)
+			break;
+
+		const SKaiWakeEntry entry = _Heap.front();
+		pop_heap(_Heap.begin(), _Heap.end(), SWakeLater());
+		_Heap.pop_back();
+
+		map<uint32, SKaiRegistration>::iterator it = _Registrations.find(entry.Alias);
+		if (it == _Registrations.end())
+			continue;
+		SKaiRegistration &reg = it->second;
+		if (reg.Generation != entry.Generation || reg.WakeTick != entry.WakeTick)
+			continue; // stale entry of a replaced or removed registration
+
+		const uint16 minute = (uint16)((entry.WakeTick % KAI_DAY_IN_TICKS) / KAI_TICKS_PER_MINUTE);
+
+		// Re-arm strictly after the boundary that just fired.
+		uint64 nextWake = 0;
+		uint16 nextMinute = 0;
+		if (reg.Schedule != NULL && nextBoundaryTick(*reg.Schedule, entry.WakeTick, nextWake, nextMinute))
+		{
+			reg.WakeTick = nextWake;
+			SKaiWakeEntry nextEntry;
+			nextEntry.WakeTick = nextWake;
+			nextEntry.Alias = entry.Alias;
+			nextEntry.Generation = reg.Generation;
+			_Heap.push_back(nextEntry);
+			push_heap(_Heap.begin(), _Heap.end(), SWakeLater());
+		}
+		else
+		{
+			reg.WakeTick = 0;
+		}
+
+		fired = true;
+		if (callback != NULL)
+			callback(context, entry.Alias, minute);
+	}
+	return fired;
 }
 
 } // namespace KAI_SCHEDULE
