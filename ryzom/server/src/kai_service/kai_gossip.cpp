@@ -24,9 +24,10 @@ using namespace std;
 namespace KAI_GOSSIP
 {
 
-CKaiGossip::CKaiGossip(uint64 dayTicks, uint32 maxEntries)
+CKaiGossip::CKaiGossip(uint64 dayTicks, uint32 maxEntries, sint32 decayPerDay)
 	: _DayTicks(dayTicks ? dayTicks : 43200),
-	  _MaxEntries(maxEntries ? maxEntries : KAI_GOSSIP_DEFAULT_MAX_ENTRIES)
+	  _MaxEntries(maxEntries ? maxEntries : KAI_GOSSIP_DEFAULT_MAX_ENTRIES),
+	  _DecayPerDay(decayPerDay > 0 ? decayPerDay : KAI_GOSSIP_DECAY)
 {
 }
 
@@ -52,7 +53,7 @@ sint32 CKaiGossip::decayEntry(SGossipEntry &entry, uint64 nowTick) const
 		const uint64 daysFaded = (nowTick - entry.LastWriteTick) / _DayTicks;
 		if (daysFaded > 0)
 		{
-			const sint64 loss = (sint64)daysFaded * KAI_GOSSIP_DECAY;
+			const sint64 loss = (sint64)daysFaded * _DecayPerDay;
 			const sint64 score = entry.Score;
 			if (score > 0)
 				entry.Score = (sint32)std::max(sint64(0), score - loss);
@@ -144,6 +145,90 @@ void CKaiGossip::forget(uint32 playerId)
 		_Entries.erase(_Entries.begin() + index);
 }
 
+std::vector<SGossipEntry> CKaiGossip::collectRumors(uint64 nowTick) const
+{
+	std::vector<SGossipEntry> rumors;
+	for (size_t i = 0; i < _Entries.size(); ++i)
+	{
+		// decay on a copy: collecting must not age or change the NPC's own
+		// memory (decayEntry only mutates the entry it is handed)
+		SGossipEntry entry = _Entries[i];
+		const sint32 score = decayEntry(entry, nowTick);
+		if (score == 0 || entry.Hop >= KAI_GOSSIP_MAX_HOPS)
+			continue; // forgotten, or already relayed too far to pass on
+		// each retelling costs: stamp the hearsay penalty into the copy
+		sint32 hearsay = score;
+		if (hearsay > 0)
+			hearsay = std::max(sint32(0), hearsay - KAI_GOSSIP_HEARSAY_PENALTY);
+		else
+			hearsay = std::min(sint32(0), hearsay + KAI_GOSSIP_HEARSAY_PENALTY);
+		if (hearsay == 0)
+			continue; // a report this weak is not worth repeating
+		rumors.push_back(SGossipEntry(entry.PlayerId, hearsay, nowTick, entry.Hop + 1));
+	}
+	return rumors;
+}
+
+sint32 CKaiGossip::mergeRumor(SGossipEntry &current, const SGossipEntry &rumor) const
+{
+	// what the NPC saw itself always beats hearsay: a witnessed entry has
+	// hop 0 and every heard entry arrives at a strictly higher hop, so a
+	// report can never overwrite or echo its way back into a witness
+	if (rumor.Hop > current.Hop)
+		return current.Score;
+	// rumor.Hop <= current.Hop: the hearsay closer to the witness wins
+	// outright; between equally far paths the dominant impression wins and
+	// the fresher one stamps the time
+	if (rumor.Hop < current.Hop || std::abs(rumor.Score) >= std::abs(current.Score))
+	{
+		current.Score = rumor.Score;
+		if (rumor.LastWriteTick > current.LastWriteTick)
+			current.LastWriteTick = rumor.LastWriteTick;
+		current.Hop = rumor.Hop; // the shorter (or equal) path is the kept one
+	}
+	return current.Score;
+}
+
+uint32 CKaiGossip::applyRumors(const std::vector<SGossipEntry> &rumors, uint64 nowTick)
+{
+	uint32 changed = 0;
+	for (size_t i = 0; i < rumors.size(); ++i)
+	{
+		const SGossipEntry &rumor = rumors[i];
+		if (rumor.Score == 0 || rumor.Hop == 0 || rumor.Hop > KAI_GOSSIP_MAX_HOPS)
+			continue; // only genuine hearsay within the hop limit is heard
+		if (rumor.PlayerId == 0 || rumor.PlayerId == (uint32)-1)
+			continue; // reserved ids are never a player
+
+		size_t index = findIndex(rumor.PlayerId);
+		if (index < _Entries.size() && _Entries[index].PlayerId == rumor.PlayerId)
+		{
+			const sint32 before = decayEntry(_Entries[index], nowTick);
+			const sint32 after = mergeRumor(_Entries[index], rumor);
+			if (after != before)
+				++changed;
+			if (after == 0)
+				_Entries.erase(_Entries.begin() + index); // lazy forget
+			continue;
+		}
+
+		// new hearsay impression: only worth storing if it still counts
+		sint32 score = rumor.Score;
+		if (score > (sint32)KAI_GOSSIP_MAX_SCORE)
+			score = (sint32)KAI_GOSSIP_MAX_SCORE;
+		else if (score < -(sint32)KAI_GOSSIP_MAX_SCORE)
+			score = -(sint32)KAI_GOSSIP_MAX_SCORE;
+		if (score == 0)
+			continue;
+		if (_Entries.size() >= _MaxEntries)
+			evictWeakest();
+		index = findIndex(rumor.PlayerId); // re-find after the erase moved indexes
+		_Entries.insert(_Entries.begin() + index, rumor);
+		++changed;
+	}
+	return changed;
+}
+
 void CKaiGossip::clear()
 {
 	_Entries.clear();
@@ -166,9 +251,11 @@ void CKaiGossip::serialize(NLMISC::IStream &f) const
 		uint32 playerId = _Entries[i].PlayerId;
 		sint32 score = _Entries[i].Score;
 		uint64 lastWriteTick = _Entries[i].LastWriteTick;
+		uint32 hop = _Entries[i].Hop;
 		frame.serial(playerId);
 		frame.serial(score);
 		frame.serial(lastWriteTick);
+		frame.serial(hop);
 	}
 	f.serialMemStream(frame);
 }
@@ -208,11 +295,16 @@ bool CKaiGossip::unserialize(NLMISC::IStream &f)
 			frame.serial(entry.PlayerId);
 			frame.serial(entry.Score);
 			frame.serial(entry.LastWriteTick);
+			frame.serial(entry.Hop);
 			if (entry.PlayerId == 0 || entry.PlayerId == (uint32)-1)
 			{
 				_Entries.clear();
 				return false; // ids 0 and -1 are reserved, never a player
 			}
+			// the frame is untrusted data: a hop beyond the relay limit can
+			// only ever mean "do not relay", clamp instead of trusting it
+			if (entry.Hop > KAI_GOSSIP_MAX_HOPS)
+				entry.Hop = KAI_GOSSIP_MAX_HOPS;
 			_Entries.push_back(entry);
 		}
 		// the frame is data: restore the order the binary search needs and
