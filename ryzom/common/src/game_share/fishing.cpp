@@ -112,6 +112,21 @@ bool parseStrictInt(const std::string &text, sint64 &value)
 	std::string trailing;
 	return !(in >> trailing);
 }
+
+// FI-73: SplitMix32-style dart roller (incrementing counter through the MurmurHash3 finalizer).
+// Pure, deterministic and well mixed for every seed including 0; unlike the old LCG its bits do
+// not correlate into long runs of the same bucket.
+uint32 nextDartValue(uint32 &state)
+{
+	state += 0x9e3779b9u;
+	uint32 z = state;
+	z ^= z >> 16;
+	z *= 0x85ebca6bu;
+	z ^= z >> 13;
+	z *= 0xc2b2ae35u;
+	z ^= z >> 16;
+	return z;
+}
 }
 
 sint32 spotPositionMm(float metres)
@@ -296,6 +311,8 @@ void CFishingSession::reset()
 	_Tension = 0.0f;
 	_Tiredness = 0.0f;
 	_Dart = DartNeutral;
+	_LastDartDirection = DartNeutral;
+	_DartRunLength = 0;
 	_DartEndCycle = 0;
 	_DrillTickCycle = 0;
 	_SlackCycle = 0;
@@ -327,6 +344,8 @@ bool CFishingSession::begin(const SConfig &config, NLMISC::TGameCycle now, sint3
 	_Tension = config.DrillTensionStart;
 	_Tiredness = 0.0f;
 	_Dart = DartNeutral;
+	_LastDartDirection = DartNeutral;
+	_DartRunLength = 0;
 	_DartEndCycle = 0;
 	_DrillTickCycle = 0;
 	_SlackCycle = 0;
@@ -604,15 +623,34 @@ SEvent CFishingSession::enterDrill(NLMISC::TGameCycle now)
 
 void CFishingSession::rollDart(NLMISC::TGameCycle now)
 {
-	// Deterministic LCG (pure, testable): shore 40%, neutral 20%, sea 40%.
-	_DartRoll = _DartRoll * 1664525u + 1013904223u;
-	const uint32 bucket = (_DartRoll >> 8) % 10u;
+	// FI-73: deterministic SplitMix32 roller (pure, testable): shore 40%, neutral 20%, sea 40%.
+	// The bucket comes from the top bits (multiply-shift), not the correlated low bits of the
+	// old LCG, so consecutive buckets do not cluster.
+	const uint32 value = nextDartValue(_DartRoll);
+	const uint32 bucket = (uint32)(((uint64)value * 10u) >> 32);
+	EDartDirection next = DartSea;
 	if (bucket < 4u)
-		_Dart = DartShore;
+		next = DartShore;
 	else if (bucket < 6u)
-		_Dart = DartNeutral;
-	else
-		_Dart = DartSea;
+		next = DartNeutral;
+
+	// FI-73: no direction streaks. Once the fish pulled the same side MaxDartRunLength darts in
+	// a row, another draw of that side flips to the other side. Neutral holds leave the run
+	// memory untouched, so a hold cannot reset a shore or sea run. The flip keeps the 40/20/40
+	// long-run split.
+	if (next != DartNeutral)
+	{
+		if (next == _LastDartDirection && _DartRunLength >= MaxDartRunLength)
+			next = (next == DartShore) ? DartSea : DartShore;
+		if (next == _LastDartDirection)
+			++_DartRunLength;
+		else
+		{
+			_LastDartDirection = next;
+			_DartRunLength = 1;
+		}
+	}
+	_Dart = next;
 	_DartEndCycle = saturatingTickAdd(now, std::max(_Config.DrillDartTicks, (NLMISC::TGameCycle)1));
 }
 

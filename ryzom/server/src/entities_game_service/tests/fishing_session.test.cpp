@@ -18,7 +18,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <limits>
+#include <vector>
 
 #include "nel/misc/types_nl.h"
 #include "game_share/fishing.h"
@@ -478,12 +480,114 @@ TEST(FishingItemTags, BaitAndChumTagsAreDistinctAndFailClosed)
 	EXPECT_FALSE(hasItemTag(0, ItemTagChum));
 }
 
-// FI-73: tension drill config with a fixed dart seed. Seed 0 buckets to DartShore, seed 1664525u to DartSea.
+// FI-73: tension drill config with a fixed dart seed. The dart roller is deterministic per seed
+// and never lets the fish pull the same direction more than MaxDartRunLength darts in a row.
 static SConfig makeTensionDrillConfig(uint32 seed = 0u)
 {
 	SConfig config = makeConfig();
 	config.FightDartSeed = seed;
 	return config;
+}
+
+TEST(FishingActionStanzas, DartRollNeverStreaksAndKeepsTheSplit)
+{
+	// FI-73: the dart roll uses a well-mixed roller and the fish never pulls the same direction
+	// more than MaxDartRunLength darts in a row. Neutral holds keep the run count, so a hold
+	// cannot reset a shore or sea run either.
+	uint32 shore = 0, neutral = 0, sea = 0, total = 0;
+	for (uint32 seed = 0; seed < 64; ++seed)
+	{
+		SConfig config = makeTensionDrillConfig(seed);
+		config.DrillRunRate = 0.0f;
+		config.DrillSulkRate = 0.0f;
+		config.DrillTiredRate = 0.0f; // the fish never tires: only the darts roll
+		config.DrillDartTicks = 5;
+		config.DrillTimeLimitTicks = 200000;
+
+		CFishingSession session;
+		ASSERT_TRUE(session.begin(config, 0, 10));
+		ASSERT_EQ(EventBiteStarted, session.update(10).Type);
+		SActionParams params;
+		ASSERT_EQ(EventDrillDartChanged, session.onAction(ActionStrike, params, 20).Type);
+
+		EDartDirection lastDirection = DartNeutral;
+		uint32 runLength = 0;
+		TGameCycle now = 20;
+		for (uint32 roll = 0; roll < 200; ++roll)
+		{
+			const EDartDirection dart = session.dart();
+			if (dart != DartNeutral)
+			{
+				if (dart == lastDirection)
+					++runLength;
+				else
+				{
+					lastDirection = dart;
+					runLength = 1;
+				}
+				EXPECT_LE(runLength, (uint32)MaxDartRunLength);
+			}
+			if (dart == DartShore)
+				++shore;
+			else if (dart == DartSea)
+				++sea;
+			else
+				++neutral;
+			++total;
+
+			if (roll + 1 < 200)
+			{
+				now += config.DrillDartTicks;
+				ASSERT_EQ(EventDrillDartChanged, session.update(now).Type);
+			}
+		}
+	}
+
+	// 64 seeds x 200 darts = 12800 rolls: fair tolerances around the 40/20/40 split.
+	EXPECT_GT(shore, total * 35 / 100);
+	EXPECT_LT(shore, total * 45 / 100);
+	EXPECT_GT(neutral, total * 15 / 100);
+	EXPECT_LT(neutral, total * 25 / 100);
+	EXPECT_GT(sea, total * 35 / 100);
+	EXPECT_LT(sea, total * 45 / 100);
+}
+
+TEST(FishingActionStanzas, DartRollIsDeterministicPerSeed)
+{
+	auto firstDarts = [](uint32 seed) {
+		SConfig config = makeTensionDrillConfig(seed);
+		config.DrillRunRate = 0.0f;
+		config.DrillSulkRate = 0.0f;
+		config.DrillTiredRate = 0.0f;
+		config.DrillDartTicks = 5;
+		config.DrillTimeLimitTicks = 200000;
+		CFishingSession session;
+		session.begin(config, 0, 10);
+		session.update(10);
+		SActionParams params;
+		session.onAction(ActionStrike, params, 20);
+		std::vector<EDartDirection> darts;
+		darts.push_back(session.dart());
+		TGameCycle now = 20;
+		for (int roll = 0; roll < 63; ++roll)
+		{
+			now += config.DrillDartTicks;
+			session.update(now);
+			darts.push_back(session.dart());
+		}
+		return darts;
+	};
+
+	const std::vector<EDartDirection> zeroA = firstDarts(0);
+	const std::vector<EDartDirection> zeroB = firstDarts(0);
+	const std::vector<EDartDirection> other = firstDarts(1664525u);
+	EXPECT_TRUE(zeroA == zeroB);
+	EXPECT_TRUE(zeroA != other);
+	// Seed 0 uses the full roller: all three dart kinds appear within the first 64 darts instead
+	// of the roller sticking on a zero state.
+	EXPECT_GT(std::count(zeroA.begin(), zeroA.end(), DartShore), 0);
+	EXPECT_GT(std::count(zeroA.begin(), zeroA.end(), DartNeutral), 0);
+	EXPECT_GT(std::count(zeroA.begin(), zeroA.end(), DartSea), 0);
 }
 
 TEST(FishingActionStanzas, StrikeGradeScalesWindowAndAddsQuality)

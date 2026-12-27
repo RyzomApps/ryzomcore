@@ -111,6 +111,11 @@ enum EDartDirection
 	DartShore = 1
 };
 
+/// FI-73: maximum number of darts in a row the fish can pull the same direction. A further
+/// draw of the same side flips to the other side; neutral holds keep the run count, so a hold
+/// cannot reset a shore or sea run either. The long-run 40/20/40 split stays intact.
+static const uint8 MaxDartRunLength = 2;
+
 /// Result of a fishing session.
 enum EOutcome
 {
@@ -217,8 +222,8 @@ struct SConfig
 	/// FI-128: pulls > 0 opens the FI-73 tension drill after an accepted strike; 0 lands the fish
 	/// directly on that strike (common/bait species with pulls=0).
 	sint32 FightPulls;
-	/// FI-73: seed of the deterministic dart LCG (0 = default roll), set per rolled fish so tests
-	/// and shard logs reproduce the dart sequence.
+	/// FI-73: seed of the deterministic dart roll, set per rolled fish so tests and shard logs
+	/// reproduce the dart sequence.
 	uint32 FightDartSeed;
 
 	/// FI-73 tension drill (Fishing Fight Window Sketch.md): line tension 0..100 (100 rod side,
@@ -815,7 +820,8 @@ private:
 	/// the fight's end.
 	SEvent advanceDrill(NLMISC::TGameCycle ticks, NLMISC::TGameCycle now);
 
-	/// FI-73: re-roll the dart direction (deterministic LCG) and set the next dart end cycle.
+	/// FI-73: re-roll the dart direction (deterministic SplitMix32 roller, never more than
+	/// MaxDartRunLength same-direction darts in a row) and set the next dart end cycle.
 	void rollDart(NLMISC::TGameCycle now);
 
 	/// End the session with 'outcome' and return the event reporting it.
@@ -840,6 +846,8 @@ private:
 	float _Tension;
 	float _Tiredness;
 	EDartDirection _Dart;
+	EDartDirection _LastDartDirection;
+	uint8 _DartRunLength;
 	NLMISC::TGameCycle _DartEndCycle;
 	uint32 _DartRoll;
 	NLMISC::TGameCycle _DrillTickCycle;
