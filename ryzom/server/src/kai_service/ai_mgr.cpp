@@ -98,18 +98,27 @@ void CManager::update()
 		FOREACH(it, CCont<CGroup>, groups())
 		{
 			++index;
-			NLMISC::CSmartPtr<CGroup> persistent = *it; // To avoid destruction while executing ..
-			if (!persistent->isSpawned())
+			// Fast path without refcount bump: the container slot holds the strong reference and
+			// the CCont iterator is index-based (it skips NULL slots), so groups that are not
+			// updated this tick need no local smart pointer copy.
+			CGroup* const group = *it;
+			if (!group->isSpawned())
 				continue;
-			
-			CSpawnGroup* const spawned = persistent->getSpawnObj();
-			if (spawned->getUpdatePriority()==1)
+
+			CSpawnGroup* const spawned = group->getSpawnObj();
+			const int updatePriority = spawned->getUpdatePriority();
+			if (updatePriority == 1)
 				++AISStat::GrpFastUpdCtr;
-			if (spawned->getUpdatePriority()==31)
+			else if (updatePriority == 31)
 				++AISStat::GrpSlowUpdCtr;
-			if (((index+timeOffset)&spawned->getUpdatePriority())!=0)
+			if (((index+timeOffset)&updatePriority)!=0)
 				continue;
-			
+
+			// Keep-alive only for the group being updated: update() may remove the group from the
+			// container (despawnGrp/checkDespawn with auto destroy), which nulls the slot and would
+			// destroy the CGroup right in the middle of its own update call. This local reference
+			// defers the destruction to the end of the loop iteration, as before.
+			NLMISC::CSmartPtr<CGroup> persistent = group;
 			spawned->update();
 		}
 	}
