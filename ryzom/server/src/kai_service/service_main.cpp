@@ -37,6 +37,7 @@
 #include "aids_interface.h"
 #include "game_share/fame.h"
 #include "visual_properties_interface.h"
+#include "kai_section.h"
 
 #include "ais_user_models.h"
 
@@ -109,6 +110,9 @@ static void cbServiceMirrorUp( const std::string& serviceName, NLNET::TServiceId
 	if	(serviceName == "EGS")
 	{
 		EGSHasMirrorReady = true;
+
+		// claim the configured map section (no claim when KaiSection is empty)
+		CKaiSection::claim();
 
 		// force an AI update on EGS up
 		CAIS::instance().update();
@@ -223,6 +227,9 @@ void CKaiService::init (void)
 	CCombatInterface::init();
 	CVisualPropertiesInterface::init();
 	CAIDSInterface::init();
+
+	// read the map section KAI claims from its config (empty by default)
+	CKaiSection::init();
 
 	// register the service up and service down callbacks
 	CMirrors::Mirror.setServiceMirrorUpCallback("*", cbServiceMirrorUp, 0);
