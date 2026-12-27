@@ -1,0 +1,304 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#ifndef KAI_SCRIPT_H
+#define KAI_SCRIPT_H
+
+#include "nel/misc/types_nl.h"
+
+#include <string>
+#include <vector>
+
+/*
+ * KAI script format v1: lexer and line parser (NPC-71)
+ * ===================================================
+ *
+ * Front end of the `.kai` format specified in `doc/kai_script_format.md`
+ * (NPC-70). This file holds the token stream, the de-indented syntax tree and
+ * the diagnostics of the front end. It does no name or type resolution:
+ * events, natives, overloads, variables and roles are checked by the semantic
+ * pass (NPC-72).
+ *
+ *   - no flex/bison: a hand-written lexer and a recursive descent parser;
+ *   - one statement per line, blocks by indentation, inline bodies after ':';
+ *   - every error is a diagnostic with 1-based line and column, formatted as
+ *     "<file>:<line>:<col>: <message>";
+ *   - a lexical error keeps the rest of the line usable where possible; the
+ *     parser recovers at the end of the failing line and skips a block that
+ *     belonged to a failed header.
+ *
+ * The parser only checks what the grammar and the routine row syntax define.
+ * Numeric ranges of routine options (weight, variant, p), duplicate NPC
+ * properties, duplicate handlers and all name lookups belong to NPC-72/73.
+ */
+
+namespace KAI_SCRIPT
+{
+	/// Game ticks of a duration literal (10 ticks = 1 s, tick = 0.1 s).
+	const uint32 KAI_SCRIPT_TICKS_PER_SECOND = 10;
+	const uint32 KAI_SCRIPT_TICKS_PER_MINUTE = 600;
+	const uint32 KAI_SCRIPT_TICKS_PER_HOUR = 36000;
+
+	/// 1-based source position (column counted in characters).
+	struct SPosition
+	{
+		uint32 Line;
+		uint32 Column;
+
+		SPosition() : Line(0), Column(0) {}
+		SPosition(uint32 line, uint32 column) : Line(line), Column(column) {}
+	};
+
+	/// One load diagnostic, formatted as "<File>:<Line>:<Column>: <Message>".
+	struct SDiagnostic
+	{
+		std::string File;
+		uint32 Line;
+		uint32 Column;
+		std::string Message;
+
+		SDiagnostic() : Line(0), Column(0) {}
+		SDiagnostic(const std::string &file, uint32 line, uint32 column, const std::string &message)
+			: File(file), Line(line), Column(column), Message(message) {}
+
+		/// "file:line:col: message"
+		std::string format() const;
+	};
+
+	/// Token kinds of the lexer.
+	enum class ETokenKind : uint8
+	{
+		EndOfFile,
+		Newline,
+		Identifier,
+		Number,
+		Duration,
+		Clock,
+		String,
+
+		LParen, RParen, LBracket, RBracket, Comma, Colon, Dot,
+		Assign, PlusAssign, MinusAssign, StarAssign, SlashAssign,
+		Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual,
+		Plus, Minus, Star, Slash,
+
+		// Reserved words (section 6.1 of the spec).
+		KwNpc, KwRole, KwPost, KwSheet, KwRoutine, KwOn, KwFn,
+		KwReturn, KwIf, KwElse, KwWhile, KwFor, KwIn, KwBreak,
+		KwAnd, KwOr, KwNot, KwTrue, KwFalse,
+		KwSay, KwEmote, KwSitDown, KwStandUp, KwSpawn, KwDespawn,
+		// Reserved word patterns: trigger_event_0..8, set_timer_t0..3.
+		TriggerEvent, SetTimer
+	};
+
+	/// One token. Text holds the identifier/keyword name, the decoded string
+	/// value, the numeric or clock lexeme and the punctuation spelling.
+	/// Number holds the number value, the duration in game ticks, the minute
+	/// of day of a clock (0..1440) and the event/timer index of the two
+	/// reserved pattern tokens.
+	struct SToken
+	{
+		ETokenKind Kind;
+		uint32 Line;
+		uint32 Column;
+		std::string Text;
+		double Number;
+
+		SToken() : Kind(ETokenKind::EndOfFile), Line(1), Column(1), Number(0) {}
+	};
+
+	/// Tokenize `source`. The token list always ends with an EndOfFile token.
+	/// Lexical errors are appended to `diagnostics` with the given file name.
+	void lexScript(const std::string &source, const std::string &fileName,
+		std::vector<SToken> &tokens, std::vector<SDiagnostic> &diagnostics);
+
+	/// Syntax tree of one expression. Operands: unary 1, binary 2, call the
+	/// arguments in order, list the constant elements, index the indexed
+	/// expression (the constant index is in Number).
+	enum class EExprKind : uint8
+	{
+		Number,
+		Duration,
+		String,
+		Boolean,
+		Identifier,
+		List,
+		Unary,
+		Binary,
+		Call,
+		Index
+	};
+
+	struct SExpr
+	{
+		EExprKind Kind;
+		SPosition Pos;
+		double Number;          // Number value, duration ticks, boolean 0/1, index
+		std::string Text;       // Identifier name, string value, operator, call name
+		std::string Context;    // Call context of `ctx.call(...)`, empty otherwise
+		std::vector<SExpr> Operands;
+
+		SExpr() : Kind(EExprKind::Number), Pos(), Number(0) {}
+	};
+
+	/// Statement kinds. Value is set (HasValue) for Assign, Call, Say, Emote,
+	/// SetTimer, Return with an expression, If, While and For.
+	enum class EStmtKind : uint8
+	{
+		Assign,         // Targets[0] Op= Value; Value is a List for a list binding
+		Call,           // Value is the Call expression
+		Say,
+		Emote,
+		SitDown,
+		StandUp,
+		Spawn,
+		Despawn,
+		TriggerEvent,   // Index 0..8
+		SetTimer,       // Index 0..3, Value is the timer expression
+		Break,
+		Return,
+		If,             // Value condition, Body, Else
+		While,          // Value condition, Body
+		For             // Targets[0] loop variable, Value iterable (Identifier or List), Body
+	};
+
+	struct SStmt
+	{
+		EStmtKind Kind;
+		SPosition Pos;
+		std::vector<std::string> Targets;
+		std::vector<SPosition> TargetPositions;
+		std::string Op;             // Assignment operator: =, +=, -=, *=, /=
+		SExpr Value;
+		bool HasValue;
+		std::vector<SStmt> Body;
+		std::vector<SStmt> Else;
+		bool Immediate;             // despawn immediately
+		uint32 Index;               // TriggerEvent / SetTimer index
+
+		SStmt() : Kind(EStmtKind::Say), Pos(), HasValue(false), Immediate(false), Index(0) {}
+	};
+
+	/// One line of the npc block. Name is "role", "post" or "sheet".
+	struct SNpcProperty
+	{
+		std::string Name;
+		std::string Value;
+		SPosition Pos;
+		SPosition ValuePos;
+
+		SNpcProperty() : Pos(), ValuePos() {}
+	};
+
+	struct SNpcSection
+	{
+		std::string Alias;
+		SPosition Pos;
+		SPosition AliasPos;
+		std::vector<SNpcProperty> Properties;
+
+		SNpcSection() : Pos(), AliasPos() {}
+	};
+
+	/// One routine row. Waypoint and Zone are "-" when the row has none.
+	/// Weight, Variant and Probability are set when the option was written;
+	/// their ranges are validated by the schedule loader (NPC-73).
+	struct SRoutineRow
+	{
+		SPosition Pos;
+		uint16 FromMinute;      // 0..1440
+		uint16 ToMinute;        // 0..1440
+		std::string Activity;
+		std::string Waypoint;
+		std::string Zone;
+		bool HasWeight;
+		double Weight;
+		SPosition WeightPos;
+		bool HasVariant;
+		double Variant;
+		SPosition VariantPos;
+		std::string Day;        // empty when the option was not written
+		bool HasP;
+		double P;
+		SPosition PPos;
+
+		SRoutineRow() : Pos(), FromMinute(0), ToMinute(0), HasWeight(false), Weight(1),
+			HasVariant(false), Variant(0), HasP(false), P(1) {}
+	};
+
+	struct SRoutineSection
+	{
+		SPosition Pos;
+		std::vector<SRoutineRow> Rows;
+
+		SRoutineSection() : Pos() {}
+	};
+
+	struct SHandler
+	{
+		SPosition Pos;
+		SPosition EventPos;
+		std::string Event;
+		std::vector<SStmt> Body;
+
+		SHandler() : Pos(), EventPos() {}
+	};
+
+	struct SParam
+	{
+		std::string Name;
+		SPosition Pos;
+
+		SParam() : Pos() {}
+	};
+
+	struct SFunction
+	{
+		SPosition Pos;
+		SPosition NamePos;
+		std::string Name;
+		std::vector<SParam> Params;
+		std::vector<SStmt> Body;
+
+		SFunction() : Pos(), NamePos() {}
+	};
+
+	/// Parsed file, syntax only. Handlers and functions keep source order.
+	struct SScriptFile
+	{
+		bool HasNpc;
+		SNpcSection Npc;
+		bool HasRoutine;
+		SRoutineSection Routine;
+		std::vector<SHandler> Handlers;
+		std::vector<SFunction> Functions;
+
+		SScriptFile() : HasNpc(false), HasRoutine(false) {}
+	};
+
+	struct SParseResult
+	{
+		SScriptFile File;
+		std::vector<SDiagnostic> Diagnostics;
+
+		bool ok() const { return Diagnostics.empty(); }
+	};
+
+	/// Lex and parse one script. Never throws on bad input: errors are in
+	/// Diagnostics with 1-based line and column.
+	SParseResult parseScript(const std::string &source, const std::string &fileName);
+}
+
+#endif // KAI_SCRIPT_H
