@@ -20,7 +20,7 @@
 
 #include "ai.h"
 #include "ai_bot.h"
-#include "ai_group.h"
+#include "ai_grp.h"
 #include "ai_instance.h"
 
 #include "game_share/chat_group.h"
@@ -83,6 +83,44 @@ static string lineError(const string &sourceName, size_t lineNumber, const strin
 	return sourceName + ":" + toString(lineNumber) + ": " + message;
 }
 
+static bool validRoleName(const string &name)
+{
+	if (name.empty() || name.size() > 32)
+		return false;
+	for (size_t i = 0; i < name.size(); ++i)
+	{
+		const char c = name[i];
+		const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+		if (!ok)
+			return false;
+	}
+	return true;
+}
+
+static bool parseMinuteField(const string &field, uint16 &out, uint16 max)
+{
+	if (field.empty() || field.size() > 4)
+		return false;
+	uint16 value = 0;
+	for (size_t i = 0; i < field.size(); ++i)
+	{
+		if (field[i] < '0' || field[i] > '9')
+			return false;
+		value = value * 10 + (uint16)(field[i] - '0');
+	}
+	if (value > max)
+		return false;
+	out = value;
+	return true;
+}
+
+uint8 seasonOfRyzomDay(uint32 ryzomDay)
+{
+	// Four seasons of KAI_AMBIENT_SEASON_LENGTH_DAYS days, day 0 is spring.
+	const uint32 cycleDays = KAI_AMBIENT_SEASON_LENGTH_DAYS * (KAI_AMB_SEASON_COUNT - 1);
+	return (uint8)(KAI_AMB_SPRING + (ryzomDay % cycleDays) / KAI_AMBIENT_SEASON_LENGTH_DAYS);
+}
+
 bool parsePool(const string &text, const string &sourceName, SKaiAmbientPool &out, string &error)
 {
 	out = SKaiAmbientPool();
@@ -114,9 +152,9 @@ bool parsePool(const string &text, const string &sourceName, SKaiAmbientPool &ou
 				break;
 			fieldPos = sep + 1;
 		}
-		if (fields.size() != 3)
+		if (fields.size() < 3)
 		{
-			error = lineError(sourceName, lineNumber, "expected 3 fields 'activity;phraseId;mode'");
+			error = lineError(sourceName, lineNumber, "expected 'activity;phraseId;mode' and optional condition tokens");
 			return false;
 		}
 
@@ -153,6 +191,112 @@ bool parsePool(const string &text, const string &sourceName, SKaiAmbientPool &ou
 		entry.Activity = activity;
 		entry.PhraseId = fields[1];
 		entry.Mode = mode;
+		entry.WinStart = 0;
+		entry.WinEnd = KAI_SCHEDULE::KAI_MINUTES_PER_DAY;
+		entry.DayType = KAI_SCHEDULE::KAI_DAY_ANY;
+		entry.Season = KAI_AMB_SEASON_ANY;
+		entry.Priority = 0;
+
+		// Optional condition tokens after the mode.
+		bool seenRole = false;
+		bool seenWin = false;
+		bool seenDay = false;
+		bool seenSeason = false;
+		bool seenPrio = false;
+		for (size_t f = 3; f < fields.size(); ++f)
+		{
+			const string &token = fields[f];
+			const size_t eq = token.find('=');
+			if (eq == string::npos)
+			{
+				error = lineError(sourceName, lineNumber, "condition token needs key=value ('" + token + "')");
+				return false;
+			}
+			const string key = token.substr(0, eq);
+			const string value = token.substr(eq + 1);
+			if (key == "role")
+			{
+				if (seenRole || !validRoleName(value))
+				{
+					error = lineError(sourceName, lineNumber, "invalid or repeated role '" + value + "'");
+					return false;
+				}
+				entry.Role = value;
+				seenRole = true;
+			}
+			else if (key == "win")
+			{
+				const size_t dash = value.find('-');
+				uint16 start;
+				uint16 end;
+				if (seenWin || dash == string::npos || !parseMinuteField(value.substr(0, dash), start, KAI_SCHEDULE::KAI_MINUTES_PER_DAY - 1) || !parseMinuteField(value.substr(dash + 1), end, KAI_SCHEDULE::KAI_MINUTES_PER_DAY) || start >= end)
+				{
+					error = lineError(sourceName, lineNumber, "invalid or repeated win '<start>-<end>' (0..1439, start < end)");
+					return false;
+				}
+				entry.WinStart = start;
+				entry.WinEnd = end;
+				seenWin = true;
+			}
+			else if (key == "day")
+			{
+				if (seenDay)
+				{
+					error = lineError(sourceName, lineNumber, "repeated day token");
+					return false;
+				}
+				if (value == "any")
+					entry.DayType = KAI_SCHEDULE::KAI_DAY_ANY;
+				else if (value == "workday")
+					entry.DayType = KAI_SCHEDULE::KAI_DAY_WORKDAY;
+				else if (value == "festival")
+					entry.DayType = KAI_SCHEDULE::KAI_DAY_FESTIVAL;
+				else
+				{
+					error = lineError(sourceName, lineNumber, "invalid day '" + value + "' (expected any|workday|festival)");
+					return false;
+				}
+				seenDay = true;
+			}
+			else if (key == "season")
+			{
+				if (seenSeason)
+				{
+					error = lineError(sourceName, lineNumber, "repeated season token");
+					return false;
+				}
+				if (value == "any")
+					entry.Season = KAI_AMB_SEASON_ANY;
+				else if (value == "spring")
+					entry.Season = KAI_AMB_SPRING;
+				else if (value == "summer")
+					entry.Season = KAI_AMB_SUMMER;
+				else if (value == "autumn")
+					entry.Season = KAI_AMB_AUTUMN;
+				else if (value == "winter")
+					entry.Season = KAI_AMB_WINTER;
+				else
+				{
+					error = lineError(sourceName, lineNumber, "invalid season '" + value + "' (expected any|spring|summer|autumn|winter)");
+					return false;
+				}
+				seenSeason = true;
+			}
+			else if (key == "prio")
+			{
+				if (seenPrio || !parseMinuteField(value, entry.Priority, KAI_AMBIENT_MAX_PRIORITY))
+				{
+					error = lineError(sourceName, lineNumber, "invalid or repeated prio '0..100'");
+					return false;
+				}
+				seenPrio = true;
+			}
+			else
+			{
+				error = lineError(sourceName, lineNumber, "unknown condition token '" + key + "'");
+				return false;
+			}
+		}
 		out.Entries[activity].push_back(entry);
 	}
 
@@ -180,6 +324,43 @@ bool loadPoolFile(const string &path, SKaiAmbientPool &out, string &error)
 	fclose(fp);
 
 	return parsePool(text, path, out, error);
+}
+
+const SAmbientEntry *pickEntry(const SKaiAmbientPool &pool, uint8 activity, const SKaiAmbientContext &context, const std::string *lastPhraseId, uint32 randValue)
+{
+	const vector<SAmbientEntry> &entries = pool.entries(activity);
+	const SAmbientEntry *best = NULL;
+	size_t bestCount = 0;
+	uint8 bestPriority = 0;
+	for (size_t i = 0; i < entries.size(); ++i)
+	{
+		const SAmbientEntry &entry = entries[i];
+		if (!entry.Role.empty() && entry.Role != context.Role)
+			continue;
+		if (context.MinuteOfDay < entry.WinStart || context.MinuteOfDay >= entry.WinEnd)
+			continue;
+		if (entry.DayType != KAI_SCHEDULE::KAI_DAY_ANY && (entry.DayType & context.DayType) == 0)
+			continue;
+		if (entry.Season != KAI_AMB_SEASON_ANY && entry.Season != context.Season)
+			continue;
+		if (lastPhraseId != NULL && entry.PhraseId == *lastPhraseId)
+			continue;
+		if (best == NULL || entry.Priority > bestPriority)
+		{
+			best = &entry;
+			bestCount = 1;
+			bestPriority = entry.Priority;
+			continue;
+		}
+		if (entry.Priority == bestPriority)
+		{
+			// Pick uniformly inside the highest tier (reservoir sampling).
+			++bestCount;
+			if (randValue % bestCount == 0)
+				best = &entry;
+		}
+	}
+	return best;
 }
 
 // The pool is read once from KaiAmbientFile and shared by all instances.
@@ -214,17 +395,20 @@ bool CKaiAmbient::enabled() const
 	return pool().entryCount() > 0;
 }
 
-void CKaiAmbient::attachNpc(uint32 alias, const KAI_SCHEDULE::SKaiSchedule *schedule)
+void CKaiAmbient::attachNpc(uint32 alias, const KAI_SCHEDULE::SKaiSchedule *schedule, const string &role)
 {
 	SNpc npc;
 	npc.Alias = alias;
 	npc.Schedule = schedule;
+	npc.Role = role;
 	_Npcs[alias] = npc;
 }
 
 void CKaiAmbient::detachNpc(uint32 alias)
 {
 	_Npcs.erase(alias);
+	_LastChatterTick.erase(alias);
+	_LastPhrase.erase(alias);
 }
 
 void CKaiAmbient::update(CAIInstance &instance, uint64 nowRyzomTick)
@@ -240,6 +424,7 @@ void CKaiAmbient::update(CAIInstance &instance, uint64 nowRyzomTick)
 	const uint32 ryzomDay = KAI_SCHEDULE::ryzomDayOfTick(nowRyzomTick);
 	const uint16 minuteOfDay = KAI_SCHEDULE::ryzomMinuteOfTick(nowRyzomTick);
 	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(ryzomDay);
+	const uint8 season = seasonOfRyzomDay(ryzomDay);
 
 	// Pick an NPC at random, walk on when its slot has no pool entries.
 	const size_t count = _Npcs.size();
@@ -251,13 +436,16 @@ void CKaiAmbient::update(CAIInstance &instance, uint64 nowRyzomTick)
 		for (size_t i = 0; i < index; ++i)
 			++it;
 		index = (index + 1) % count;
-		if (chatterFor(it->second, instance, ryzomDay, minuteOfDay, dayType))
+		if (chatterFor(it->second, instance, ryzomDay, minuteOfDay, dayType, season, nowRyzomTick))
 			return;
 	}
 }
 
-bool CKaiAmbient::chatterFor(const SNpc &npc, CAIInstance &instance, uint32 ryzomDay, uint16 minuteOfDay, uint8 dayType)
+bool CKaiAmbient::chatterFor(const SNpc &npc, CAIInstance &instance, uint32 ryzomDay, uint16 minuteOfDay, uint8 dayType, uint8 season, uint64 nowRyzomTick)
 {
+	std::map<uint32, uint64>::const_iterator last = _LastChatterTick.find(npc.Alias);
+	if (last != _LastChatterTick.end() && nowRyzomTick - last->second < KAI_AMBIENT_NPC_COOLDOWN_TICKS)
+		return false;
 	size_t rowIndex;
 	if (!KAI_SCHEDULE::findSlotRow(*npc.Schedule, minuteOfDay, dayType, rowIndex))
 		return false; // gap
@@ -283,7 +471,19 @@ bool CKaiAmbient::chatterFor(const SNpc &npc, CAIInstance &instance, uint32 ryzo
 	if (spawn == NULL || !spawn->isAlive())
 		return false;
 
-	const SAmbientEntry &entry = entries[CAIS::rand32((uint32)entries.size())];
+	// Conditions, priority and last-line memory.
+	SKaiAmbientContext context;
+	context.MinuteOfDay = minuteOfDay;
+	context.DayType = dayType;
+	context.Season = season;
+	context.Role = npc.Role;
+	const std::map<uint32, std::string>::const_iterator lastPhrase = _LastPhrase.find(npc.Alias);
+	const SAmbientEntry *picked = pickEntry(pool(), row.Activity, context, lastPhrase == _LastPhrase.end() ? NULL : &lastPhrase->second, CAIS::rand32((uint32)entries.size()));
+	if (picked == NULL)
+		return false;
+	const SAmbientEntry &entry = *picked;
+	_LastChatterTick[npc.Alias] = nowRyzomTick;
+	_LastPhrase[npc.Alias] = entry.PhraseId;
 	if (entry.Mode == KAI_AMB_EMOTE)
 	{
 		STRING_MANAGER::sendCustomEmoteTextToClientAudience(spawn->dataSetRow(),

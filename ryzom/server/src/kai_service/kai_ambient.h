@@ -47,6 +47,22 @@
  *                say/shout: bot chat line in the say or shout channel,
  *                emot: custom emote text in the audience of the bot.
  *
+ *   Optional NPC-88 condition tokens after the mode (any order, at most
+ *   one of each; a row without them is unconditional, priority 0):
+ *
+ *         role=<name>   only NPCs whose role matches ([a-z0-9_], max 32)
+ *         win=<a>-<b>   only minutes a..b-1 of the Ryzom day (0..1439,
+ *                       a < b; no wrap over midnight)
+ *         day=<d>       any | workday | festival (see KAI_SCHEDULE)
+ *         season=<s>    spring | summer | autumn | winter
+ *         prio=<0..100> priority; higher wins. When several entries match,
+ *                       the highest priority tier is chosen; inside a tier
+ *                       the caller's random value picks the entry.
+ *
+ * Season convention: KAI has no weather source (weather lives in EGS), so
+ * the season comes from the Ryzom day number: KAI_AMBIENT_SEASON_LENGTH_DAYS
+ * days per season, day 0 is spring. The integrator only passes the day.
+ *
  * Example
  * -------
  *
@@ -54,21 +70,40 @@
  *     work;NPC_AMB_WORK_FORGE;say
  *     work;NPC_AMB_WORK_FORGE_EMOTE;emot
  *     wander;NPC_AMB_WANDER_0;say
+ *     # merchant bark in the market window, louder on festival days
+ *     chat;NPC_AMB_MARKET_OPEN;say;role=merchant;win=480-720;season=summer;prio=10
+ *     chat;NPC_AMB_MARKET_FESTIVAL;shout;role=merchant;day=festival;prio=20
  *
  * Validation (loader rejects the whole file, error names file and line):
  *   - at least one row
  *   - activity, phrase identifier and mode are valid
+ *   - condition tokens are well formed and in range
  *
  * Rate: one chatter per instance every KAI_AMBIENT_MIN_INTERVAL_TICKS..
- * KAI_AMBIENT_MAX_INTERVAL_TICKS ticks (30..120 s at 10 ticks/s), NPC and
- * entry picked at random. One CAITimer in the manager, none per group, so
- * the timer budget of a group (4) stays unchanged.
+ * KAI_AMBIENT_MAX_INTERVAL_TICKS ticks (30..120 s at 10 ticks/s), NPC picked
+ * at random. Per NPC: no second chatter before
+ * KAI_AMBIENT_NPC_COOLDOWN_TICKS, and the entry just said is not repeated
+ * (last-line memory; if it is the only match the NPC stays silent this
+ * fire). One CAITimer in the manager, none per group, so the timer budget
+ * of a group (4) stays unchanged.
  */
+
+class CAIInstance;
 
 namespace KAI_AMBIENT {
 /// Chatter interval bounds in ticks (10 ticks/s: 30..120 s).
 const uint32 KAI_AMBIENT_MIN_INTERVAL_TICKS = 300;
 const uint32 KAI_AMBIENT_MAX_INTERVAL_TICKS = 1200;
+
+/// Per-NPC gap between two chatter fires (10 ticks/s: 60 s).
+const uint32 KAI_AMBIENT_NPC_COOLDOWN_TICKS = 600;
+
+/// Highest row priority value.
+const uint8 KAI_AMBIENT_MAX_PRIORITY = 100;
+
+/// Season of a Ryzom day (no weather source in KAI): season length in days,
+/// day 0 is spring.
+const uint32 KAI_AMBIENT_SEASON_LENGTH_DAYS = 90;
 
 /// Delivery mode of a pool entry.
 enum EKaiAmbientMode : uint8
@@ -79,12 +114,32 @@ enum EKaiAmbientMode : uint8
 	KAI_AMB_MODE_COUNT
 };
 
-/// One pool entry.
+/// Season filter values; KAI_AMB_SEASON_ANY matches every day.
+enum EKaiAmbientSeason : uint8
+{
+	KAI_AMB_SEASON_ANY = 0,
+	KAI_AMB_SPRING,
+	KAI_AMB_SUMMER,
+	KAI_AMB_AUTUMN,
+	KAI_AMB_WINTER,
+	KAI_AMB_SEASON_COUNT
+};
+
+/// Season of a Ryzom day (KAI_AMB_SPRING..KAI_AMB_WINTER).
+uint8 seasonOfRyzomDay(uint32 ryzomDay);
+
+/// One pool entry. Conditions without a token always match.
 struct SAmbientEntry
 {
 	uint8 Activity; // KAI_SCHEDULE::EKaiActivity
 	std::string PhraseId;
 	uint8 Mode; // EKaiAmbientMode
+	std::string Role;       // empty = any role
+	uint16 WinStart;        // minute of day, inclusive
+	uint16 WinEnd;          // minute of day, exclusive (1440 = open)
+	uint8 DayType;          // KAI_SCHEDULE day mask, KAI_DAY_ANY = always
+	uint8 Season;           // EKaiAmbientSeason
+	uint8 Priority;         // 0..KAI_AMBIENT_MAX_PRIORITY
 };
 
 /// Phrase pool keyed by routine activity.
@@ -95,6 +150,21 @@ struct SKaiAmbientPool
 	size_t entryCount() const;
 	const std::vector<SAmbientEntry> &entries(uint8 activity) const;
 };
+
+/// Context one chatter fire is evaluated against.
+struct SKaiAmbientContext
+{
+	uint16 MinuteOfDay;
+	uint8 DayType;   // KAI_SCHEDULE::KAI_DAY_WORKDAY or KAI_DAY_FESTIVAL
+	uint8 Season;    // seasonOfRyzomDay result
+	std::string Role; // role of the NPC, empty = no role
+};
+
+/// Pick the entry to say for one NPC: matching conditions only, highest
+/// priority tier, `randValue` picks inside the tier. `lastPhraseId` (the
+/// line this NPC said last) is never repeated; NULL when nothing else
+/// matches.
+const SAmbientEntry *pickEntry(const SKaiAmbientPool &pool, uint8 activity, const SKaiAmbientContext &context, const std::string *lastPhraseId, uint32 randValue);
 
 /// Parse and validate the pool text. On failure `error` holds
 /// "<source>:<line>: <message>" (or "line <line>: <message>" without source).
@@ -114,8 +184,9 @@ public:
 	bool enabled() const;
 
 	/// Register or replace an NPC with its compiled schedule (the
-	/// schedule must stay alive while registered).
-	void attachNpc(uint32 alias, const KAI_SCHEDULE::SKaiSchedule *schedule);
+	/// schedule must stay alive while registered) and its role name
+	/// (empty = no role, only unconditional rows match).
+	void attachNpc(uint32 alias, const KAI_SCHEDULE::SKaiSchedule *schedule, const std::string &role = "");
 	/// Remove an NPC (despawn).
 	void detachNpc(uint32 alias);
 	size_t registeredCount() const { return _Npcs.size(); }
@@ -125,24 +196,29 @@ public:
 	/// routine activity from the clock, skips gaps, sleep and activities
 	/// without pool entries, then sends the entry through the bot's chat
 	/// or emote channel. `nowRyzomTick` is the absolute Ryzom clock tick.
-	void update(class CAIInstance &instance, uint64 nowRyzomTick);
+	void update(CAIInstance &instance, uint64 nowRyzomTick);
 
 private:
 	struct SNpc
 	{
 		uint32 Alias;
 		const KAI_SCHEDULE::SKaiSchedule *Schedule;
+		std::string Role;
 	};
 
 	std::map<uint32, SNpc> _Npcs;
 	CAITimer _Timer;
+
+	// Last chatter tick and last phrase per NPC (cooldown, last-line memory).
+	std::map<uint32, uint64> _LastChatterTick;
+	std::map<uint32, std::string> _LastPhrase;
 
 	/// The pool read once from KaiAmbientFile, shared by all instances.
 	const SKaiAmbientPool &pool() const;
 
 	// Fire one entry for a spawned NPC. Returns true when something was
 	// sent.
-	bool chatterFor(const SNpc &npc, class CAIInstance &instance, uint32 ryzomDay, uint16 minuteOfDay, uint8 dayType);
+	bool chatterFor(const SNpc &npc, CAIInstance &instance, uint32 ryzomDay, uint16 minuteOfDay, uint8 dayType, uint8 season, uint64 nowRyzomTick);
 };
 }
 
