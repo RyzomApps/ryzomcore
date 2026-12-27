@@ -20,6 +20,7 @@
 #include "nel/gui/interface_group.h"
 #include "nel/gui/view_renderer.h"
 #include "nel/gui/widget_manager.h"
+#include "nel/misc/geom_ext.h"
 #include "nel/misc/xml_auto_ptr.h"
 
 using namespace NLMISC;
@@ -64,7 +65,7 @@ const float EdgeWidth = 1.0f;
 
 // One design point in the rect of the view. The rect is the silhouette: the design shape is
 // stretched over it, x mirrored on request. CVector because the renderer triangles carry one
-// (drawUnclippedTriangles uses x and y as the screen position, z stays 0).
+// (the quad draw path projects x and y from UI screen space into the world-space pass).
 CVector rectPoint(float x, float y, bool mirror, sint32 rx, sint32 ry, sint32 rw, sint32 rh)
 {
 	float nx = x / DesignWidth;
@@ -110,6 +111,29 @@ void addInsetFan(std::vector<CTriangle> &tris, const CVector *pts, uint numPts, 
 
 const uint NumBodyPts = sizeof(DesignBody) / sizeof(DesignBody[0]);
 const uint NumTailPts = sizeof(DesignTail) / sizeof(DesignTail[0]);
+
+// The renderer's unclipped triangle path stays in screen space, while bitmaps and quads go
+// through the world-space pass of in-scene groups. Send every silhouette triangle as a
+// degenerate quad (V3 repeats V2) with the blank texture centre, so the marker is transformed
+// by the same drawQuad path as the rest of the in-scene panel.
+void drawTriangles(CViewRenderer &rVR, sint32 layer, const std::vector<CTriangle> &tris, const CRGBA &col)
+{
+	const sint32 blankTexture = rVR.getBlankTextureId();
+	const CUV blankUV(0.5f, 0.5f);
+	for (std::vector<CTriangle>::size_type i = 0; i < tris.size(); ++i)
+	{
+		CQuadUV quad;
+		quad.V0 = tris[i].V0;
+		quad.V1 = tris[i].V1;
+		quad.V2 = tris[i].V2;
+		quad.V3 = tris[i].V2;
+		quad.Uv0 = blankUV;
+		quad.Uv1 = blankUV;
+		quad.Uv2 = blankUV;
+		quad.Uv3 = blankUV;
+		rVR.drawQuad(layer, quad, blankTexture, col, false);
+	}
+}
 
 } // namespace
 
@@ -207,8 +231,8 @@ void CFishingFishView::draw()
 	CViewRenderer &rVR = *CViewRenderer::getInstance();
 
 	// the parent group already clipped the window away completely, or the marker left the clip
-	// window: nothing to draw. The marker always stays inside its group rect, so a partial clip
-	// cannot cut it and the triangles go through unclipped.
+	// window: nothing to draw. The marker always stays inside its group rect, so no triangle
+	// needs clipping; drawQuad still applies the in-scene world-space transformation.
 	sint32 cx, cy, cw, ch;
 	rVR.getClipWindow(cx, cy, cw, ch);
 	if (rVR.isClipWindowEmpty())
@@ -233,7 +257,7 @@ void CFishingFishView::draw()
 		outlineCol.A = (uint8)(((sint32)outlineCol.A * globalAlpha) >> 8);
 	}
 
-	rVR.drawUnclippedTriangles(_RenderLayer, _OutlineTris, outlineCol);
-	rVR.drawUnclippedTriangles(_RenderLayer, _FillTris, fillCol);
-	rVR.drawUnclippedTriangles(_RenderLayer, _EyeTris, outlineCol);
+	drawTriangles(rVR, _RenderLayer, _OutlineTris, outlineCol);
+	drawTriangles(rVR, _RenderLayer, _FillTris, fillCol);
+	drawTriangles(rVR, _RenderLayer, _EyeTris, outlineCol);
 }
