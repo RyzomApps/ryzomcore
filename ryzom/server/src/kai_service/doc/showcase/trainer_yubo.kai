@@ -1,0 +1,25 @@
+# trainer_yubo.kai
+# NPC-74 showcase: a trainer anchored to its post under the giver role rules
+# (NPC-48): the routine holds only `work` rows at the post, the NPC never
+# wanders, and the rare short break stays inside one work row (KAI_ROLES).
+# Load it after the primitive holding the group has been spawned:
+#   kaiLoadScript <aiInstanceNumber> <groupName> trainer_yubo.kai
+# The post waypoint comes from the KaiWaypointsFile table (the sample table
+# kai_waypoints_sample.txt in this folder must hold the real coords).
+
+npc trainer_yubo
+  role    trainer
+  post    wp_post
+  sheet   yubo_trainer
+
+routine
+  06:00-24:00   work  wp_post  -
+
+on player_target_npc
+  eid = getCurrentPlayerEid()
+  fame = getPlayerStat(eid, "Fame")
+  if fame >= 20:  say "Fine work you are doing."
+  else:           emote "smile"
+
+fn on_task_done(tasks)
+  if tasks >= 3:  emote "appreciate"

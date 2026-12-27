@@ -1129,6 +1129,132 @@ on start_of_state
 	EXPECT_NE(string::npos, found->Message.find("overlaps")) << found->Message;
 }
 
+// NPC-74 showcase: the shipped doc/showcase/trainer_yubo.kai (byte-identical
+// source below) compiles clean, and the anchored giver role rules (NPC-48)
+// reject every routine that breaks them.
+namespace
+{
+	const char *const ShowcaseTrainerScript = R"KAI(# trainer_yubo.kai
+# NPC-74 showcase: a trainer anchored to its post under the giver role rules
+# (NPC-48): the routine holds only `work` rows at the post, the NPC never
+# wanders, and the rare short break stays inside one work row (KAI_ROLES).
+# Load it after the primitive holding the group has been spawned:
+#   kaiLoadScript <aiInstanceNumber> <groupName> trainer_yubo.kai
+# The post waypoint comes from the KaiWaypointsFile table (the sample table
+# kai_waypoints_sample.txt in this folder must hold the real coords).
+
+npc trainer_yubo
+  role    trainer
+  post    wp_post
+  sheet   yubo_trainer
+
+routine
+  06:00-24:00   work  wp_post  -
+
+on player_target_npc
+  eid = getCurrentPlayerEid()
+  fame = getPlayerStat(eid, "Fame")
+  if fame >= 20:  say "Fine work you are doing."
+  else:           emote "smile"
+
+fn on_task_done(tasks)
+  if tasks >= 3:  emote "appreciate"
+)KAI";
+}
+
+TEST(KaiScriptShowcase, TrainerAnchorCompilesUnderAnchoredRoleRules)
+{
+	const SKaiCompileResult compiled = compileScript(ShowcaseTrainerScript, "trainer_yubo.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ("trainer_yubo", compiled.Group.Alias);
+	EXPECT_EQ("trainer", compiled.Group.Role);
+	ASSERT_TRUE(compiled.Group.HasPost);
+	EXPECT_EQ("wp_post", compiled.Group.Post);
+	ASSERT_TRUE(compiled.Group.HasSheet);
+	EXPECT_EQ("yubo_trainer", compiled.Group.Sheet);
+
+	ASSERT_TRUE(compiled.Group.HasRoutine);
+	ASSERT_EQ(1u, compiled.Group.Schedule.Rows.size());
+	const SKaiSlotRow &row = compiled.Group.Schedule.Rows[0];
+	EXPECT_EQ(360u, (unsigned)row.From);   // 06:00
+	EXPECT_EQ(1440u, (unsigned)row.To);    // 24:00
+	EXPECT_EQ((int)KAI_ACT_WORK, (int)row.Activity);
+	EXPECT_EQ("wp_post", compiled.Group.Schedule.waypointName(row.Waypoint));
+
+	// The `fn` is a registered function, not an event handler.
+	ASSERT_EQ(1u, compiled.Group.Handlers.size());
+	EXPECT_EQ("player_target_npc", compiled.Group.Handlers[0].Event);
+
+	// Compiling the same file twice yields an identical dump (hot reload
+	// rebinds at the state boundary against this equality).
+	const SKaiCompileResult again = compileScript(ShowcaseTrainerScript, "trainer_yubo.kai");
+	ASSERT_TRUE(again.ok()) << compileDiagnosticText(again);
+	EXPECT_EQ(dumpCompiledGroup(compiled.Group), dumpCompiledGroup(again.Group));
+}
+
+TEST(KaiScriptShowcase, AnchorRulesRejectWanderRowAtAnotherWaypoint)
+{
+	string bad(ShowcaseTrainerScript);
+	const size_t rowStart = bad.find("  06:00-24:00   work  wp_post  -");
+	ASSERT_TRUE(rowStart != string::npos);
+	const size_t lineEnd = bad.find('\n', rowStart);
+	ASSERT_TRUE(lineEnd != string::npos);
+	// Split the slot so the wander row is its own non-overlapping slot.
+	bad.replace(rowStart, lineEnd - rowStart,
+		"  06:00-12:00   work  wp_post  -\n  12:00-13:00   wander  wp_market  -");
+
+	const SKaiCompileResult compiled = compileScript(bad, "trainer_yubo.kai");
+	ASSERT_FALSE(compiled.ok());
+	const SDiagnostic *found = 0;
+	for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
+	{
+		if (compiled.Diagnostics[i].Line == 17)
+			found = &compiled.Diagnostics[i];
+	}
+	ASSERT_NE((const SDiagnostic *)0, found) << compileDiagnosticText(compiled);
+	EXPECT_NE(string::npos, found->Message.find("may only work at 'wp_post'")) << found->Message;
+	EXPECT_NE(string::npos, found->Message.find("wander")) << found->Message;
+}
+
+TEST(KaiScriptShowcase, AnchorRulesRejectWorkAtAnotherWaypoint)
+{
+	string bad(ShowcaseTrainerScript);
+	const size_t rowStart = bad.find("  06:00-24:00   work  wp_post  -");
+	ASSERT_TRUE(rowStart != string::npos);
+	bad.replace(rowStart + 22, 7, "wp_market");
+
+	const SKaiCompileResult compiled = compileScript(bad, "trainer_yubo.kai");
+	ASSERT_FALSE(compiled.ok());
+	const SDiagnostic *found = 0;
+	for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
+	{
+		if (compiled.Diagnostics[i].Line == 16)
+			found = &compiled.Diagnostics[i];
+	}
+	ASSERT_NE((const SDiagnostic *)0, found) << compileDiagnosticText(compiled);
+	EXPECT_NE(string::npos, found->Message.find("must work at post 'wp_post'")) << found->Message;
+}
+
+TEST(KaiScriptShowcase, AnchorRulesRequireAPost)
+{
+	string bad(ShowcaseTrainerScript);
+	const size_t postStart = bad.find("  post    wp_post");
+	ASSERT_TRUE(postStart != string::npos);
+	const size_t lineEnd = bad.find('\n', postStart);
+	ASSERT_TRUE(lineEnd != string::npos);
+	bad.erase(postStart, lineEnd - postStart + 1);
+
+	const SKaiCompileResult compiled = compileScript(bad, "trainer_yubo.kai");
+	ASSERT_FALSE(compiled.ok());
+	bool found = false;
+	for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
+	{
+		if (compiled.Diagnostics[i].Message.find("requires a post") != string::npos)
+			found = true;
+	}
+	EXPECT_TRUE(found) << compileDiagnosticText(compiled);
+}
+
 TEST(KaiScriptSemantic, ChecksListsAndControlFlow)
 {
 	const char *validSource = R"KAI(npc a

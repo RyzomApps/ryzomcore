@@ -1,0 +1,7 @@
+# kai_waypoints_sample.txt - sample KaiWaypointsFile table for the
+# trainer_yubo.kai showcase (NPC-74). One waypoint per line: name;x;y
+# (world metres, same units as the primitive CPrimPoint points).
+# Replace the placeholder coords with the real post position of the shard
+# and point the CVar kai.KaiWaypointsFile at this file before loading the
+# script with kaiLoadScript.
+wp_post;1000.0;1000.0
