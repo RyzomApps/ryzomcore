@@ -48,10 +48,10 @@ struct CSlowHandler : public IKaiBudgetHandler
 
 	virtual bool processEntry(const TKaiBudgetEntry &)
 	{
-		const sint64 start = CPerformanceCounter::getPerformanceTime();
+		const sint64 start = CTime::getPerformanceTime();
 		for (;;)
 		{
-			const double elapsedMs = CPerformanceCounter::ticksToSecond(CPerformanceCounter::getPerformanceTime() - start) * 1000.0;
+			const double elapsedMs = CTime::ticksToSecond(CTime::getPerformanceTime() - start) * 1000.0;
 			if (elapsedMs >= (double)SpinMs)
 				break;
 		}

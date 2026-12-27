@@ -39,7 +39,7 @@
 // kai_stat CVars, mirror values written by CKaiStat::countersEnd() unless
 // noted. LogKaiStatsPeriod is the only runtime-settable one.
 extern NLMISC::CVariable<uint32> StatKaiTickDurationMs;      // duration of the last AI tick
-extern NLMISC::CVariable<uint32> StatKaiTickDurationTicks;   // same, raw CPerformanceCounter ticks
+extern NLMISC::CVariable<uint32> StatKaiTickDurationTicks;   // same, raw CTime ticks
 extern NLMISC::CVariable<uint32> StatKaiInstanceUpdates;     // CAIInstance::update() calls this tick
 extern NLMISC::CVariable<uint32> StatKaiRoutineSlotChecks;   // schedule runner wake-up compares
 extern NLMISC::CVariable<uint32> StatKaiRoutineTransitions;  // routine slot transitions fired

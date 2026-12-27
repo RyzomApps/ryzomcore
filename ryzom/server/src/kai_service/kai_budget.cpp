@@ -23,8 +23,11 @@ using namespace std;
 using namespace NLMISC;
 
 // kai_budget CVars
+namespace NLMISC
+{
 CVariable<uint32> KaiBudgetQueueSize("kai_budget", "KaiBudgetQueueSize", "KAI: entry pool size of the tick budget queue", 4096, 1, false);
 CVariable<uint32> KaiBudgetMicroseconds("kai_budget", "KaiBudgetMicroseconds", "KAI: microsecond budget for draining the tick budget queue per tick", 2000, 0, false);
+}
 
 CKaiBudgetQueue::CKaiBudgetQueue()
 	: _Seq(0)
@@ -101,7 +104,7 @@ uint32 CKaiBudgetQueue::runBudget(uint32 budgetMicroseconds, IKaiBudgetHandler &
 	if (budgetMicroseconds == 0)
 		budgetMicroseconds = KaiBudgetMicroseconds.get();
 
-	const TTicks start = CPerformanceCounter::getPerformanceTime();
+	const TTicks start = CTime::getPerformanceTime();
 	uint32 taken = 0;
 	bool progressed = true;
 	while (_Pending != 0 && progressed)
@@ -134,8 +137,8 @@ uint32 CKaiBudgetQueue::runBudget(uint32 budgetMicroseconds, IKaiBudgetHandler &
 			freeEntry(index);
 
 			// Budget check after every entry.
-			const TTicks now = CPerformanceCounter::getPerformanceTime();
-			const uint64 elapsedUs = (uint64)(CPerformanceCounter::ticksToSecond(now - start) * 1000000.0);
+			const TTicks now = CTime::getPerformanceTime();
+			const uint64 elapsedUs = (uint64)(CTime::ticksToSecond(now - start) * 1000000.0);
 			if (elapsedUs >= budgetMicroseconds)
 				return taken;
 		}

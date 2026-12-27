@@ -626,6 +626,12 @@ namespace
 			throw SParseError();
 		}
 
+		void fail(const SPosition &pos, const string &message)
+		{
+			addDiagnostic(pos, message);
+			throw SParseError();
+		}
+
 		string describeToken(const SToken &token) const
 		{
 			if (token.Kind == ETokenKind::Newline)

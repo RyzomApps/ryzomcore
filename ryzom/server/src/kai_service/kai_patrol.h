@@ -134,7 +134,7 @@ namespace KAI_PATROL
 
 		/// Remove an NPC; releases a held marker into grace when spots and
 		/// nowTick are given (despawn). Heap entries are invalidated lazily.
-		void unregisterNpc(uint32 alias, uint64 nowTick = 0, KAI_FREEPOINT::CKaiFreepoints *spots = NULL, uint32 graceTicks = KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
+		void unregisterNpc(uint32 alias, uint64 nowTick = 0, KAI_FREEPOINT::CKaiFreepoints *spots = NULL, uint32 graceTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
 
 		bool isRegistered(uint32 alias) const;
 		size_t registeredCount() const { return _Npcs.size(); }
@@ -152,7 +152,7 @@ namespace KAI_PATROL
 		/// Combat/dialogue interrupts the patrol: releases the held marker
 		/// into retention grace, pending dwell and retries are dropped; the
 		/// callback fires with INTERRUPTED.
-		void interrupt(uint32 alias, uint64 nowTick, KAI_FREEPOINT::CKaiFreepoints *spots, uint32 graceTicks = KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
+		void interrupt(uint32 alias, uint64 nowTick, KAI_FREEPOINT::CKaiFreepoints *spots, uint32 graceTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
 
 		/// Resume the patrol: walks to the current point again (callback
 		/// TRAVEL). The NPC does not rewalk a finished leg; the movement layer

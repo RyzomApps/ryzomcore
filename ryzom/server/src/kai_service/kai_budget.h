@@ -81,7 +81,7 @@ public:
 	// Returns false when the pool is full (entry dropped, Dropped counter).
 	bool enqueue(uint32 instance, TKaiBudgetTask task, uint32 paramA = 0, uint32 paramB = 0);
 
-	// Drain with a microsecond budget measured with CPerformanceCounter.
+	// Drain with a microsecond budget measured with CTime.
 	// Round robin over instance keys in ascending order, oldest entry of
 	// each queue per round, until the queue is empty or the budget is spent.
 	// budgetMicroseconds 0 falls back to KaiBudgetMicroseconds.

@@ -136,7 +136,7 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 				break;
 			}
 			uint64 waypoint = 0;
-			if (!parseUInt(fields[1]) || waypoint > (uint64)0xFFFF)
+			if (!parseUInt(fields[1], waypoint) || waypoint > (uint64)0xFFFF)
 			{
 				error = file + ":" + toString(lineNumber) + ": waypointId must be 0..65535";
 				ok = false;
@@ -160,7 +160,7 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 				break;
 			}
 			uint64 alias = 0;
-			if (!parseUInt(fields[1]))
+			if (!parseUInt(fields[1], alias))
 			{
 				error = file + ":" + toString(lineNumber) + ": alias must be a number";
 				ok = false;
@@ -300,10 +300,10 @@ bool CKaiScenes::startScene(uint32 sceneId, uint32 cellId, KAI_FREEPOINT::CKaiFr
 		std::vector<bool> fresh;
 		for (size_t i = 0; i < def.Participants.size(); ++i)
 		{
-			const EKaiClaimResult result = spots->claim(cellId, def.Points[i], def.Participants[i], nowTick, leaseTicks);
+			const KAI_FREEPOINT::EKaiClaimResult result = spots->claim(cellId, def.Points[i], def.Participants[i], nowTick, leaseTicks);
 			// A participant already holding its point (routine slot) renews
 			// the lease instead of taking it; both count as held for the scene.
-			if (result != KAI_CLAIM_OK && result != KAI_CLAIM_RENEWED)
+			if (result != KAI_FREEPOINT::KAI_CLAIM_OK && result != KAI_FREEPOINT::KAI_CLAIM_RENEWED)
 			{
 				// Roll back the claims made for this start without grace;
 				// leases the participant already held stay untouched.
@@ -314,7 +314,7 @@ bool CKaiScenes::startScene(uint32 sceneId, uint32 cellId, KAI_FREEPOINT::CKaiFr
 				}
 				return false;
 			}
-			fresh.push_back(result == KAI_CLAIM_OK);
+			fresh.push_back(result == KAI_FREEPOINT::KAI_CLAIM_OK);
 			++claimed;
 		}
 	}

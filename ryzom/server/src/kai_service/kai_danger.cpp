@@ -18,8 +18,6 @@
 
 #include "kai_danger.h"
 
-#include "nel/misc/string_utils.h"
-
 using namespace std;
 
 namespace KAI_DANGER

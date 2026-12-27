@@ -28,10 +28,10 @@ using namespace NLMISC;
 // measured tick duration has a known lower bound.
 static void spinAtLeastMs(uint32 ms)
 {
-	const sint64 start = CPerformanceCounter::getPerformanceTime();
+	const sint64 start = CTime::getPerformanceTime();
 	for (;;)
 	{
-		const double elapsedMs = CPerformanceCounter::ticksToSecond(CPerformanceCounter::getPerformanceTime() - start) * 1000.0;
+		const double elapsedMs = CTime::ticksToSecond(CTime::getPerformanceTime() - start) * 1000.0;
 		if (elapsedMs >= (double)ms)
 			return;
 	}

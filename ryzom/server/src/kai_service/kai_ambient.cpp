@@ -284,11 +284,13 @@ bool parsePool(const string &text, const string &sourceName, SKaiAmbientPool &ou
 			}
 			else if (key == "prio")
 			{
-				if (seenPrio || !parseMinuteField(value, entry.Priority, KAI_AMBIENT_MAX_PRIORITY))
+				uint16 priority = 0;
+				if (seenPrio || !parseMinuteField(value, priority, KAI_AMBIENT_MAX_PRIORITY))
 				{
 					error = lineError(sourceName, lineNumber, "invalid or repeated prio '0..100'");
 					return false;
 				}
+				entry.Priority = (uint8)priority;
 				seenPrio = true;
 			}
 			else

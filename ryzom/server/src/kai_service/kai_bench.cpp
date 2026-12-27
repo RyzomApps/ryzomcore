@@ -52,7 +52,7 @@ using namespace NLMISC;
  * cases assert them. The timing cases are deliberately loose guards: they fail
  * on a tick that became expensive, not on a slow machine.
  *
- * Timing runs on CPerformanceCounter, the same clock the budget queue measures
+ * Timing runs on CTime::getPerformanceTime, the same clock the budget queue measures
  * with. Memory is the process RSS where the platform reports it (Linux, where
  * the shard runs); elsewhere the accounted bytes of the scene containers stand
  * in, and the report says which of the two it printed.
@@ -182,10 +182,10 @@ namespace KAI_BENCH
 
 		virtual bool processEntry(const TKaiBudgetEntry &)
 		{
-			const sint64 begin = CPerformanceCounter::getPerformanceTime();
+			const sint64 begin = CTime::getPerformanceTime();
 			for (;;)
 			{
-				const double us = CPerformanceCounter::ticksToSecond(CPerformanceCounter::getPerformanceTime() - begin) * 1000000.0;
+				const double us = CTime::ticksToSecond(CTime::getPerformanceTime() - begin) * 1000000.0;
 				if (us >= (double)_BurnMicroseconds)
 					break;
 			}
@@ -234,10 +234,10 @@ namespace KAI_BENCH
 			double parseMs = 0.0;
 			for (uint32 t = 0; t < scene.Tables; ++t)
 			{
-				const sint64 begin = CPerformanceCounter::getPerformanceTime();
+				const sint64 begin = CTime::getPerformanceTime();
 				if (!KAI_SCHEDULE::parseTable(tableText(t, slots, slotMinutes), "kai_bench_table", _Tables[t], error))
 					return false;
-				parseMs += CPerformanceCounter::ticksToSecond(CPerformanceCounter::getPerformanceTime() - begin) * 1000.0;
+				parseMs += CTime::ticksToSecond(CTime::getPerformanceTime() - begin) * 1000.0;
 			}
 
 			// freepoints: one cell per table, SpotsPerCell spots in it
@@ -256,7 +256,7 @@ namespace KAI_BENCH
 			// registrations
 			_GroupTable.resize(scene.Groups + 1);
 			_GroupSpot.resize(scene.Groups + 1);
-			const sint64 begin = CPerformanceCounter::getPerformanceTime();
+			const sint64 begin = CTime::getPerformanceTime();
 			for (uint32 alias = 1; alias <= scene.Groups; ++alias)
 			{
 				uint32 t = (alias - 1) / perTable;
@@ -266,7 +266,7 @@ namespace KAI_BENCH
 				_GroupSpot[alias] = ((alias - 1) % scene.SpotsPerCell) + 1;
 				_Runner.registerNpc(alias, &_Tables[t], 0, scene.JitterMinutes, scene.StaggerTicks);
 			}
-			const double registerMs = CPerformanceCounter::ticksToSecond(CPerformanceCounter::getPerformanceTime() - begin) * 1000.0;
+			const double registerMs = CTime::ticksToSecond(CTime::getPerformanceTime() - begin) * 1000.0;
 
 			// scene numbers
 			_Scene = scene;
@@ -329,15 +329,15 @@ namespace KAI_BENCH
 			Report.PeakBudgetPending = 0;
 			Report.PeakTickUs = 0.0;
 
-			const sint64 begin = CPerformanceCounter::getPerformanceTime();
+			const sint64 begin = CTime::getPerformanceTime();
 			for (uint32 i = 1; i <= ticks; ++i)
 			{
 				_Tick = start + i;
 				_TickTransitions = 0;
-				const sint64 tickBegin = CPerformanceCounter::getPerformanceTime();
+				const sint64 tickBegin = CTime::getPerformanceTime();
 				_Runner.update(_Tick, &CKaiBench::onTransition, this);
 				_Budget.runBudget(0, *this); // 0 = KaiBudgetMicroseconds
-				const double tickUs = CPerformanceCounter::ticksToSecond(CPerformanceCounter::getPerformanceTime() - tickBegin) * 1000000.0;
+				const double tickUs = CTime::ticksToSecond(CTime::getPerformanceTime() - tickBegin) * 1000000.0;
 				if (_TickTransitions > 0)
 					++Report.ActiveTicks;
 				if (_TickTransitions > Report.PeakTransitionsPerTick)
@@ -347,7 +347,7 @@ namespace KAI_BENCH
 				if (_Budget.pending() > Report.PeakBudgetPending)
 					Report.PeakBudgetPending = _Budget.pending();
 			}
-			const double runMs = CPerformanceCounter::ticksToSecond(CPerformanceCounter::getPerformanceTime() - begin) * 1000.0;
+			const double runMs = CTime::ticksToSecond(CTime::getPerformanceTime() - begin) * 1000.0;
 
 			Report.RunMs = runMs;
 			Report.MsPerTick = runMs / (double)ticks;
@@ -614,9 +614,9 @@ TEST(KaiBench, BudgetBurstStaysInsideBudget)
 	}
 
 	CKaiBenchBurnHandler handler(burnUs);
-	const sint64 begin = CPerformanceCounter::getPerformanceTime();
+	const sint64 begin = CTime::getPerformanceTime();
 	const uint32 drained = queue.runBudget(budgetUs, handler);
-	const double us = CPerformanceCounter::ticksToSecond(CPerformanceCounter::getPerformanceTime() - begin) * 1000000.0;
+	const double us = CTime::ticksToSecond(CTime::getPerformanceTime() - begin) * 1000000.0;
 
 	printf("budget burst: entries=%u instances=%u burnUs=%u budgetUs=%u drained=%u pending=%u drainUs=%.0f\n",
 		instances * entriesPerInstance, instances, burnUs, budgetUs, drained, queue.pending(), us);

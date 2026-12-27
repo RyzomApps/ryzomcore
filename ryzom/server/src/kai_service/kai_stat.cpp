@@ -34,6 +34,9 @@ CVariable<float> StatKaiWorkUnitsPerInstance("kai_stat", "StatKaiWorkUnitsPerIns
 CVariable<uint32> LogKaiStatsPeriod("kai_stat", "LogKaiStatsPeriod", "KAI: log the cost stats every N ticks. 0: off", 0, 0, true);
 
 // CKaiStat members
+namespace KAI_STAT
+{
+
 sint64 CKaiStat::_TickStartTicks = 0;
 uint32 CKaiStat::_TickDurationTicks = 0;
 uint32 CKaiStat::_TickDurationMs = 0;
@@ -64,7 +67,7 @@ void CKaiStat::countersBegin()
 	_RoutineTransitionCtr = 0;
 	_WorkUnitsThisTick = 0;
 	_WorkUnitsPerInstance = 0.f;
-	_TickStartTicks = CPerformanceCounter::getPerformanceTime();
+	_TickStartTicks = CTime::getPerformanceTime();
 }
 
 void CKaiStat::countersEnd()
@@ -75,8 +78,8 @@ void CKaiStat::countersEnd()
 		? (float)_WorkUnitsThisTick / (float)_InstanceUpdateCtr
 		: 0.f;
 
-	_TickDurationTicks = (uint32)(CPerformanceCounter::getPerformanceTime() - _TickStartTicks);
-	_TickDurationMs = (uint32)(CPerformanceCounter::ticksToSecond((sint64)_TickDurationTicks) * 1000.0 + 0.5);
+	_TickDurationTicks = (uint32)(CTime::getPerformanceTime() - _TickStartTicks);
+	_TickDurationMs = (uint32)(CTime::ticksToSecond((sint64)_TickDurationTicks) * 1000.0 + 0.5);
 
 	StatKaiTickDurationMs = _TickDurationMs;
 	StatKaiTickDurationTicks = _TickDurationTicks;
@@ -96,3 +99,5 @@ void CKaiStat::countersEnd()
 			_InstanceUpdateCtr, _RoutineSlotCheckCtr, _RoutineTransitionCtr, AISStat::GrpTotalUpdCtr);
 	}
 }
+
+} // namespace KAI_STAT

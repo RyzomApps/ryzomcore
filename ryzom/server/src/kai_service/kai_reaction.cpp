@@ -23,7 +23,7 @@ namespace KAI_REACTION
 
 void CKaiReactions::registerNpc(uint32 alias)
 {
-	Snpc npc;
+	SNpc npc;
 	npc.LastHelpTick = 0;
 	_Npcs[alias] = npc;
 }
@@ -50,7 +50,7 @@ uint8 CKaiReactions::fameBand(sint32 fame, bool factionMatched)
 	return band;
 }
 
-CKaiReactions::SKaiReaction CKaiReactions::gate(uint32 alias, EReactionKind kind, uint64 playerId, uint64 nowTick)
+SKaiReaction CKaiReactions::gate(uint32 alias, EReactionKind kind, uint64 playerId, uint64 nowTick)
 {
 	SKaiReaction reaction;
 	reaction.Kind = KAI_REACT_NONE;
@@ -69,7 +69,7 @@ CKaiReactions::SKaiReaction CKaiReactions::gate(uint32 alias, EReactionKind kind
 	return reaction;
 }
 
-CKaiReactions::SKaiReaction CKaiReactions::greet(uint32 alias, uint64 playerId, sint32 fame, bool factionMatched, uint64 nowTick)
+SKaiReaction CKaiReactions::greet(uint32 alias, uint64 playerId, sint32 fame, bool factionMatched, uint64 nowTick)
 {
 	SKaiReaction reaction = gate(alias, KAI_REACT_GREET, playerId, nowTick);
 	if (reaction.Kind == KAI_REACT_NONE)
@@ -78,17 +78,17 @@ CKaiReactions::SKaiReaction CKaiReactions::greet(uint32 alias, uint64 playerId, 
 	return reaction;
 }
 
-CKaiReactions::SKaiReaction CKaiReactions::playerTarget(uint32 alias, uint64 playerId, uint64 nowTick)
+SKaiReaction CKaiReactions::playerTarget(uint32 alias, uint64 playerId, uint64 nowTick)
 {
 	return gate(alias, KAI_REACT_TARGET, playerId, nowTick);
 }
 
-CKaiReactions::SKaiReaction CKaiReactions::playerFollow(uint32 alias, uint64 playerId, uint64 nowTick)
+SKaiReaction CKaiReactions::playerFollow(uint32 alias, uint64 playerId, uint64 nowTick)
 {
 	return gate(alias, KAI_REACT_FOLLOW, playerId, nowTick);
 }
 
-CKaiReactions::SKaiReaction CKaiReactions::zoneEnter(uint32 alias, uint64 playerId, uint64 nowTick)
+SKaiReaction CKaiReactions::zoneEnter(uint32 alias, uint64 playerId, uint64 nowTick)
 {
 	return gate(alias, KAI_REACT_ZONE_ENTER, playerId, nowTick);
 }

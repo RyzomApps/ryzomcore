@@ -247,7 +247,7 @@ void CKaiPatrolRunner::unregisterNpc(uint32 alias, uint64 nowTick, KAI_FREEPOINT
 	if (spots && npc->Holding)
 	{
 		const SKaiPatrolPoint &point = npc->Plan->Points[npc->Point];
-		if (point.CellId != 0 && point.SpotId != KAI_FREEPOINT_FREE)
+		if (point.CellId != 0 && point.SpotId != KAI_FREEPOINT::KAI_FREEPOINT_FREE)
 			spots->release(point.CellId, point.SpotId, alias, nowTick, graceTicks);
 		npc->Holding = false;
 	}
@@ -279,10 +279,10 @@ void CKaiPatrolRunner::arrive(uint32 alias, uint64 nowTick, KAI_FREEPOINT::CKaiF
 	const SKaiPatrolPoint &point = npc->Plan->Points[npc->Point];
 	const uint32 dwell = dwellTicksFor(*npc->Plan, alias, dayOf(nowTick), npc->Point);
 	npc->Holding = false;
-	if (spots && point.CellId != 0 && point.SpotId != KAI_FREEPOINT_FREE)
+	if (spots && point.CellId != 0 && point.SpotId != KAI_FREEPOINT::KAI_FREEPOINT_FREE)
 	{
 		const uint32 lease = dwell + (uint32)npc->Plan->DwellJitterTicks + KAI_PATROL_LEASE_MARGIN_TICKS;
-		const KAI_FREEPOINT::EKaiClaimResult result = spots->claim(point.CellId, point.SpotId, alias, nowTick, lease, KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
+		const KAI_FREEPOINT::EKaiClaimResult result = spots->claim(point.CellId, point.SpotId, alias, nowTick, lease, KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
 		if (result == KAI_FREEPOINT::KAI_CLAIM_TAKEN)
 		{
 			// marker held by another NPC: wait here and retry the claim
@@ -309,7 +309,7 @@ void CKaiPatrolRunner::interrupt(uint32 alias, uint64 nowTick, KAI_FREEPOINT::CK
 	if (spots && npc->Holding)
 	{
 		const SKaiPatrolPoint &point = npc->Plan->Points[npc->Point];
-		if (point.CellId != 0 && point.SpotId != KAI_FREEPOINT_FREE)
+		if (point.CellId != 0 && point.SpotId != KAI_FREEPOINT::KAI_FREEPOINT_FREE)
 			spots->release(point.CellId, point.SpotId, alias, nowTick, graceTicks);
 	}
 	npc->Holding = false;
@@ -351,7 +351,7 @@ bool CKaiPatrolRunner::update(uint64 nowTick, KAI_FREEPOINT::CKaiFreepoints *spo
 			const uint32 dwell = dwellTicksFor(*npc->Plan, entry.Alias, dayOf(nowTick), npc->Point);
 			const uint32 lease = dwell + (uint32)npc->Plan->DwellJitterTicks + KAI_PATROL_LEASE_MARGIN_TICKS;
 			const KAI_FREEPOINT::EKaiClaimResult result = spots
-				? spots->claim(point.CellId, point.SpotId, entry.Alias, nowTick, lease, KAI_FREEPOINT_DEFAULT_GRACE_TICKS)
+				? spots->claim(point.CellId, point.SpotId, entry.Alias, nowTick, lease, KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_GRACE_TICKS)
 				: KAI_FREEPOINT::KAI_CLAIM_NO_SPOT;
 			if (result == KAI_FREEPOINT::KAI_CLAIM_TAKEN)
 			{
@@ -373,8 +373,8 @@ bool CKaiPatrolRunner::update(uint64 nowTick, KAI_FREEPOINT::CKaiFreepoints *spo
 			if (spots && npc->Holding)
 			{
 				const SKaiPatrolPoint &point = npc->Plan->Points[npc->Point];
-				if (point.CellId != 0 && point.SpotId != KAI_FREEPOINT_FREE)
-					spots->release(point.CellId, point.SpotId, entry.Alias, nowTick, KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
+				if (point.CellId != 0 && point.SpotId != KAI_FREEPOINT::KAI_FREEPOINT_FREE)
+					spots->release(point.CellId, point.SpotId, entry.Alias, nowTick, KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
 			}
 			npc->Holding = false;
 			npc->Point = (npc->Point + 1u) % (uint32)npc->Plan->Points.size();
