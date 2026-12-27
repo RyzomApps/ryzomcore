@@ -1095,6 +1095,30 @@ bool CKaiScheduleRunner::update(uint64 nowRyzomTick, TTransitionCallback callbac
 		if (reg.Generation != entry.Generation || reg.WakeTick != entry.WakeTick)
 			continue; // stale entry of a replaced or removed registration
 
+		// A boundary more than a day behind is a clock jump (scripts bound
+		// before the Ryzom clock was synced, or the service stalled). Do not
+		// replay every missed boundary: re-seat the NPC in the slot valid at
+		// now with one transition and re-arm strictly after now.
+		if (nowRyzomTick - entry.BoundaryTick > (uint64)KAI_DAY_IN_TICKS)
+		{
+			uint64 nextWake = 0;
+			uint16 nextMinute = 0;
+			if (nextWakeFor(entry.Alias, reg, nowRyzomTick, nextWake, nextMinute))
+				pushWake(entry.Alias, reg, nextWake);
+			else
+				reg.WakeTick = 0;
+			if (reg.DistrictId != 0 && _Backstage.isBackstage(reg.DistrictId))
+			{
+				dropBackstage(reg);
+				seedBackstage(entry.Alias, reg, nowRyzomTick);
+				continue;
+			}
+			fired = true;
+			if (callback != NULL)
+				callback(context, entry.Alias, ryzomMinuteOfTick(nowRyzomTick));
+			continue;
+		}
+
 		// The transition is about the boundary, not about the staggered tick.
 		const uint16 minute = (uint16)((entry.BoundaryTick % KAI_DAY_IN_TICKS) / KAI_TICKS_PER_MINUTE);
 

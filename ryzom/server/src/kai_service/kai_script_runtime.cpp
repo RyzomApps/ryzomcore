@@ -26,6 +26,7 @@
 #include "ai_profile_npc.h"
 #include "continent.h"
 #include "kai_stat.h"
+#include "script_compiler.h"
 #include "state_instance.h"
 #include "time_interface.h"
 #include "game_share/visual_slot_manager.h"
@@ -301,7 +302,7 @@ void CKaiScriptRuntime::ensureWaypoints()
 		nlwarning("KAI runtime: waypoint file rejected: %s", error.c_str());
 }
 
-const CKaiScriptRuntime::SWaypoint *CKaiScriptRuntime::findWaypoint(const string &name) const
+const SWaypoint *CKaiScriptRuntime::findWaypoint(const string &name) const
 {
 	if (name.empty() || name == "-")
 		return NULL;
@@ -350,8 +351,8 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 	CSpawnGroupNpc *spawnGroup = group->getSpawnObj();
 	if (!spawnGroup)
 	{
-		nlwarning("KAI runtime: group '%s' (%u:%u) has no spawned group", binding.GroupName.c_str(),
-			binding.InstanceNumber, binding.GroupAlias);
+		nlinfo("KAI runtime: group '%s' (%u:%u) is not spawned yet; routine slot deferred to group_spawned",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias);
 		return false;
 	}
 
@@ -434,6 +435,13 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 	if (!row)
 		return;
 
+	if (!applyActivity(binding, instance, nowTick, binding.BreakAway))
+	{
+		binding.HasApplied = false;
+		binding.LastRow = 0;
+		return;
+	}
+
 	const string &waypointName = binding.Group.Schedule.waypointName(row->Waypoint);
 	const uint32 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
 	nlinfo("KAI routine: group '%s' (%u:%u) tick %llu minute %02u:%02u slot %02u:%02u-%02u:%02u activity=%s waypoint=%s%s",
@@ -441,10 +449,8 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 		minute / 60, minute % 60, row->From / 60, row->From % 60, row->To / 60, row->To % 60,
 		KAI_SCHEDULE::activityName(row->Activity), waypointName.empty() ? "-" : waypointName.c_str(),
 		binding.BreakAway ? " (break)" : "");
-
 	binding.HasApplied = true;
 	binding.LastRow = rowIndex;
-	applyActivity(binding, instance, nowTick, binding.BreakAway);
 }
 
 void CKaiScriptRuntime::refreshBreakPlan(SBinding &binding, uint32 ryzomDay)
@@ -539,6 +545,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		return;
 
 	SBinding &binding = it->second;
+	const uint64 nowTick = currentRyzomTick();
 	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
 	{
 		// Fighting interrupts a meal: restore hat and weapons.
@@ -546,7 +553,15 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		if (npc != NULL)
 			applyMealOutfit(npc, false);
 	}
-	handleAttractionEvent(*instance, *group, eventName, currentRyzomTick());
+	handleAttractionEvent(*instance, *group, eventName, nowTick);
+	if (eventName == "group_spawned" && !binding.Watching)
+	{
+		// Scripts may load before spawnInstances; apply the slot that could
+		// not be applied while the group had no spawn object.
+		binding.HasApplied = false;
+		binding.LastRow = 0;
+		applyRoutineSlot(binding, *instance, nowTick);
+	}
 	const bool arrival = (eventName == "destination_reached" || eventName == "destination_reached_first"
 		|| eventName == "destination_reached_all");
 	if (arrival && binding.PendingSit)
@@ -761,6 +776,9 @@ void CKaiScriptRuntime::handleAttractionEvent(CAIInstance &instance, CGroup &gro
 SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, const string &path)
 {
 	SLoadResult result;
+	// The v1 bytecode calls natives through the compiler's native function
+	// table; populate it before any handler can run.
+	AICOMP::CCompiler::getInstance();
 	ensureWaypoints();
 
 	CGroupNpc *npcGroup = dynamic_cast<CGroupNpc*>(&group);
@@ -996,7 +1014,7 @@ NLMISC_COMMAND(kaiAttract, "start a viewer attraction event at a group (NPC-77)"
 	if (args.size() >= 5)
 		capacity = (uint32)atoi(args[4].c_str());
 
-	const KAI_ATTRACTION::SKaiAttractionParams params = makeAttractionParams(radius,
+	const KAI_ATTRACTION::SKaiAttractionParams params = KAI_RUNTIME::makeAttractionParams(radius,
 		KaiAttractionStandRadius.get(), capacity, durationSeconds, KaiAttractionWatchSeconds.get(),
 		KaiAttractionCooldownSeconds.get());
 	const uint32 effectiveDurationSeconds = (uint32)(params.DurationTicks / KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND);

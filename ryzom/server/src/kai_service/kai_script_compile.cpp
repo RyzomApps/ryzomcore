@@ -951,6 +951,7 @@ namespace
 				{
 					const SFunction &fn = _File.Functions[f];
 					const vector<size_t> &fragment = _FunctionFragments[f];
+					_Code.push_back((size_t)CScriptVM::PUSH_THIS);
 					_Code.push_back((size_t)CScriptVM::FUNCTION);
 					_Code.push_back(stringWord(fn.Name));
 					_Code.push_back((size_t)CScriptVM::JUMP);
@@ -1152,7 +1153,7 @@ namespace KAI_SCRIPT
 		out += "role " + (group.Role.empty() ? string("-") : group.Role) + "\n";
 		out += "post " + (group.HasPost ? group.Post : string("-")) + "\n";
 		out += "sheet " + (group.HasSheet ? group.Sheet : string("-")) + "\n";
-		out += "routine " + (group.HasRoutine ? "yes" : "no") + "\n";
+		out += string("routine ") + (group.HasRoutine ? "yes" : "no") + "\n";
 		if (group.HasRoutine)
 		{
 			const KAI_SCHEDULE::SKaiSchedule &schedule = group.Schedule;

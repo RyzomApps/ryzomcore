@@ -1048,6 +1048,7 @@ on start_of_state
 	testPatch(fragment, returnJump, fragment.size());
 
 	vector<size_t> code;
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
 	testOp(code, AIVM::CScriptVM::FUNCTION);
 	code.push_back(testStringWord("twice"));
 	testOp(code, AIVM::CScriptVM::JUMP);
