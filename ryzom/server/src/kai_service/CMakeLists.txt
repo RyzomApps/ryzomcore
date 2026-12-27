@@ -80,7 +80,8 @@ IF (WITH_TESTING)
             NeL::ligo)
     add_test_executable(ryzom_kai_script_test
             tests/kai_script_test.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_script.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_script.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_script_semantic.cpp)
     target_include_directories(ryzom_kai_script_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}

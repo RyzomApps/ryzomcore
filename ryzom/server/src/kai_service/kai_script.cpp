@@ -1698,6 +1698,7 @@ namespace KAI_SCRIPT
 		lexScript(source, fileName, tokens, result.Diagnostics);
 		CParser parser(tokens, fileName, result.Diagnostics);
 		result.File = parser.parseFile();
+		result.File.SourceName = fileName;
 		return result;
 	}
 }

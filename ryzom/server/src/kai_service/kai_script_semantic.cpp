@@ -1,0 +1,1715 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+// NPC-72: semantic pass for the KAI script format v1 (doc/kai_script_format.md
+// section 5). Resolves handlers, functions, natives and verbs against the
+// existing tables, checks arity, overloads and types, variables, lists,
+// return rules, loops and the npc properties; annotations are written into
+// the syntax tree in place.
+
+#include "stdpch.h"
+#include "kai_script.h"
+
+#include <algorithm>
+#include <cctype>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+using namespace std;
+using namespace NLMISC;
+
+namespace
+{
+	using namespace KAI_SCRIPT;
+
+	// ----------------------------------------------------------------------
+	// Native signature table
+	// ----------------------------------------------------------------------
+	// Copy of the REGISTER_NATIVE_FUNC lines of nf_static.cpp,
+	// nf_state_instance.cpp, nf_grp.cpp and nf_grp_npc.cpp (228 signatures,
+	// 182 names, doc section 6.5). Regenerate with the command in doc
+	// section 9 when a native is added or removed.
+	// Generated from the REGISTER_NATIVE_FUNC lines in nf_static.cpp,
+	// nf_state_instance.cpp, nf_grp.cpp and nf_grp_npc.cpp.
+	static const char *const KaiNativeSignatureNames[] = {
+		"abs_f_f",
+		"acos_f_f",
+		"activateEasterEgg_fffsffffsss_",
+		"addBotChat_s_",
+		"addHP_f_",
+		"addHpDownTrigger_ff_",
+		"addHpDownTrigger_fs_",
+		"addHpUpTrigger_ff_",
+		"addHpUpTrigger_fs_",
+		"addNamedEntityListener_ssf_",
+		"addNamedEntityListener_sss_",
+		"addPersistentProfileParameter_s_",
+		"addPersistentProfileParameter_sf_",
+		"addPersistentProfileParameter_ss_",
+		"addProfileParameter_s_",
+		"addProfileParameter_sf_",
+		"addProfileParameter_ss_",
+		"aiActionSelf_s_",
+		"aiAction_s_",
+		"asin_f_f",
+		"atan_f_f",
+		"break__",
+		"ceil_f_f",
+		"clamp_fff_f",
+		"clearAggroList__",
+		"clearAggroList_f_",
+		"clearBotChat__",
+		"clearPlayerController_s_",
+		"clearUrl__",
+		"context__c",
+		"copyDynEnergy_sff_",
+		"cos_f_f",
+		"cosh_f_f",
+		"createNamedEntity_s_",
+		"dataGetVar_s_f",
+		"dataGetVar_s_s",
+		"dataSave__",
+		"dataSetVar_sf_",
+		"dataSetVar_ss_",
+		"deactivateEasterEgg_fff_",
+		"debug_f_",
+		"debug_s_",
+		"delHpDownTrigger_ff_",
+		"delHpDownTrigger_fs_",
+		"delHpUpTrigger_ff_",
+		"delHpUpTrigger_fs_",
+		"delNamedEntityListener_ssf_",
+		"delNamedEntityListener_sss_",
+		"delNelVar_sf_",
+		"delNelVar_ss_",
+		"despawnBotByAlias_s_",
+		"despawnManager_s_",
+		"despawn_f_",
+		"destroyNamedEntity_s_",
+		"downScaleHP_f_",
+		"dssMessage_fsss_",
+		"dssStartAct_ff_",
+		"emote_css_",
+		"emote_s_",
+		"emote_ss_",
+		"endScenarioTiming_f_",
+		"exp_f_f",
+		"facing_cscs_",
+		"facing_f_",
+		"floor_f_f",
+		"followPlayer_sf_",
+		"getAggroListElement_ff_s",
+		"getAggroListSize_f_f",
+		"getBotEid_f_s",
+		"getBotIndexByName_s_f",
+		"getBotIndex_s_f",
+		"getCurrentPlayerAggroListTarget_f_s",
+		"getCurrentPlayerEid__s",
+		"getCurrentSpeakerEid__s",
+		"getEventParam_f_f",
+		"getEventParam_f_s",
+		"getGroupTemplateWithFlags_ss_s",
+		"getGroupTemplateWithFlags_sss_s",
+		"getMidPos__ff",
+		"getName_c_s",
+		"getNamedEntityProp_ss_s",
+		"getNearestZoneWithFlagsStrict_ffss_s",
+		"getNearestZoneWithFlagsStrict_ffsss_s",
+		"getNearestZoneWithFlags_ffss_s",
+		"getNearestZoneWithFlags_ffsss_s",
+		"getNeighbourZoneWithFlags_sss_s",
+		"getNeighbourZoneWithFlags_ssss_s",
+		"getNelVar_s_f",
+		"getNelVar_s_s",
+		"getOutpostStateName__s",
+		"getPlayerDistance_fs_f",
+		"getPlayerStat_ss_f",
+		"getRandomPlayerAggroListTarget_f_s",
+		"getRyzomDateStr__s",
+		"getRyzomDate__s",
+		"getServerTimeStr__s",
+		"getServerTime__s",
+		"getStateName__s",
+		"getZoneWithFlags_sss_s",
+		"getZoneWithFlags_ssss_s",
+		"giveMissionItems_ssc_",
+		"giveReward_ssssc_",
+		"ignoreOffensiveActions_f_",
+		"import_s_",
+		"info_f_",
+		"info_s_",
+		"isAlived__f",
+		"isBotAlived_f_f",
+		"isGroupAlived__f",
+		"isOutpostGuildOwner__f",
+		"isOutpostTribeOwner__f",
+		"isPlayerAlived_s_f",
+		"loadFile_s_",
+		"maxHitRange_f_",
+		"max_ff_f",
+		"md5sum_s_s",
+		"min_ff_f",
+		"moveToZone_ss_",
+		"newNpcChildGroupMl_sssf_",
+		"newNpcChildGroupMl_sssf_c",
+		"newNpcChildGroupMl_sssff_",
+		"newNpcChildGroupMl_sssff_c",
+		"newNpcChildGroupPosMl_ssfff_",
+		"newNpcChildGroupPosMl_ssfff_c",
+		"newNpcChildGroupPosMl_ssffff_",
+		"newNpcChildGroupPosMl_ssffff_c",
+		"newNpcChildGroupPos_ssff_",
+		"newNpcChildGroupPos_ssff_c",
+		"newNpcChildGroupPos_ssfff_",
+		"newNpcChildGroupPos_ssfff_c",
+		"newNpcChildGroup_sss_",
+		"newNpcChildGroup_sss_c",
+		"newNpcChildGroup_sssf_",
+		"newNpcChildGroup_sssf_c",
+		"npcSay_css_",
+		"npcSay_ss_",
+		"phraseBegin__",
+		"phraseEndEmoteMsg_fs_",
+		"phraseEndNpcMsg_fss_",
+		"phraseEndSystemMsg_fss_",
+		"phrasePushString_ss_",
+		"phrasePushValue_sf_",
+		"postNextState_s_",
+		"pow_ff_f",
+		"queryEgs_sscfs_",
+		"queryEgs_ssscfs_",
+		"receiveMissionItems_ssc_",
+		"removePersistentProfileParameter_s_",
+		"removeProfileParameter_s_",
+		"rename_s_",
+		"rndm_ff_f",
+		"round_f_f",
+		"scaleHP_f_",
+		"setActivity_s_",
+		"setAggroListTarget_fs_",
+		"setAggro_ff_",
+		"setAttackable_f_",
+		"setAutoSpawn_f_",
+		"setBotAttackable_f_",
+		"setBotHPScaleByAlias_fs_",
+		"setCanAggro_f_",
+		"setClientSheet_s_",
+		"setConditionSuccess_f_",
+		"setDespawnTime_f_",
+		"setDynEnergy_sff_",
+		"setEvent_f_",
+		"setFactionAttackableAbove_sff_",
+		"setFactionAttackableBelow_sff_",
+		"setFactionProp_ss_",
+		"setGlobalNelVar_sf_",
+		"setGlobalNelVar_ss_",
+		"setGroupAggroListTarget_s_",
+		"setHPLevel_f_",
+		"setHPScale_f_",
+		"setHealer_f_",
+		"setManagerAggroListTarget_ss_",
+		"setMaxHP_ff_",
+		"setMode_s_",
+		"setNamedEntityPropCb_sss_",
+		"setNamedEntityProp_sss_",
+		"setNelVar_sf_",
+		"setNelVar_ss_",
+		"setOupostMode_ss_",
+		"setPlayerAttackable_f_",
+		"setPlayerController_ss_",
+		"setRespawnTime_f_",
+		"setScenarioPoints_ff_",
+		"setSheet_s_",
+		"setSimplePhrase_ss_",
+		"setSimplePhrase_sss_",
+		"setTimer_ff_",
+		"setUrl_ss_",
+		"setZoneState_sf_",
+		"sin_f_f",
+		"sinh_f_f",
+		"sitDown__",
+		"spawnManager_s_",
+		"spawn__",
+		"sqrt_f_f",
+		"standUp__",
+		"startMoving_fff_",
+		"startScenarioTiming_f_",
+		"startWander_f_",
+		"stopMoving__",
+		"strlen_s_f",
+		"strtof_s_f",
+		"strtof_s_ff",
+		"strtof_s_fff",
+		"substr_sff_s",
+		"summonPlayer_fs_",
+		"talkTo_sc_",
+		"tan_f_f",
+		"tanh_f_f",
+		"teleportNear_fffc_",
+		"teleportPlayer_sffff_",
+		"timerAdd_ff_",
+		"timerDisable_f_",
+		"timerIsEnabled_f_f",
+		"timerIsSuspended_f_f",
+		"timerResume_f_",
+		"timerSetRyzomDaytime_fff_",
+		"timerSuspend_f_",
+		"upScaleHP_f_",
+		"vpx_s_",
+		"waitInZone_s_",
+		"wander__",
+		"warning_f_",
+		"warning_s_"
+	};
+
+	struct SNativeSignature
+	{
+		string Name;
+		string In;
+		string Out;
+		string Full;
+	};
+
+	struct SNativeTable
+	{
+		vector<SNativeSignature> Sigs;
+		map<string, vector<const SNativeSignature *> > ByName;
+
+		SNativeTable()
+		{
+			Sigs.reserve(sizeof(KaiNativeSignatureNames) / sizeof(KaiNativeSignatureNames[0]));
+			for (size_t i = 0; i < sizeof(KaiNativeSignatureNames) / sizeof(KaiNativeSignatureNames[0]); ++i)
+			{
+				const string full(KaiNativeSignatureNames[i]);
+				const size_t pos2 = full.rfind('_');
+				if (pos2 == string::npos || pos2 == 0)
+					continue;
+				const size_t pos1 = full.rfind('_', pos2 - 1);
+				if (pos1 == string::npos || pos1 == 0)
+					continue;
+				SNativeSignature sig;
+				sig.Name = full.substr(0, pos1);
+				sig.In = full.substr(pos1 + 1, pos2 - pos1 - 1);
+				sig.Out = full.substr(pos2 + 1);
+				sig.Full = full;
+				Sigs.push_back(sig);
+			}
+			for (size_t i = 0; i < Sigs.size(); ++i)
+				ByName[Sigs[i].Name].push_back(&Sigs[i]);
+		}
+	};
+
+	const SNativeTable &nativeTable()
+	{
+		static SNativeTable table;
+		return table;
+	}
+
+	bool isKnownEvent(const string &name)
+	{
+		static const char *const eventNames[] = {
+			"punctual_state_timeout", "start_of_state", "end_of_state", "state_timeout",
+			"timer_t0_triggered", "timer_t1_triggered", "timer_t2_triggered", "timer_t3_triggered",
+			"user_event_0", "user_event_1", "user_event_2", "user_event_3", "user_event_4",
+			"user_event_5", "user_event_6", "user_event_7", "user_event_8", "user_event_9",
+			"escort_away", "escort_back",
+			"variable_changed", "variable_v0_changed", "variable_v1_changed", "variable_v2_changed",
+			"variable_v3_changed",
+			"player_target_npc", "player_follow_npc", "bot_begin_fight", "bot_target_killed",
+			"group_under_attack", "group_attack_end", "group_despawned", "group_spawned", "egs_up",
+			"player_arrived_trigger_zone", "player_left_trigger_zone"
+		};
+		static const set<string> names(eventNames, eventNames + sizeof(eventNames) / sizeof(eventNames[0]));
+		return names.find(name) != names.end();
+	}
+
+	EValueType typeFromSignatureChar(char c)
+	{
+		switch (c)
+		{
+		case 'f': return EValueType::Num;
+		case 's': return EValueType::Str;
+		case 'c': return EValueType::Ctx;
+		default: return EValueType::Unknown;
+		}
+	}
+
+	const char *typeName(EValueType type)
+	{
+		switch (type)
+		{
+		case EValueType::Num: return "num";
+		case EValueType::Str: return "str";
+		case EValueType::Ctx: return "ctx";
+		case EValueType::Void: return "none";
+		default: return "unknown";
+		}
+	}
+
+	bool hasUpper(const string &text)
+	{
+		for (size_t i = 0; i < text.size(); ++i)
+		{
+			if (text[i] >= 'A' && text[i] <= 'Z')
+				return true;
+		}
+		return false;
+	}
+
+	string typesText(const vector<EValueType> &types)
+	{
+		string result;
+		for (size_t i = 0; i < types.size(); ++i)
+		{
+			if (i != 0)
+				result += ", ";
+			result += typeName(types[i]);
+		}
+		return result;
+	}
+
+	string numberText(size_t value)
+	{
+		return std::to_string((unsigned long long)value);
+	}
+
+	bool isPredeclaredName(const string &name)
+	{
+		return name == "this" || name == "parent" || name == "caller";
+	}
+
+	// ----------------------------------------------------------------------
+	// Analyzer
+	// ----------------------------------------------------------------------
+
+	struct SListBinding
+	{
+		string Name;
+		EValueType ElementType;
+		vector<SExpr> Elements;
+		SPosition Pos;
+	};
+
+	struct SFnInfo
+	{
+		SFunction *Fn;
+		string Name;
+		vector<EValueType> ParamTypes;
+		vector<bool> ParamHasCallSite;
+		EValueType ReturnType;
+		bool SawValueReturn;
+		bool SawBareReturn;
+		bool MixReported;
+		bool Analyzed;
+		bool Analyzing;
+		bool IsDuplicate;
+
+		SFnInfo() : Fn(0), ReturnType(EValueType::Unknown), SawValueReturn(false),
+			SawBareReturn(false), MixReported(false), Analyzed(false), Analyzing(false),
+			IsDuplicate(false) {}
+	};
+
+	struct SContext
+	{
+		SFnInfo *Function;
+		vector<map<string, SListBinding> > Scopes;
+		int LoopDepth;
+
+		SContext() : Function(0), LoopDepth(0) {}
+	};
+
+	struct SCallResult
+	{
+		EValueType Type;
+		vector<EValueType> OutTypes;
+		string Signature;
+		bool Resolved;
+
+		SCallResult() : Type(EValueType::Unknown), Resolved(false) {}
+	};
+
+	class CAnalyzer
+	{
+	public:
+		CAnalyzer(SScriptFile &file, vector<SDiagnostic> &diagnostics)
+			: _File(file), _Diagnostics(diagnostics), _ErrorCount(0)
+		{
+		}
+
+		bool run()
+		{
+			collectFunctions();
+			checkNpc();
+			checkRoutine();
+			analyzeHandlers();
+
+			for (size_t i = 0; i < _Functions.size(); ++i)
+			{
+				if (!_Functions[i].Analyzed)
+					analyzeFunctionBody(_Functions[i]);
+			}
+			for (size_t i = 0; i < _Functions.size(); ++i)
+			{
+				SFnInfo &fn = _Functions[i];
+				if (fn.IsDuplicate)
+					continue;
+				for (size_t p = 0; p < fn.Fn->Params.size(); ++p)
+				{
+					if (!fn.ParamHasCallSite[p])
+						error(fn.Fn->Params[p].Pos, "parameter '" + fn.Fn->Params[p].Name
+							+ "' of function '" + fn.Name + "' has no call site");
+				}
+			}
+			_File.VariableTypes = _Variables;
+			return _ErrorCount == 0;
+		}
+
+	private:
+		SScriptFile &_File;
+		vector<SDiagnostic> &_Diagnostics;
+		int _ErrorCount;
+		map<string, EValueType> _Variables;
+		vector<SFnInfo> _Functions;
+		map<string, size_t> _FunctionIndex;
+
+		void error(const SPosition &pos, const string &message)
+		{
+			_Diagnostics.push_back(SDiagnostic(_File.SourceName, pos.Line, pos.Column, message));
+			++_ErrorCount;
+		}
+
+		// ------------------------------------------------------------------
+		// Declarations
+		// ------------------------------------------------------------------
+
+		void collectExprCalls(const SExpr &expr, vector<const SExpr *> &out) const
+		{
+			if (expr.Kind == EExprKind::Call)
+				out.push_back(&expr);
+			for (size_t i = 0; i < expr.Operands.size(); ++i)
+				collectExprCalls(expr.Operands[i], out);
+		}
+
+		void collectStmtCalls(const SStmt &stmt, vector<const SExpr *> &out) const
+		{
+			collectExprCalls(stmt.Value, out);
+			for (size_t i = 0; i < stmt.Body.size(); ++i)
+				collectStmtCalls(stmt.Body[i], out);
+			for (size_t i = 0; i < stmt.Else.size(); ++i)
+				collectStmtCalls(stmt.Else[i], out);
+		}
+
+		void collectFunctions()
+		{
+			for (size_t i = 0; i < _File.Functions.size(); ++i)
+			{
+				SFnInfo info;
+				info.Fn = &_File.Functions[i];
+				info.Name = info.Fn->Name;
+				info.ParamTypes.assign(info.Fn->Params.size(), EValueType::Unknown);
+				info.ParamHasCallSite.assign(info.Fn->Params.size(), false);
+				_Functions.push_back(info);
+			}
+
+			const SNativeTable &table = nativeTable();
+			for (size_t i = 0; i < _Functions.size(); ++i)
+			{
+				SFnInfo &fn = _Functions[i];
+				map<string, size_t>::const_iterator found = _FunctionIndex.find(fn.Name);
+				if (found == _FunctionIndex.end())
+					_FunctionIndex[fn.Name] = i;
+				else
+				{
+					fn.IsDuplicate = true;
+					error(fn.Fn->NamePos, "duplicate function '" + fn.Name + "'");
+				}
+				if (table.ByName.find(fn.Name) != table.ByName.end())
+					error(fn.Fn->NamePos, "function '" + fn.Name + "' conflicts with native '" + fn.Name + "'");
+				if (isPredeclaredName(fn.Name))
+					error(fn.Fn->NamePos, "function '" + fn.Name + "' conflicts with predeclared identifier '" + fn.Name + "'");
+
+				set<string> seenParams;
+				for (size_t p = 0; p < fn.Fn->Params.size(); ++p)
+				{
+					const SParam &param = fn.Fn->Params[p];
+					if (seenParams.find(param.Name) != seenParams.end())
+						error(param.Pos, "duplicate parameter '" + param.Name + "'");
+					seenParams.insert(param.Name);
+					if (isPredeclaredName(param.Name))
+						error(param.Pos, "parameter '" + param.Name + "' conflicts with predeclared identifier '" + param.Name + "'");
+				}
+			}
+
+			vector<int> color(_Functions.size(), 0);
+			for (size_t i = 0; i < _Functions.size(); ++i)
+			{
+				if (color[i] == 0)
+					dfsFunction(i, color);
+			}
+		}
+
+		void dfsFunction(size_t index, vector<int> &color)
+		{
+			color[index] = 1;
+			const SFnInfo &fn = _Functions[index];
+			vector<const SExpr *> calls;
+			for (size_t i = 0; i < fn.Fn->Body.size(); ++i)
+				collectStmtCalls(fn.Fn->Body[i], calls);
+			for (size_t i = 0; i < calls.size(); ++i)
+			{
+				const SExpr &call = *calls[i];
+				map<string, size_t>::const_iterator found = _FunctionIndex.find(call.Text);
+				if (found == _FunctionIndex.end())
+					continue;
+				const size_t target = found->second;
+				if (color[target] == 1)
+					error(call.Pos, "recursive call to '" + call.Text + "'");
+				else if (color[target] == 0)
+					dfsFunction(target, color);
+			}
+			color[index] = 2;
+		}
+
+		void checkNpc()
+		{
+			if (!_File.HasNpc)
+				return;
+			set<string> seen;
+			string role = "npc";
+			bool hasPost = false;
+			for (size_t i = 0; i < _File.Npc.Properties.size(); ++i)
+			{
+				const SNpcProperty &prop = _File.Npc.Properties[i];
+				if (seen.find(prop.Name) != seen.end())
+					error(prop.Pos, "duplicate property '" + prop.Name + "'");
+				seen.insert(prop.Name);
+				if (prop.Name == "role")
+					role = prop.Value;
+				if (prop.Name == "post")
+					hasPost = true;
+			}
+			if ((role == "giver" || role == "trainer") && !hasPost)
+				error(_File.Npc.Pos, "role '" + role + "' requires a 'post' property");
+		}
+
+		void checkRoutine()
+		{
+			if (!_File.HasRoutine)
+				return;
+			for (size_t i = 0; i < _File.Routine.Rows.size(); ++i)
+			{
+				const SRoutineRow &row = _File.Routine.Rows[i];
+				if (row.HasWeight && (row.Weight < 1.0 || row.Weight > 255.0))
+					error(row.WeightPos, "weight must be 1..255");
+				if (row.HasVariant && (row.Variant < 0.0 || row.Variant > 255.0))
+					error(row.VariantPos, "variant must be 0..255");
+				if (row.HasP && (row.P < 0.0 || row.P > 1.0))
+					error(row.PPos, "p must be 0..1");
+				if (row.Waypoint != "-" && row.Waypoint.size() > 64)
+					error(row.Pos, "waypoint name exceeds 64 characters");
+				if (row.Zone != "-" && row.Zone.size() > 64)
+					error(row.Pos, "zone name exceeds 64 characters");
+			}
+		}
+
+		// ------------------------------------------------------------------
+		// Scopes and names
+		// ------------------------------------------------------------------
+
+		void pushScope(SContext &ctx)
+		{
+			ctx.Scopes.push_back(map<string, SListBinding>());
+		}
+
+		void popScope(SContext &ctx)
+		{
+			if (!ctx.Scopes.empty())
+				ctx.Scopes.pop_back();
+		}
+
+		const SListBinding *findList(const SContext &ctx, const string &name) const
+		{
+			for (size_t i = ctx.Scopes.size(); i > 0; --i)
+			{
+				const map<string, SListBinding> &scope = ctx.Scopes[i - 1];
+				map<string, SListBinding>::const_iterator found = scope.find(name);
+				if (found != scope.end())
+					return &found->second;
+			}
+			return 0;
+		}
+
+		int findParam(const SFnInfo *fn, const string &name) const
+		{
+			if (!fn)
+				return -1;
+			for (size_t i = 0; i < fn->Fn->Params.size(); ++i)
+			{
+				if (fn->Fn->Params[i].Name == name)
+					return (int)i;
+			}
+			return -1;
+		}
+
+		// Non-mutating type guess for overload hints (rule 4).
+		EValueType probeType(const SExpr &expr, const SContext &ctx) const
+		{
+			switch (expr.Kind)
+			{
+			case EExprKind::Number:
+			case EExprKind::Duration:
+			case EExprKind::Boolean:
+				return EValueType::Num;
+			case EExprKind::String:
+				return EValueType::Str;
+			case EExprKind::Identifier:
+			{
+				if (isPredeclaredName(expr.Text))
+					return EValueType::Ctx;
+				const int param = findParam(ctx.Function, expr.Text);
+				if (param >= 0)
+					return ctx.Function->ParamTypes[param];
+				map<string, EValueType>::const_iterator found = _Variables.find(expr.Text);
+				if (found != _Variables.end())
+					return found->second;
+				return EValueType::Unknown;
+			}
+			case EExprKind::Index:
+			{
+				if (!expr.Operands.empty() && expr.Operands[0].Kind == EExprKind::Identifier)
+				{
+					const SListBinding *list = findList(ctx, expr.Operands[0].Text);
+					if (list)
+						return list->ElementType;
+				}
+				return EValueType::Unknown;
+			}
+			case EExprKind::Unary:
+				return EValueType::Num;
+			case EExprKind::Binary:
+			{
+				if (expr.Text == "and" || expr.Text == "or")
+					return EValueType::Num;
+				if (expr.Text == "+")
+				{
+					EValueType left = expr.Operands.size() > 0 ? probeType(expr.Operands[0], ctx) : EValueType::Unknown;
+					EValueType right = expr.Operands.size() > 1 ? probeType(expr.Operands[1], ctx) : EValueType::Unknown;
+					if (left == right && (left == EValueType::Num || left == EValueType::Str))
+						return left;
+					if (left == EValueType::Str || right == EValueType::Str)
+						return EValueType::Str;
+					if (left == EValueType::Num || right == EValueType::Num)
+						return EValueType::Num;
+					return EValueType::Unknown;
+				}
+				if (expr.Text == "-" || expr.Text == "*" || expr.Text == "/")
+					return EValueType::Num;
+				return EValueType::Num; // comparisons
+			}
+			default:
+				return EValueType::Unknown;
+			}
+		}
+
+		// ------------------------------------------------------------------
+		// Functions
+		// ------------------------------------------------------------------
+
+		void analyzeFunctionBody(SFnInfo &fn)
+		{
+			if (fn.Analyzed || fn.Analyzing)
+				return;
+			fn.Analyzing = true;
+			SContext ctx;
+			ctx.Function = &fn;
+			analyzeBlock(fn.Fn->Body, ctx);
+			fn.Analyzing = false;
+			fn.Analyzed = true;
+			if (!fn.SawValueReturn)
+				fn.ReturnType = EValueType::Void;
+			fn.Fn->ReturnsValue = fn.SawValueReturn;
+			fn.Fn->ReturnType = fn.ReturnType;
+			fn.Fn->ParamTypes = fn.ParamTypes;
+		}
+
+		SCallResult analyzeFnCall(SExpr &call, size_t functionIndex, int outCount, SContext &ctx)
+		{
+			SCallResult result;
+			SFnInfo &fn = _Functions[functionIndex];
+			call.IsUserFunction = true;
+
+			if (call.Operands.size() != fn.Fn->Params.size())
+			{
+				error(call.Pos, "call to '" + call.Text + "' expects " + numberText(fn.Fn->Params.size())
+					+ " argument(s), got " + numberText(call.Operands.size()));
+				for (size_t i = 0; i < call.Operands.size(); ++i)
+					analyzeExpr(call.Operands[i], EValueType::Unknown, ctx);
+				return result;
+			}
+
+			for (size_t i = 0; i < call.Operands.size(); ++i)
+			{
+				analyzeExpr(call.Operands[i], fn.ParamTypes[i], ctx);
+				fn.ParamHasCallSite[i] = true;
+				const EValueType argType = call.Operands[i].Type;
+				if (argType == EValueType::Unknown)
+					continue;
+				if (fn.ParamTypes[i] == EValueType::Unknown)
+					fn.ParamTypes[i] = argType;
+				else if (fn.ParamTypes[i] != argType)
+					error(call.Pos, "call to '" + call.Text + "': argument " + numberText(i + 1)
+						+ " has type " + typeName(argType) + ", parameter '"
+						+ fn.Fn->Params[i].Name + "' has type " + typeName(fn.ParamTypes[i]));
+			}
+
+			if (fn.Analyzing)
+				return result; // recursion was reported in collectFunctions
+
+			if (!fn.Analyzed)
+				analyzeFunctionBody(fn);
+
+			if (!fn.SawValueReturn)
+			{
+				if (outCount == 0)
+				{
+					result.Type = EValueType::Void;
+					result.Resolved = true;
+					call.Type = EValueType::Void;
+				}
+				else
+				{
+					error(call.Pos, "call to '" + call.Text + "' is a procedure and returns no value");
+				}
+				return result;
+			}
+
+			if (outCount == 0)
+			{
+				// A value function called as a statement discards its value.
+				result.Type = EValueType::Void;
+				result.Resolved = true;
+				call.Type = EValueType::Void;
+				return result;
+			}
+
+			if (outCount > 1)
+			{
+				error(call.Pos, "call to '" + call.Text + "' returns one value, not " + numberText((size_t)outCount));
+				return result;
+			}
+
+			if (fn.ReturnType == EValueType::Unknown)
+				return result;
+
+			result.Type = fn.ReturnType;
+			result.OutTypes.push_back(fn.ReturnType);
+			result.Resolved = true;
+			call.Type = fn.ReturnType;
+			call.OutTypes = result.OutTypes;
+			return result;
+		}
+
+		// ------------------------------------------------------------------
+		// Native calls
+		// ------------------------------------------------------------------
+
+		SCallResult analyzeNativeCall(SExpr &call, const vector<const SNativeSignature *> &sigs,
+			int outCount, EValueType expected, SContext &ctx)
+		{
+			SCallResult result;
+			const size_t argCount = call.Operands.size();
+
+			vector<const SNativeSignature *> candidates;
+			for (size_t i = 0; i < sigs.size(); ++i)
+			{
+				const SNativeSignature *sig = sigs[i];
+				if (sig->In.size() != argCount)
+					continue;
+				if ((int)sig->Out.size() != outCount)
+					continue;
+				if (outCount == 1 && expected != EValueType::Unknown)
+				{
+					const EValueType outType = typeFromSignatureChar(sig->Out[0]);
+					if (outType != EValueType::Unknown && outType != expected)
+						continue;
+				}
+				candidates.push_back(sig);
+			}
+
+			// Argument hints: candidates that survive rule 2; if none, any
+			// signature with the same arity (so nested calls still see a hint).
+			vector<const SNativeSignature *> hintPool = candidates;
+			if (hintPool.empty())
+			{
+				for (size_t i = 0; i < sigs.size(); ++i)
+				{
+					if (sigs[i]->In.size() == argCount)
+						hintPool.push_back(sigs[i]);
+				}
+			}
+
+			for (size_t argIndex = 0; argIndex < argCount; ++argIndex)
+			{
+				EValueType hint = EValueType::Unknown;
+				if (!hintPool.empty())
+				{
+					bool same = true;
+					const EValueType first = typeFromSignatureChar(hintPool[0]->In[argIndex]);
+					for (size_t i = 1; i < hintPool.size(); ++i)
+					{
+						if (typeFromSignatureChar(hintPool[i]->In[argIndex]) != first)
+						{
+							same = false;
+							break;
+						}
+					}
+					if (same)
+						hint = first;
+				}
+				analyzeExpr(call.Operands[argIndex], hint, ctx);
+			}
+
+			vector<EValueType> argTypes;
+			for (size_t i = 0; i < call.Operands.size(); ++i)
+				argTypes.push_back(call.Operands[i].Type);
+
+			vector<const SNativeSignature *> matched;
+			for (size_t i = 0; i < candidates.size(); ++i)
+			{
+				const SNativeSignature *sig = candidates[i];
+				bool ok = true;
+				for (size_t argIndex = 0; argIndex < argCount; ++argIndex)
+				{
+					const EValueType want = typeFromSignatureChar(sig->In[argIndex]);
+					const EValueType got = argTypes[argIndex];
+					if (got != EValueType::Unknown && want != EValueType::Unknown && got != want)
+					{
+						ok = false;
+						break;
+					}
+				}
+				if (ok)
+					matched.push_back(sig);
+			}
+
+			if (matched.size() == 1)
+			{
+				const SNativeSignature *sig = matched[0];
+				call.Signature = sig->Full;
+				result.Signature = sig->Full;
+				result.Resolved = true;
+				for (size_t i = 0; i < sig->Out.size(); ++i)
+					result.OutTypes.push_back(typeFromSignatureChar(sig->Out[i]));
+				if (outCount == 0)
+					result.Type = EValueType::Void;
+				else if (outCount == 1 && !result.OutTypes.empty())
+					result.Type = result.OutTypes[0];
+				else
+					result.Type = EValueType::Unknown;
+				call.Type = result.Type;
+				call.OutTypes = result.OutTypes;
+				return result;
+			}
+
+			if (matched.size() > 1)
+			{
+				error(call.Pos, "ambiguous call '" + call.Text + "': give the target a type first");
+			}
+			else
+			{
+				error(call.Pos, "call to '" + call.Text + "' matches no native signature for ("
+					+ typesText(argTypes) + ")");
+			}
+			result.OutTypes.assign((size_t)(outCount > 0 ? outCount : 0), EValueType::Unknown);
+			return result;
+		}
+
+		SCallResult analyzeCallExpr(SExpr &call, int outCount, EValueType expected, SContext &ctx)
+		{
+			SCallResult result;
+			call.Type = EValueType::Unknown;
+			call.Signature.clear();
+			call.IsUserFunction = false;
+			call.OutTypes.clear();
+
+			if (!call.Context.empty())
+			{
+				const string &contextName = call.Context;
+				if (!isPredeclaredName(contextName))
+				{
+					const int param = findParam(ctx.Function, contextName);
+					EValueType contextType = EValueType::Unknown;
+					bool found = false;
+					if (param >= 0)
+					{
+						contextType = ctx.Function->ParamTypes[param];
+						found = true;
+					}
+					else
+					{
+						map<string, EValueType>::const_iterator variable = _Variables.find(contextName);
+						if (variable != _Variables.end())
+						{
+							contextType = variable->second;
+							found = true;
+						}
+					}
+					if (!found)
+						error(call.Pos, "unknown context '" + contextName + "'");
+					else if (contextType != EValueType::Unknown && contextType != EValueType::Ctx)
+						error(call.Pos, "context '" + contextName + "' has type " + typeName(contextType) + ", expected ctx");
+				}
+			}
+
+			map<string, size_t>::const_iterator function = _FunctionIndex.find(call.Text);
+			if (function != _FunctionIndex.end())
+				return analyzeFnCall(call, function->second, outCount, ctx);
+
+			const SNativeTable &table = nativeTable();
+			map<string, vector<const SNativeSignature *> >::const_iterator native = table.ByName.find(call.Text);
+			if (native == table.ByName.end())
+			{
+				const bool nativeStyle = !call.Context.empty() || hasUpper(call.Text);
+				error(call.Pos, string(nativeStyle ? "unknown native '" : "unknown function '") + call.Text + "'");
+				for (size_t i = 0; i < call.Operands.size(); ++i)
+					analyzeExpr(call.Operands[i], EValueType::Unknown, ctx);
+				return result;
+			}
+
+			return analyzeNativeCall(call, native->second, outCount, expected, ctx);
+		}
+
+		// ------------------------------------------------------------------
+		// Expressions
+		// ------------------------------------------------------------------
+
+		void checkNumOperand(const SExpr &expr, const string &op)
+		{
+			if (expr.Type != EValueType::Unknown && expr.Type != EValueType::Num)
+				error(expr.Pos, "operator '" + op + "' expects num, got " + typeName(expr.Type));
+		}
+
+		EValueType validateListLiteral(SExpr &list)
+		{
+			EValueType elementType = EValueType::Unknown;
+			for (size_t i = 0; i < list.Operands.size(); ++i)
+			{
+				SExpr &item = list.Operands[i];
+				EValueType type = EValueType::Unknown;
+				switch (item.Kind)
+				{
+				case EExprKind::Number:
+				case EExprKind::Duration:
+				case EExprKind::Boolean:
+					type = EValueType::Num;
+					break;
+				case EExprKind::String:
+					type = EValueType::Str;
+					break;
+				default:
+					error(item.Pos, "list elements must be literal numbers, durations, strings or booleans");
+					break;
+				}
+				item.Type = type;
+				if (type == EValueType::Unknown)
+					continue;
+				if (elementType == EValueType::Unknown)
+					elementType = type;
+				else if (elementType != type)
+					error(item.Pos, "list elements must all have the same type (expected "
+						+ string(typeName(elementType)) + ", got " + typeName(type) + ")");
+			}
+			list.Type = elementType;
+			return elementType;
+		}
+
+		void analyzeIndex(SExpr &expr, SContext &ctx)
+		{
+			if (expr.Operands.size() != 1 || expr.Operands[0].Kind != EExprKind::Identifier)
+			{
+				error(expr.Pos, "only a list name can be indexed");
+				expr.Type = EValueType::Unknown;
+				return;
+			}
+			const string &name = expr.Operands[0].Text;
+			const SListBinding *list = findList(ctx, name);
+			if (!list)
+			{
+				const bool knownOther = isPredeclaredName(name) || findParam(ctx.Function, name) >= 0
+					|| _Variables.find(name) != _Variables.end();
+				if (knownOther)
+					error(expr.Pos, "'" + name + "' is not a list");
+				else
+					error(expr.Pos, "unknown list '" + name + "'");
+				expr.Type = EValueType::Unknown;
+				return;
+			}
+			expr.Operands[0].Type = list->ElementType;
+			expr.Operands[0].IsListReference = true;
+			const int index = (int)expr.Number;
+			if (index < 0 || (size_t)index >= list->Elements.size())
+			{
+				error(expr.Pos, "list index " + numberText((size_t)(index < 0 ? 0 : index))
+					+ " is out of range for '" + name + "' (size " + numberText(list->Elements.size()) + ")");
+				expr.Type = EValueType::Unknown;
+				return;
+			}
+			expr.Type = list->ElementType;
+		}
+
+		void analyzeBinary(SExpr &expr, EValueType expected, SContext &ctx)
+		{
+			if (expr.Operands.size() != 2)
+			{
+				expr.Type = EValueType::Unknown;
+				return;
+			}
+			SExpr &left = expr.Operands[0];
+			SExpr &right = expr.Operands[1];
+			const string &op = expr.Text;
+
+			if (op == "and" || op == "or")
+			{
+				analyzeExpr(left, EValueType::Num, ctx);
+				checkNumOperand(left, op);
+				analyzeExpr(right, EValueType::Num, ctx);
+				checkNumOperand(right, op);
+				expr.Type = EValueType::Num;
+				return;
+			}
+
+			if (op == "+")
+			{
+				EValueType leftHint = EValueType::Unknown;
+				if (expected == EValueType::Num || expected == EValueType::Str)
+					leftHint = expected;
+				else
+				{
+					const EValueType rightProbe = probeType(right, ctx);
+					if (rightProbe == EValueType::Num || rightProbe == EValueType::Str)
+						leftHint = rightProbe;
+				}
+				analyzeExpr(left, leftHint, ctx);
+				const EValueType leftType = left.Type;
+
+				EValueType rightHint = EValueType::Unknown;
+				if (leftType == EValueType::Num || leftType == EValueType::Str)
+					rightHint = leftType;
+				else
+				{
+					const EValueType leftProbe = probeType(left, ctx);
+					if (leftProbe == EValueType::Num || leftProbe == EValueType::Str)
+						rightHint = leftProbe;
+					else if (expected == EValueType::Num || expected == EValueType::Str)
+						rightHint = expected;
+				}
+				analyzeExpr(right, rightHint, ctx);
+				const EValueType rightType = right.Type;
+
+				if (leftType == EValueType::Ctx || rightType == EValueType::Ctx)
+				{
+					error(expr.Pos, "operator '+' cannot be used with ctx");
+					expr.Type = EValueType::Unknown;
+				}
+				else if (leftType != EValueType::Unknown && rightType != EValueType::Unknown)
+				{
+					if (leftType != rightType)
+					{
+						error(expr.Pos, "operator '+' requires both operands of the same type (num or str), got "
+							+ string(typeName(leftType)) + " and " + typeName(rightType));
+						expr.Type = EValueType::Unknown;
+					}
+					else
+						expr.Type = leftType;
+				}
+				else if (leftType == EValueType::Num || rightType == EValueType::Num)
+					expr.Type = EValueType::Num;
+				else if (leftType == EValueType::Str || rightType == EValueType::Str)
+					expr.Type = EValueType::Str;
+				else if (expected == EValueType::Num || expected == EValueType::Str)
+					expr.Type = expected;
+				else
+					expr.Type = EValueType::Unknown;
+				return;
+			}
+
+			if (op == "-" || op == "*" || op == "/")
+			{
+				analyzeExpr(left, EValueType::Num, ctx);
+				checkNumOperand(left, op);
+				analyzeExpr(right, EValueType::Num, ctx);
+				checkNumOperand(right, op);
+				expr.Type = EValueType::Num;
+				return;
+			}
+
+			// Comparison: both operands have the same type num or str.
+			const EValueType leftProbe = probeType(left, ctx);
+			const EValueType rightProbe = probeType(right, ctx);
+			EValueType leftHint = EValueType::Unknown;
+			if (rightProbe == EValueType::Num || rightProbe == EValueType::Str)
+				leftHint = rightProbe;
+			analyzeExpr(left, leftHint, ctx);
+			const EValueType leftType = left.Type;
+
+			EValueType rightHint = EValueType::Unknown;
+			if (leftType == EValueType::Num || leftType == EValueType::Str || leftType == EValueType::Ctx)
+				rightHint = leftType;
+			else if (leftProbe == EValueType::Num || leftProbe == EValueType::Str)
+				rightHint = leftProbe;
+			analyzeExpr(right, rightHint, ctx);
+			const EValueType rightType = right.Type;
+
+			if (leftType == EValueType::Ctx || rightType == EValueType::Ctx)
+				error(expr.Pos, "context values cannot be compared");
+			else if (leftType != EValueType::Unknown && rightType != EValueType::Unknown && leftType != rightType)
+				error(expr.Pos, "comparison requires both operands of the same type, got "
+					+ string(typeName(leftType)) + " and " + typeName(rightType));
+			expr.Type = EValueType::Num;
+		}
+
+		void analyzeExpr(SExpr &expr, EValueType expected, SContext &ctx)
+		{
+			switch (expr.Kind)
+			{
+			case EExprKind::Number:
+			case EExprKind::Duration:
+			case EExprKind::Boolean:
+				expr.Type = EValueType::Num;
+				return;
+			case EExprKind::String:
+				expr.Type = EValueType::Str;
+				return;
+			case EExprKind::Identifier:
+			{
+				if (isPredeclaredName(expr.Text))
+				{
+					expr.Type = EValueType::Ctx;
+					return;
+				}
+				const int param = findParam(ctx.Function, expr.Text);
+				if (param >= 0)
+				{
+					expr.Type = ctx.Function->ParamTypes[param];
+					return;
+				}
+				map<string, EValueType>::const_iterator variable = _Variables.find(expr.Text);
+				if (variable != _Variables.end())
+				{
+					expr.Type = variable->second;
+					return;
+				}
+				const SListBinding *list = findList(ctx, expr.Text);
+				if (list)
+				{
+					error(expr.Pos, "list '" + expr.Text + "' cannot be used as a value");
+					expr.IsListReference = true;
+				}
+				else
+					error(expr.Pos, "variable '" + expr.Text + "' is read before its first assignment");
+				expr.Type = EValueType::Unknown;
+				return;
+			}
+			case EExprKind::List:
+				error(expr.Pos, "list literal is only allowed in a list binding, a 'for' loop or an index");
+				validateListLiteral(expr);
+				return;
+			case EExprKind::Index:
+				analyzeIndex(expr, ctx);
+				return;
+			case EExprKind::Unary:
+			{
+				expr.Type = EValueType::Num;
+				if (expr.Operands.empty())
+					return;
+				analyzeExpr(expr.Operands[0], EValueType::Num, ctx);
+				checkNumOperand(expr.Operands[0], expr.Text);
+				return;
+			}
+			case EExprKind::Binary:
+				analyzeBinary(expr, expected, ctx);
+				return;
+			case EExprKind::Call:
+			{
+				const SCallResult result = analyzeCallExpr(expr, 1, expected, ctx);
+				expr.Type = result.Type;
+				return;
+			}
+			}
+		}
+
+		// ------------------------------------------------------------------
+		// Statements
+		// ------------------------------------------------------------------
+
+		EValueType expectedTargetType(const string &name, SContext &ctx) const
+		{
+			if (isPredeclaredName(name) || findList(ctx, name))
+				return EValueType::Unknown;
+			const int param = findParam(ctx.Function, name);
+			if (param >= 0)
+				return ctx.Function->ParamTypes[param];
+			map<string, EValueType>::const_iterator variable = _Variables.find(name);
+			if (variable != _Variables.end())
+				return variable->second;
+			return EValueType::Unknown;
+		}
+
+		void assignSimpleTarget(const string &name, const SPosition &pos, EValueType valueType, SContext &ctx)
+		{
+			if (isPredeclaredName(name))
+			{
+				error(pos, "cannot assign to '" + name + "'");
+				return;
+			}
+			if (findList(ctx, name))
+			{
+				error(pos, "variable '" + name + "' conflicts with list '" + name + "'");
+				return;
+			}
+			const int param = findParam(ctx.Function, name);
+			if (param >= 0)
+			{
+				const EValueType paramType = ctx.Function->ParamTypes[param];
+				if (valueType != EValueType::Unknown && paramType != EValueType::Unknown && valueType != paramType)
+					error(pos, "cannot assign " + string(typeName(valueType)) + " to parameter '" + name
+						+ "' of type " + typeName(paramType));
+				return;
+			}
+			map<string, EValueType>::iterator variable = _Variables.find(name);
+			if (variable == _Variables.end())
+			{
+				_Variables[name] = valueType;
+				return;
+			}
+			if (variable->second == EValueType::Unknown)
+			{
+				if (valueType != EValueType::Unknown)
+					variable->second = valueType;
+				return;
+			}
+			if (valueType != EValueType::Unknown && variable->second != valueType)
+				error(pos, "cannot assign " + string(typeName(valueType)) + " to variable '" + name
+					+ "' of type " + typeName(variable->second));
+		}
+
+		void analyzeListBinding(SStmt &stmt, SContext &ctx)
+		{
+			if (stmt.Targets.size() != 1 || stmt.Op != "=")
+			{
+				error(stmt.Pos, "a list literal needs a single target and '='");
+				validateListLiteral(stmt.Value);
+				return;
+			}
+			const string &name = stmt.Targets[0];
+			const SPosition &pos = stmt.TargetPositions[0];
+			bool conflict = false;
+			if (isPredeclaredName(name))
+			{
+				error(pos, "list name '" + name + "' conflicts with predeclared identifier '" + name + "'");
+				conflict = true;
+			}
+			else if (findParam(ctx.Function, name) >= 0 || _Variables.find(name) != _Variables.end())
+			{
+				error(pos, "list name '" + name + "' conflicts with variable '" + name + "'");
+				conflict = true;
+			}
+			else if (nativeTable().ByName.find(name) != nativeTable().ByName.end())
+			{
+				error(pos, "list name '" + name + "' conflicts with native '" + name + "'");
+				conflict = true;
+			}
+			else if (_FunctionIndex.find(name) != _FunctionIndex.end())
+			{
+				error(pos, "list name '" + name + "' conflicts with function '" + name + "'");
+				conflict = true;
+			}
+			if (findList(ctx, name))
+			{
+				error(pos, "duplicate list '" + name + "'");
+				conflict = true;
+			}
+			const EValueType elementType = validateListLiteral(stmt.Value);
+			if (!conflict && !ctx.Scopes.empty())
+			{
+				SListBinding binding;
+				binding.Name = name;
+				binding.ElementType = elementType;
+				binding.Elements = stmt.Value.Operands;
+				binding.Pos = stmt.Pos;
+				ctx.Scopes.back()[name] = binding;
+			}
+		}
+
+		void analyzeAssign(SStmt &stmt, SContext &ctx)
+		{
+			if (stmt.Value.Kind == EExprKind::List)
+			{
+				analyzeListBinding(stmt, ctx);
+				return;
+			}
+			if (stmt.Targets.size() > 1)
+			{
+				if (stmt.Op != "=")
+					error(stmt.Pos, "tuple assignment only supports '='");
+				if (stmt.Value.Kind != EExprKind::Call)
+				{
+					error(stmt.Pos, "tuple assignment needs a single call on the right");
+					analyzeExpr(stmt.Value, EValueType::Unknown, ctx);
+					return;
+				}
+				const SCallResult result = analyzeCallExpr(stmt.Value, (int)stmt.Targets.size(), EValueType::Unknown, ctx);
+				for (size_t i = 0; i < stmt.Targets.size(); ++i)
+				{
+					const EValueType type = i < result.OutTypes.size() ? result.OutTypes[i] : EValueType::Unknown;
+					assignSimpleTarget(stmt.Targets[i], stmt.TargetPositions[i], type, ctx);
+				}
+				return;
+			}
+			if (stmt.Targets.empty())
+				return;
+			const string &name = stmt.Targets[0];
+			const SPosition &pos = stmt.TargetPositions[0];
+			if (stmt.Op == "=")
+			{
+				analyzeExpr(stmt.Value, expectedTargetType(name, ctx), ctx);
+				assignSimpleTarget(name, pos, stmt.Value.Type, ctx);
+				return;
+			}
+
+			// Compound assignment (+=, -=, *=, /=): both sides must be num.
+			EValueType targetType = EValueType::Unknown;
+			if (isPredeclaredName(name))
+				error(pos, "cannot assign to '" + name + "'");
+			else if (findList(ctx, name))
+				error(pos, "variable '" + name + "' conflicts with list '" + name + "'");
+			else
+			{
+				const int param = findParam(ctx.Function, name);
+				if (param >= 0)
+					targetType = ctx.Function->ParamTypes[param];
+				else
+				{
+					map<string, EValueType>::const_iterator variable = _Variables.find(name);
+					if (variable == _Variables.end())
+						error(pos, "variable '" + name + "' is read before its first assignment");
+					else
+						targetType = variable->second;
+				}
+			}
+			analyzeExpr(stmt.Value, EValueType::Num, ctx);
+			if (stmt.Value.Type != EValueType::Unknown && stmt.Value.Type != EValueType::Num)
+				error(stmt.Value.Pos, "operator '" + stmt.Op + "' expects num, got " + typeName(stmt.Value.Type));
+			if (targetType != EValueType::Unknown && targetType != EValueType::Num)
+				error(pos, "operator '" + stmt.Op + "' requires a num variable, '" + name + "' is " + typeName(targetType));
+		}
+
+		bool stmtHasBreak(const SStmt &stmt) const
+		{
+			if (stmt.Kind == EStmtKind::Break)
+				return true;
+			if (stmt.Kind == EStmtKind::If)
+			{
+				for (size_t i = 0; i < stmt.Body.size(); ++i)
+				{
+					if (stmtHasBreak(stmt.Body[i]))
+						return true;
+				}
+				for (size_t i = 0; i < stmt.Else.size(); ++i)
+				{
+					if (stmtHasBreak(stmt.Else[i]))
+						return true;
+				}
+			}
+			return false;
+		}
+
+		bool blockHasBreak(const vector<SStmt> &body) const
+		{
+			for (size_t i = 0; i < body.size(); ++i)
+			{
+				if (stmtHasBreak(body[i]))
+					return true;
+			}
+			return false;
+		}
+
+		bool evalConstant(const SExpr &expr, double &value) const
+		{
+			switch (expr.Kind)
+			{
+			case EExprKind::Number:
+			case EExprKind::Duration:
+			case EExprKind::Boolean:
+				value = expr.Number;
+				return true;
+			case EExprKind::Unary:
+			{
+				if (expr.Operands.size() != 1)
+					return false;
+				double operand = 0;
+				if (!evalConstant(expr.Operands[0], operand))
+					return false;
+				if (expr.Text == "-")
+					value = -operand;
+				else
+					value = operand != 0 ? 1 : 0;
+				return true;
+			}
+			case EExprKind::Binary:
+			{
+				if (expr.Operands.size() != 2)
+					return false;
+				double left = 0;
+				double right = 0;
+				if (!evalConstant(expr.Operands[0], left) || !evalConstant(expr.Operands[1], right))
+					return false;
+				const string &op = expr.Text;
+				if (op == "+") value = left + right;
+				else if (op == "-") value = left - right;
+				else if (op == "*") value = left * right;
+				else if (op == "/")
+				{
+					if (right == 0)
+						return false;
+					value = left / right;
+				}
+				else if (op == "==") value = left == right ? 1 : 0;
+				else if (op == "!=") value = left != right ? 1 : 0;
+				else if (op == "<") value = left < right ? 1 : 0;
+				else if (op == "<=") value = left <= right ? 1 : 0;
+				else if (op == ">") value = left > right ? 1 : 0;
+				else if (op == ">=") value = left >= right ? 1 : 0;
+				else if (op == "and") value = (left != 0 && right != 0) ? 1 : 0;
+				else if (op == "or") value = (left != 0 || right != 0) ? 1 : 0;
+				else return false;
+				return true;
+			}
+			default:
+				return false;
+			}
+		}
+
+		void analyzeFor(SStmt &stmt, SContext &ctx)
+		{
+			EValueType elementType = EValueType::Unknown;
+			if (stmt.Value.Kind == EExprKind::List)
+				elementType = validateListLiteral(stmt.Value);
+			else if (stmt.Value.Kind == EExprKind::Identifier)
+			{
+				const SListBinding *list = findList(ctx, stmt.Value.Text);
+				if (!list)
+				{
+					const bool knownOther = isPredeclaredName(stmt.Value.Text)
+						|| findParam(ctx.Function, stmt.Value.Text) >= 0
+						|| _Variables.find(stmt.Value.Text) != _Variables.end();
+					if (knownOther)
+						error(stmt.Value.Pos, "'" + stmt.Value.Text + "' is not a list");
+					else
+						error(stmt.Value.Pos, "unknown list '" + stmt.Value.Text + "'");
+				}
+				else
+				{
+					elementType = list->ElementType;
+					stmt.Value.Type = elementType;
+					stmt.Value.IsListReference = true;
+				}
+			}
+			else
+			{
+				error(stmt.Value.Pos, "expected a list literal or list name after 'in'");
+				analyzeExpr(stmt.Value, EValueType::Unknown, ctx);
+			}
+
+			if (!stmt.Targets.empty())
+			{
+				const string &name = stmt.Targets[0];
+				const SPosition &pos = stmt.TargetPositions[0];
+				if (isPredeclaredName(name))
+					error(pos, "cannot assign to '" + name + "'");
+				else if (findList(ctx, name))
+					error(pos, "variable '" + name + "' conflicts with list '" + name + "'");
+				else
+				{
+					const int param = findParam(ctx.Function, name);
+					if (param >= 0)
+					{
+						const EValueType paramType = ctx.Function->ParamTypes[param];
+						if (elementType != EValueType::Unknown && paramType != EValueType::Unknown && elementType != paramType)
+							error(pos, "cannot assign " + string(typeName(elementType)) + " to parameter '" + name
+								+ "' of type " + typeName(paramType));
+					}
+					else
+					{
+						map<string, EValueType>::iterator variable = _Variables.find(name);
+						if (variable == _Variables.end())
+							_Variables[name] = elementType;
+						else if (variable->second == EValueType::Unknown)
+						{
+							if (elementType != EValueType::Unknown)
+								variable->second = elementType;
+						}
+						else if (elementType != EValueType::Unknown && variable->second != elementType)
+							error(pos, "cannot assign " + string(typeName(elementType)) + " to variable '" + name
+								+ "' of type " + typeName(variable->second));
+					}
+				}
+			}
+
+			++ctx.LoopDepth;
+			analyzeBlock(stmt.Body, ctx);
+			--ctx.LoopDepth;
+		}
+
+		void analyzeReturn(SStmt &stmt, SContext &ctx)
+		{
+			if (!ctx.Function)
+			{
+				error(stmt.Pos, "'return' outside a function");
+				if (stmt.HasValue)
+					analyzeExpr(stmt.Value, EValueType::Unknown, ctx);
+				return;
+			}
+			SFnInfo &fn = *ctx.Function;
+			if (stmt.HasValue)
+			{
+				if (fn.SawBareReturn && !fn.MixReported)
+				{
+					error(stmt.Pos, "cannot mix 'return <expr>' and 'return' in function '" + fn.Name + "'");
+					fn.MixReported = true;
+				}
+				analyzeExpr(stmt.Value, fn.ReturnType, ctx);
+				const EValueType type = stmt.Value.Type;
+				if (fn.ReturnType == EValueType::Unknown)
+				{
+					if (type != EValueType::Unknown && type != EValueType::Void)
+						fn.ReturnType = type;
+				}
+				else if (type != EValueType::Unknown && type != EValueType::Void && type != fn.ReturnType)
+					error(stmt.Value.Pos, "return type mismatch in function '" + fn.Name + "': expected "
+						+ string(typeName(fn.ReturnType)) + ", got " + typeName(type));
+				fn.SawValueReturn = true;
+			}
+			else
+			{
+				if (fn.SawValueReturn && !fn.MixReported)
+				{
+					error(stmt.Pos, "cannot mix 'return <expr>' and 'return' in function '" + fn.Name + "'");
+					fn.MixReported = true;
+				}
+				fn.SawBareReturn = true;
+			}
+		}
+
+		void analyzeStmt(SStmt &stmt, SContext &ctx)
+		{
+			switch (stmt.Kind)
+			{
+			case EStmtKind::Assign:
+				analyzeAssign(stmt, ctx);
+				return;
+			case EStmtKind::Call:
+				analyzeCallExpr(stmt.Value, 0, EValueType::Unknown, ctx);
+				return;
+			case EStmtKind::Say:
+				analyzeExpr(stmt.Value, EValueType::Str, ctx);
+				if (stmt.Value.Type != EValueType::Unknown && stmt.Value.Type != EValueType::Str)
+					error(stmt.Value.Pos, "say expects str, got " + string(typeName(stmt.Value.Type)));
+				return;
+			case EStmtKind::Emote:
+				analyzeExpr(stmt.Value, EValueType::Str, ctx);
+				if (stmt.Value.Type != EValueType::Unknown && stmt.Value.Type != EValueType::Str)
+					error(stmt.Value.Pos, "emote expects str, got " + string(typeName(stmt.Value.Type)));
+				return;
+			case EStmtKind::SetTimer:
+				analyzeExpr(stmt.Value, EValueType::Num, ctx);
+				if (stmt.Value.Type != EValueType::Unknown && stmt.Value.Type != EValueType::Num)
+					error(stmt.Value.Pos, "set_timer expects num, got " + string(typeName(stmt.Value.Type)));
+				return;
+			case EStmtKind::Break:
+				if (ctx.LoopDepth == 0)
+					error(stmt.Pos, "'break' outside a loop");
+				return;
+			case EStmtKind::Return:
+				analyzeReturn(stmt, ctx);
+				return;
+			case EStmtKind::If:
+			{
+				analyzeExpr(stmt.Value, EValueType::Num, ctx);
+				if (stmt.Value.Type != EValueType::Unknown && stmt.Value.Type != EValueType::Num)
+					error(stmt.Value.Pos, "if condition must be num, got " + string(typeName(stmt.Value.Type)));
+				analyzeBlock(stmt.Body, ctx);
+				if (!stmt.Else.empty())
+					analyzeBlock(stmt.Else, ctx);
+				return;
+			}
+			case EStmtKind::While:
+			{
+				analyzeExpr(stmt.Value, EValueType::Num, ctx);
+				if (stmt.Value.Type != EValueType::Unknown && stmt.Value.Type != EValueType::Num)
+					error(stmt.Value.Pos, "while condition must be num, got " + string(typeName(stmt.Value.Type)));
+				double constantCondition = 0;
+				if (evalConstant(stmt.Value, constantCondition) && constantCondition != 0.0 && !blockHasBreak(stmt.Body))
+					error(stmt.Pos, "while with a constant non-zero condition has no 'break'");
+				++ctx.LoopDepth;
+				analyzeBlock(stmt.Body, ctx);
+				--ctx.LoopDepth;
+				return;
+			}
+			case EStmtKind::For:
+				analyzeFor(stmt, ctx);
+				return;
+			default:
+				return;
+			}
+		}
+
+		void analyzeBlock(vector<SStmt> &body, SContext &ctx)
+		{
+			pushScope(ctx);
+			for (size_t i = 0; i < body.size(); ++i)
+				analyzeStmt(body[i], ctx);
+			popScope(ctx);
+		}
+
+		void analyzeHandlers()
+		{
+			set<string> seenEvents;
+			for (size_t i = 0; i < _File.Handlers.size(); ++i)
+			{
+				SHandler &handler = _File.Handlers[i];
+				if (!isKnownEvent(handler.Event))
+					error(handler.EventPos, "unknown event '" + handler.Event + "'");
+				if (seenEvents.find(handler.Event) != seenEvents.end())
+					error(handler.Pos, "duplicate handler for event '" + handler.Event + "'");
+				seenEvents.insert(handler.Event);
+				SContext ctx;
+				analyzeBlock(handler.Body, ctx);
+			}
+		}
+	};
+}
+
+namespace KAI_SCRIPT
+{
+	bool analyzeScript(SScriptFile &file, vector<SDiagnostic> &diagnostics)
+	{
+		CAnalyzer analyzer(file, diagnostics);
+		return analyzer.run();
+	}
+}

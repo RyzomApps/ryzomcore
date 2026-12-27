@@ -358,14 +358,15 @@ fn hp_of(eid, scale)
 	EXPECT_EQ("*", function.Body[1].Value.Text);
 }
 
-TEST(KaiScript, ParsesSpecExamples)
+namespace
 {
 	struct SExample
 	{
 		const char *Name;
 		const char *Source;
 	};
-	const SExample examples[] = {
+
+	const SExample SpecExamples[] = {
 		{ "7.1 schedule", R"KAI(# townsman_well.kai
 # A townsman with a fixed work morning and free afternoons that vary by day.
 npc townsman_well
@@ -486,10 +487,14 @@ on user_event_0
     emote "appreciate"
 )KAI" }
 	};
-	for (size_t i = 0; i < sizeof(examples) / sizeof(examples[0]); ++i)
+}
+
+TEST(KaiScript, ParsesSpecExamples)
+{
+	for (size_t i = 0; i < sizeof(SpecExamples) / sizeof(SpecExamples[0]); ++i)
 	{
-		SCOPED_TRACE(examples[i].Name);
-		const SParseResult result = parseScript(examples[i].Source, "example.kai");
+		SCOPED_TRACE(SpecExamples[i].Name);
+		const SParseResult result = parseScript(SpecExamples[i].Source, "example.kai");
 		EXPECT_TRUE(result.ok()) << firstDiagnosticText(result);
 		EXPECT_TRUE(result.File.HasNpc);
 	}
@@ -555,4 +560,320 @@ TEST(KaiScript, SyntaxErrorsReportTheLine)
 	// Mixed indentation: spaces and tabs in one line, then tabs and spaces in a file.
 	expectErrorOnLine("npc a\n \trole npc\n", 2, "mixed spaces and tabs in indentation");
 	expectErrorOnLine("npc a\n\trole npc\n  sheet yubo\n", 3, "mixed spaces and tabs in indentation");
+}
+
+namespace
+{
+	SParseResult parseAnalyzed(const string &source, const string &fileName)
+	{
+		SParseResult result = parseScript(source, fileName);
+		if (result.ok())
+			analyzeScript(result.File, result.Diagnostics);
+		return result;
+	}
+
+	EValueType variableType(const SScriptFile &file, const string &name)
+	{
+		map<string, EValueType>::const_iterator found = file.VariableTypes.find(name);
+		return found == file.VariableTypes.end() ? EValueType::Unknown : found->second;
+	}
+
+	void expectSemanticError(const string &source, uint32 line, const string &messagePart)
+	{
+		const SParseResult result = parseAnalyzed(source, "semantic.kai");
+		EXPECT_FALSE(result.ok()) << "expected an error for:\n" << source;
+		bool found = false;
+		for (size_t i = 0; i < result.Diagnostics.size(); ++i)
+		{
+			const SDiagnostic &diagnostic = result.Diagnostics[i];
+			if ((line == 0 || diagnostic.Line == line)
+				&& diagnostic.Message.find(messagePart) != string::npos)
+			{
+				found = true;
+				break;
+			}
+		}
+		EXPECT_TRUE(found) << "missing diagnostic on line " << line << " with '" << messagePart
+			<< "':\n" << firstDiagnosticText(result);
+	}
+}
+
+TEST(KaiScriptSemantic, AnalyzesSpecExamples)
+{
+	for (size_t i = 0; i < sizeof(SpecExamples) / sizeof(SpecExamples[0]); ++i)
+	{
+		SCOPED_TRACE(SpecExamples[i].Name);
+		const SParseResult result = parseAnalyzed(SpecExamples[i].Source, "example.kai");
+		EXPECT_TRUE(result.ok()) << firstDiagnosticText(result);
+	}
+}
+
+TEST(KaiScriptSemantic, ResolvesSignaturesTypesAndAnnotations)
+{
+	const char *source = R"KAI(npc trainer_yubo
+  role    trainer
+  post    wp_post
+  sheet   yubo_trainer
+
+on start_of_state
+  step = 0
+
+fn hp_of(eid)
+  hp = getPlayerStat(eid, "Hp")
+  return hp
+
+on player_target_npc
+  eid = getCurrentPlayerEid()
+  msg = ""
+  msg = getEventParam(0)
+  x, y = getMidPos()
+  b = context()
+  boss = b
+  boss.despawn(0)
+  if hp_of(eid) < 25:
+    say msg + "!"
+  else:
+    emote "smile"
+  while x > 0:
+    x -= 1
+    break
+  for line in ["a", "b"]:
+    say line
+)KAI";
+	SParseResult result = parseScript(source, "sample.kai");
+	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
+	EXPECT_TRUE(analyzeScript(result.File, result.Diagnostics)) << firstDiagnosticText(result);
+	const SScriptFile &file = result.File;
+
+	ASSERT_EQ(2u, file.Handlers.size());
+	ASSERT_EQ(1u, file.Handlers[0].Body.size());
+	EXPECT_EQ(EValueType::Num, file.Handlers[0].Body[0].Value.Type);
+	const vector<SStmt> &body = file.Handlers[1].Body;
+	ASSERT_EQ(10u, body.size());
+	// 0: eid = getCurrentPlayerEid()
+	EXPECT_EQ("getCurrentPlayerEid__s", body[0].Value.Signature);
+	EXPECT_EQ(EValueType::Str, body[0].Value.Type);
+	// 2: msg = getEventParam(0), target msg is str so the str overload wins
+	ASSERT_EQ(EStmtKind::Assign, body[2].Kind);
+	EXPECT_EQ("getEventParam_f_s", body[2].Value.Signature);
+	EXPECT_EQ(EValueType::Str, body[2].Value.Type);
+	// 3: x, y = getMidPos()
+	ASSERT_EQ(EStmtKind::Assign, body[3].Kind);
+	EXPECT_EQ("getMidPos__ff", body[3].Value.Signature);
+	ASSERT_EQ(2u, body[3].Value.OutTypes.size());
+	EXPECT_EQ(EValueType::Num, body[3].Value.OutTypes[0]);
+	EXPECT_EQ(EValueType::Num, body[3].Value.OutTypes[1]);
+	// 4: b = context()
+	EXPECT_EQ("context__c", body[4].Value.Signature);
+	EXPECT_EQ(EValueType::Ctx, body[4].Value.Type);
+	// 5: boss = b
+	EXPECT_EQ(EValueType::Ctx, body[5].Value.Type);
+	// 6: boss.despawn(0)
+	ASSERT_EQ(EStmtKind::Call, body[6].Kind);
+	EXPECT_EQ("boss", body[6].Value.Context);
+	EXPECT_EQ("despawn_f_", body[6].Value.Signature);
+	EXPECT_EQ(EValueType::Void, body[6].Value.Type);
+	// 7: if hp_of(eid) < 25
+	ASSERT_EQ(EStmtKind::If, body[7].Kind);
+	EXPECT_EQ(EExprKind::Call, body[7].Value.Operands[0].Kind);
+	EXPECT_TRUE(body[7].Value.Operands[0].IsUserFunction);
+	EXPECT_EQ(EValueType::Num, body[7].Value.Operands[0].Type);
+	// 8: while x > 0
+	EXPECT_EQ(EStmtKind::While, body[8].Kind);
+	// 9: for line in ["a", "b"]
+	ASSERT_EQ(EStmtKind::For, body[9].Kind);
+	EXPECT_EQ(EValueType::Str, body[9].Value.Type);
+
+	ASSERT_EQ(1u, file.Functions.size());
+	const SFunction &function = file.Functions[0];
+	EXPECT_TRUE(function.ReturnsValue);
+	EXPECT_EQ(EValueType::Num, function.ReturnType);
+	ASSERT_EQ(1u, function.ParamTypes.size());
+	EXPECT_EQ(EValueType::Str, function.ParamTypes[0]);
+
+	EXPECT_EQ(EValueType::Num, variableType(file, "step"));
+	EXPECT_EQ(EValueType::Str, variableType(file, "eid"));
+	EXPECT_EQ(EValueType::Str, variableType(file, "msg"));
+	EXPECT_EQ(EValueType::Num, variableType(file, "x"));
+	EXPECT_EQ(EValueType::Num, variableType(file, "y"));
+	EXPECT_EQ(EValueType::Ctx, variableType(file, "b"));
+	EXPECT_EQ(EValueType::Ctx, variableType(file, "boss"));
+	EXPECT_EQ(EValueType::Str, variableType(file, "line"));
+	EXPECT_EQ(EValueType::Num, variableType(file, "hp"));
+}
+
+TEST(KaiScriptSemantic, ResolvesOverloadsByTargetAndCondition)
+{
+	const char *source = R"KAI(npc a
+on start_of_state
+  s = ""
+  s = getEventParam(0)
+  n = 0
+  n = getEventParam(0)
+  if getEventParam(0) > 0: say "x"
+  s = dataGetVar("k")
+  n = getNelVar("k")
+)KAI";
+	const SParseResult result = parseAnalyzed(source, "overloads.kai");
+	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
+	const vector<SStmt> &body = result.File.Handlers[0].Body;
+	ASSERT_EQ(7u, body.size());
+	EXPECT_EQ("getEventParam_f_s", body[1].Value.Signature);
+	EXPECT_EQ("getEventParam_f_f", body[3].Value.Signature);
+	ASSERT_EQ(EStmtKind::If, body[4].Kind);
+	ASSERT_EQ(EExprKind::Binary, body[4].Value.Kind);
+	EXPECT_EQ("getEventParam_f_f", body[4].Value.Operands[0].Signature);
+	EXPECT_EQ("dataGetVar_s_s", body[5].Value.Signature);
+	EXPECT_EQ("getNelVar_s_f", body[6].Value.Signature);
+}
+
+TEST(KaiScriptSemantic, ReportsWrongArityAndOverloadErrors)
+{
+	expectSemanticError("npc a\non start_of_state\n  x = getAggroListSize(1, 2)\n", 3,
+		"call to 'getAggroListSize' matches no native signature");
+	expectSemanticError("npc a\non start_of_state\n  getAggroListSize(0)\n", 3,
+		"call to 'getAggroListSize' matches no native signature for (num)");
+	expectSemanticError("npc a\non start_of_state\n  x = getAggroListSize(\"a\")\n", 3,
+		"matches no native signature for (str)");
+	expectSemanticError("npc a\non start_of_state\n  x = getEventParam(0)\n", 3,
+		"ambiguous call 'getEventParam': give the target a type first");
+	expectSemanticError("npc a\non start_of_state\n  a, b = getAggroListSize(0)\n", 3,
+		"call to 'getAggroListSize' matches no native signature");
+	expectSemanticError("npc a\non start_of_state\n  a, b = 1\n", 3,
+		"tuple assignment needs a single call on the right");
+}
+
+TEST(KaiScriptSemantic, ReportsUnknownNames)
+{
+	expectSemanticError("npc a\non start_of_state\n  x = getPlayerHP(1)\n", 3, "unknown native 'getPlayerHP'");
+	expectSemanticError("npc a\non start_of_state\n  x = helper(1)\n", 3, "unknown function 'helper'");
+	expectSemanticError("npc a\non player_target\n  say \"x\"\n", 2, "unknown event 'player_target'");
+	expectSemanticError("npc a\non start_of_state\n  say \"a\"\non start_of_state\n  say \"b\"\n", 4,
+		"duplicate handler for event 'start_of_state'");
+	expectSemanticError("npc a\n  role npc\n  role guard\n", 3, "duplicate property 'role'");
+	expectSemanticError("npc a\n  role giver\n  sheet s\n", 1, "role 'giver' requires a 'post' property");
+	expectSemanticError("npc a\non start_of_state\n  boss.despawn(0)\n", 3, "unknown context 'boss'");
+	expectSemanticError("npc a\non start_of_state\n  boss = 1\n  boss.despawn(0)\n", 4,
+		"context 'boss' has type num, expected ctx");
+}
+
+TEST(KaiScriptSemantic, ChecksVariablesAndVerbs)
+{
+	expectSemanticError("npc a\non start_of_state\n  say x\n", 3,
+		"variable 'x' is read before its first assignment");
+	expectSemanticError("npc a\non start_of_state\n  eid = getCurrentPlayerEid()\n  eid = 1\n", 4,
+		"cannot assign num to variable 'eid' of type str");
+	expectSemanticError("npc a\non start_of_state\n  this = context()\n", 3, "cannot assign to 'this'");
+	expectSemanticError("npc a\non start_of_state\n  s = \"\"\n  s += \"x\"\n", 4,
+		"requires a num variable");
+	expectSemanticError("npc a\non start_of_state\n  say 1\n", 3, "say expects str, got num");
+	expectSemanticError("npc a\non start_of_state\n  emote 1\n", 3, "emote expects str, got num");
+	expectSemanticError("npc a\non start_of_state\n  set_timer_t0 \"x\"\n", 3,
+		"set_timer expects num, got str");
+
+	const char *verbs = R"KAI(npc a
+on start_of_state
+  say "ok"
+  emote "smile"
+  sit_down
+  stand_up
+  spawn
+  despawn
+  despawn immediately
+  trigger_event_3
+  set_timer_t2 10m
+)KAI";
+	const SParseResult valid = parseAnalyzed(verbs, "verbs.kai");
+	EXPECT_TRUE(valid.ok()) << firstDiagnosticText(valid);
+
+	// The existing native signatures the verbs lower to resolve as plain calls.
+	const char *lowered = R"KAI(npc a
+on start_of_state
+  npcSay("ok", "say")
+  sitDown()
+  standUp()
+  setEvent(3)
+  setTimer(600, 2)
+)KAI";
+	const SParseResult loweredResult = parseAnalyzed(lowered, "lowered.kai");
+	EXPECT_TRUE(loweredResult.ok()) << firstDiagnosticText(loweredResult);
+}
+
+TEST(KaiScriptSemantic, ChecksFunctions)
+{
+	expectSemanticError("npc a\nfn f()\n  return 1\nfn f()\n  return 2\non start_of_state\n  say \"x\"\n", 4,
+		"duplicate function 'f'");
+	expectSemanticError("npc a\nfn info(a)\n  return a\non start_of_state\n  say \"x\"\n", 2,
+		"function 'info' conflicts with native 'info'");
+	expectSemanticError("npc a\nfn f(a, a)\n  return a\non start_of_state\n  say \"x\"\n", 2,
+		"duplicate parameter 'a'");
+	expectSemanticError("npc a\nfn f(eid)\n  return 1\non start_of_state\n  say \"x\"\n", 2,
+		"parameter 'eid' of function 'f' has no call site");
+	expectSemanticError("npc a\nfn hp_of(eid)\n  return 1\non start_of_state\n  x = hp_of(1, 2)\n", 5,
+		"call to 'hp_of' expects 1 argument(s), got 2");
+	expectSemanticError("npc a\nfn f(a)\n  return a\non start_of_state\n  x = f(1)\n  y = f(\"s\")\n", 6,
+		"argument 1 has type str, parameter 'a' has type num");
+	expectSemanticError("npc a\nfn f()\n  return\non start_of_state\n  x = f()\n", 5,
+		"call to 'f' is a procedure and returns no value");
+	expectSemanticError("npc a\nfn f()\n  if 1:\n    return 1\n  return\non start_of_state\n  x = f()\n", 5,
+		"cannot mix 'return <expr>' and 'return' in function 'f'");
+	expectSemanticError("npc a\nfn f()\n  if 1:\n    return 1\n  return \"s\"\non start_of_state\n  x = f()\n", 5,
+		"return type mismatch in function 'f': expected num, got str");
+	expectSemanticError("npc a\nfn f()\n  f()\non start_of_state\n  f()\n", 3,
+		"recursive call to 'f'");
+
+	const char *valueStatement = R"KAI(npc a
+fn f()
+  return 1
+on start_of_state
+  f()
+)KAI";
+	const SParseResult valid = parseAnalyzed(valueStatement, "fn.kai");
+	ASSERT_TRUE(valid.ok()) << firstDiagnosticText(valid);
+	ASSERT_EQ(1u, valid.File.Functions.size());
+	EXPECT_TRUE(valid.File.Functions[0].ReturnsValue);
+	EXPECT_EQ(EValueType::Num, valid.File.Functions[0].ReturnType);
+	const SStmt &callStmt = valid.File.Handlers[0].Body[0];
+	ASSERT_EQ(EStmtKind::Call, callStmt.Kind);
+	EXPECT_TRUE(callStmt.Value.IsUserFunction);
+	EXPECT_EQ(EValueType::Void, callStmt.Value.Type);
+}
+
+TEST(KaiScriptSemantic, ChecksListsAndControlFlow)
+{
+	const char *validSource = R"KAI(npc a
+on start_of_state
+  greetings = ["hello", "hi"]
+  say greetings[1]
+  for line in greetings:
+    say line
+  for n in [1, 2]:
+    if n > 1: break
+  while 0:
+    say "never"
+  while true:
+    say "once"
+    break
+)KAI";
+	const SParseResult valid = parseAnalyzed(validSource, "lists.kai");
+	ASSERT_TRUE(valid.ok()) << firstDiagnosticText(valid);
+	EXPECT_EQ(EValueType::Str, variableType(valid.File, "line"));
+	EXPECT_EQ(EValueType::Num, variableType(valid.File, "n"));
+
+	expectSemanticError("npc a\non start_of_state\n  x = [1, \"a\"]\n", 3,
+		"list elements must all have the same type");
+	expectSemanticError("npc a\non start_of_state\n  names = [\"a\"]\n  say names[1]\n", 4,
+		"list index 1 is out of range for 'names' (size 1)");
+	expectSemanticError("npc a\non start_of_state\n  names = [\"a\"]\n  say names\n", 4,
+		"list 'names' cannot be used as a value");
+	expectSemanticError("npc a\non start_of_state\n  info = [1]\n", 3,
+		"list name 'info' conflicts with native 'info'");
+	expectSemanticError("npc a\non start_of_state\n  x = [1]\n  x = 2\n", 4,
+		"variable 'x' conflicts with list 'x'");
+	expectSemanticError("npc a\non start_of_state\n  if 1:\n    names = [\"a\"]\n  say names[0]\n", 5,
+		"unknown list 'names'");
+	expectSemanticError("npc a\non start_of_state\n  break\n", 3, "'break' outside a loop");
+	expectSemanticError("npc a\non start_of_state\n  return\n", 3, "'return' outside a function");
+	expectSemanticError("npc a\non start_of_state\n  while 1:\n    say \"x\"\n", 3,
+		"while with a constant non-zero condition has no 'break'");
 }

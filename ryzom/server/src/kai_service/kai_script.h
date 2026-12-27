@@ -19,6 +19,7 @@
 
 #include "nel/misc/types_nl.h"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -124,6 +125,18 @@ namespace KAI_SCRIPT
 	void lexScript(const std::string &source, const std::string &fileName,
 		std::vector<SToken> &tokens, std::vector<SDiagnostic> &diagnostics);
 
+	/// Static value types of the script language (section 5.7 of the spec).
+	/// Unknown marks a value whose type could not be resolved because of an
+	/// earlier error; Void is the type of a call statement or a procedure.
+	enum class EValueType : uint8
+	{
+		Unknown,
+		Num,
+		Str,
+		Ctx,
+		Void
+	};
+
 	/// Syntax tree of one expression. Operands: unary 1, binary 2, call the
 	/// arguments in order, list the constant elements, index the indexed
 	/// expression (the constant index is in Number).
@@ -150,7 +163,15 @@ namespace KAI_SCRIPT
 		std::string Context;    // Call context of `ctx.call(...)`, empty otherwise
 		std::vector<SExpr> Operands;
 
-		SExpr() : Kind(EExprKind::Number), Pos(), Number(0) {}
+		// Filled by analyzeScript (NPC-72):
+		EValueType Type;        // resolved type; List holds the element type
+		std::string Signature;  // resolved native signature of a Call, e.g. getAggroListSize_f_f
+		bool IsUserFunction;    // Call resolved to a fn of the file
+		bool IsListReference;   // Identifier naming a list binding
+		std::vector<EValueType> OutTypes; // Call results: 1 for a value, k for a tuple, 0 for none
+
+		SExpr() : Kind(EExprKind::Number), Pos(), Number(0), Type(EValueType::Unknown),
+			IsUserFunction(false), IsListReference(false) {}
 	};
 
 	/// Statement kinds. Value is set (HasValue) for Assign, Call, Say, Emote,
@@ -272,10 +293,16 @@ namespace KAI_SCRIPT
 		std::vector<SParam> Params;
 		std::vector<SStmt> Body;
 
-		SFunction() : Pos(), NamePos() {}
+		// Filled by analyzeScript (NPC-72):
+		EValueType ReturnType; // Void for a procedure
+		bool ReturnsValue;     // true for a value function
+		std::vector<EValueType> ParamTypes;
+
+		SFunction() : Pos(), NamePos(), ReturnType(EValueType::Unknown), ReturnsValue(false) {}
 	};
 
-	/// Parsed file, syntax only. Handlers and functions keep source order.
+	/// Parsed file. Handlers and functions keep source order. analyzeScript
+	/// fills the annotations, File.VariableTypes and File.SourceName.
 	struct SScriptFile
 	{
 		bool HasNpc;
@@ -284,6 +311,8 @@ namespace KAI_SCRIPT
 		SRoutineSection Routine;
 		std::vector<SHandler> Handlers;
 		std::vector<SFunction> Functions;
+		std::string SourceName;
+		std::map<std::string, EValueType> VariableTypes;
 
 		SScriptFile() : HasNpc(false), HasRoutine(false) {}
 	};
@@ -299,6 +328,15 @@ namespace KAI_SCRIPT
 	/// Lex and parse one script. Never throws on bad input: errors are in
 	/// Diagnostics with 1-based line and column.
 	SParseResult parseScript(const std::string &source, const std::string &fileName);
+
+	/// Semantic pass (NPC-72) on a parsed file: resolves events, functions and
+	/// native calls against the existing tables, checks arity, overloads, types,
+	/// variables, lists, returns, loops and the npc properties. The annotations
+	/// on the syntax tree (SExpr::Type, Signature, SFunction::ReturnType, ...)
+	/// and File.VariableTypes are filled in place. Errors are appended to
+	/// Diagnostics as "<file>:<line>:<col>: <message>" and the whole file is
+	/// rejected. Returns true when the pass added no error.
+	bool analyzeScript(SScriptFile &file, std::vector<SDiagnostic> &diagnostics);
 }
 
 #endif // KAI_SCRIPT_H
