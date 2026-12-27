@@ -1669,3 +1669,285 @@ TEST(KaiRoles, BreakPathReturnsToPost)
 	ASSERT_TRUE(parseTable("00:00;24:00;eat;wp_fire;matis\n", "no_work.sched", noWork, error)) << error;
 	EXPECT_FALSE(KAI_ROLES::planBreak(KAI_ROLES::KAI_ROLE_GIVER, "wp_post", noWork, 77, 0, rules).Active);
 }
+
+// ----------------------------------------------------------------------
+// NPC-69: scheduling districts, backstage behaviour and slot occupancy.
+// ----------------------------------------------------------------------
+
+TEST(KaiBackstage, SlotIndexAtTickWindows)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableRunner, "backstage.sched", table, error)) << error;
+
+	const uint64 dayStart = 5 * KAI_DAY_IN_TICKS;
+	size_t slot = 0;
+
+	// No jitter: the raw slot windows, the 18:00-22:00 night gap stays empty.
+	EXPECT_FALSE(kaiSlotIndexAtTick(table, 7, 0, dayStart, slot));
+	EXPECT_FALSE(kaiSlotIndexAtTick(table, 7, 0, dayStart + 359 * KAI_TICKS_PER_MINUTE, slot));
+	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 0, dayStart + 360 * KAI_TICKS_PER_MINUTE, slot));
+	EXPECT_EQ(slot, (size_t)0);
+	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 0, dayStart + 719 * KAI_TICKS_PER_MINUTE, slot));
+	EXPECT_EQ(slot, (size_t)0);
+	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 0, dayStart + 720 * KAI_TICKS_PER_MINUTE, slot));
+	EXPECT_EQ(slot, (size_t)1);
+	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 0, dayStart + 779 * KAI_TICKS_PER_MINUTE, slot));
+	EXPECT_EQ(slot, (size_t)1);
+	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 0, dayStart + 780 * KAI_TICKS_PER_MINUTE, slot));
+	EXPECT_EQ(slot, (size_t)2);
+	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 0, dayStart + 1079 * KAI_TICKS_PER_MINUTE, slot));
+	EXPECT_EQ(slot, (size_t)2);
+	EXPECT_FALSE(kaiSlotIndexAtTick(table, 7, 0, dayStart + 1080 * KAI_TICKS_PER_MINUTE, slot));
+	EXPECT_FALSE(kaiSlotIndexAtTick(table, 7, 0, dayStart + 1319 * KAI_TICKS_PER_MINUTE, slot));
+	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 0, dayStart + 1320 * KAI_TICKS_PER_MINUTE, slot));
+	EXPECT_EQ(slot, (size_t)3);
+	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 0, dayStart + 1439 * KAI_TICKS_PER_MINUTE, slot));
+	EXPECT_EQ(slot, (size_t)3);
+
+	// With jitter the window follows the NPC's own slot shift (NPC-46).
+	const sint16 j = kaiSlotJitter(7, 5, 0, 30);
+	EXPECT_FALSE(kaiSlotIndexAtTick(table, 7, 30, dayStart + (360 + j - 1) * KAI_TICKS_PER_MINUTE, slot));
+	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 30, dayStart + (360 + j) * KAI_TICKS_PER_MINUTE, slot));
+	EXPECT_EQ(slot, (size_t)0);
+
+	// Another Ryzom day, another deterministic jitter for the same NPC.
+	const sint16 j2 = kaiSlotJitter(7, 6, 0, 30);
+	const uint64 day6 = dayStart + KAI_DAY_IN_TICKS;
+	EXPECT_FALSE(kaiSlotIndexAtTick(table, 7, 30, day6 + (360 + j2 - 1) * KAI_TICKS_PER_MINUTE, slot));
+	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 30, day6 + (360 + j2) * KAI_TICKS_PER_MINUTE, slot));
+	EXPECT_EQ(slot, (size_t)0);
+}
+
+TEST(KaiBackstage, EnterTracksOccupancyExitWakesOnce)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableRunner, "backstage.sched", table, error)) << error;
+
+	CKaiScheduleRunner runner;
+	const uint64 dayStart = 3 * KAI_DAY_IN_TICKS;
+	const uint64 t10 = dayStart + 600 * KAI_TICKS_PER_MINUTE; // 10:00, inside slot 0
+	for (uint32 a = 1; a <= 5; ++a)
+		runner.registerNpc(a, &table, t10, 0, 0, 7);
+
+	// Foreground: normal wake-ups, no occupancy counts.
+	EXPECT_FALSE(runner.isDistrictBackstage(7));
+	EXPECT_EQ(runner.pendingCount(), (size_t)5);
+	EXPECT_EQ(runner.districtTotalOccupancy(7), (size_t)0);
+
+	// Enter backstage: the members land in the slot valid at now.
+	const uint32 district = 7;
+	EXPECT_TRUE(runner.setDistrictPresence(district, false, t10));
+	EXPECT_TRUE(runner.isDistrictBackstage(district));
+	EXPECT_EQ(runner.districtTotalOccupancy(district), (size_t)5);
+	EXPECT_EQ(runner.districtOccupancy(district, 0), (size_t)5);
+	EXPECT_FALSE(runner.setDistrictPresence(district, false, t10)); // already backstage
+
+	// Crossing a boundary while backstage moves the members into the slot
+	// valid at the boundary minute, without firing a single callback.
+	STransitionLog log;
+	log.NowTick = dayStart + 725 * KAI_TICKS_PER_MINUTE; // 12:05, past the 12:00 boundary
+	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_TRUE(log.Events.empty());
+	EXPECT_EQ(runner.districtTotalOccupancy(district), (size_t)5);
+	EXPECT_EQ(runner.districtOccupancy(district, 1), (size_t)5);
+	EXPECT_EQ(runner.districtOccupancy(district, 0), (size_t)0);
+
+	log.NowTick = dayStart + 785 * KAI_TICKS_PER_MINUTE; // 13:05
+	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_EQ(runner.districtOccupancy(district, 2), (size_t)5);
+
+	// 18:00 boundary: the night gap leaves every member unplaced.
+	log.NowTick = dayStart + 1085 * KAI_TICKS_PER_MINUTE; // 18:05
+	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_TRUE(log.Events.empty());
+	EXPECT_EQ(runner.districtTotalOccupancy(district), (size_t)0);
+
+	log.NowTick = dayStart + 1325 * KAI_TICKS_PER_MINUTE; // 22:05
+	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_EQ(runner.districtOccupancy(district, 3), (size_t)5);
+
+	// Exit backstage: counts dropped, every member gets one wake-up at now.
+	const uint64 tExit = dayStart + 1350 * KAI_TICKS_PER_MINUTE; // 22:30
+	EXPECT_TRUE(runner.setDistrictPresence(district, true, tExit));
+	EXPECT_FALSE(runner.isDistrictBackstage(district));
+	EXPECT_EQ(runner.districtTotalOccupancy(district), (size_t)0);
+
+	log.NowTick = tExit;
+	EXPECT_TRUE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	ASSERT_EQ(log.Events.size(), (size_t)5);
+	for (size_t i = 0; i < log.Events.size(); ++i)
+	{
+		EXPECT_EQ(log.Events[i].Minute, (uint16)1350);
+		uint32 a = log.Events[i].Alias;
+		EXPECT_GE(a, 1u);
+		EXPECT_LE(a, 5u);
+	}
+	// Re-armed strictly after the exit boundary: the day wrap at 00:00.
+	for (uint32 a = 1; a <= 5; ++a)
+		EXPECT_EQ(runner.nextWakeTick(a), dayStart + KAI_DAY_IN_TICKS) << "alias " << a;
+
+	// Foreground scheduling resumes normally.
+	log.NowTick = dayStart + KAI_DAY_IN_TICKS + 5 * KAI_TICKS_PER_MINUTE; // day 4, 00:05
+	EXPECT_TRUE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	ASSERT_EQ(log.Events.size(), (size_t)10);
+	EXPECT_EQ(log.Events[9].Minute, (uint16)0);
+}
+
+TEST(KaiBackstage, RegistrationChangesWhileBackstage)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableRunner, "backstage.sched", table, error)) << error;
+
+	CKaiScheduleRunner runner;
+	const uint64 dayStart = 1 * KAI_DAY_IN_TICKS;
+
+	// Backstage before anyone registers.
+	const uint32 district = 9;
+	EXPECT_TRUE(runner.setDistrictPresence(district, false, dayStart));
+	EXPECT_EQ(runner.districtTotalOccupancy(district), (size_t)0);
+
+	// Registering into a backstage district seeds the count, no live wake-up.
+	runner.registerNpc(20, &table, dayStart + 600 * KAI_TICKS_PER_MINUTE, 0, 0, district); // 10:00
+	EXPECT_EQ(runner.districtOccupancy(district, 0), (size_t)1);
+	runner.registerNpc(21, &table, dayStart + 800 * KAI_TICKS_PER_MINUTE, 0, 0, district); // 13:20
+	EXPECT_EQ(runner.districtOccupancy(district, 2), (size_t)1);
+	EXPECT_EQ(runner.districtTotalOccupancy(district), (size_t)2);
+
+	// A boundary only moves the member registered before 12:00.
+	STransitionLog log;
+	log.NowTick = dayStart + 725 * KAI_TICKS_PER_MINUTE;
+	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_TRUE(log.Events.empty());
+	EXPECT_EQ(runner.districtOccupancy(district, 1), (size_t)1);
+	EXPECT_EQ(runner.districtOccupancy(district, 0), (size_t)0);
+	EXPECT_EQ(runner.districtOccupancy(district, 2), (size_t)1);
+
+	// Unregistering removes the count.
+	runner.unregisterNpc(20);
+	EXPECT_EQ(runner.districtTotalOccupancy(district), (size_t)1);
+	EXPECT_EQ(runner.districtOccupancy(district, 1), (size_t)0);
+
+	// Re-registering into another backstage district moves the count.
+	const uint32 other = 11;
+	EXPECT_TRUE(runner.setDistrictPresence(other, false, dayStart + 800 * KAI_TICKS_PER_MINUTE));
+	runner.registerNpc(21, &table, dayStart + 800 * KAI_TICKS_PER_MINUTE, 0, 0, other);
+	EXPECT_EQ(runner.districtTotalOccupancy(district), (size_t)0);
+	EXPECT_EQ(runner.districtOccupancy(other, 2), (size_t)1);
+
+	// Re-registering into no district drops the backstage count again.
+	runner.registerNpc(21, &table, dayStart + 800 * KAI_TICKS_PER_MINUTE, 0, 0, 0);
+	EXPECT_EQ(runner.districtTotalOccupancy(other), (size_t)0);
+}
+
+TEST(KaiBackstage, DistrictZeroIsAlwaysForeground)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableRunner, "backstage.sched", table, error)) << error;
+
+	CKaiScheduleRunner runner;
+	const uint64 dayStart = 2 * KAI_DAY_IN_TICKS;
+	runner.registerNpc(30, &table, dayStart + 600 * KAI_TICKS_PER_MINUTE);
+
+	EXPECT_FALSE(runner.setDistrictPresence(0, false, dayStart + 600 * KAI_TICKS_PER_MINUTE));
+	EXPECT_FALSE(runner.isDistrictBackstage(0));
+
+	// A district without members flips state cleanly.
+	EXPECT_TRUE(runner.setDistrictPresence(42, false, dayStart));
+	EXPECT_TRUE(runner.isDistrictBackstage(42));
+	EXPECT_TRUE(runner.setDistrictPresence(42, true, dayStart));
+	EXPECT_FALSE(runner.isDistrictBackstage(42));
+
+	// The district-0 NPC fires normally.
+	STransitionLog log;
+	log.NowTick = dayStart + 725 * KAI_TICKS_PER_MINUTE;
+	EXPECT_TRUE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	ASSERT_EQ(log.Events.size(), (size_t)1);
+	EXPECT_EQ(log.Events[0].Alias, 30u);
+	EXPECT_EQ(log.Events[0].Minute, (uint16)720);
+}
+
+TEST(KaiBackstage, ResyncReplacesBackstageMembers)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableRunner, "backstage.sched", table, error)) << error;
+
+	CKaiScheduleRunner runner;
+	const uint64 dayStart = 3 * KAI_DAY_IN_TICKS;
+	const uint64 t10 = dayStart + 600 * KAI_TICKS_PER_MINUTE;
+	for (uint32 a = 1; a <= 3; ++a)
+		runner.registerNpc(a, &table, t10, 0, 0, 7);
+	EXPECT_TRUE(runner.setDistrictPresence(7, false, t10));
+	EXPECT_EQ(runner.districtOccupancy(7, 0), (size_t)3);
+
+	// Clock jump to 13:20 on the next day: re-seat against the new clock.
+	const uint64 now4 = dayStart + KAI_DAY_IN_TICKS + 800 * KAI_TICKS_PER_MINUTE;
+	runner.resync(now4);
+	EXPECT_EQ(runner.districtTotalOccupancy(7), (size_t)3);
+	EXPECT_EQ(runner.districtOccupancy(7, 0), (size_t)0);
+	EXPECT_EQ(runner.districtOccupancy(7, 2), (size_t)3);
+	EXPECT_EQ(runner.pendingCount(), (size_t)3);
+	for (uint32 a = 1; a <= 3; ++a)
+		EXPECT_EQ(runner.nextWakeTick(a), now4 - 800 * KAI_TICKS_PER_MINUTE + 1080 * KAI_TICKS_PER_MINUTE) << "alias " << a;
+
+	// The resynced chain keeps advancing backstage.
+	STransitionLog log;
+	log.NowTick = dayStart + KAI_DAY_IN_TICKS + 1085 * KAI_TICKS_PER_MINUTE; // 18:05
+	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_TRUE(log.Events.empty());
+	EXPECT_EQ(runner.districtTotalOccupancy(7), (size_t)0);
+}
+
+TEST(KaiBackstage, Bench500NpcsSevenDays)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableRunner, "bench.sched", table, error)) << error;
+
+	struct SCounter
+	{
+		uint32 Count;
+		static void callback(void *context, uint32, uint16) { ++((SCounter *)context)->Count; }
+	};
+
+	const uint32 count = 500;
+	const uint64 t0 = 600 * KAI_TICKS_PER_MINUTE;             // day 0, 10:00
+	const uint64 endTick = t0 + 7 * KAI_DAY_IN_TICKS;         // 7 Ryzom days
+	const uint64 step = 60 * KAI_TICKS_PER_MINUTE;           // 1 Ryzom hour per tick step
+
+	CKaiScheduleRunner foreground;
+	for (uint32 n = 0; n < count; ++n)
+		foreground.registerNpc(1000 + n, &table, t0, 30, 15);
+	SCounter fgEvents = { 0 };
+	const uint64 fgStart = NLMISC::CTime::getPerformanceTime();
+	for (uint64 now = t0 + step; now <= endTick; now += step)
+		foreground.update(now, &SCounter::callback, &fgEvents);
+	const double fgSeconds = NLMISC::CTime::ticksToSecond(NLMISC::CTime::getPerformanceTime() - fgStart);
+
+	CKaiScheduleRunner backstage;
+	for (uint32 n = 0; n < count; ++n)
+		backstage.registerNpc(1000 + n, &table, t0, 30, 15, 7);
+	ASSERT_TRUE(backstage.setDistrictPresence(7, false, t0));
+	SCounter bgEvents = { 0 };
+	const uint64 bgStart = NLMISC::CTime::getPerformanceTime();
+	for (uint64 now = t0 + step; now <= endTick; now += step)
+		backstage.update(now, &SCounter::callback, &bgEvents);
+	const double bgSeconds = NLMISC::CTime::ticksToSecond(NLMISC::CTime::getPerformanceTime() - bgStart);
+
+	// Foreground does the full transition work; backstage fires nothing.
+	EXPECT_GT(fgEvents.Count, 19000u);
+	EXPECT_EQ(bgEvents.Count, 0u);
+
+	// The wake chains keep running backstage and the heap stays bounded.
+	EXPECT_EQ(foreground.pendingCount(), (size_t)count);
+	EXPECT_EQ(backstage.pendingCount(), (size_t)count);
+	EXPECT_LE(backstage.districtTotalOccupancy(7), (size_t)count);
+
+	// Both runs finish 7 simulated days of 500 NPCs well within a second.
+	EXPECT_LT(fgSeconds, 2.0);
+	EXPECT_LT(bgSeconds, 2.0);
+}

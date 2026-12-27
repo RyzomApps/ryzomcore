@@ -255,6 +255,48 @@ namespace KAI_SCHEDULE
 	/// staggerMask, 0 when staggerMask is 0.
 	uint32 kaiBatchShift(uint32 alias, uint32 cycle, uint16 staggerMask);
 
+	// ------------------------------------------------------------------
+	// Scheduling districts and backstage (NPC-69)
+	// ------------------------------------------------------------------
+	//
+	// A scheduling district groups the aliases of one area (the hotzone id a
+	// future EGS wiring supplies). With no player in the district the NPCs
+	// go backstage: the runner keeps advancing their wake heaps, but a due
+	// boundary fires no callback and only moves the cheap per-slot occupancy
+	// counts of the district; no behaviour object is touched. With a player
+	// present the district is foreground again: every member gets one
+	// wake-up at now, so the normal callback path derives its state from the
+	// clock. District 0 means "no district" and is always foreground.
+
+	/// SKaiRegistration::CurrentSlot sentinel: the NPC is currently not
+	/// counted in any slot of its backstage district.
+	const sint32 KAI_NO_SLOT = -1;
+
+	/// Per-district backstage bookkeeping of the runner.
+	class CKaiBackstage
+	{
+	public:
+		/// Districts are foreground (default) until marked backstage.
+		bool isBackstage(uint32 districtId) const;
+		void setBackstage(uint32 districtId, bool backstage);
+
+		/// NPC counts per slot index inside one backstage district.
+		void incOccupancy(uint32 districtId, size_t slotIndex);
+		void decOccupancy(uint32 districtId, size_t slotIndex);
+		size_t occupancy(uint32 districtId, size_t slotIndex) const;
+		/// Members currently counted in some slot of the district.
+		size_t totalOccupancy(uint32 districtId) const;
+		void clearOccupancy(uint32 districtId);
+
+	private:
+		struct SDistrict
+		{
+			bool Backstage;
+			std::map<uint32, uint32> Occupancy; // slot index -> NPC count
+		};
+		std::map<uint32, SDistrict> _Districts;
+	};
+
 	/// One instance's routine wake-up list: a min-heap of the next boundary per
 	/// registered NPC. update() only compares the heap top with the clock, so
 	/// there is no per-NPC clock test in the tick and nothing happens between
@@ -278,7 +320,10 @@ namespace KAI_SCHEDULE
 		/// staggerTicks > 0 spreads the transitions of many NPCs over up to
 		/// staggerTicks ticks (NPC-52): an NPC fires that far after its
 		/// boundary, the callback still reports the boundary minute.
-		void registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes = 0, uint16 staggerTicks = 0);
+		/// districtId (NPC-69) groups the alias into a scheduling district
+		/// (hotzone id, 0 = none); registering into a backstage district
+		/// seeds its slot occupancy instead of a live wake-up.
+		void registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes = 0, uint16 staggerTicks = 0, uint32 districtId = 0);
 		/// Remove an NPC; its heap entries are invalidated lazily.
 		void unregisterNpc(uint32 alias);
 		bool isRegistered(uint32 alias) const;
@@ -287,6 +332,21 @@ namespace KAI_SCHEDULE
 
 		/// Recompute all wake-ups against nowRyzomTick (clock jump or sync).
 		void resync(uint64 nowRyzomTick);
+
+		/// Move a scheduling district between backstage and foreground
+		/// (NPC-69). playersPresent false: its NPCs stop firing callbacks,
+		/// boundaries only advance the district's slot occupancy counts.
+		/// playersPresent true: the counts are dropped and every member gets
+		/// one wake-up at nowRyzomTick, so the normal transition path
+		/// re-derives its state from the clock. districtId 0 is a no-op.
+		/// Returns true when the state changed.
+		bool setDistrictPresence(uint32 districtId, bool playersPresent, uint64 nowRyzomTick);
+
+		bool isDistrictBackstage(uint32 districtId) const { return _Backstage.isBackstage(districtId); }
+		/// Backstage slot occupancy of a district (NPC-69 bench and the
+		/// future hotzone wiring); 0 for a foreground district.
+		size_t districtOccupancy(uint32 districtId, size_t slotIndex) const { return _Backstage.occupancy(districtId, slotIndex); }
+		size_t districtTotalOccupancy(uint32 districtId) const { return _Backstage.totalOccupancy(districtId); }
 
 		/// Advance to nowRyzomTick. Fires the callback for every boundary due
 		/// (wake tick <= nowRyzomTick, in tick order) and re-arms. Returns true
@@ -322,16 +382,26 @@ namespace KAI_SCHEDULE
 			std::vector<uint16> Boundaries;
 			uint32 BoundaryDay;
 			bool BoundariesValid;
+			// NPC-69 scheduling district (0 = none, always foreground) and
+			// the slot this NPC is counted in while the district is
+			// backstage (KAI_NO_SLOT when unplaced).
+			uint32 DistrictId;
+			sint32 CurrentSlot;
 		};
 		std::map<uint32, SKaiRegistration> _Registrations;
 		std::vector<SKaiWakeEntry> _Heap;
 		uint32 _NextGeneration;
+		CKaiBackstage _Backstage;
 
 		void arm(uint32 alias, SKaiRegistration &reg, uint64 fromTick);
 		// Next wake of one registration, using its cached wake set.
 		bool nextWakeFor(uint32 alias, SKaiRegistration &reg, uint64 fromTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute);
 		// Queue one boundary for firing, shifted by the NPC-52 stagger.
 		void pushWake(uint32 alias, SKaiRegistration &reg, uint64 boundaryTick);
+		// NPC-69: count one registration in the slot valid at a tick of its
+		// backstage district (dropBackstage removes it from the old slot).
+		void seedBackstage(uint32 alias, SKaiRegistration &reg, uint64 atTick);
+		void dropBackstage(SKaiRegistration &reg);
 	};
 
 	// ------------------------------------------------------------------
@@ -375,6 +445,16 @@ namespace KAI_SCHEDULE
 	/// Index of the (from, to) slot inside the table, counted by first
 	/// appearance of the pair (0-based). False if the table has no such slot.
 	bool slotIndexOfPair(const SKaiSchedule &schedule, uint16 from, uint16 to, size_t &slotIndex);
+
+	/// Index of the slot (compiled-slots array index, matching
+	/// slotIndexOfPair) whose jittered window (NPC-46) contains this tick:
+	/// the window of slot s is [From+j, To+j) with j = kaiSlotJitter(alias,
+	/// day, s), clamped to the day; empty windows are skipped. False when no
+	/// slot covers the tick (night gap). Used by the backstage occupancy
+	/// bookkeeping (NPC-69), which needs the current slot at a tick without
+	/// walking the wake heap.
+	bool kaiSlotIndexAtTick(const SKaiSchedule &schedule, uint32 alias,
+		uint16 jitterMinutes, uint64 ryzomTick, size_t &slotIndex);
 
 	/// Variant of the slot (from, to) this NPC takes on this Ryzom day:
 	/// rows of the slot matching dayType, weighted by SKaiSlotRow::Weight; an

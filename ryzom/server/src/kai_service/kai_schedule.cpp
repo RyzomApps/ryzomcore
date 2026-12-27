@@ -783,6 +783,95 @@ bool nextJitteredBoundaryTick(const SKaiSchedule &schedule, uint32 alias, uint16
 	return true;
 }
 
+// NPC-69: the slot whose jittered window holds this tick. Same window math
+// as collectJitteredBoundaries (clamped, empty windows skipped), so the
+// backstage occupancy of an NPC matches the wake set it would have live.
+bool kaiSlotIndexAtTick(const SKaiSchedule &schedule, uint32 alias, uint16 jitterMinutes, uint64 ryzomTick, size_t &slotIndex)
+{
+	slotIndex = 0;
+	const uint64 dayStart = (ryzomTick / KAI_DAY_IN_TICKS) * KAI_DAY_IN_TICKS;
+	const uint32 ryzomDay = (uint32)(dayStart / KAI_DAY_IN_TICKS);
+	const uint32 minute = (uint32)((ryzomTick - dayStart) / KAI_TICKS_PER_MINUTE);
+	for (size_t s = 0; s < schedule.Slots.size(); ++s)
+	{
+		const SKaiCompiledSlot &slot = schedule.Slots[s];
+		const sint16 shift = kaiSlotJitter(alias, ryzomDay, (uint16)s, jitterMinutes);
+		sint32 a = (sint32)slot.From + shift;
+		sint32 b = (sint32)slot.To + shift;
+		if (a < 0)
+			a = 0;
+		if (b > (sint32)KAI_MINUTES_PER_DAY)
+			b = (sint32)KAI_MINUTES_PER_DAY;
+		if (a >= b)
+			continue; // empty window for this NPC on this day
+		if ((sint32)minute >= a && (sint32)minute < b)
+		{
+			slotIndex = s;
+			return true;
+		}
+	}
+	return false; // gap minute: the NPC is not in any slot
+}
+
+// ----------------------------------------------------------------------
+// Scheduling district backstage bookkeeping (NPC-69)
+// ----------------------------------------------------------------------
+
+bool CKaiBackstage::isBackstage(uint32 districtId) const
+{
+	map<uint32, SDistrict>::const_iterator it = _Districts.find(districtId);
+	return it != _Districts.end() && it->second.Backstage;
+}
+
+void CKaiBackstage::setBackstage(uint32 districtId, bool backstage)
+{
+	_Districts[districtId].Backstage = backstage;
+}
+
+void CKaiBackstage::incOccupancy(uint32 districtId, size_t slotIndex)
+{
+	++_Districts[districtId].Occupancy[(uint32)slotIndex];
+}
+
+void CKaiBackstage::decOccupancy(uint32 districtId, size_t slotIndex)
+{
+	map<uint32, SDistrict>::iterator it = _Districts.find(districtId);
+	if (it == _Districts.end())
+		return;
+	map<uint32, uint32>::iterator o = it->second.Occupancy.find((uint32)slotIndex);
+	if (o == it->second.Occupancy.end())
+		return;
+	if (--o->second == 0)
+		it->second.Occupancy.erase(o);
+}
+
+size_t CKaiBackstage::occupancy(uint32 districtId, size_t slotIndex) const
+{
+	map<uint32, SDistrict>::const_iterator it = _Districts.find(districtId);
+	if (it == _Districts.end())
+		return 0;
+	map<uint32, uint32>::const_iterator o = it->second.Occupancy.find((uint32)slotIndex);
+	return o == it->second.Occupancy.end() ? 0 : (size_t)o->second;
+}
+
+size_t CKaiBackstage::totalOccupancy(uint32 districtId) const
+{
+	map<uint32, SDistrict>::const_iterator it = _Districts.find(districtId);
+	if (it == _Districts.end())
+		return 0;
+	size_t total = 0;
+	for (map<uint32, uint32>::const_iterator o = it->second.Occupancy.begin(); o != it->second.Occupancy.end(); ++o)
+		total += o->second;
+	return total;
+}
+
+void CKaiBackstage::clearOccupancy(uint32 districtId)
+{
+	map<uint32, SDistrict>::iterator it = _Districts.find(districtId);
+	if (it != _Districts.end())
+		it->second.Occupancy.clear();
+}
+
 CKaiScheduleRunner::CKaiScheduleRunner()
 : _NextGeneration(0)
 {
@@ -861,13 +950,16 @@ void CKaiScheduleRunner::arm(uint32 alias, SKaiRegistration &reg, uint64 fromTic
 	pushWake(alias, reg, wake);
 }
 
-void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes, uint16 staggerTicks)
+void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes, uint16 staggerTicks, uint32 districtId)
 {
 	if (schedule == NULL)
 	{
 		unregisterNpc(alias);
 		return;
 	}
+	map<uint32, SKaiRegistration>::iterator oldIt = _Registrations.find(alias);
+	if (oldIt != _Registrations.end() && oldIt->second.DistrictId != 0)
+		dropBackstage(oldIt->second); // replace: drop the old district count
 	SKaiRegistration &reg = _Registrations[alias];
 	reg.Schedule = schedule;
 	reg.WakeTick = 0;
@@ -876,16 +968,25 @@ void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule,
 	reg.Boundaries.clear();
 	reg.BoundaryDay = 0;
 	reg.BoundariesValid = false;
+	reg.DistrictId = districtId;
+	reg.CurrentSlot = KAI_NO_SLOT;
 	++_NextGeneration;
 	if (_NextGeneration == 0)
 		_NextGeneration = 1; // 0 is reserved for "none"
 	reg.Generation = _NextGeneration;
+	if (districtId != 0 && _Backstage.isBackstage(districtId))
+		seedBackstage(alias, reg, nowRyzomTick); // NPC-69: count, no live state
 	arm(alias, reg, nowRyzomTick);
 }
 
 void CKaiScheduleRunner::unregisterNpc(uint32 alias)
 {
-	_Registrations.erase(alias);
+	map<uint32, SKaiRegistration>::iterator it = _Registrations.find(alias);
+	if (it == _Registrations.end())
+		return;
+	if (it->second.DistrictId != 0)
+		dropBackstage(it->second); // NPC-69: remove its district count
+	_Registrations.erase(it);
 }
 
 bool CKaiScheduleRunner::isRegistered(uint32 alias) const
@@ -908,6 +1009,12 @@ void CKaiScheduleRunner::resync(uint64 nowRyzomTick)
 	for (map<uint32, SKaiRegistration>::iterator it = _Registrations.begin(); it != _Registrations.end(); ++it)
 	{
 		SKaiRegistration &reg = it->second;
+		if (reg.DistrictId != 0 && _Backstage.isBackstage(reg.DistrictId))
+		{
+			// NPC-69: re-place backstage members against the new clock.
+			dropBackstage(reg);
+			seedBackstage(it->first, reg, nowRyzomTick);
+		}
 		uint64 wake = 0;
 		uint16 minute = 0;
 		if (nextWakeFor(it->first, reg, nowRyzomTick, wake, minute))
@@ -950,11 +1057,71 @@ bool CKaiScheduleRunner::update(uint64 nowRyzomTick, TTransitionCallback callbac
 		else
 			reg.WakeTick = 0;
 
+		if (reg.DistrictId != 0 && _Backstage.isBackstage(reg.DistrictId))
+		{
+			// NPC-69 backstage: no transition runs, the boundary only moves
+			// the NPC into the slot valid at its boundary minute.
+			dropBackstage(reg);
+			seedBackstage(entry.Alias, reg, entry.BoundaryTick);
+			continue;
+		}
+
 		fired = true;
 		if (callback != NULL)
 			callback(context, entry.Alias, minute);
 	}
 	return fired;
+}
+
+// NPC-69: move one registration in its district's occupancy counts.
+// seedBackstage counts it in the slot valid at the given tick (in a gap
+// minute it stays unplaced), dropBackstage removes the current count.
+void CKaiScheduleRunner::seedBackstage(uint32 alias, SKaiRegistration &reg, uint64 atTick)
+{
+	size_t slotIndex = 0;
+	if (!kaiSlotIndexAtTick(*reg.Schedule, alias, reg.Jitter, atTick, slotIndex))
+		return;
+	reg.CurrentSlot = (sint32)slotIndex;
+	_Backstage.incOccupancy(reg.DistrictId, slotIndex);
+}
+
+void CKaiScheduleRunner::dropBackstage(SKaiRegistration &reg)
+{
+	if (reg.CurrentSlot == KAI_NO_SLOT)
+		return;
+	_Backstage.decOccupancy(reg.DistrictId, (size_t)reg.CurrentSlot);
+	reg.CurrentSlot = KAI_NO_SLOT;
+}
+
+bool CKaiScheduleRunner::setDistrictPresence(uint32 districtId, bool playersPresent, uint64 nowRyzomTick)
+{
+	if (districtId == 0)
+		return false; // no district: always foreground
+	const bool backstage = !playersPresent;
+	if (_Backstage.isBackstage(districtId) == backstage)
+		return false;
+	_Backstage.setBackstage(districtId, backstage);
+	for (map<uint32, SKaiRegistration>::iterator it = _Registrations.begin(); it != _Registrations.end(); ++it)
+	{
+		if (it->second.DistrictId != districtId)
+			continue;
+		SKaiRegistration &reg = it->second;
+		if (backstage)
+		{
+			// Enter backstage: its wake chain keeps running, the NPC is
+			// counted in the slot valid at now.
+			seedBackstage(it->first, reg, nowRyzomTick);
+		}
+		else
+		{
+			// Leave backstage: drop the count and queue one wake-up at now,
+			// so the next update fires the full transition for this NPC and
+			// its controller derives the state valid on the clock.
+			dropBackstage(reg);
+			pushWake(it->first, reg, nowRyzomTick);
+		}
+	}
+	return true;
 }
 
 // ----------------------------------------------------------------------
