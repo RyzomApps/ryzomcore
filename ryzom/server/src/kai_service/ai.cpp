@@ -51,6 +51,7 @@
 #include "game_share/backup_service_interface.h"
 
 #include "ai_variables.h"
+#include "kai_stat.h"
 #include "server_share/r2_variables.h"
 
 using namespace NLMISC;
@@ -408,6 +409,7 @@ void	CAIS::update()
 
 	// Init stat counters
 	AISStat::countersBegin();
+	KAI_STAT::CKaiStat::countersBegin();
 
 		// Execute buffered Task
 	uint32 tick = CTimeInterface::gameCycle();
@@ -464,6 +466,7 @@ void	CAIS::update()
 	//CAIUserModelManager::getInstance()->sendUserModels();
 	// Terminate counters and store stats in an accessible place
 	AISStat::countersEnd();
+	KAI_STAT::CKaiStat::countersEnd();
 }
 
 // provoke a general 'save to backup' across the whole service

@@ -32,6 +32,7 @@
 
 #include "commands.h"
 #include "messages.h"
+#include "kai_stat.h"
 
 using namespace std;
 using namespace NLMISC;
@@ -438,6 +439,7 @@ void CAIInstance::kaiScheduleTransition(void *context, uint32 alias, uint16 minu
 void CAIInstance::onKaiScheduleTransition(uint32 alias, uint16 minuteOfDay)
 {
 	(void)minuteOfDay;
+	KAI_STAT::CKaiStat::routineTransition();
 	CGroup *grp = findGroup(alias);
 	if (grp == NULL)
 		return;
@@ -448,6 +450,8 @@ void CAIInstance::onKaiScheduleTransition(uint32 alias, uint16 minuteOfDay)
 
 void CAIInstance::update()
 {
+	KAI_STAT::CKaiStat::instanceUpdated();
+
 	// KAI daily routines: one heap-top compare against the Ryzom clock, the
 	// transitions themselves fire at slot boundaries only (NPC-41).
 	{
@@ -456,6 +460,7 @@ void CAIInstance::update()
 		if (dayTick >= KAI_SCHEDULE::KAI_DAY_IN_TICKS)
 			dayTick = 0;
 		const uint64 nowRyzomTick = (uint64)rt.getRyzomDay() * KAI_SCHEDULE::KAI_DAY_IN_TICKS + dayTick;
+		KAI_STAT::CKaiStat::routineSlotChecked();
 		_KaiScheduleRunner.update(nowRyzomTick, &CAIInstance::kaiScheduleTransition, this);
 	}
 
