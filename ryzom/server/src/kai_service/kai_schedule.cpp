@@ -626,6 +626,77 @@ bool nextBoundaryTick(const SKaiSchedule &schedule, uint64 nowRyzomTick, uint64 
 	return true;
 }
 
+// Wake set of one Ryzom day for one NPC (NPC-46): the starts and ends of
+// its jittered slot windows, 24:00 rolled to 0, sorted and unique. Empty
+// windows (opposite shift) contribute nothing.
+static void collectJitteredBoundaries(const KAI_SCHEDULE::SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay,
+                                      uint16 jitterMinutes, std::vector<uint16> &out)
+{
+	out.clear();
+	std::vector<std::pair<uint16, uint16> > pairs;
+	for (size_t i = 0; i < schedule.Rows.size(); ++i)
+	{
+		const std::pair<uint16, uint16> pair(schedule.Rows[i].From, schedule.Rows[i].To);
+		bool seen = false;
+		for (size_t j = 0; j < pairs.size(); ++j)
+		{
+			if (pairs[j] == pair)
+			{
+				seen = true;
+				break;
+			}
+		}
+		if (seen)
+			continue;
+		const uint16 slotIndex = (uint16)pairs.size();
+		pairs.push_back(pair);
+		const sint16 shift = KAI_SCHEDULE::kaiSlotJitter(alias, ryzomDay, slotIndex, jitterMinutes);
+		sint32 a = (sint32)pair.first + shift;
+		sint32 b = (sint32)pair.second + shift;
+		if (a < 0)
+			a = 0;
+		if (b > (sint32)KAI_MINUTES_PER_DAY)
+			b = (sint32)KAI_MINUTES_PER_DAY;
+		if (a >= b)
+			continue; // empty window for this NPC on this day
+		out.push_back((uint16)(a % KAI_MINUTES_PER_DAY));
+		out.push_back((uint16)(b % KAI_MINUTES_PER_DAY));
+	}
+	sort(out.begin(), out.end());
+	out.erase(unique(out.begin(), out.end()), out.end());
+}
+
+bool nextJitteredBoundaryTick(const SKaiSchedule &schedule, uint32 alias, uint16 jitterMinutes, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute)
+{
+	if (jitterMinutes == 0)
+		return nextBoundaryTick(schedule, nowRyzomTick, wakeRyzomTick, boundaryMinute);
+
+	const uint64 dayStart = (nowRyzomTick / KAI_DAY_IN_TICKS) * KAI_DAY_IN_TICKS;
+	const uint32 dayTick = (uint32)(nowRyzomTick - dayStart);
+	const uint32 ryzomDay = (uint32)(dayStart / KAI_DAY_IN_TICKS);
+
+	std::vector<uint16> boundaries;
+	collectJitteredBoundaries(schedule, alias, ryzomDay, jitterMinutes, boundaries);
+	for (size_t i = 0; i < boundaries.size(); ++i)
+	{
+		const uint32 boundaryTick = (uint32)boundaries[i] * KAI_TICKS_PER_MINUTE;
+		if (boundaryTick > dayTick)
+		{
+			boundaryMinute = boundaries[i];
+			wakeRyzomTick = dayStart + boundaryTick;
+			return true;
+		}
+	}
+	// No boundary left today: the first jittered boundary of the next day
+	// (its jitter value is computed from that day).
+	collectJitteredBoundaries(schedule, alias, ryzomDay + 1, jitterMinutes, boundaries);
+	if (boundaries.empty())
+		return false;
+	boundaryMinute = boundaries[0];
+	wakeRyzomTick = dayStart + KAI_DAY_IN_TICKS + (uint64)boundaryMinute * KAI_TICKS_PER_MINUTE;
+	return true;
+}
+
 CKaiScheduleRunner::CKaiScheduleRunner()
 : _NextGeneration(0)
 {
@@ -639,7 +710,7 @@ void CKaiScheduleRunner::arm(uint32 alias, SKaiRegistration &reg, uint64 fromTic
 {
 	uint64 wake = 0;
 	uint16 minute = 0;
-	if (reg.Schedule == NULL || !nextBoundaryTick(*reg.Schedule, fromTick, wake, minute))
+	if (reg.Schedule == NULL || !nextJitteredBoundaryTick(*reg.Schedule, alias, reg.Jitter, fromTick, wake, minute))
 	{
 		reg.WakeTick = 0;
 		return;
@@ -653,7 +724,7 @@ void CKaiScheduleRunner::arm(uint32 alias, SKaiRegistration &reg, uint64 fromTic
 	push_heap(_Heap.begin(), _Heap.end(), SWakeLater());
 }
 
-void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick)
+void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes)
 {
 	if (schedule == NULL)
 	{
@@ -663,6 +734,7 @@ void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule,
 	SKaiRegistration &reg = _Registrations[alias];
 	reg.Schedule = schedule;
 	reg.WakeTick = 0;
+	reg.Jitter = jitterMinutes > KAI_MAX_SLOT_JITTER ? KAI_MAX_SLOT_JITTER : jitterMinutes;
 	++_NextGeneration;
 	if (_NextGeneration == 0)
 		_NextGeneration = 1; // 0 is reserved for "none"
@@ -697,7 +769,7 @@ void CKaiScheduleRunner::resync(uint64 nowRyzomTick)
 		SKaiRegistration &reg = it->second;
 		uint64 wake = 0;
 		uint16 minute = 0;
-		if (reg.Schedule != NULL && nextBoundaryTick(*reg.Schedule, nowRyzomTick, wake, minute))
+		if (reg.Schedule != NULL && nextJitteredBoundaryTick(*reg.Schedule, it->first, reg.Jitter, nowRyzomTick, wake, minute))
 		{
 			reg.WakeTick = wake;
 			SKaiWakeEntry entry;
@@ -740,7 +812,7 @@ bool CKaiScheduleRunner::update(uint64 nowRyzomTick, TTransitionCallback callbac
 		// Re-arm strictly after the boundary that just fired.
 		uint64 nextWake = 0;
 		uint16 nextMinute = 0;
-		if (reg.Schedule != NULL && nextBoundaryTick(*reg.Schedule, entry.WakeTick, nextWake, nextMinute))
+		if (reg.Schedule != NULL && nextJitteredBoundaryTick(*reg.Schedule, entry.Alias, reg.Jitter, entry.WakeTick, nextWake, nextMinute))
 		{
 			reg.WakeTick = nextWake;
 			SKaiWakeEntry nextEntry;
@@ -832,7 +904,46 @@ bool slotIndexOfPair(const SKaiSchedule &schedule, uint16 from, uint16 to, size_
 	return false;
 }
 
-bool pickSlotVariant(const SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay, uint16 from, uint16 to, uint8 dayType, size_t &rowIndex, uint32 *hashOut)
+sint16 kaiSlotJitter(uint32 alias, uint32 ryzomDay, uint16 slotIndex, uint16 jitterMinutes)
+{
+	if (jitterMinutes == 0)
+		return 0;
+	if (jitterMinutes > KAI_MAX_SLOT_JITTER)
+		jitterMinutes = KAI_MAX_SLOT_JITTER;
+	const uint32 roll = kaiDayHash(alias, ryzomDay, slotIndex, KAI_HASH_STREAM_JITTER);
+	const uint32 span = 2u * (uint32)jitterMinutes + 1u; // roll uniform in [0, span)
+	return (sint16)((sint32)(roll % span) - (sint32)jitterMinutes);
+}
+
+bool slotJitterWindow(const SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay, uint16 from, uint16 to, uint16 jitterMinutes, uint16 &winFrom, uint16 &winTo)
+{
+	size_t slotIndex = 0;
+	if (!slotIndexOfPair(schedule, from, to, slotIndex))
+		return false;
+	const sint16 j = kaiSlotJitter(alias, ryzomDay, (uint16)slotIndex, jitterMinutes);
+	sint32 a = (sint32)from + j;
+	sint32 b = (sint32)to + j;
+	if (a < 0)
+		a = 0;
+	if (b > (sint32)KAI_MINUTES_PER_DAY)
+		b = (sint32)KAI_MINUTES_PER_DAY;
+	if (a >= b)
+	{
+		// Opposite shift made this slot empty for this NPC on this day.
+		winFrom = 0;
+		winTo = 0;
+		return false;
+	}
+	winFrom = (uint16)a;
+	winTo = (uint16)b;
+	return true;
+}
+
+// Core of pickSlotVariant with the NPC-46 anti-repeat step. yesterday
+// lookup is always the plain pick (antiRepeatPercent 0), so the recompute
+// never recurses.
+static bool pickSlotVariantEx(const KAI_SCHEDULE::SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay, uint16 from, uint16 to,
+                              uint8 dayType, uint8 antiRepeatPercent, size_t &rowIndex, uint32 *hashOut)
 {
 	size_t slotIndex = 0;
 	if (!slotIndexOfPair(schedule, from, to, slotIndex))
@@ -871,6 +982,30 @@ bool pickSlotVariant(const SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay
 		return false;
 	}
 
+	// Anti-repeat (NPC-46): drop the candidate equal to yesterday's plain
+	// pick when the anti roll passes, only if other candidates remain.
+	if (antiRepeatPercent > 0 && candidates.size() > 1)
+	{
+		size_t yesterday = 0;
+		if (pickSlotVariantEx(schedule, alias, ryzomDay - 1, from, to, dayType, 0, yesterday, NULL))
+		{
+			const uint32 roll = kaiDayHash(alias, ryzomDay, (uint16)slotIndex, KAI_HASH_STREAM_ANTI_REPEAT);
+			const uint64 limit = ((uint64)antiRepeatPercent * 4294967296ULL) / 100;
+			if ((uint64)roll < limit)
+			{
+				for (size_t c = 0; c < candidates.size(); ++c)
+				{
+					if (candidates[c] == yesterday)
+					{
+						totalWeight -= schedule.Rows[yesterday].Weight;
+						candidates.erase(candidates.begin() + c);
+						break;
+					}
+				}
+			}
+		}
+	}
+
 	const uint32 pick = kaiDayHash(alias, ryzomDay, (uint16)slotIndex, 0);
 	if (hashOut != NULL)
 		*hashOut = pick;
@@ -889,6 +1024,16 @@ bool pickSlotVariant(const SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay
 	return true;
 }
 
+bool pickSlotVariant(const SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay, uint16 from, uint16 to, uint8 dayType, size_t &rowIndex, uint32 *hashOut)
+{
+	return pickSlotVariantEx(schedule, alias, ryzomDay, from, to, dayType, 0, rowIndex, hashOut);
+}
+
+bool pickSlotVariantAntiRepeat(const SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay, uint16 from, uint16 to, uint8 dayType, uint8 antiRepeatPercent, size_t &rowIndex, uint32 *hashOut)
+{
+	return pickSlotVariantEx(schedule, alias, ryzomDay, from, to, dayType, antiRepeatPercent, rowIndex, hashOut);
+}
+
 uint8 kaiDayTypeFromRyzomDay(uint32 ryzomDay, uint32 festivalWeekday)
 {
 	return (ryzomDay % KAI_RYZOM_WEEK_IN_DAYS) == (festivalWeekday % KAI_RYZOM_WEEK_IN_DAYS)
@@ -901,7 +1046,7 @@ SKaiRoutineSlot::SKaiRoutineSlot()
 }
 
 CKaiRoutineController::CKaiRoutineController()
-: _Schedule(NULL), _Alias(0), _Freepoints(NULL), _CellId(0), _HeldSpot(0), _LastTick(0), _RyzomDay(0), _Interrupted(false), _Active()
+: _Schedule(NULL), _Alias(0), _Freepoints(NULL), _CellId(0), _HeldSpot(0), _LastTick(0), _RyzomDay(0), _SlotJitter(0), _AntiRepeatPercent(0), _Interrupted(false), _Active()
 {
 }
 
@@ -933,14 +1078,71 @@ void CKaiRoutineController::setFreepoints(KAI_FREEPOINT::CKaiFreepoints *freepoi
 	_CellId = cellId;
 }
 
+void CKaiRoutineController::setSlotJitter(uint16 jitterMinutes)
+{
+	_SlotJitter = jitterMinutes > KAI_MAX_SLOT_JITTER ? KAI_MAX_SLOT_JITTER : jitterMinutes;
+}
+
+void CKaiRoutineController::setAntiRepeatPercent(uint8 antiRepeatPercent)
+{
+	_AntiRepeatPercent = antiRepeatPercent;
+}
+
 bool CKaiRoutineController::resolveSlotRow(uint16 minuteOfDay, uint8 dayType, size_t &rowIndex) const
 {
-	size_t first = 0;
-	if (!findSlotRow(*_Schedule, minuteOfDay, dayType, first))
-		return false;
-	const SKaiSlotRow &base = _Schedule->Rows[first];
-	size_t variant = first;
-	if (pickSlotVariant(*_Schedule, _Alias, _RyzomDay, base.From, base.To, dayType, variant))
+	uint16 baseFrom = 0;
+	uint16 baseTo = 0;
+	bool foundSlot = false;
+	if (_SlotJitter == 0)
+	{
+		size_t first = 0;
+		if (!findSlotRow(*_Schedule, minuteOfDay, dayType, first))
+			return false;
+		const SKaiSlotRow &base = _Schedule->Rows[first];
+		baseFrom = base.From;
+		baseTo = base.To;
+	}
+	else
+	{
+		// Jitter (NPC-46): the minute must fall in one of this NPC's
+		// jittered slot windows; overlapping windows resolve in table
+		// order, first match wins. Shifted-away minutes are gaps.
+		std::vector<std::pair<uint16, uint16> > pairs;
+		for (size_t i = 0; i < _Schedule->Rows.size(); ++i)
+		{
+			const std::pair<uint16, uint16> pair(_Schedule->Rows[i].From, _Schedule->Rows[i].To);
+			bool seen = false;
+			for (size_t j = 0; j < pairs.size(); ++j)
+			{
+				if (pairs[j] == pair)
+				{
+					seen = true;
+					break;
+				}
+			}
+			if (seen)
+				continue;
+			pairs.push_back(pair);
+			const sint16 shift = kaiSlotJitter(_Alias, _RyzomDay, (uint16)(pairs.size() - 1), _SlotJitter);
+			sint32 a = (sint32)pair.first + shift;
+			sint32 b = (sint32)pair.second + shift;
+			if (a < 0)
+				a = 0;
+			if (b > (sint32)KAI_MINUTES_PER_DAY)
+				b = (sint32)KAI_MINUTES_PER_DAY;
+			if (a <= (sint32)minuteOfDay && (sint32)minuteOfDay < b)
+			{
+				baseFrom = pair.first;
+				baseTo = pair.second;
+				foundSlot = true;
+				break;
+			}
+		}
+		if (!foundSlot)
+			return false; // minute is in no jittered window of this NPC
+	}
+	size_t variant = 0;
+	if (pickSlotVariantAntiRepeat(*_Schedule, _Alias, _RyzomDay, baseFrom, baseTo, dayType, _AntiRepeatPercent, variant))
 	{
 		rowIndex = variant;
 		return true;

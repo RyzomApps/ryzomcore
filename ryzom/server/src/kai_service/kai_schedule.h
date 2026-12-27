@@ -183,6 +183,12 @@ namespace KAI_SCHEDULE
 	/// the minute of day (0..1439) of that boundary.
 	bool nextBoundaryTick(const SKaiSchedule &schedule, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute);
 
+	/// nextBoundaryTick with per-NPC jitter (NPC-46): the wake set of a day
+	/// is the set of jittered window starts and ends of that day (clamped to
+	/// the day, 24:00 rolled to 0), computed from (alias, Ryzom day of
+	/// nowRyzomTick, slot).
+	bool nextJitteredBoundaryTick(const SKaiSchedule &schedule, uint32 alias, uint16 jitterMinutes, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute);
+
 	/// One instance's routine wake-up list: a min-heap of the next boundary per
 	/// registered NPC. update() only compares the heap top with the clock, so
 	/// there is no per-NPC clock test in the tick and nothing happens between
@@ -199,7 +205,8 @@ namespace KAI_SCHEDULE
 		/// Register or replace an NPC with a compiled schedule. The first
 		/// wake-up is the next boundary strictly after nowRyzomTick. The
 		/// schedule must stay alive while the alias is registered.
-		void registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick);
+		/// jitterMinutes > 0 arms at the NPC's jittered boundaries (NPC-46).
+		void registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes = 0);
 		/// Remove an NPC; its heap entries are invalidated lazily.
 		void unregisterNpc(uint32 alias);
 		bool isRegistered(uint32 alias) const;
@@ -233,6 +240,7 @@ namespace KAI_SCHEDULE
 			const SKaiSchedule *Schedule;
 			uint64 WakeTick;
 			uint32 Generation;
+			uint16 Jitter;
 		};
 		std::map<uint32, SKaiRegistration> _Registrations;
 		std::vector<SKaiWakeEntry> _Heap;
@@ -301,6 +309,52 @@ namespace KAI_SCHEDULE
 	/// KAI_DAY_WORKDAY on all other days.
 	uint8 kaiDayTypeFromRyzomDay(uint32 ryzomDay, uint32 festivalWeekday = KAI_DEFAULT_FESTIVAL_WEEKDAY);
 
+	// ------------------------------------------------------------------
+	// Anti-repeat and jitter (NPC-46)
+	// ------------------------------------------------------------------
+	//
+	// Anti-repeat: yesterday's plain pick is recomputed with the same hash
+	// for ryzomDay - 1 (no stored state). When the anti roll on stream
+	// KAI_HASH_STREAM_ANTI_REPEAT falls below the configured percentage, the
+	// candidate equal to yesterday's pick is dropped from today's slot (only
+	// when other candidates remain). This cuts same-variant repeats without
+	// storing yesterday's pick.
+	//
+	// Jitter: the (from, to) slot window of one NPC is shifted as a whole by
+	// a deterministic +/- jitterMinutes value from (alias, Ryzom day, slot):
+	// the window becomes [From + j, To + j), clamped to the day (an opposite
+	// shift can make the slot empty for this NPC on this day). Overlapping
+	// windows resolve in table order, first match wins. With jitter active a
+	// gap can appear between two shifted windows; the routine controller
+	// treats it like a table gap. The runner arms wakes at the jittered
+	// boundaries of the NPC so the switch fires at the NPC's own boundary
+	// minute, not at the raw table boundary. Both features are off by
+	// default (percent 0, jitter 0).
+
+	/// Roll streams reserved for the day decisions (the per-slot optional
+	/// row rolls count up from 1 and never reach these).
+	const uint16 KAI_HASH_STREAM_ANTI_REPEAT = 0xFFFF;
+	const uint16 KAI_HASH_STREAM_JITTER = 0xFFFE;
+
+	/// Upper bound for the slot jitter (12 h); setSlotJitter clamps to it.
+	const uint16 KAI_MAX_SLOT_JITTER = 720;
+
+	/// Deterministic slot jitter in [-jitterMinutes, +jitterMinutes] from
+	/// stream KAI_HASH_STREAM_JITTER; 0 when jitterMinutes is 0.
+	sint16 kaiSlotJitter(uint32 alias, uint32 ryzomDay, uint16 slotIndex, uint16 jitterMinutes);
+
+	/// Jittered window [winFrom, winTo) of the (from, to) slot for this NPC
+	/// on this Ryzom day (see the jitter note). False if the table has no
+	/// such slot or the jitter made the window empty on this day.
+	bool slotJitterWindow(const SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay, uint16 from, uint16 to, uint16 jitterMinutes, uint16 &winFrom, uint16 &winTo);
+
+	/// pickSlotVariant with anti-repeat (see the anti-repeat note): when the
+	/// anti roll passes and yesterday's plain pick (same inputs, ryzomDay - 1)
+	/// is one of today's candidates, that candidate is dropped unless it is
+	/// the only one. antiRepeatPercent is 0..100 (0 = off). Deterministic
+	/// like pickSlotVariant; the weighted pick hash (stream 0) is unchanged.
+	bool pickSlotVariantAntiRepeat(const SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay, uint16 from, uint16 to, uint8 dayType, uint8 antiRepeatPercent, size_t &rowIndex, uint32 *hashOut = NULL);
+
 	/// The routine slot an NPC is in right now. `Row` points into the
 	/// SKaiSchedule it was resolved from and stays valid while the table lives.
 	struct SKaiRoutineSlot
@@ -345,6 +399,15 @@ namespace KAI_SCHEDULE
 		/// deterministic manual drives).
 		void setRyzomDay(uint32 ryzomDay) { _RyzomDay = ryzomDay; }
 		uint32 ryzomDay() const { return _RyzomDay; }
+		/// Day variation knobs (NPC-46). slotJitter shifts this NPC's slot
+		/// windows by +/- a deterministic per-day value (clamped to
+		/// KAI_MAX_SLOT_JITTER); antiRepeatPercent (0..100) drops yesterday's
+		/// pick from today's candidates. Defaults 0 keep the exact
+		/// NPC-44/45 behavior.
+		void setSlotJitter(uint16 jitterMinutes);
+		void setAntiRepeatPercent(uint8 antiRepeatPercent);
+		uint16 slotJitter() const { return _SlotJitter; }
+		uint8 antiRepeatPercent() const { return _AntiRepeatPercent; }
 
 		/// Spawn, restart or clock resync: derive the slot valid at
 		/// minuteOfDay for dayType from the clock (no stored routine state),
@@ -389,6 +452,8 @@ namespace KAI_SCHEDULE
 		uint32 _HeldSpot;
 		uint64 _LastTick;
 		uint32 _RyzomDay;
+		uint16 _SlotJitter;
+		uint8 _AntiRepeatPercent;
 		bool _Interrupted;
 		SKaiRoutineSlot _Active;
 
