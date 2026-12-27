@@ -46,3 +46,21 @@ ENDIF ()
 
 INSTALL(TARGETS ryzom_kai_service RUNTIME DESTINATION sbin COMPONENT services)
 
+IF (WITH_TESTING)
+    add_test_executable(ryzom_kai_schedule_test
+            tests/kai_schedule_test.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp)
+    target_include_directories(ryzom_kai_schedule_test
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${RZ_SERVER_SRC_DIR}
+            ${CMAKE_SOURCE_DIR}/ryzom/common/src)
+    target_link_libraries(ryzom_kai_schedule_test
+            PRIVATE
+            Ryzom::aishare
+            Ryzom::gameshare
+            NeL::misc
+            NeL::net
+            NeL::ligo)
+ENDIF ()
+
