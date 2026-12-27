@@ -17,6 +17,7 @@
 #include "stdpch.h"
 
 #include "kai_script_compile.h"
+#include "kai_roles.h"
 
 #include "nel/misc/string_mapper.h"
 
@@ -125,6 +126,9 @@ namespace
 			if (_Failed)
 				return false;
 			compileRoutine();
+			if (_Failed)
+				return false;
+			validateNpcRole();
 			if (_Failed)
 				return false;
 			compileFunctionFragments();
@@ -237,6 +241,52 @@ namespace
 			}
 			_Group->HasRoutine = true;
 			_Group->Schedule = schedule;
+		}
+
+		void validateNpcRole()
+		{
+			KAI_ROLES::EKaiRole role = KAI_ROLES::KAI_ROLE_NPC;
+			if (!KAI_ROLES::roleFromName(_Group->Role, role))
+			{
+				SPosition pos = _File.HasNpc ? _File.Npc.Pos : SPosition();
+				for (size_t i = 0; i < _File.Npc.Properties.size(); ++i)
+				{
+					if (_File.Npc.Properties[i].Name == "role")
+					{
+						pos = _File.Npc.Properties[i].ValuePos;
+						break;
+					}
+				}
+				error(pos, "unknown role '" + _Group->Role + "'");
+				return;
+			}
+			if (!KAI_ROLES::isAnchoredRole(role))
+				return;
+
+			const string post = _Group->HasPost ? _Group->Post : string();
+			const KAI_SCHEDULE::SKaiSchedule empty;
+			const KAI_SCHEDULE::SKaiSchedule &schedule = _Group->HasRoutine ? _Group->Schedule : empty;
+			KAI_ROLES::SRoleRules rules;
+			string errorText;
+			size_t badRow = (size_t)-1;
+			if (KAI_ROLES::validateSchedule(role, post, schedule, rules, errorText, &badRow))
+				return;
+
+			SPosition pos = _File.HasNpc ? _File.Npc.Pos : SPosition();
+			if (badRow < _File.Routine.Rows.size())
+				pos = _File.Routine.Rows[badRow].Pos;
+			else
+			{
+				for (size_t i = 0; i < _File.Npc.Properties.size(); ++i)
+				{
+					if (_File.Npc.Properties[i].Name == "post")
+					{
+						pos = _File.Npc.Properties[i].ValuePos;
+						break;
+					}
+				}
+			}
+			error(pos, errorText);
 		}
 
 		// --------------------------------------------------------------

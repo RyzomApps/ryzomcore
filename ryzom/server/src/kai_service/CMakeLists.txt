@@ -50,7 +50,8 @@ IF (WITH_TESTING)
     add_test_executable(ryzom_kai_schedule_test
             tests/kai_schedule_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp)
     target_include_directories(ryzom_kai_schedule_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
@@ -83,6 +84,7 @@ IF (WITH_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_script.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_script_semantic.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_script_compile.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_hot_reload.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)

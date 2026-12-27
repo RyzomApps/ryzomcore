@@ -18,6 +18,7 @@
 
 #include "stdpch.h"
 #include "kai_schedule.h"
+#include "kai_roles.h"
 
 #include <gtest/gtest.h>
 #include <set>
@@ -1559,4 +1560,112 @@ TEST(KaiScheduleRunner, BatchStaggerSpreadsTransitions)
 	for (uint32 n = 0; n < count; ++n)
 		EXPECT_EQ(runner.nextWakeTick(100 + n),
 				  nextBoundary + kaiBatchShift(100 + n, (uint32)nextBoundary, 15)) << "alias " << (100 + n);
+}
+
+// ----------------------------------------------------------------------
+// NPC-48: roles, anchored giver/trainer validation and the rare break.
+// ----------------------------------------------------------------------
+
+TEST(KaiRoles, AnchoredRoleNamesAndGate)
+{
+	KAI_ROLES::EKaiRole role = KAI_ROLES::KAI_ROLE_NPC;
+	ASSERT_TRUE(KAI_ROLES::roleFromName("giver", role));
+	EXPECT_EQ(role, KAI_ROLES::KAI_ROLE_GIVER);
+	EXPECT_STREQ(KAI_ROLES::roleName(role), "giver");
+	ASSERT_TRUE(KAI_ROLES::roleFromName("trainer", role));
+	EXPECT_TRUE(KAI_ROLES::isAnchoredRole(role));
+	ASSERT_TRUE(KAI_ROLES::roleFromName("merchant", role));
+	EXPECT_FALSE(KAI_ROLES::isAnchoredRole(role));
+	EXPECT_FALSE(KAI_ROLES::roleFromName("wanderer", role));
+}
+
+TEST(KaiRoles, GiverAllDayWorkAtPostIsAccepted)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable("00:00;24:00;work;wp_post;matis\n", "giver_ok.sched", table, error)) << error;
+
+	KAI_ROLES::SRoleRules rules;
+	size_t badRow = 0;
+	EXPECT_TRUE(KAI_ROLES::validateSchedule(KAI_ROLES::KAI_ROLE_GIVER, "wp_post", table, rules, error, &badRow)) << error;
+	EXPECT_EQ(badRow, (size_t)-1);
+
+	EXPECT_TRUE(KAI_ROLES::validateSchedule(KAI_ROLES::KAI_ROLE_TRAINER, "wp_post", table, rules, error, &badRow)) << error;
+
+	// No post: anchored roles require one.
+	EXPECT_FALSE(KAI_ROLES::validateSchedule(KAI_ROLES::KAI_ROLE_TRAINER, "", table, rules, error, &badRow));
+	EXPECT_NE(error.find("requires a post"), std::string::npos) << error;
+
+	// Break window longer than the off-post limit is a rules error.
+	KAI_ROLES::SRoleRules tooLong;
+	tooLong.BreakMinutes = 20;
+	EXPECT_FALSE(KAI_ROLES::validateSchedule(KAI_ROLES::KAI_ROLE_GIVER, "wp_post", table, tooLong, error, &badRow));
+	EXPECT_NE(error.find("exceeds"), std::string::npos) << error;
+}
+
+TEST(KaiRoles, GiverWanderSlotIsRejected)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable("00:00;12:00;work;wp_post;matis\n12:00;24:00;wander;wp_well;matis\n", "giver_wander.sched", table, error)) << error;
+
+	KAI_ROLES::SRoleRules rules;
+	size_t badRow = 0;
+	EXPECT_FALSE(KAI_ROLES::validateSchedule(KAI_ROLES::KAI_ROLE_GIVER, "wp_post", table, rules, error, &badRow));
+	EXPECT_EQ(badRow, (size_t)1);
+	EXPECT_NE(error.find("row 2"), std::string::npos) << error;
+	EXPECT_NE(error.find("wander"), std::string::npos) << error;
+
+	// A work row at another waypoint is also away from the post.
+	SKaiSchedule other;
+	ASSERT_TRUE(parseTable("00:00;24:00;work;wp_other;matis\n", "giver_other.sched", other, error)) << error;
+	badRow = 0;
+	EXPECT_FALSE(KAI_ROLES::validateSchedule(KAI_ROLES::KAI_ROLE_TRAINER, "wp_post", other, rules, error, &badRow));
+	EXPECT_EQ(badRow, (size_t)0);
+	EXPECT_NE(error.find("wp_other"), std::string::npos) << error;
+
+	// Explicit allow_free lifts the restriction for an authored exception.
+	KAI_ROLES::SRoleRules freeRules;
+	freeRules.AllowFree = true;
+	EXPECT_TRUE(KAI_ROLES::validateSchedule(KAI_ROLES::KAI_ROLE_GIVER, "wp_post", table, freeRules, error));
+}
+
+TEST(KaiRoles, BreakPathReturnsToPost)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable("00:00;24:00;work;wp_post;matis\n", "giver_break.sched", table, error)) << error;
+
+	KAI_ROLES::SRoleRules rules;
+	uint32 activeDays = 0;
+	uint32 inactiveDays = 0;
+	for (uint32 day = 0; day < 200; ++day)
+	{
+		const KAI_ROLES::SKaiBreakPlan plan = KAI_ROLES::planBreak(KAI_ROLES::KAI_ROLE_GIVER, "wp_post", table, 77, day, rules);
+		if (!plan.Active)
+		{
+			++inactiveDays;
+			continue;
+		}
+		++activeDays;
+		EXPECT_EQ(plan.ToMinute - plan.FromMinute, rules.BreakMinutes);
+		EXPECT_EQ(plan.ReturnMinute, plan.ToMinute);
+		EXPECT_EQ(plan.PostWaypoint, table.Rows[0].Waypoint);
+		EXPECT_EQ(plan.Steps, rules.BreakSteps);
+		EXPECT_LT(plan.ToMinute, (uint16)1440);
+
+		// At the return minute the routine is a work row at the post again.
+		size_t row = (size_t)-1;
+		ASSERT_TRUE(findSlotRow(table, plan.ReturnMinute, KAI_DAY_WORKDAY, row));
+		EXPECT_EQ(table.Rows[row].Activity, KAI_ACT_WORK);
+		EXPECT_EQ(table.waypointName(table.Rows[row].Waypoint), "wp_post");
+	}
+	EXPECT_GT(activeDays, 0u);
+	EXPECT_GT(inactiveDays, 0u);
+
+	// Other roles never get a break; anchored NPCs with no work row do not either.
+	EXPECT_FALSE(KAI_ROLES::planBreak(KAI_ROLES::KAI_ROLE_MERCHANT, "wp_post", table, 77, 0, rules).Active);
+	SKaiSchedule noWork;
+	ASSERT_TRUE(parseTable("00:00;24:00;eat;wp_fire;matis\n", "no_work.sched", noWork, error)) << error;
+	EXPECT_FALSE(KAI_ROLES::planBreak(KAI_ROLES::KAI_ROLE_GIVER, "wp_post", noWork, 77, 0, rules).Active);
 }
