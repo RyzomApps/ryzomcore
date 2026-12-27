@@ -75,7 +75,7 @@ namespace AICOMP
 						SERVICE CLASS
 \*-----------------------------------------------------------------*/
 
-class CAIService : public NLNET::IService
+class CKaiService : public NLNET::IService
 {
 public:
 	void commandStart() NL_OVERRIDE;
@@ -91,7 +91,7 @@ void cbTick();
 // callback for the 'tick' release message
 void cbTickRelease()
 {
-	(static_cast<CAIService*>(CAIService::getInstance()))->tickRelease();
+	(static_cast<CKaiService*>(CKaiService::getInstance()))->tickRelease();
 }
 
 /*-----------------------------------------------------------------*\
@@ -137,7 +137,7 @@ static void cbServiceDown( const std::string& serviceName, NLNET::TServiceId ser
 
 }
 
-void CAIService::commandStart()
+void CKaiService::commandStart()
 {
 	// Compile an AI script ?
 	if (haveArg ('c'))
@@ -161,7 +161,7 @@ void CAIService::commandStart()
 }
 
 ///init
-void CAIService::init (void)
+void CKaiService::init (void)
 {
 	// start any available system command.
 	CConfigFile::CVar *sysCmds = IService::getInstance()->ConfigFile.getVarPtr("SystemCmd");
@@ -239,12 +239,12 @@ void CAIService::init (void)
 
 ///release
 
-void CAIService::release()
+void CKaiService::release()
 {
 }
 
 
-void CAIService::tickRelease (void)
+void CKaiService::tickRelease (void)
 {
 	CWorldContainer::clear();
 
@@ -333,7 +333,7 @@ void UpdateWatches();
 uint ForceTicks=0;
 
 ///update called every coplete cycle of service loop
-bool CAIService::update (void)
+bool CKaiService::update (void)
 {
 //	NLMEMORY::CheckHeap(true);
 
@@ -359,5 +359,5 @@ bool CAIService::update (void)
 /*-----------------------------------------------------------------*\
 						NLNET_SERVICE_MAIN
 \*-----------------------------------------------------------------*/
-NLNET_SERVICE_MAIN (CAIService, "AIS", "ai_service", 0, EmptyCallbackArray, "", "")
+NLNET_SERVICE_MAIN (CKaiService, "KAI", "kai_service", 0, EmptyCallbackArray, "", "")
 
