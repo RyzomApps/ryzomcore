@@ -21,10 +21,16 @@
 
 #include "stdpch.h"
 #include "kai_script.h"
+#include "kai_script_compile.h"
+#include "kai_schedule.h"
+
+#include "nel/misc/string_mapper.h"
 
 #include <gtest/gtest.h>
+#include <cstring>
 
 using namespace KAI_SCRIPT;
+using namespace KAI_SCHEDULE;
 using namespace std;
 
 namespace
@@ -837,6 +843,280 @@ on start_of_state
 	ASSERT_EQ(EStmtKind::Call, callStmt.Kind);
 	EXPECT_TRUE(callStmt.Value.IsUserFunction);
 	EXPECT_EQ(EValueType::Void, callStmt.Value.Type);
+}
+
+namespace
+{
+	size_t testStringWord(const string &text)
+	{
+		NLMISC::TStringId id = NLMISC::CStringMapper::map(text);
+		size_t word = 0;
+		memcpy(&word, &id, sizeof(id));
+		return word;
+	}
+
+	void testOp(vector<size_t> &code, AIVM::CScriptVM::EOpcode op)
+	{
+		code.push_back((size_t)op);
+	}
+
+	void testFloat(vector<size_t> &code, float value)
+	{
+		testOp(code, AIVM::CScriptVM::PUSH_ON_STACK);
+		code.push_back(AIVM::floatToOpcode(value));
+	}
+
+	void testString(vector<size_t> &code, const string &text)
+	{
+		testOp(code, AIVM::CScriptVM::PUSH_STRING);
+		code.push_back(testStringWord(text));
+	}
+
+	void testVar(vector<size_t> &code, AIVM::CScriptVM::EOpcode op, const string &name)
+	{
+		testOp(code, op);
+		code.push_back(testStringWord(name));
+	}
+
+	size_t testJump(vector<size_t> &code, AIVM::CScriptVM::EOpcode op)
+	{
+		const size_t index = code.size();
+		testOp(code, op);
+		code.push_back(0);
+		return index;
+	}
+
+	void testPatch(vector<size_t> &code, size_t jumpIndex, size_t target)
+	{
+		code[jumpIndex + 1] = target - (jumpIndex + 1);
+	}
+
+	void testNative(vector<size_t> &code, const string &name, const string &inParams, const string &outParams)
+	{
+		testOp(code, AIVM::CScriptVM::NATIVE_CALL);
+		code.push_back(testStringWord(name));
+		code.push_back(0);
+		code.push_back(testStringWord(inParams));
+		code.push_back(testStringWord(outParams));
+	}
+
+	string compileDiagnosticText(const SKaiCompileResult &result)
+	{
+		if (result.Diagnostics.empty())
+			return "(no diagnostics)";
+		string all;
+		for (size_t i = 0; i < result.Diagnostics.size(); ++i)
+			all += result.Diagnostics[i].format() + "\n";
+		return all;
+	}
+}
+
+TEST(KaiScriptCompile, MatchesHandBuiltGroup)
+{
+	const char *source = R"KAI(npc anchor
+  role giver
+  post wp_post
+  sheet anchor_sheet
+
+routine
+  06:00-12:00 work wp_forge matis weight=2
+  12:00-18:00 eat wp_fire matis
+
+on start_of_state
+  x = 1
+  say "hello"
+  emote "smile"
+  a, b = getMidPos()
+  if x > 0:
+    x += 2
+  while x > 0:
+    x -= 1
+    break
+  trigger_event_3
+  set_timer_t2 10m
+)KAI";
+
+	SKaiCompiledGroup expected;
+	expected.Alias = "anchor";
+	expected.Role = "giver";
+	expected.HasPost = true;
+	expected.Post = "wp_post";
+	expected.HasSheet = true;
+	expected.Sheet = "anchor_sheet";
+	expected.HasRoutine = true;
+	string routineError;
+	ASSERT_TRUE(parseTable("06:00;12:00;work;wp_forge;matis;variant=0;weight=2\n"
+		"12:00;18:00;eat;wp_fire;matis;variant=0\n", "expected.sched", expected.Schedule, routineError))
+		<< routineError;
+
+	vector<size_t> code;
+	testFloat(code, 1.f);
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "x");
+	testString(code, "hello");
+	testString(code, "say");
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
+	testNative(code, "npcSay", "ss", "");
+	testString(code, "smile");
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
+	testNative(code, "emote", "s", "");
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
+	testNative(code, "getMidPos", "", "ff");
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "a");
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "b");
+	testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, "x");
+	testFloat(code, 0.f);
+	testOp(code, AIVM::CScriptVM::SUP);
+	const size_t ifFalse = testJump(code, AIVM::CScriptVM::JE);
+	testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, "x");
+	testFloat(code, 2.f);
+	testOp(code, AIVM::CScriptVM::ADD);
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "x");
+	testPatch(code, ifFalse, code.size());
+	const size_t loopStart = code.size();
+	testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, "x");
+	testFloat(code, 0.f);
+	testOp(code, AIVM::CScriptVM::SUP);
+	const size_t whileFalse = testJump(code, AIVM::CScriptVM::JE);
+	testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, "x");
+	testFloat(code, 1.f);
+	testOp(code, AIVM::CScriptVM::SUB);
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "x");
+	const size_t breakJump = testJump(code, AIVM::CScriptVM::JUMP);
+	const size_t backJump = testJump(code, AIVM::CScriptVM::JUMP);
+	const size_t afterLoop = code.size();
+	testPatch(code, whileFalse, afterLoop);
+	testPatch(code, breakJump, afterLoop);
+	testPatch(code, backJump, loopStart);
+	testFloat(code, 3.f);
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
+	testNative(code, "setEvent", "f", "");
+	testFloat(code, 6000.f);
+	testFloat(code, 2.f);
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
+	testNative(code, "setTimer", "ff", "");
+	testOp(code, AIVM::CScriptVM::EOP);
+
+	SKaiCompiledHandler handler;
+	handler.Event = "start_of_state";
+	NLMISC::CSmartPtr<AIVM::CByteCode> byteCode = new AIVM::CByteCode("hand.kai:start_of_state");
+	byteCode->_opcodes = code;
+	handler.Code = &(*byteCode);
+	expected.Handlers.push_back(handler);
+
+	const SKaiCompileResult compiled = compileScript(source, "hand.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ(dumpCompiledGroup(expected), dumpCompiledGroup(compiled.Group));
+}
+
+TEST(KaiScriptCompile, FunctionsListsAndLoops)
+{
+	const char *source = R"KAI(npc helper
+  sheet s
+
+fn twice(v)
+  return v * 2
+
+on start_of_state
+  names = ["a", "b"]
+  n = twice(3)
+  for name in names:
+    say name
+)KAI";
+
+	SKaiCompiledGroup expected;
+	expected.Alias = "helper";
+	expected.Role = "npc";
+	expected.HasSheet = true;
+	expected.Sheet = "s";
+
+	vector<size_t> fragment;
+	testVar(fragment, AIVM::CScriptVM::PUSH_VAR_VAL, "__kai_fn_twice_v");
+	testFloat(fragment, 2.f);
+	testOp(fragment, AIVM::CScriptVM::MUL);
+	testVar(fragment, AIVM::CScriptVM::SET_VAR_VAL, "__kai_fn_twice_ret");
+	const size_t returnJump = testJump(fragment, AIVM::CScriptVM::JUMP);
+	testPatch(fragment, returnJump, fragment.size());
+
+	vector<size_t> code;
+	testOp(code, AIVM::CScriptVM::FUNCTION);
+	code.push_back(testStringWord("twice"));
+	testOp(code, AIVM::CScriptVM::JUMP);
+	code.push_back(fragment.size() + 2);
+	code.insert(code.end(), fragment.begin(), fragment.end());
+	testOp(code, AIVM::CScriptVM::EOP);
+
+	testFloat(code, 3.f);
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "__kai_fn_twice_v");
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
+	testVar(code, AIVM::CScriptVM::CALL, "twice");
+	testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, "__kai_fn_twice_ret");
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "n");
+	const char *names[] = { "a", "b" };
+	for (int i = 0; i < 2; ++i)
+	{
+		testString(code, names[i]);
+		testVar(code, AIVM::CScriptVM::SET_STR_VAR_VAL, "name");
+		testVar(code, AIVM::CScriptVM::PUSH_STR_VAR_VAL, "name");
+		testString(code, "say");
+		testOp(code, AIVM::CScriptVM::PUSH_THIS);
+		testNative(code, "npcSay", "ss", "");
+	}
+	testOp(code, AIVM::CScriptVM::EOP);
+
+	SKaiCompiledHandler handler;
+	handler.Event = "start_of_state";
+	NLMISC::CSmartPtr<AIVM::CByteCode> byteCode = new AIVM::CByteCode("functions.kai:start_of_state");
+	byteCode->_opcodes = code;
+	handler.Code = &(*byteCode);
+	expected.Handlers.push_back(handler);
+
+	const SKaiCompileResult compiled = compileScript(source, "functions.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ(dumpCompiledGroup(expected), dumpCompiledGroup(compiled.Group));
+}
+
+TEST(KaiScriptCompile, RoutineAutoVariantAndOptions)
+{
+	const char *source = R"KAI(npc variants
+routine
+  06:00-12:00 work wp_a matis weight=2
+  06:00-12:00 chat wp_b matis p=0.5
+)KAI";
+	const SKaiCompileResult compiled = compileScript(source, "variants.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_TRUE(compiled.Group.HasRoutine);
+	ASSERT_EQ(2u, compiled.Group.Schedule.Rows.size());
+	EXPECT_EQ(0u, (unsigned)compiled.Group.Schedule.Rows[0].Variant);
+	EXPECT_EQ(1u, (unsigned)compiled.Group.Schedule.Rows[1].Variant);
+	EXPECT_EQ(2u, (unsigned)compiled.Group.Schedule.Rows[0].Weight);
+	EXPECT_FLOAT_EQ(0.5f, compiled.Group.Schedule.Rows[1].Probability);
+	EXPECT_EQ("wp_a", compiled.Group.Schedule.waypointName(compiled.Group.Schedule.Rows[0].Waypoint));
+	EXPECT_EQ("wp_b", compiled.Group.Schedule.waypointName(compiled.Group.Schedule.Rows[1].Waypoint));
+}
+
+TEST(KaiScriptCompile, RoutineErrorMapsToScriptRow)
+{
+	const char *source = R"KAI(npc bad
+  role npc
+  sheet s
+routine
+  06:00-08:00 work wp_a matis
+  07:00-09:00 work wp_b matis
+
+on start_of_state
+  say "x"
+)KAI";
+	const SKaiCompileResult compiled = compileScript(source, "bad.kai");
+	ASSERT_FALSE(compiled.ok());
+	const SDiagnostic *found = 0;
+	for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
+	{
+		if (compiled.Diagnostics[i].Line == 6)
+			found = &compiled.Diagnostics[i];
+	}
+	ASSERT_NE((const SDiagnostic *)0, found) << compileDiagnosticText(compiled);
+	EXPECT_EQ("bad.kai", found->File);
+	EXPECT_NE(string::npos, found->Message.find("overlaps")) << found->Message;
 }
 
 TEST(KaiScriptSemantic, ChecksListsAndControlFlow)

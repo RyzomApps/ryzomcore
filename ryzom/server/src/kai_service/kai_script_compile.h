@@ -1,0 +1,97 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#ifndef KAI_SCRIPT_COMPILE_H
+#define KAI_SCRIPT_COMPILE_H
+
+#include "kai_script.h"
+#include "kai_schedule.h"
+#include "script_vm.h"
+
+#include <string>
+#include <vector>
+
+/*
+ * KAI script format v1: compiler to the existing runtime structures (NPC-73)
+ * ========================================================================
+ *
+ * The compiler takes a parsed and analyzed `.kai` file and fills the same
+ * runtime data the old `.ai` loader fills (doc section 8):
+ *
+ *   - npc properties: role, post and sheet for the KAI group template;
+ *   - routine section: one SKaiSchedule, built by the same
+ *     KAI_SCHEDULE::parseTable loader/validator as the NPC-40 table;
+ *   - every `on <event>` handler: one AIVM::CByteCode block, the bytecode
+ *     CAILogicActionCode holds for a CAIEventReaction of that event.
+ *
+ * The bytecode uses only existing VM opcodes. Function parameters and the
+ * return value live in compiler-reserved group variables
+ * `__kai_fn_<name>_<param>` and `__kai_fn_<name>_ret`; every handler block
+ * starts with the FUNCTION/JUMP declarations of all file functions so that
+ * the callbacks are registered before the handler body runs. Lists, `for`
+ * loops and list indices are resolved at compile time.
+ */
+
+namespace KAI_SCRIPT
+{
+	/// One compiled event handler. Event is the event name the
+	/// CAIEventReaction is linked to; Code is the bytecode of its
+	/// CAILogicActionCode (the `code` action).
+	struct SKaiCompiledHandler
+	{
+		std::string Event;
+		NLMISC::CSmartPtr<const AIVM::CByteCode> Code;
+	};
+
+	/// One compiled script: the NPC template fields, the routine schedule
+	/// and the handler bytecode blocks, in source order.
+	struct SKaiCompiledGroup
+	{
+		std::string Alias;
+		std::string Role;
+		bool HasPost;
+		std::string Post;
+		bool HasSheet;
+		std::string Sheet;
+		bool HasRoutine;
+		KAI_SCHEDULE::SKaiSchedule Schedule;
+		std::vector<SKaiCompiledHandler> Handlers;
+
+		SKaiCompiledGroup() : HasPost(false), HasSheet(false), HasRoutine(false) {}
+	};
+
+	struct SKaiCompileResult
+	{
+		SKaiCompiledGroup Group;
+		std::vector<SDiagnostic> Diagnostics;
+
+		bool ok() const { return Diagnostics.empty(); }
+	};
+
+	/// Parse, analyze and compile one v1 script. Syntax and semantic errors
+	/// keep their file:line:col diagnostics; routine errors from the
+	/// schedule loader are reported at the script routine row position.
+	/// A file with errors is rejected as a whole.
+	SKaiCompileResult compileScript(const std::string &source, const std::string &fileName);
+
+	/// Deterministic text dump of a compiled group: properties, routine
+	/// rows and decoded handler bytecode (opcode names, strings, floats and
+	/// relative jump offsets, never raw pointer word values). Two groups
+	/// with equal dumps hold the same loaded state.
+	std::string dumpCompiledGroup(const SKaiCompiledGroup &group);
+}
+
+#endif // KAI_SCRIPT_COMPILE_H
