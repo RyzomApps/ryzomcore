@@ -375,6 +375,11 @@ const CPersistentVariables &CAIScriptDataManager::getPersistentVariables() const
 	return _PersistentVariables;
 }
 
+void CAIScriptDataManager::applyPersistentVariables(CPersistentDataRecord &pdr)
+{
+	_PersistentVariables.apply(pdr);
+}
+
 TVariableValue CPersistentVariables::get(const TVariableSetName& setName, const TVariableName& variableName) const
 {
 	TVariableSets::const_iterator it(_VariableSets.find(setName));
@@ -434,7 +439,7 @@ void CAIVarUpdateCallback::callback(const CFileDescription& fileDescription, NLM
 	{
 		nldebug("CAIVarUpdateCallback::callback : buffer is a valid pdr");
 		// apply the loaded pdr record to the new character
-		CAIScriptDataManager::getInstance()->_PersistentVariables.apply(pdr);
+		CAIScriptDataManager::getInstance()->applyPersistentVariables(pdr);
 	}
 }
 

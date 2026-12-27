@@ -135,6 +135,13 @@ static bool validScheduleName(const string &name)
 	return true;
 }
 
+// NPC-62: world state gate flag names follow the schedule name rule but must
+// not carry ':', the separator of the persistent variable layer (kai:<flag>).
+bool validFlagName(const string &name)
+{
+	return validScheduleName(name) && name.find(':') == string::npos;
+}
+
 static bool internName(vector<string> &names, const string &name, uint16 &id)
 {
 	for (size_t i = 1; i < names.size(); ++i)
@@ -340,12 +347,13 @@ bool compileSlots(SKaiSchedule &schedule, string &error)
 	return true;
 }
 
-bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSchedule &out, string &error)
+bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSchedule &out, string &error, const IKaiWorldFlagSource *flags)
 {
 	out = SKaiSchedule();
 	out.Waypoints.push_back(string());
 	out.Zones.push_back(string());
 	vector<uint32> rowLines;
+	uint32 gatedOutRows = 0;
 
 	size_t pos = 0;
 	uint32 lineNo = 0;
@@ -449,6 +457,9 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 		bool seenWeight = false;
 		bool seenDay = false;
 		bool seenProbability = false;
+		string ifFlag, unlessFlag;
+		bool seenIf = false;
+		bool seenUnless = false;
 
 		for (size_t k = 5; k < fields.size(); ++k)
 		{
@@ -527,10 +538,44 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 					return false;
 				}
 			}
+			else if (key == "if" || key == "unless")
+			{
+				bool &seen = (key == "if") ? seenIf : seenUnless;
+				string &flag = (key == "if") ? ifFlag : unlessFlag;
+				if (seen)
+				{
+					error = formatError(sourceName, lineNo, "duplicate option '" + key + "'");
+					return false;
+				}
+				seen = true;
+				if (!validFlagName(value))
+				{
+					error = formatError(sourceName, lineNo, "invalid flag name '" + value + "' ([A-Za-z0-9_.-], max 64 chars, no ':')");
+					return false;
+				}
+				flag = value;
+			}
 			else
 			{
 				error = formatError(sourceName, lineNo, "unknown option '" + key + "'");
 				return false;
+			}
+		}
+
+		// NPC-62 world state gates: consult the flag source once at load time
+		// and drop the row from the compiled table when the gate fails, so a
+		// gated-off row takes part in no duplicate, overlap or variant check.
+		if (seenIf || seenUnless)
+		{
+			if (flags == NULL)
+			{
+				error = formatError(sourceName, lineNo, "option '" + (seenIf ? string("if") : string("unless")) + "' requires a world state flag source");
+				return false;
+			}
+			if ((seenIf && !flags->isFlagSet(ifFlag)) || (seenUnless && flags->isFlagSet(unlessFlag)))
+			{
+				++gatedOutRows;
+				continue;
 			}
 		}
 
@@ -550,7 +595,11 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 
 	if (out.Rows.empty())
 	{
-		error = sourceName.empty() ? string("no slots: table has no rows") : (sourceName + ": no slots: table has no rows");
+		const string prefix = sourceName.empty() ? string() : (sourceName + ": ");
+		if (gatedOutRows > 0)
+			error = prefix + "no slots: all rows gated off by world state";
+		else
+			error = prefix + "no slots: table has no rows";
 		return false;
 	}
 
@@ -625,12 +674,12 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 	return true;
 }
 
-bool parseTable(const string &text, const string &sourceName, SKaiSchedule &out, string &error)
+bool parseTable(const string &text, const string &sourceName, SKaiSchedule &out, string &error, const IKaiWorldFlagSource *flags)
 {
-	return parseTable(text.data(), text.size(), sourceName, out, error);
+	return parseTable(text.data(), text.size(), sourceName, out, error, flags);
 }
 
-bool loadTableFile(const string &path, SKaiSchedule &out, string &error)
+bool loadTableFile(const string &path, SKaiSchedule &out, string &error, const IKaiWorldFlagSource *flags)
 {
 	FILE *fp = fopen(path.c_str(), "rb");
 	if (fp == NULL)
@@ -655,7 +704,7 @@ bool loadTableFile(const string &path, SKaiSchedule &out, string &error)
 		error = "read error on schedule table '" + path + "'";
 		return false;
 	}
-	return parseTable(data, path, out, error);
+	return parseTable(data, path, out, error, flags);
 }
 
 // ----------------------------------------------------------------------

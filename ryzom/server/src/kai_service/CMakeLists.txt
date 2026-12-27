@@ -55,7 +55,9 @@ IF (WITH_TESTING)
             tests/kai_schedule_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_world_state.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_script_data_manager.cpp)
     target_include_directories(ryzom_kai_schedule_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}

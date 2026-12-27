@@ -51,6 +51,16 @@
  *         day=<mask>       any | workday | festival | workday|festival
  *                          (any cannot be combined), default any
  *         p=<0..1>         one-shot probability, default 1
+ *         if=<flag>        row kept only while the world state flag <flag>
+ *                          is set (NPC-62)
+ *         unless=<flag>    row kept only while the world state flag <flag>
+ *                          is unset (NPC-62)
+ *                          gates are evaluated once at load time against
+ *                          the IKaiWorldFlagSource given to the loader; a
+ *                          gated row without flag source is a load error,
+ *                          a gated-off row is dropped from the compiled
+ *                          table and takes part in no duplicate, overlap
+ *                          or variant check
  *
  *   - fields are trimmed of spaces and tabs around their value
  *
@@ -80,6 +90,8 @@
  *   - rows whose day masks can apply to the same day type must not overlap
  *     in time unless they are variants of the same (from, to) slot; touching
  *     end/start times do not overlap
+ *   - gate flag names follow the waypoint name rule without ':'; a table
+ *     with gates needs a world state flag source (see IKaiWorldFlagSource)
  */
 
 namespace KAI_SCHEDULE
@@ -188,13 +200,33 @@ namespace KAI_SCHEDULE
 	/// compiles every table it accepts; call it after filling Rows by hand.
 	bool compileSlots(SKaiSchedule &schedule, std::string &error);
 
+	/// Name rule for `if=` / `unless=` gate flags (NPC-62): the schedule name
+	/// characters without ':' (':' separates the persistent variable layer,
+	/// key `kai:<flag>`).
+	bool validFlagName(const std::string &name);
+
+	/// World state flag reader for `if=` / `unless=` row gates (NPC-62).
+	/// The persistence-backed implementation is CKaiWorldState in
+	/// kai_world_state.h; a stub is enough in tests. The pure schedule layer
+	/// never includes the persistence code itself.
+	class IKaiWorldFlagSource
+	{
+	public:
+		virtual ~IKaiWorldFlagSource() {}
+		/// True while the named world state flag is set.
+		virtual bool isFlagSet(const std::string &flagName) const = 0;
+	};
+
 	/// Parse and validate one table from text. On failure `error` holds
 	/// "<source>:<line>: <message>" (or "line <line>: <message>" without source).
-	bool parseTable(const char *data, size_t size, const std::string &sourceName, SKaiSchedule &out, std::string &error);
-	bool parseTable(const std::string &text, const std::string &sourceName, SKaiSchedule &out, std::string &error);
+	/// `flags` evaluates the `if=` / `unless=` gates of the table (NPC-62);
+	/// rows without gates load with or without a flag source, a gated row
+	/// without one is a load error.
+	bool parseTable(const char *data, size_t size, const std::string &sourceName, SKaiSchedule &out, std::string &error, const IKaiWorldFlagSource *flags = NULL);
+	bool parseTable(const std::string &text, const std::string &sourceName, SKaiSchedule &out, std::string &error, const IKaiWorldFlagSource *flags = NULL);
 
 	/// Load and validate a table file.
-	bool loadTableFile(const std::string &path, SKaiSchedule &out, std::string &error);
+	bool loadTableFile(const std::string &path, SKaiSchedule &out, std::string &error, const IKaiWorldFlagSource *flags = NULL);
 
 	// ------------------------------------------------------------------
 	// Schedule runner (NPC-41)

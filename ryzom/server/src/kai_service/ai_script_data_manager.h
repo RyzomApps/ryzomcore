@@ -98,6 +98,11 @@ public:
 	void clearDirtyFlag();
 	const CPersistentVariables &getPersistentVariables() const;
 
+	/// Apply a persistent variable record to the stored variables. The backup
+	/// service callback calls this once at startup, with the record the service
+	/// saved before; a test uses the same path to simulate a restart (NPC-62).
+	void applyPersistentVariables(CPersistentDataRecord &pdr);
+
 		
 private:
 	NLMISC::CConfigFile* createFile(const std::string &name);

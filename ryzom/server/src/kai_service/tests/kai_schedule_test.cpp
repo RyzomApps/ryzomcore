@@ -15,10 +15,15 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // NPC-40: loader test with four tables (see kai_schedule.h for the format).
+// NPC-62: world state gates on the rows, and the flags across a restart.
 
 #include "stdpch.h"
 #include "kai_schedule.h"
 #include "kai_roles.h"
+#include "kai_world_state.h"
+#include "ai_script_data_manager.h"
+
+#include "game_share/persistent_data.h"
 
 #include <gtest/gtest.h>
 #include <set>
@@ -1950,4 +1955,207 @@ TEST(KaiBackstage, Bench500NpcsSevenDays)
 	// Both runs finish 7 simulated days of 500 NPCs well within a second.
 	EXPECT_LT(fgSeconds, 2.0);
 	EXPECT_LT(bgSeconds, 2.0);
+}
+
+// ------------------------------------------------------------------
+// NPC-62: world state flags gate the `if=` / `unless=` rows of a table
+// ------------------------------------------------------------------
+
+namespace
+{
+
+// Stub flag source: a flag is set when its name is in the set.
+struct SStubFlags : public IKaiWorldFlagSource
+{
+	std::set<std::string> Flags;
+
+	virtual bool isFlagSet(const std::string &flagName) const NL_OVERRIDE
+	{
+		return Flags.count(flagName) != 0;
+	}
+};
+
+// Forge day table, gated in both directions. The forge and quarry rows share
+// the whole (from, to, variant) key and are mutually exclusive through their
+// flags: a gated-off row is dropped before the validation pass, so the pair
+// loads while exactly one of them is kept. Same for the evening rows.
+const char *TableGatedDay =
+	"# forge day (world state gates)\n"
+	"08:00;12:00;work;wp_forge;matis;unless=forge_closed\n"
+	"08:00;12:00;work;wp_quarry;matis;if=forge_closed\n"
+	"12:00;13:00;eat;wp_fire;matis\n"
+	"13:00;18:00;chat;wp_well;matis;unless=district_7_danger\n"
+	"13:00;18:00;look;wp_bridge;matis;if=district_7_danger\n"
+	"22:00;24:00;sleep;-;-\n";
+
+} // namespace
+
+TEST(KaiSchedule, WorldStateGates)
+{
+	SKaiSchedule table;
+	std::string error;
+
+	// Workshop closed, district 7 quiet: quarry work and the well chat.
+	{
+		SStubFlags flags;
+		flags.Flags.insert("forge_closed");
+		ASSERT_TRUE(parseTable(TableGatedDay, "gated_day.sched", table, error, &flags)) << error;
+		ASSERT_EQ(table.rowCount(), (size_t)4);
+		EXPECT_EQ(table.waypointName(table.Rows[0].Waypoint), "wp_quarry");
+		EXPECT_EQ(table.Rows[1].From, 12 * 60);
+		EXPECT_EQ(table.waypointName(table.Rows[2].Waypoint), "wp_well");
+		EXPECT_EQ(table.Rows[3].From, 22 * 60);
+	}
+
+	// Workshop open, district 7 dangerous: forge work, no chat.
+	{
+		SStubFlags flags;
+		flags.Flags.insert("district_7_danger");
+		ASSERT_TRUE(parseTable(TableGatedDay, "gated_day.sched", table, error, &flags)) << error;
+		ASSERT_EQ(table.rowCount(), (size_t)4);
+		EXPECT_EQ(table.waypointName(table.Rows[0].Waypoint), "wp_forge");
+		EXPECT_EQ(table.waypointName(table.Rows[2].Waypoint), "wp_bridge");
+	}
+
+	// Nothing flagged: the open forge row is kept and the two `if=` rows are
+	// dropped, so the (from, to, variant) pair never collides.
+	{
+		SStubFlags flags;
+		ASSERT_TRUE(parseTable(TableGatedDay, "gated_day.sched", table, error, &flags)) << error;
+		ASSERT_EQ(table.rowCount(), (size_t)4);
+		EXPECT_EQ(table.waypointName(table.Rows[0].Waypoint), "wp_forge");
+		EXPECT_EQ(table.waypointName(table.Rows[2].Waypoint), "wp_well");
+	}
+
+	// Both flags set: the quarry row replaces the forge row, the bridge
+	// replaces the well.
+	{
+		SStubFlags flags;
+		flags.Flags.insert("forge_closed");
+		flags.Flags.insert("district_7_danger");
+		ASSERT_TRUE(parseTable(TableGatedDay, "gated_day.sched", table, error, &flags)) << error;
+		ASSERT_EQ(table.rowCount(), (size_t)4);
+		EXPECT_EQ(table.waypointName(table.Rows[0].Waypoint), "wp_quarry");
+		EXPECT_EQ(table.waypointName(table.Rows[2].Waypoint), "wp_bridge");
+	}
+}
+
+TEST(KaiSchedule, WorldStateGateErrors)
+{
+	SKaiSchedule table;
+	std::string error;
+
+	// A gated row needs a flag source.
+	EXPECT_FALSE(parseTable(TableGatedDay, "gated_day.sched", table, error));
+	EXPECT_NE(error.find("requires a world state flag source"), std::string::npos) << error;
+
+	// A gate does not hide a real duplicate between the rows it keeps.
+	SStubFlags flags;
+	EXPECT_FALSE(parseTable("08:00;12:00;work;wp_forge;matis;unless=never_set\n"
+		"08:00;12:00;work;wp_quarry;matis;unless=never_set\n",
+		"dup.sched", table, error, &flags));
+	EXPECT_NE(error.find("duplicate"), std::string::npos) << error;
+
+	// Flag names follow the schedule name rule without ':'.
+	const char *badNames[] = { "if=\n", "if=bad:flag\n", "if=two words\n", "if=flag(x)\n" };
+	for (size_t i = 0; i < 4; ++i)
+	{
+		const std::string text = "08:00;12:00;work;wp_forge;matis;" + std::string(badNames[i]);
+		EXPECT_FALSE(parseTable(text, "bad.sched", table, error, &flags)) << "case " << i << ": " << text;
+		EXPECT_NE(error.find("invalid flag name"), std::string::npos) << "case " << i << ": " << error;
+	}
+
+	// The same option may not appear twice on one row.
+	EXPECT_FALSE(parseTable("08:00;12:00;work;wp_forge;matis;if=a;if=b\n", "bad.sched", table, error, &flags));
+	EXPECT_NE(error.find("duplicate option 'if'"), std::string::npos) << error;
+
+	// A table whose every row is gated off is an error, with its own message.
+	EXPECT_FALSE(parseTable("08:00;12:00;work;wp_forge;matis;if=never_set\n", "gated.sched", table, error, &flags));
+	EXPECT_NE(error.find("all rows gated off by world state"), std::string::npos) << error;
+
+	// Valid gate names use the schedule characters, including '.' and '-'.
+	SStubFlags namedFlags;
+	namedFlags.Flags.insert("shop-7.closed");
+	ASSERT_TRUE(parseTable("08:00;12:00;work;wp_forge;matis;if=shop-7.closed;unless=district_7_danger\n",
+		"gated.sched", table, error, &namedFlags)) << error;
+	EXPECT_EQ(table.rowCount(), (size_t)1);
+}
+
+TEST(KaiWorldState, FlagsAcrossRestart)
+{
+	// A data manager built directly: the constructor does not ask the backup
+	// service for the persistent variable file, getInstance() does.
+	CAIScriptDataManager dataManager;
+	CKaiWorldState worldState(&dataManager);
+
+	// Flag names are validated, values are numbers; 0 and non numbers read unset.
+	ASSERT_TRUE(worldState.setFlag("forge_closed"));
+	EXPECT_TRUE(worldState.isFlagSet("forge_closed"));
+	EXPECT_FLOAT_EQ(worldState.flagValue("forge_closed"), 1.0f);
+	ASSERT_TRUE(worldState.setFlag("district_7_danger", 2.5f));
+	EXPECT_FLOAT_EQ(worldState.flagValue("district_7_danger"), 2.5f);
+	EXPECT_TRUE(worldState.setFlag("shop-7.closed", 0.0f));
+	EXPECT_FALSE(worldState.isFlagSet("shop-7.closed"));
+	EXPECT_FALSE(worldState.isFlagSet("never_written"));
+	EXPECT_FALSE(worldState.setFlag("bad:flag"));
+	dataManager.setVar("other_set:count", 3.0f);
+
+	// Save the flag set the way CAIS does it for the backup service.
+	CPersistentDataRecord record("AiTokenFamily");
+	dataManager.getPersistentVariables().store(record);
+	const uint32 size = record.totalDataSize();
+	ASSERT_GT(size, 0u);
+	std::vector<char> buffer(size);
+	ASSERT_TRUE(record.toBuffer(&buffer[0], size));
+
+	// A new service start reads the record back, like CAIVarUpdateCallback.
+	CAIScriptDataManager restarted;
+	CPersistentDataRecord loaded;
+	ASSERT_TRUE(loaded.fromBuffer(&buffer[0], size));
+	restarted.applyPersistentVariables(loaded);
+	CKaiWorldState afterRestart(&restarted);
+
+	EXPECT_TRUE(afterRestart.isFlagSet("forge_closed"));
+	EXPECT_FLOAT_EQ(afterRestart.flagValue("district_7_danger"), 2.5f);
+	EXPECT_FALSE(afterRestart.isFlagSet("shop-7.closed"));
+	EXPECT_FALSE(afterRestart.isFlagSet("never_written"));
+
+	std::vector<std::pair<std::string, std::string> > flagsList;
+	afterRestart.listFlags(flagsList);
+	ASSERT_EQ(flagsList.size(), (size_t)3);
+	for (size_t i = 0; i < flagsList.size(); ++i)
+		EXPECT_FALSE(flagsList[i].first.find(':') != std::string::npos) << flagsList[i].first;
+
+	// The gates evaluate the same way they did before the restart.
+	SStubFlags before;
+	before.Flags.insert("forge_closed");
+	before.Flags.insert("district_7_danger");
+	SKaiSchedule expected, loaded2;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableGatedDay, "gated_day.sched", expected, error, &before)) << error;
+	ASSERT_TRUE(parseTable(TableGatedDay, "gated_day.sched", loaded2, error, &afterRestart)) << error;
+	ASSERT_EQ(loaded2.rowCount(), expected.rowCount());
+	for (size_t i = 0; i < loaded2.rowCount(); ++i)
+	{
+		EXPECT_EQ(loaded2.Rows[i].From, expected.Rows[i].From);
+		EXPECT_EQ(loaded2.Rows[i].To, expected.Rows[i].To);
+		EXPECT_EQ(loaded2.Rows[i].Activity, expected.Rows[i].Activity);
+		EXPECT_EQ(loaded2.waypointName(loaded2.Rows[i].Waypoint), expected.waypointName(expected.Rows[i].Waypoint));
+	}
+
+	// Clearing a flag is stored too: the next save no longer carries it.
+	EXPECT_TRUE(afterRestart.clearFlag("forge_closed"));
+	CPersistentDataRecord again("AiTokenFamily");
+	restarted.getPersistentVariables().store(again);
+	const uint32 againSize = again.totalDataSize();
+	ASSERT_GT(againSize, 0u);
+	std::vector<char> againBuffer(againSize);
+	ASSERT_TRUE(again.toBuffer(&againBuffer[0], againSize));
+	CAIScriptDataManager secondRestart;
+	CPersistentDataRecord secondLoaded;
+	ASSERT_TRUE(secondLoaded.fromBuffer(&againBuffer[0], againSize));
+	secondRestart.applyPersistentVariables(secondLoaded);
+	CKaiWorldState afterSecond(&secondRestart);
+	EXPECT_FALSE(afterSecond.isFlagSet("forge_closed"));
+	EXPECT_TRUE(afterSecond.isFlagSet("district_7_danger"));
 }
