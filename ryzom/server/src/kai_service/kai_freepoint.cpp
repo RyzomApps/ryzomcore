@@ -122,6 +122,7 @@ bool CKaiFreepoints::addSpot(uint32 cellId, uint32 spotId)
 	spot.SpotId = spotId;
 	spot.Owner = KAI_FREEPOINT_FREE;
 	spot.ExpiryTick = 0;
+	spot.GraceTicks = 0;
 	cell->Spots.push_back(spot);
 	// Keep the spot list sorted by id.
 	size_t pos = cell->Spots.size() - 1;
@@ -139,7 +140,7 @@ size_t CKaiFreepoints::spotCount(uint32 cellId) const
 	return cell == NULL ? 0 : cell->Spots.size();
 }
 
-EKaiClaimResult CKaiFreepoints::claim(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint64 nowTick, uint32 leaseTicks)
+EKaiClaimResult CKaiFreepoints::claim(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint64 nowTick, uint32 leaseTicks, uint32 graceTicks)
 {
 	if (ownerAlias == KAI_FREEPOINT_FREE || leaseTicks == 0)
 		return KAI_CLAIM_INVALID;
@@ -151,21 +152,24 @@ EKaiClaimResult CKaiFreepoints::claim(uint32 cellId, uint32 spotId, uint32 owner
 	if (spot == NULL)
 		return KAI_CLAIM_NO_SPOT;
 
-	// Lazy expiry: an expired lease is free for the taking.
-	if (leaseValid(*spot, nowTick))
+	// A valid lease or a running retention grace blocks other owners.
+	if (reserved(*spot, nowTick))
 	{
 		if (spot->Owner != ownerAlias)
 			return KAI_CLAIM_TAKEN;
+		// Same owner: holding or returning inside the grace window.
 		spot->ExpiryTick = nowTick + (uint64)leaseTicks;
+		spot->GraceTicks = graceTicks;
 		return KAI_CLAIM_RENEWED;
 	}
 
 	spot->Owner = ownerAlias;
 	spot->ExpiryTick = nowTick + (uint64)leaseTicks;
+	spot->GraceTicks = graceTicks;
 	return KAI_CLAIM_OK;
 }
 
-bool CKaiFreepoints::release(uint32 cellId, uint32 spotId, uint32 ownerAlias)
+bool CKaiFreepoints::release(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint64 nowTick, uint32 graceTicks)
 {
 	if (ownerAlias == KAI_FREEPOINT_FREE)
 		return false;
@@ -176,13 +180,22 @@ bool CKaiFreepoints::release(uint32 cellId, uint32 spotId, uint32 ownerAlias)
 	SSpot *spot = findSpot(*cell, spotId);
 	if (spot == NULL || spot->Owner != ownerAlias)
 		return false;
+	if (!leaseValid(*spot, nowTick))
+		return false; // already released, or the lease ran out into its grace
 
-	spot->Owner = KAI_FREEPOINT_FREE;
-	spot->ExpiryTick = 0;
+	// End the held lease now; the spot stays reserved for the same owner
+	// until nowTick + graceTicks (lazy expiry, no sweep needed).
+	spot->ExpiryTick = nowTick;
+	spot->GraceTicks = graceTicks;
+	if (graceTicks == 0)
+	{
+		spot->Owner = KAI_FREEPOINT_FREE;
+		spot->ExpiryTick = 0;
+	}
 	return true;
 }
 
-uint32 CKaiFreepoints::releaseAll(uint32 ownerAlias)
+uint32 CKaiFreepoints::releaseAll(uint32 ownerAlias, uint64 nowTick, uint32 graceTicks)
 {
 	if (ownerAlias == KAI_FREEPOINT_FREE)
 		return 0;
@@ -194,11 +207,15 @@ uint32 CKaiFreepoints::releaseAll(uint32 ownerAlias)
 		for (size_t s = 0; s < cell.Spots.size(); ++s)
 		{
 			SSpot &spot = cell.Spots[s];
-			if (spot.Owner == ownerAlias)
+			if (spot.Owner != ownerAlias || !leaseValid(spot, nowTick))
+				continue;
+			++released;
+			spot.ExpiryTick = nowTick;
+			spot.GraceTicks = graceTicks;
+			if (graceTicks == 0)
 			{
 				spot.Owner = KAI_FREEPOINT_FREE;
 				spot.ExpiryTick = 0;
-				++released;
 			}
 		}
 	}
@@ -229,7 +246,7 @@ uint32 CKaiFreepoints::ownerOf(uint32 cellId, uint32 spotId, uint64 nowTick) con
 	if (cell == NULL)
 		return KAI_FREEPOINT_FREE;
 	const SSpot *spot = findSpot(*cell, spotId);
-	if (spot == NULL || !leaseValid(*spot, nowTick))
+	if (spot == NULL || !reserved(*spot, nowTick))
 		return KAI_FREEPOINT_FREE;
 	return spot->Owner;
 }
@@ -238,7 +255,22 @@ bool CKaiFreepoints::isHeldBy(uint32 cellId, uint32 spotId, uint32 ownerAlias, u
 {
 	if (ownerAlias == KAI_FREEPOINT_FREE)
 		return false;
-	return ownerOf(cellId, spotId, nowTick) == ownerAlias;
+	const SCell *cell = findCell(cellId);
+	if (cell == NULL)
+		return false;
+	const SSpot *spot = findSpot(*cell, spotId);
+	return spot != NULL && spot->Owner == ownerAlias && leaseValid(*spot, nowTick);
+}
+
+bool CKaiFreepoints::isReservedBy(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint64 nowTick) const
+{
+	if (ownerAlias == KAI_FREEPOINT_FREE)
+		return false;
+	const SCell *cell = findCell(cellId);
+	if (cell == NULL)
+		return false;
+	const SSpot *spot = findSpot(*cell, spotId);
+	return spot != NULL && spot->Owner == ownerAlias && reserved(*spot, nowTick);
 }
 
 bool CKaiFreepoints::findFreeSpot(uint32 cellId, uint32 ownerAlias, uint64 nowTick, uint32 &spotIdOut) const
@@ -249,7 +281,7 @@ bool CKaiFreepoints::findFreeSpot(uint32 cellId, uint32 ownerAlias, uint64 nowTi
 	for (size_t s = 0; s < cell->Spots.size(); ++s)
 	{
 		const SSpot &spot = cell->Spots[s];
-		if (!leaseValid(spot, nowTick) || (ownerAlias != KAI_FREEPOINT_FREE && spot.Owner == ownerAlias))
+		if (!reserved(spot, nowTick) || (ownerAlias != KAI_FREEPOINT_FREE && spot.Owner == ownerAlias))
 		{
 			spotIdOut = spot.SpotId;
 			return true;
@@ -268,10 +300,11 @@ uint32 CKaiFreepoints::expire(uint32 cellId, uint64 nowTick)
 	for (size_t s = 0; s < cell->Spots.size(); ++s)
 	{
 		SSpot &spot = cell->Spots[s];
-		if (spot.Owner != KAI_FREEPOINT_FREE && nowTick >= spot.ExpiryTick)
+		if (spot.Owner != KAI_FREEPOINT_FREE && nowTick >= reservationEnd(spot))
 		{
 			spot.Owner = KAI_FREEPOINT_FREE;
 			spot.ExpiryTick = 0;
+			spot.GraceTicks = 0;
 			++cleared;
 		}
 	}

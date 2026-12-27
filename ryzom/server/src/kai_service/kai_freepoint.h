@@ -22,8 +22,8 @@
 #include <vector>
 
 /*
- * KAI freepoint occupancy (NPC-42)
- * ================================
+ * KAI freepoint occupancy (NPC-42, NPC-66)
+ * ========================================
  *
  * A freepoint is a named spot (seat, bench, bed, work post, meeting point)
  * inside a map cell. A spot can be held by one NPC at a time. Holding is a
@@ -35,9 +35,15 @@
  *     right before it takes the seat), renews while it stays, releases on
  *     leave/interruption. A second owner is refused while the first lease is
  *     valid, so two NPCs never hold the same spot.
- *   - lazy expiry: reads (ownerOf, isHeldBy, findFreeSpot) and claim treat a
- *     spot whose lease ended (nowTick >= expiry) as free without a sweep.
- *     expire() and releaseAll() are optional housekeeping.
+ *   - retention grace (NPC-66): when the lease ends, by release (leave,
+ *     interrupt) or by running out, the spot stays reserved for its last
+ *     owner for graceTicks. During grace no other owner can claim it and the
+ *     previous owner can claim it again, so a passer-by does not steal a seat
+ *     that was just left. graceTicks 0 frees the spot at once. After the
+ *     grace the spot is free lazily.
+ *   - lazy expiry: reads (ownerOf, isHeldBy, isReservedBy, findFreeSpot) and
+ *     claim treat a spot whose lease and grace ended as free without a
+ *     sweep. expire() and releaseAll() are optional housekeeping.
  *   - ticks are whatever monotonic clock the caller uses (game cycle or
  *     absolute Ryzom tick); only differences matter.
  *
@@ -50,6 +56,7 @@ namespace KAI_FREEPOINT
 {
 
 	const uint32 KAI_FREEPOINT_DEFAULT_LEASE_TICKS = 300; // 30 s at 0.1 s per tick
+	const uint32 KAI_FREEPOINT_DEFAULT_GRACE_TICKS = 300; // 30 s spot retention after leave/expiry
 	const uint32 KAI_FREEPOINT_FREE = 0;                  // no owner
 
 	enum EKaiClaimResult
@@ -75,46 +82,61 @@ namespace KAI_FREEPOINT
 		/// Number of cells with at least one spot.
 		size_t cellCount() const { return _Cells.size(); }
 
-		/// Claim a spot for ownerAlias until nowTick + leaseTicks. A free or
-		/// expired spot is taken; the same owner renews its lease; another
-		/// owner holding a valid lease is refused.
-		EKaiClaimResult claim(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint64 nowTick, uint32 leaseTicks = KAI_FREEPOINT_DEFAULT_LEASE_TICKS);
+		/// Claim a spot for ownerAlias until nowTick + leaseTicks. A free spot
+		/// is taken; the same owner (holding it or inside its retention grace)
+		/// gets the lease extended; another owner holding a valid lease or
+		/// inside its grace window is refused. graceTicks is the retention
+		/// applied when the lease ends, whether it is released or runs out.
+		EKaiClaimResult claim(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint64 nowTick, uint32 leaseTicks = KAI_FREEPOINT_DEFAULT_LEASE_TICKS, uint32 graceTicks = KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
 
-		/// Release a spot held by ownerAlias (leave, interrupt). Does not
-		/// touch another owner's lease. True if the spot is free afterwards
-		/// because of this call.
-		bool release(uint32 cellId, uint32 spotId, uint32 ownerAlias);
+		/// Leave the spot held by ownerAlias at nowTick (leave, interrupt):
+		/// the lease ends and the spot stays reserved for ownerAlias until
+		/// nowTick + graceTicks (graceTicks 0 frees it at once). True if
+		/// ownerAlias held an active lease and it was released; false if not
+		/// the owner, unknown spot, or no active lease (already released or
+		/// the lease already ran out into its grace).
+		bool release(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint64 nowTick, uint32 graceTicks = KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
 
-		/// Release every spot held by ownerAlias (interrupt, despawn, expiry).
-		/// Returns the number of spots cleared.
-		uint32 releaseAll(uint32 ownerAlias);
+		/// Release every spot actively held by ownerAlias at nowTick
+		/// (interrupt, despawn); each goes into retention grace for
+		/// graceTicks. Spots already in retention stay as they are. Returns
+		/// the number of released leases.
+		uint32 releaseAll(uint32 ownerAlias, uint64 nowTick, uint32 graceTicks = KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
 
-		/// Renew the lease of ownerAlias if it still holds the spot, extending
-		/// it to nowTick + leaseTicks. False if not owned by ownerAlias or the
-		/// lease already expired.
+		/// Renew the lease of ownerAlias if it still holds the spot (active
+		/// lease, not grace), extending it to nowTick + leaseTicks. False if
+		/// not owned by ownerAlias, in grace, or the lease already expired.
 		bool renew(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint64 nowTick, uint32 leaseTicks = KAI_FREEPOINT_DEFAULT_LEASE_TICKS);
 
-		/// Owner of the spot at nowTick, or KAI_FREEPOINT_FREE when it is free
-		/// or the lease has expired (lazy expiry, const).
+		/// Owner of the spot at nowTick (held or reserved in grace), or
+		/// KAI_FREEPOINT_FREE when the spot is free (lazy expiry, const).
 		uint32 ownerOf(uint32 cellId, uint32 spotId, uint64 nowTick) const;
 
-		/// True when ownerAlias holds a valid lease on the spot at nowTick.
+		/// True when ownerAlias holds an active lease on the spot at nowTick
+		/// (false during retention grace).
 		bool isHeldBy(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint64 nowTick) const;
 
-		/// First spot of the cell (ascending spot id) that is free or expired
-		/// at nowTick, or held by ownerAlias. False if the cell is full.
+		/// True when ownerAlias holds the spot or its retention grace at
+		/// nowTick.
+		bool isReservedBy(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint64 nowTick) const;
+
+		/// First spot of the cell (ascending spot id) that is free at nowTick
+		/// or reserved by ownerAlias (held or in grace). False if the cell is
+		/// full.
 		bool findFreeSpot(uint32 cellId, uint32 ownerAlias, uint64 nowTick, uint32 &spotIdOut) const;
 
-		/// Sweep expired leases in one cell (lazy expiry stays valid without
-		/// this call). Returns the number of leases cleared.
+		/// Sweep spots whose lease and retention grace ended in one cell
+		/// (lazy expiry stays valid without this call). Returns the number of
+		/// spots cleared.
 		uint32 expire(uint32 cellId, uint64 nowTick);
 
 	private:
 		struct SSpot
 		{
 			uint32 SpotId;
-			uint32 Owner;       // KAI_FREEPOINT_FREE when clear
+			uint32 Owner;       // KAI_FREEPOINT_FREE when clear; last owner while held or in grace
 			uint64 ExpiryTick;  // lease valid while nowTick < ExpiryTick
+			uint32 GraceTicks;  // retention after ExpiryTick (release or natural lease expiry)
 		};
 		struct SCell
 		{
@@ -130,6 +152,14 @@ namespace KAI_FREEPOINT
 		static bool leaseValid(const SSpot &spot, uint64 nowTick)
 		{
 			return spot.Owner != KAI_FREEPOINT_FREE && nowTick < spot.ExpiryTick;
+		}
+		static uint64 reservationEnd(const SSpot &spot)
+		{
+			return spot.ExpiryTick + (uint64)spot.GraceTicks;
+		}
+		static bool reserved(const SSpot &spot, uint64 nowTick)
+		{
+			return spot.Owner != KAI_FREEPOINT_FREE && nowTick < reservationEnd(spot);
 		}
 	};
 
