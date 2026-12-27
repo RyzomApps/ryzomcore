@@ -68,8 +68,15 @@ public:
 	void noMoreHandle(uint32 nNbTickBeforeDespawn);
 	void handlePresent();
 
+	// KAI update priority class mask (NPC-51/NPC-57). The group manager
+	// (CMgrNpc::update) skips this group while ((index + gameCycle) &
+	// mask) != 0; 0 keeps the legacy every-tick cadence. The mask is
+	// recomputed at the end of update() (CKaiUpdateClass).
+	int getUpdatePriority() const NL_OVERRIDE { return _UpdatePriorityMask; }
+
 private:
 	bool _GroupInVision;
+	int _UpdatePriorityMask;	// KAI update class mask, 0: every tick
 	CAITimer _BotUpdateTimer;
 	uint32 _LastUpdate;	// gamecycle at which update() last called
 	uint32 _LastBotUpdate;

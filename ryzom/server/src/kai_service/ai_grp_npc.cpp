@@ -21,6 +21,7 @@
 #include "server_share/r2_variables.h"
 #include "ai_grp_npc.h"
 #include "ai_mgr_npc.h"
+#include "kai_update_class.h"
 #include "ai_bot_npc.h"
 #include "game_share/base_types.h"
 #include "npc_description_msg.h"
@@ -58,6 +59,7 @@ vector<uint32> CSpawnGroupNpc::_SlowUpdateBuckets(_SlowUpdatePeriod);
 CSpawnGroupNpc::CSpawnGroupNpc(CPersistent<CSpawnGroup>& owner)
 : CSpawnGroup(owner)
 , _GroupInVision(false)
+, _UpdatePriorityMask(0)
 {
 	sint32 const randomVal = (sint32)CTimeInterface::gameCycle()-CAIS::rand32(20);
 	_LastUpdate = (randomVal>=0)?randomVal:CTimeInterface::gameCycle();
@@ -257,6 +259,25 @@ void CSpawnGroupNpc::update()
 			despawnBots(true);
 		}
 	}
+
+	// KAI update priority classes (NPC-51/NPC-57): classify the group for
+	// the manager tick scheduling. CMgrNpc::update() reads
+	// getUpdatePriority() before calling update(), so a class change takes
+	// effect on the next tick. Fight wins over visible, visible over far.
+	// With KaiUpdateClassEnabled off, getMask() returns 0 (legacy
+	// every-tick cadence).
+	CKaiUpdateClass::EClass updateClass = CKaiUpdateClass::Far;
+	if (inFight || haveAggro())
+		updateClass = CKaiUpdateClass::Fight;
+	else if (_GroupInVision)
+		updateClass = CKaiUpdateClass::Visible;
+	int const newMask = CKaiUpdateClass::getMask(updateClass);
+	if (LogKaiUpdateClasses && newMask != _UpdatePriorityMask)
+	{
+		nlinfo("KaiUpdateClass group %s: class %s mask %d (was %d)", getPersistent().getAliasString().c_str(),
+			CKaiUpdateClass::className(updateClass), newMask, _UpdatePriorityMask);
+	}
+	_UpdatePriorityMask = newMask;
 }
 
 void CSpawnGroupNpc::stateChange(CAIState const* oldState, CAIState const* newState)
