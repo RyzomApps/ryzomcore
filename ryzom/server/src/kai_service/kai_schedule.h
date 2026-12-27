@@ -263,6 +263,44 @@ namespace KAI_SCHEDULE
 	uint32 ryzomDayOfTick(uint64 ryzomTick);
 	uint16 ryzomMinuteOfTick(uint64 ryzomTick);
 
+	// ------------------------------------------------------------------
+	// Day variation (NPC-45)
+	// ------------------------------------------------------------------
+	//
+	// Every day decision is one 32-bit mix of (alias, Ryzom day, slot index,
+	// stream); nothing is stored. The same day after a restart or respawn
+	// gives the same decision, the next day gives another one.
+	//
+	// stream 0 picks the variant of a slot by weight, streams 1.. are the
+	// per-variant rolls of the optional (`p < 1`) rows of that slot, in row
+	// order. Roll streams do not depend on the day type, so a variant keeps
+	// its roll on a workday and on a festival day.
+
+	/// The 32-bit mix (splitmix finaliser) behind every day decision.
+	uint32 kaiDayHash(uint32 alias, uint32 ryzomDay, uint16 slotIndex, uint16 stream);
+
+	/// Index of the (from, to) slot inside the table, counted by first
+	/// appearance of the pair (0-based). False if the table has no such slot.
+	bool slotIndexOfPair(const SKaiSchedule &schedule, uint16 from, uint16 to, size_t &slotIndex);
+
+	/// Variant of the slot (from, to) this NPC takes on this Ryzom day:
+	/// rows of the slot matching dayType, weighted by SKaiSlotRow::Weight; an
+	/// optional row (`p < 1`) only takes part when its own per-day roll
+	/// `roll < p` passes. Deterministic for (alias, ryzomDay, slot): same pick
+	/// after a restart, another pick on another day. False when no row of the
+	/// slot applies on this day type.
+	bool pickSlotVariant(const SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay, uint16 from, uint16 to, uint8 dayType, size_t &rowIndex, uint32 *hashOut = NULL);
+
+	/// Ryzom week length and the weekday that counts as the festival day for
+	/// the schedule day types (WEEKDAY::Holeth, the last day of the week).
+	const uint32 KAI_RYZOM_WEEK_IN_DAYS = 6;
+	const uint32 KAI_DEFAULT_FESTIVAL_WEEKDAY = 5;
+
+	/// Day type of a Ryzom day from the date itself: KAI_DAY_FESTIVAL on
+	/// `festivalWeekday` of the Ryzom week (0..KAI_RYZOM_WEEK_IN_DAYS-1),
+	/// KAI_DAY_WORKDAY on all other days.
+	uint8 kaiDayTypeFromRyzomDay(uint32 ryzomDay, uint32 festivalWeekday = KAI_DEFAULT_FESTIVAL_WEEKDAY);
+
 	/// The routine slot an NPC is in right now. `Row` points into the
 	/// SKaiSchedule it was resolved from and stays valid while the table lives.
 	struct SKaiRoutineSlot
@@ -301,6 +339,12 @@ namespace KAI_SCHEDULE
 		/// The freepoint table and map cell this routine claims spots in
 		/// (NULL = no spot tracking).
 		void setFreepoints(KAI_FREEPOINT::CKaiFreepoints *freepoints, uint32 cellId);
+		/// The Ryzom day used for the day variation picks (NPC-45). All
+		/// entry points that take a tick (deriveAt, onBoundary, deriveFromTick,
+		/// resume) set it from that tick; setRyzomDay overrides it (tests,
+		/// deterministic manual drives).
+		void setRyzomDay(uint32 ryzomDay) { _RyzomDay = ryzomDay; }
+		uint32 ryzomDay() const { return _RyzomDay; }
 
 		/// Spawn, restart or clock resync: derive the slot valid at
 		/// minuteOfDay for dayType from the clock (no stored routine state),
@@ -344,10 +388,15 @@ namespace KAI_SCHEDULE
 		uint32 _CellId;
 		uint32 _HeldSpot;
 		uint64 _LastTick;
+		uint32 _RyzomDay;
 		bool _Interrupted;
 		SKaiRoutineSlot _Active;
 
 		void releaseSpot();
+		// Schedule row for the minute, with the day variation of NPC-45
+		// applied (variant pick by (alias, Ryzom day, slot)). False when the
+		// minute is a gap or the day's rolls left this NPC out of the slot.
+		bool resolveSlotRow(uint16 minuteOfDay, uint8 dayType, size_t &rowIndex) const;
 		EEvent enterSlotAt(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks, bool resumed);
 	};
 

@@ -20,6 +20,7 @@
 #include "kai_schedule.h"
 
 #include <gtest/gtest.h>
+#include <set>
 
 using namespace KAI_SCHEDULE;
 
@@ -64,6 +65,29 @@ const char *TableRunner =
 
 const char *TableRunnerEarly =
 	"07:00;08:00;eat;wp_fire;matis\n";
+
+// Table 6 (NPC-45): day variation. Five variant slots (three variants each,
+// weights differ), one optional one-shot variant (p=0.5), plain single-row
+// slots and a sleep row.
+const char *TableDayVariation =
+	"# day variation\n"
+	"06:00;12:00;work;wp_forge;matis;variant=0;weight=3\n"
+	"06:00;12:00;work;wp_quarry;matis;variant=1;weight=2\n"
+	"06:00;12:00;work;wp_mine;matis;variant=2;weight=1\n"
+	"12:00;13:00;eat;wp_fire;matis\n"
+	"13:00;18:00;chat;wp_well;matis;variant=0;weight=5\n"
+	"13:00;18:00;chat;wp_forest;matis;variant=1;weight=3\n"
+	"13:00;18:00;look;wp_fireside;matis;variant=2;weight=1;p=0.5\n"
+	"18:00;20:00;chat;wp_tavern;matis;variant=0;weight=2\n"
+	"18:00;20:00;chat;wp_square;matis;variant=1;weight=1\n"
+	"18:00;20:00;chat;wp_dock;matis;variant=2;weight=1\n"
+	"20:00;22:00;chat;wp_lake;matis;variant=0;weight=3\n"
+	"20:00;22:00;chat;wp_ridge;matis;variant=1;weight=1\n"
+	"20:00;22:00;chat;wp_grove;matis;variant=2;weight=1\n"
+	"22:00;23:00;chat;wp_shrine;matis;variant=0;weight=2\n"
+	"22:00;23:00;chat;wp_bridge;matis;variant=1;weight=1\n"
+	"22:00;23:00;chat;wp_market;matis;variant=2;weight=1\n"
+	"23:00;24:00;sleep;-;-\n";
 
 struct STransitionLog
 {
@@ -633,4 +657,246 @@ TEST(KaiRoutine, RestartAtClockSlot)
 	EXPECT_EQ(gap.deriveFromTick(tick14 + 270 * KAI_TICKS_PER_MINUTE, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
 	EXPECT_FALSE(gap.hasSlot());
 	EXPECT_EQ(gap.heldSpot(), (uint32)0);
+}
+
+// NPC-45: day variation. Every day decision is derived from
+// kaiDayHash(alias, ryzomDay, slotIndex, stream); nothing is stored.
+
+TEST(KaiDayVariation, HashDeterminismAndSpread)
+{
+	// Fixed points lock the algorithm (verified against the splitmix64 clone).
+	EXPECT_EQ(kaiDayHash(42, 0, 2, 0), (uint32)492867176u);
+	EXPECT_EQ(kaiDayHash(42, 0, 2, 1), (uint32)855383474u);
+	EXPECT_EQ(kaiDayHash(42, 5, 0, 0), (uint32)3332470901u);
+	// Same input, same value.
+	EXPECT_EQ(kaiDayHash(42, 0, 2, 0), kaiDayHash(42, 0, 2, 0));
+	// Streams and slots separate the roll streams of one slot.
+	EXPECT_NE(kaiDayHash(42, 0, 2, 0), kaiDayHash(42, 0, 2, 1));
+	EXPECT_NE(kaiDayHash(42, 0, 2, 0), kaiDayHash(42, 0, 3, 0));
+	// Consecutive days of one NPC and slot must differ (no same-week loops).
+	std::set<uint32> hashes;
+	for (uint32 day = 0; day < 30; ++day)
+		hashes.insert(kaiDayHash(42, day, 2, 0));
+	EXPECT_EQ(hashes.size(), (size_t)30);
+	// Different NPCs on the same day and slot differ.
+	std::set<uint32> aliases;
+	for (uint32 alias = 100; alias < 130; ++alias)
+		aliases.insert(kaiDayHash(alias, 7, 4, 0));
+	EXPECT_EQ(aliases.size(), (size_t)30);
+}
+
+TEST(KaiDayVariation, DayTypeFromDate)
+{
+	// Ryzom week is 6 days; festival weekday is Holeth (5) by default.
+	EXPECT_EQ(kaiDayTypeFromRyzomDay(0), KAI_DAY_WORKDAY);
+	EXPECT_EQ(kaiDayTypeFromRyzomDay(4), KAI_DAY_WORKDAY);
+	EXPECT_EQ(kaiDayTypeFromRyzomDay(5), KAI_DAY_FESTIVAL);
+	EXPECT_EQ(kaiDayTypeFromRyzomDay(11), KAI_DAY_FESTIVAL);
+	EXPECT_EQ(kaiDayTypeFromRyzomDay(17), KAI_DAY_FESTIVAL);
+	// A shard may pick another festival weekday.
+	EXPECT_EQ(kaiDayTypeFromRyzomDay(2, 2), KAI_DAY_FESTIVAL);
+	EXPECT_EQ(kaiDayTypeFromRyzomDay(5, 2), KAI_DAY_WORKDAY);
+}
+
+TEST(KaiSchedule, TableDayVariation)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableDayVariation, "day_variation.sched", table, error)) << error;
+	ASSERT_EQ(table.rowCount(), (size_t)17);
+	// Row options survive the parse.
+	EXPECT_EQ(table.Rows[0].Weight, (uint8)3);
+	EXPECT_EQ(table.Rows[4].Weight, (uint8)5);
+	EXPECT_EQ(table.Rows[6].Variant, (uint8)2);
+	EXPECT_FLOAT_EQ(table.Rows[6].Probability, 0.5f);
+	EXPECT_EQ(table.Rows[6].Activity, (uint8)KAI_ACT_LOOK);
+	EXPECT_EQ(table.Rows[16].Waypoint, (uint16)0); // sleep row: no waypoint
+	// Waypoint ids assigned by first appearance.
+	EXPECT_EQ(table.waypointName(table.Rows[0].Waypoint), "wp_forge");
+	EXPECT_EQ(table.waypointName(table.Rows[4].Waypoint), "wp_well");
+	EXPECT_EQ(table.waypointName(table.Rows[5].Waypoint), "wp_forest");
+	EXPECT_EQ(table.waypointName(table.Rows[6].Waypoint), "wp_fireside");
+	EXPECT_EQ(table.Rows[4].Waypoint, (uint16)5);
+	EXPECT_EQ(table.Rows[5].Waypoint, (uint16)6);
+}
+
+TEST(KaiDayVariation, SlotIndexOfPair)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableDayVariation, "day_variation.sched", table, error)) << error;
+	size_t slotIndex = 999;
+	// Slot indices count the unique (from, to) pairs by first appearance.
+	ASSERT_TRUE(slotIndexOfPair(table, 360, 720, slotIndex)); EXPECT_EQ(slotIndex, (size_t)0);
+	ASSERT_TRUE(slotIndexOfPair(table, 720, 780, slotIndex)); EXPECT_EQ(slotIndex, (size_t)1);
+	ASSERT_TRUE(slotIndexOfPair(table, 780, 1080, slotIndex)); EXPECT_EQ(slotIndex, (size_t)2);
+	ASSERT_TRUE(slotIndexOfPair(table, 1080, 1200, slotIndex)); EXPECT_EQ(slotIndex, (size_t)3);
+	ASSERT_TRUE(slotIndexOfPair(table, 1200, 1320, slotIndex)); EXPECT_EQ(slotIndex, (size_t)4);
+	ASSERT_TRUE(slotIndexOfPair(table, 1320, 1380, slotIndex)); EXPECT_EQ(slotIndex, (size_t)5);
+	ASSERT_TRUE(slotIndexOfPair(table, 1380, 1440, slotIndex)); EXPECT_EQ(slotIndex, (size_t)6);
+	EXPECT_FALSE(slotIndexOfPair(table, 360, 721, slotIndex)); // unknown pair
+}
+
+TEST(KaiDayVariation, PickStablePerDayVariesPerDay)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableDayVariation, "day_variation.sched", table, error)) << error;
+
+	const uint32 alias = 112; // verified offline: 30 distinct 30-day signatures
+	const uint16 pairs[5][2] = { { 360, 720 }, { 780, 1080 }, { 1080, 1200 }, { 1200, 1320 }, { 1320, 1380 } };
+
+	// Same pick when asked twice for the same day.
+	size_t first = 999, again = 999;
+	ASSERT_TRUE(pickSlotVariant(table, alias, 4, 780, 1080, KAI_DAY_WORKDAY, first));
+	ASSERT_TRUE(pickSlotVariant(table, alias, 4, 780, 1080, KAI_DAY_WORKDAY, again));
+	EXPECT_EQ(first, again);
+
+	// Exact expected picks per day (row indices, verified offline).
+	const size_t day0[5] = { 0, 4, 7, 12, 13 };
+	const size_t day1[5] = { 1, 4, 8, 10, 13 };
+	const size_t day3[5] = { 0, 4, 7, 10, 14 };
+	const size_t day4[5] = { 0, 5, 7, 10, 13 };
+	const size_t day29[5] = { 2, 4, 7, 10, 15 };
+	const size_t *expected[5] = { day0, day1, day3, day4, day29 };
+	const uint32 days[5] = { 0, 1, 3, 4, 29 };
+	for (size_t e = 0; e < 5; ++e)
+	{
+		for (size_t s = 0; s < 5; ++s)
+		{
+			size_t row = 999;
+			ASSERT_TRUE(pickSlotVariant(table, alias, days[e], pairs[s][0], pairs[s][1], KAI_DAY_WORKDAY, row))
+				<< "day " << days[e] << " slot " << s;
+			EXPECT_EQ(row, expected[e][s]) << "day " << days[e] << " slot " << s;
+		}
+	}
+
+	// 30 consecutive days: every day differs from every other day.
+	std::set<std::vector<size_t> > signatures;
+	for (uint32 day = 0; day < 30; ++day)
+	{
+		std::vector<size_t> sig;
+		for (size_t s = 0; s < 5; ++s)
+		{
+			size_t row = 999;
+			ASSERT_TRUE(pickSlotVariant(table, alias, day, pairs[s][0], pairs[s][1], KAI_DAY_WORKDAY, row));
+			sig.push_back(row);
+		}
+		signatures.insert(sig);
+	}
+	EXPECT_EQ(signatures.size(), (size_t)30);
+
+	// Plain single-row slots ignore the day: always that row.
+	for (uint32 day = 0; day < 30; ++day)
+	{
+		size_t row = 999;
+		ASSERT_TRUE(pickSlotVariant(table, alias, day, 720, 780, KAI_DAY_WORKDAY, row));
+		EXPECT_EQ(row, (size_t)3);
+		ASSERT_TRUE(pickSlotVariant(table, alias, day, 1380, 1440, KAI_DAY_WORKDAY, row));
+		EXPECT_EQ(row, (size_t)16);
+	}
+}
+
+TEST(KaiDayVariation, OneShotProbabilityRoll)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableDayVariation, "day_variation.sched", table, error)) << error;
+	SKaiSchedule guild;
+	ASSERT_TRUE(parseTable(TableGuildDay, "guild_day.sched", guild, error)) << error;
+
+	const uint32 alias = 112;
+	// Slot (13:00-18:00) is slot index 2; its optional row 6 (wp_fireside,
+	// p=0.5) rolls on stream 1: roll < 0.5 * 2^32 lets it participate.
+	EXPECT_EQ(kaiDayHash(alias, 41, 2, 1), (uint32)812627163u);  // pass (p=0.5)
+	size_t row = 999;
+	ASSERT_TRUE(pickSlotVariant(table, alias, 41, 780, 1080, KAI_DAY_WORKDAY, row));
+	EXPECT_EQ(row, (size_t)6); // the one-shot variant happens on this day
+	// Day 0 rolls off (3758239298 >= 2^31): row 6 is not a candidate.
+	EXPECT_EQ(kaiDayHash(alias, 0, 2, 1), (uint32)3758239298u);
+	ASSERT_TRUE(pickSlotVariant(table, alias, 0, 780, 1080, KAI_DAY_WORKDAY, row));
+	EXPECT_NE(row, (size_t)6);
+	// Exact fireside days over 120 days (verified offline): no accidental extras.
+	std::set<uint32> firesideDays;
+	for (uint32 day = 0; day < 120; ++day)
+	{
+		if (pickSlotVariant(table, alias, day, 780, 1080, KAI_DAY_WORKDAY, row) && row == 6)
+			firesideDays.insert(day);
+	}
+	const uint32 expectedDays[5] = { 41, 78, 84, 86, 92 };
+	EXPECT_EQ(firesideDays, std::set<uint32>(expectedDays, expectedDays + 5));
+
+	// TableGuildDay slot (13:00-18:00) is slot index 3; its optional shrine
+	// row 6 (p=0.25) rolls on stream 1 against 0.25 * 2^32 = 1073741824.
+	EXPECT_EQ(kaiDayHash(42, 0, 3, 1), (uint32)706107931u);   // fail
+	ASSERT_TRUE(pickSlotVariant(guild, 42, 0, 780, 1080, KAI_DAY_WORKDAY, row));
+	EXPECT_EQ(row, (size_t)3);    // day 0 workday: wp_well variant 0
+	ASSERT_TRUE(pickSlotVariant(guild, 42, 0, 780, 1080, KAI_DAY_FESTIVAL, row));
+	EXPECT_EQ(row, (size_t)5);    // festival without shrine: wp_bridge
+	EXPECT_EQ(kaiDayHash(42, 2, 3, 1), (uint32)250217616u);   // pass
+	ASSERT_TRUE(pickSlotVariant(guild, 42, 2, 780, 1080, KAI_DAY_FESTIVAL, row));
+	EXPECT_EQ(row, (size_t)6);    // festival with shrine on this day
+	ASSERT_TRUE(pickSlotVariant(guild, 42, 1, 780, 1080, KAI_DAY_WORKDAY, row));
+	EXPECT_EQ(row, (size_t)4);    // day 1 workday: wp_well variant 1 (chat)
+	// Unknown slot pair: no row.
+	EXPECT_FALSE(pickSlotVariant(guild, 42, 0, 900, 1000, KAI_DAY_WORKDAY, row));
+}
+
+TEST(KaiRoutine, DayVariantAcrossDays)
+{
+	// The controller resolves the variant row of the entered slot from the
+	// Ryzom day derived from the tick: same NPC, same clock minute, different
+	// day -> different variant waypoint.
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableDayVariation, "day_variation.sched", table, error)) << error;
+
+	KAI_FREEPOINT::CKaiFreepoints spots;
+	ASSERT_TRUE(spots.addSpot(100, 5));  // wp_well
+	ASSERT_TRUE(spots.addSpot(100, 6));  // wp_forest
+
+	const uint32 alias = 112;
+	CKaiRoutineController npc;
+	npc.setSchedule(&table, alias);
+	npc.setFreepoints(&spots, 100);
+
+	// Day 3, 13:01 (slot 13:00-18:00): variant wp_well (row 4).
+	const uint64 tickD3 = (uint64)3 * KAI_DAY_IN_TICKS + 781 * KAI_TICKS_PER_MINUTE;
+	EXPECT_EQ(npc.deriveFromTick(tickD3, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	ASSERT_TRUE(npc.hasSlot());
+	EXPECT_EQ(npc.ryzomDay(), (uint32)3);
+	EXPECT_EQ(npc.slot().RowIndex, (size_t)4);
+	EXPECT_EQ(npc.heldSpot(), (uint32)5);
+
+	// Same day, later minute: the day pick is stable, nothing changes.
+	EXPECT_EQ(npc.deriveFromTick(tickD3 + KAI_TICKS_PER_MINUTE, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
+	EXPECT_EQ(npc.slot().RowIndex, (size_t)4);
+
+	// Day 4, same clock minute: day 4 picks wp_forest (row 5) -> SWITCH_SLOT,
+	// old spot released with its retention grace.
+	const uint64 tickD4 = (uint64)4 * KAI_DAY_IN_TICKS + 782 * KAI_TICKS_PER_MINUTE;
+	EXPECT_EQ(npc.deriveFromTick(tickD4, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_SWITCH_SLOT);
+	EXPECT_EQ(npc.ryzomDay(), (uint32)4);
+	EXPECT_EQ(npc.slot().RowIndex, (size_t)5);
+	EXPECT_EQ(npc.slot().Row->Waypoint, (uint16)6);
+	EXPECT_EQ(npc.heldSpot(), (uint32)6);
+	EXPECT_FALSE(spots.isHeldBy(100, 5, alias, tickD4));
+	EXPECT_EQ(spots.ownerOf(100, 5, tickD4), alias); // grace reservation
+	// Day 4 stays on wp_forest.
+	EXPECT_EQ(npc.deriveFromTick(tickD4 + KAI_TICKS_PER_MINUTE, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
+	EXPECT_EQ(npc.slot().RowIndex, (size_t)5);
+
+	// Day 5, same clock minute: back to wp_well (row 4).
+	const uint64 tickD5 = (uint64)5 * KAI_DAY_IN_TICKS + 783 * KAI_TICKS_PER_MINUTE;
+	EXPECT_EQ(npc.deriveFromTick(tickD5, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_SWITCH_SLOT);
+	EXPECT_EQ(npc.ryzomDay(), (uint32)5);
+	EXPECT_EQ(npc.slot().RowIndex, (size_t)4);
+	EXPECT_EQ(npc.heldSpot(), (uint32)5);
+
+	// deriveAt sets the day from nowTick too (tick is the single source).
+	CKaiRoutineController fresh;
+	fresh.setSchedule(&table, alias);
+	EXPECT_EQ(fresh.deriveAt(782, KAI_DAY_WORKDAY, tickD4), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	EXPECT_EQ(fresh.ryzomDay(), (uint32)4);
+	EXPECT_EQ(fresh.slot().RowIndex, (size_t)5); // day 4 variant, from the tick
 }

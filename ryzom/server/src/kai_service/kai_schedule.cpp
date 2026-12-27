@@ -792,13 +792,116 @@ uint16 ryzomMinuteOfTick(uint64 ryzomTick)
 	return (uint16)((ryzomTick % KAI_DAY_IN_TICKS) / KAI_TICKS_PER_MINUTE);
 }
 
+uint32 kaiDayHash(uint32 alias, uint32 ryzomDay, uint16 slotIndex, uint16 stream)
+{
+	// splitmix64: multiply the four inputs with the golden-ratio constants,
+	// mix the sum through its finaliser and fold 64 bits to 32.
+	uint64 h = (uint64)alias * 0x9E3779B97F4A7C15ULL + (uint64)ryzomDay * 0xC2B2AE3D27D4EB4FULL
+		+ (uint64)slotIndex * 0x27D4EB2F165667C5ULL + (uint64)(stream + 1) * 0x165667B19E3779F9ULL;
+	h ^= h >> 30; h *= 0xBF58476D1CE4E5B9ULL;
+	h ^= h >> 27; h *= 0x94D049BB133111EBULL;
+	h ^= h >> 31;
+	return (uint32)(h >> 32) ^ (uint32)h;
+}
+
+bool slotIndexOfPair(const SKaiSchedule &schedule, uint16 from, uint16 to, size_t &slotIndex)
+{
+	// Slots counted by first appearance of the (from, to) pair in the table.
+	std::vector<std::pair<uint16, uint16> > pairs;
+	for (size_t i = 0; i < schedule.Rows.size(); ++i)
+	{
+		const std::pair<uint16, uint16> pair(schedule.Rows[i].From, schedule.Rows[i].To);
+		bool seen = false;
+		for (size_t j = 0; j < pairs.size(); ++j)
+		{
+			if (pairs[j] == pair)
+			{
+				seen = true;
+				break;
+			}
+		}
+		if (seen)
+			continue;
+		if (pair.first == from && pair.second == to)
+		{
+			slotIndex = pairs.size();
+			return true;
+		}
+		pairs.push_back(pair);
+	}
+	return false;
+}
+
+bool pickSlotVariant(const SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay, uint16 from, uint16 to, uint8 dayType, size_t &rowIndex, uint32 *hashOut)
+{
+	size_t slotIndex = 0;
+	if (!slotIndexOfPair(schedule, from, to, slotIndex))
+	{
+		rowIndex = 0;
+		return false;
+	}
+
+	// One roll per optional (p < 1) row of this slot, in table row order,
+	// independent of the day type: a variant does not re-roll when the day
+	// type changes inside the slot.
+	std::vector<size_t> candidates;
+	uint64 totalWeight = 0;
+	uint16 rollStream = 1;
+	for (size_t i = 0; i < schedule.Rows.size(); ++i)
+	{
+		const SKaiSlotRow &row = schedule.Rows[i];
+		if (row.From != from || row.To != to)
+			continue;
+		if (row.Probability < 1.0f)
+		{
+			const uint32 roll = kaiDayHash(alias, ryzomDay, (uint16)slotIndex, rollStream);
+			++rollStream;
+			const uint64 limit = (uint64)(row.Probability * 4294967296.0);
+			if ((uint64)roll >= limit)
+				continue; // this one-shot variant does not happen today
+		}
+		if (!dayMaskMatches(row.DayMask, dayType))
+			continue;
+		candidates.push_back(i);
+		totalWeight += row.Weight;
+	}
+	if (candidates.empty())
+	{
+		rowIndex = 0;
+		return false;
+	}
+
+	const uint32 pick = kaiDayHash(alias, ryzomDay, (uint16)slotIndex, 0);
+	if (hashOut != NULL)
+		*hashOut = pick;
+	uint64 r = (uint64)pick % totalWeight;
+	for (size_t c = 0; c < candidates.size(); ++c)
+	{
+		if (r < schedule.Rows[candidates[c]].Weight)
+		{
+			rowIndex = candidates[c];
+			return true;
+		}
+		r -= schedule.Rows[candidates[c]].Weight;
+	}
+	// Not reachable: r < totalWeight.
+	rowIndex = candidates[candidates.size() - 1];
+	return true;
+}
+
+uint8 kaiDayTypeFromRyzomDay(uint32 ryzomDay, uint32 festivalWeekday)
+{
+	return (ryzomDay % KAI_RYZOM_WEEK_IN_DAYS) == (festivalWeekday % KAI_RYZOM_WEEK_IN_DAYS)
+		? KAI_DAY_FESTIVAL : KAI_DAY_WORKDAY;
+}
+
 SKaiRoutineSlot::SKaiRoutineSlot()
 : Active(false), RowIndex(0), From(0), To(0), Row(NULL)
 {
 }
 
 CKaiRoutineController::CKaiRoutineController()
-: _Schedule(NULL), _Alias(0), _Freepoints(NULL), _CellId(0), _HeldSpot(0), _LastTick(0), _Interrupted(false), _Active()
+: _Schedule(NULL), _Alias(0), _Freepoints(NULL), _CellId(0), _HeldSpot(0), _LastTick(0), _RyzomDay(0), _Interrupted(false), _Active()
 {
 }
 
@@ -818,6 +921,7 @@ void CKaiRoutineController::setSchedule(const SKaiSchedule *schedule, uint32 ali
 	releaseSpot();
 	_Active = SKaiRoutineSlot();
 	_Interrupted = false;
+	_RyzomDay = 0;
 	_Schedule = schedule;
 	_Alias = schedule != NULL ? alias : 0;
 }
@@ -827,6 +931,24 @@ void CKaiRoutineController::setFreepoints(KAI_FREEPOINT::CKaiFreepoints *freepoi
 	releaseSpot();
 	_Freepoints = freepoints;
 	_CellId = cellId;
+}
+
+bool CKaiRoutineController::resolveSlotRow(uint16 minuteOfDay, uint8 dayType, size_t &rowIndex) const
+{
+	size_t first = 0;
+	if (!findSlotRow(*_Schedule, minuteOfDay, dayType, first))
+		return false;
+	const SKaiSlotRow &base = _Schedule->Rows[first];
+	size_t variant = first;
+	if (pickSlotVariant(*_Schedule, _Alias, _RyzomDay, base.From, base.To, dayType, variant))
+	{
+		rowIndex = variant;
+		return true;
+	}
+	// Day variation (NPC-45): the variants of this slot all rolled off for
+	// this NPC on this day (only one-shot rows apply and their rolls failed),
+	// so the slot is a gap for this NPC on this day.
+	return false;
 }
 
 CKaiRoutineController::EEvent CKaiRoutineController::enterSlotAt(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks, bool resumed)
@@ -839,7 +961,7 @@ CKaiRoutineController::EEvent CKaiRoutineController::enterSlotAt(uint16 minuteOf
 	}
 
 	size_t rowIndex = 0;
-	if (!findSlotRow(*_Schedule, minuteOfDay, dayType, rowIndex))
+	if (!resolveSlotRow(minuteOfDay, dayType, rowIndex))
 	{
 		// Gap: leave the old slot and release its spot.
 		if (!_Active.Active)
@@ -893,6 +1015,7 @@ CKaiRoutineController::EEvent CKaiRoutineController::enterSlotAt(uint16 minuteOf
 
 CKaiRoutineController::EEvent CKaiRoutineController::deriveAt(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks)
 {
+	_RyzomDay = ryzomDayOfTick(nowTick); // day variation base (NPC-45)
 	if (_Interrupted)
 		return KAI_ROUTINE_NONE;
 	if (minuteOfDay >= KAI_MINUTES_PER_DAY)
@@ -907,6 +1030,7 @@ CKaiRoutineController::EEvent CKaiRoutineController::deriveFromTick(uint64 nowRy
 
 CKaiRoutineController::EEvent CKaiRoutineController::onBoundary(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks)
 {
+	_RyzomDay = ryzomDayOfTick(nowTick); // day variation base (NPC-45)
 	if (_Interrupted)
 		return KAI_ROUTINE_NONE;
 	if (minuteOfDay >= KAI_MINUTES_PER_DAY)
@@ -934,6 +1058,7 @@ CKaiRoutineController::EEvent CKaiRoutineController::interrupt(uint64 nowTick)
 
 CKaiRoutineController::EEvent CKaiRoutineController::resume(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks)
 {
+	_RyzomDay = ryzomDayOfTick(nowTick); // day variation base (NPC-45)
 	if (_Schedule == NULL || !_Interrupted)
 		return KAI_ROUTINE_NONE;
 	if (minuteOfDay >= KAI_MINUTES_PER_DAY)
