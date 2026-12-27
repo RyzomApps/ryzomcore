@@ -782,6 +782,16 @@ bool findSlotRow(const SKaiSchedule &schedule, uint16 minuteOfDay, uint8 dayType
 	return false;
 }
 
+uint32 ryzomDayOfTick(uint64 ryzomTick)
+{
+	return (uint32)(ryzomTick / KAI_DAY_IN_TICKS);
+}
+
+uint16 ryzomMinuteOfTick(uint64 ryzomTick)
+{
+	return (uint16)((ryzomTick % KAI_DAY_IN_TICKS) / KAI_TICKS_PER_MINUTE);
+}
+
 SKaiRoutineSlot::SKaiRoutineSlot()
 : Active(false), RowIndex(0), From(0), To(0), Row(NULL)
 {
@@ -886,6 +896,11 @@ CKaiRoutineController::EEvent CKaiRoutineController::deriveAt(uint16 minuteOfDay
 	if (minuteOfDay >= KAI_MINUTES_PER_DAY)
 		minuteOfDay = normalizeDayMinute(minuteOfDay);
 	return enterSlotAt(minuteOfDay, dayType, nowTick, leaseTicks, false);
+}
+
+CKaiRoutineController::EEvent CKaiRoutineController::deriveFromTick(uint64 nowRyzomTick, uint8 dayType, uint32 leaseTicks)
+{
+	return deriveAt(ryzomMinuteOfTick(nowRyzomTick), dayType, nowRyzomTick, leaseTicks);
 }
 
 CKaiRoutineController::EEvent CKaiRoutineController::onBoundary(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks)

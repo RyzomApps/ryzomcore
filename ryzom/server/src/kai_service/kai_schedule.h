@@ -256,6 +256,13 @@ namespace KAI_SCHEDULE
 	/// variants until NPC-45 picks by day hash.
 	bool findSlotRow(const SKaiSchedule &schedule, uint16 minuteOfDay, uint8 dayType, size_t &rowIndex);
 
+	/// Clock decomposition of an absolute Ryzom tick (see KAI_DAY_IN_TICKS):
+	/// the day number and the minute of day (0..1439). No routine state is
+	/// stored: the slot is always derived from the clock, so a spawn or a
+	/// restart at any time lands in the slot valid at that time.
+	uint32 ryzomDayOfTick(uint64 ryzomTick);
+	uint16 ryzomMinuteOfTick(uint64 ryzomTick);
+
 	/// The routine slot an NPC is in right now. `Row` points into the
 	/// SKaiSchedule it was resolved from and stays valid while the table lives.
 	struct SKaiRoutineSlot
@@ -301,6 +308,12 @@ namespace KAI_SCHEDULE
 		EEvent deriveAt(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_LEASE_TICKS);
 		/// Slot boundary from the runner: same as deriveAt for the new time.
 		EEvent onBoundary(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_LEASE_TICKS);
+		/// Spawn/restart from the absolute Ryzom clock tick (NPC-44): the
+		/// minute of day is computed from nowRyzomTick and the routine jumps
+		/// straight into the slot valid there. Only consequences of the
+		/// routine (inventory, money, ...) are persisted with dataSetVar /
+		/// dataSave; no slot index, activity or interrupt flag is stored.
+		EEvent deriveFromTick(uint64 nowRyzomTick, uint8 dayType, uint32 leaseTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_LEASE_TICKS);
 
 		/// Higher-priority activity (combat, dialogue): leave the slot and
 		/// release the spot. Routine stays interrupted until resume().

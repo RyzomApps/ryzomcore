@@ -538,3 +538,87 @@ TEST(KaiRoutine, InterruptResumeReclaimsSpot)
 	EXPECT_EQ(spots.ownerOf(100, 3, 55800), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
 	EXPECT_EQ(npc.stop(), CKaiRoutineController::KAI_ROUTINE_NONE);
 }
+
+TEST(KaiRoutine, RestartAtClockSlot)
+{
+	// NPC-44: no routine state is stored; a fresh controller derives its
+	// slot from the clock at spawn/restart.
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableRunner, "runner.sched", table, error)) << error;
+
+	// Clock decomposition: 30 ticks per minute, 43200 ticks per day.
+	EXPECT_EQ(ryzomDayOfTick(0), (uint32)0);
+	EXPECT_EQ(ryzomMinuteOfTick(0), (uint16)0);
+	EXPECT_EQ(ryzomMinuteOfTick(43199), (uint16)1439);
+	EXPECT_EQ(ryzomDayOfTick(43200), (uint32)1);
+	EXPECT_EQ(ryzomMinuteOfTick(43200), (uint16)0);
+	EXPECT_EQ(ryzomDayOfTick(43200 + 25200), (uint32)1);
+	EXPECT_EQ(ryzomMinuteOfTick(43200 + 25200), (uint16)840); // 14:00
+
+	KAI_FREEPOINT::CKaiFreepoints spots;
+	ASSERT_TRUE(spots.addSpot(100, 3));
+
+	// Before the restart the NPC was sitting in the 06:00 work slot.
+	CKaiRoutineController before;
+	before.setSchedule(&table, 42);
+	before.setFreepoints(&spots, 100);
+	EXPECT_EQ(before.deriveFromTick(10800, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	ASSERT_TRUE(before.hasSlot());
+	EXPECT_EQ(before.slot().Row->Activity, (uint8)KAI_ACT_WORK);
+	EXPECT_EQ(before.stop(), CKaiRoutineController::KAI_ROUTINE_STOPPED);
+
+	// Restart at 14:00 (840 * 30 = 25200 ticks): the fresh controller derives
+	// the 13:00-18:00 chat slot from the clock alone and claims the chat spot
+	// again, with no stored slot, activity or interrupt flag.
+	const uint64 tick14 = (uint64)14 * 60 * KAI_TICKS_PER_MINUTE;
+	CKaiRoutineController restarted;
+	restarted.setSchedule(&table, 42);
+	restarted.setFreepoints(&spots, 100);
+	EXPECT_EQ(restarted.deriveFromTick(tick14, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	ASSERT_TRUE(restarted.hasSlot());
+	EXPECT_EQ(restarted.slot().From, (uint16)780);
+	EXPECT_EQ(restarted.slot().To, (uint16)1080);
+	EXPECT_EQ(restarted.slot().Row->Activity, (uint8)KAI_ACT_CHAT);
+	EXPECT_EQ(restarted.heldSpot(), (uint32)3);
+	EXPECT_EQ(spots.ownerOf(100, 3, tick14), (uint32)42);
+	const size_t chatRow = restarted.slot().RowIndex;
+
+	// Same result after a restart on another day at the same clock time:
+	// day 5 14:00.
+	const uint64 tickDay5 = (uint64)5 * KAI_DAY_IN_TICKS + tick14;
+	restarted.stop();
+	CKaiRoutineController day5;
+	day5.setSchedule(&table, 42);
+	day5.setFreepoints(&spots, 100);
+	EXPECT_EQ(day5.deriveFromTick(tickDay5, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	ASSERT_TRUE(day5.hasSlot());
+	EXPECT_EQ(day5.slot().RowIndex, chatRow);
+	EXPECT_EQ(day5.slot().Row->Activity, (uint8)KAI_ACT_CHAT);
+	EXPECT_EQ(day5.heldSpot(), (uint32)3);
+
+	// 14:00 is inside the chat slot on both day types of the table.
+	EXPECT_EQ(day5.slot().Row->DayMask, (uint8)KAI_DAY_ANY);
+	size_t rowIndex = 999;
+	ASSERT_TRUE(findSlotRow(table, 840, KAI_DAY_WORKDAY, rowIndex));
+	EXPECT_EQ(rowIndex, day5.slot().RowIndex);
+	ASSERT_TRUE(findSlotRow(table, 840, KAI_DAY_FESTIVAL, rowIndex));
+	EXPECT_EQ(rowIndex, day5.slot().RowIndex);
+	// 06:00 and 12:00 on workday map to the work and eat slots.
+	ASSERT_TRUE(findSlotRow(table, 360, KAI_DAY_WORKDAY, rowIndex));
+	EXPECT_EQ(table.Rows[rowIndex].Activity, (uint8)KAI_ACT_WORK);
+	ASSERT_TRUE(findSlotRow(table, 720, KAI_DAY_WORKDAY, rowIndex));
+	EXPECT_EQ(table.Rows[rowIndex].Activity, (uint8)KAI_ACT_EAT);
+	// A gap has no slot row.
+	EXPECT_FALSE(findSlotRow(table, 1110, KAI_DAY_WORKDAY, rowIndex));
+
+	// Restart into a gap at 18:30: nothing active (and no spot held).
+	day5.stop();
+	EXPECT_EQ(spots.ownerOf(100, 3, tickDay5), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
+	CKaiRoutineController gap;
+	gap.setSchedule(&table, 42);
+	gap.setFreepoints(&spots, 100);
+	EXPECT_EQ(gap.deriveFromTick(tick14 + 270 * KAI_TICKS_PER_MINUTE, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
+	EXPECT_FALSE(gap.hasSlot());
+	EXPECT_EQ(gap.heldSpot(), (uint32)0);
+}
