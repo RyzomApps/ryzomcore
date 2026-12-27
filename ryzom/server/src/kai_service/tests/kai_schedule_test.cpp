@@ -1309,3 +1309,137 @@ TEST(KaiRoutine, AntiRepeatDayPick)
 	EXPECT_EQ(plain.slot().RowIndex, (size_t)6);
 	EXPECT_EQ(plain.slot().Row->Waypoint, (uint16)7);
 }
+
+TEST(KaiSchedule, CompiledFlatView)
+{
+	// NPC-47: parseTable compiles the flat slot view once per table.
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableDayVariation, "day_variation.sched", table, error)) << error;
+
+	// 17 rows, 7 slots in first-appearance order, the rows of a slot grouped.
+	ASSERT_EQ(table.slotCount(), (size_t)7);
+	ASSERT_EQ(table.SlotRows.size(), table.Rows.size());
+	const uint16 slotFrom[7] = { 360, 720, 780, 1080, 1200, 1320, 1380 };
+	const uint16 slotTo[7] = { 720, 780, 1080, 1200, 1320, 1380, 1440 };
+	const uint32 rowStart[7] = { 0, 3, 4, 7, 10, 13, 16 };
+	const uint32 rowCount[7] = { 3, 1, 3, 3, 3, 3, 1 };
+	for (size_t s = 0; s < 7; ++s)
+	{
+		EXPECT_EQ(table.Slots[s].From, slotFrom[s]) << "slot " << s;
+		EXPECT_EQ(table.Slots[s].To, slotTo[s]) << "slot " << s;
+		EXPECT_EQ(table.Slots[s].RowStart, rowStart[s]) << "slot " << s;
+		EXPECT_EQ(table.Slots[s].RowCount, rowCount[s]) << "slot " << s;
+	}
+	// Group entries keep the table row order.
+	for (uint32 k = 0; k < (uint32)table.Rows.size(); ++k)
+		EXPECT_EQ(table.SlotRows[k].RowIndex, k) << "entry " << k;
+
+	// The roll of the optional row is precomputed as integers: slot 2
+	// (13:00-18:00) has one one-shot row, table row 6 with p = 0.5.
+	EXPECT_EQ(table.SlotRows[4].RollStream, (uint16)0);
+	EXPECT_EQ(table.SlotRows[5].RollStream, (uint16)0);
+	EXPECT_EQ(table.SlotRows[6].RollStream, (uint16)1);
+	EXPECT_EQ(table.SlotRows[6].ProbLimit, (uint32)2147483648u);
+	EXPECT_EQ(table.SlotRows[6].Weight, (uint8)1);
+	// Guild table: the only optional row of slot 3 (13:00-18:00) is table row
+	// 6 (wp_shrine, p = 0.25): roll stream 1, threshold 0.25 * 2^32.
+	SKaiSchedule guild;
+	ASSERT_TRUE(parseTable(TableGuildDay, "guild_day.sched", guild, error)) << error;
+	ASSERT_EQ(guild.slotCount(), (size_t)6);
+	ASSERT_EQ(guild.Slots[3].RowStart, (uint32)3);
+	ASSERT_EQ(guild.Slots[3].RowCount, (uint32)4);
+	for (uint32 k = 3; k <= 5; ++k)
+		EXPECT_EQ(guild.SlotRows[k].RollStream, (uint16)0) << "entry " << k;
+	EXPECT_EQ(guild.SlotRows[6].RollStream, (uint16)1);
+	EXPECT_EQ(guild.SlotRows[6].ProbLimit, (uint32)1073741824u);
+
+	// Runtime lookups through the compiled view give the NPC-45/46 results.
+	size_t slotIndex = 999;
+	ASSERT_TRUE(slotIndexOfPair(table, 780, 1080, slotIndex));
+	EXPECT_EQ(slotIndex, (size_t)2);
+	size_t row = 999;
+	ASSERT_TRUE(pickSlotVariant(table, 112, 41, 780, 1080, KAI_DAY_WORKDAY, row));
+	EXPECT_EQ(row, (size_t)6);
+	ASSERT_TRUE(pickSlotVariantAntiRepeat(table, 112, 41, 780, 1080, KAI_DAY_WORKDAY, 55, row));
+	EXPECT_EQ(row, (size_t)4);
+	// findSlotRow takes the first row-valid slot in table order, and inside a
+	// slot the first row whose day mask applies: 11:00 is the festival variant
+	// of the 05:00-12:00 group.
+	SKaiSchedule dayTypes;
+	ASSERT_TRUE(parseTable(TableDayTypesGap, "day_types.sched", dayTypes, error)) << error;
+	ASSERT_EQ(dayTypes.slotCount(), (size_t)3);
+	ASSERT_TRUE(findSlotRow(dayTypes, 660, KAI_DAY_WORKDAY, row));
+	EXPECT_EQ(row, (size_t)0);
+	ASSERT_TRUE(findSlotRow(dayTypes, 660, KAI_DAY_FESTIVAL, row));
+	EXPECT_EQ(row, (size_t)1);
+	// A slot whose rows do not apply on this day type is passed over, even
+	// when an overlapping slot on the other day type holds the minute.
+	const char *TableCrossDayOverlap =
+		"05:00;12:00;work;wp_farm;fyros;day=festival\n"
+		"06:00;11:00;eat;wp_table;fyros;day=workday\n";
+	SKaiSchedule overlap;
+	ASSERT_TRUE(parseTable(TableCrossDayOverlap, "cross_day.sched", overlap, error)) << error;
+	ASSERT_EQ(overlap.slotCount(), (size_t)2);
+	ASSERT_TRUE(findSlotRow(overlap, 400, KAI_DAY_WORKDAY, row));
+	EXPECT_EQ(row, (size_t)1);
+	EXPECT_FALSE(findSlotRow(overlap, 700, KAI_DAY_WORKDAY, row));
+}
+
+TEST(KaiSchedule, CompiledFlatViewCapsSlotRows)
+{
+	// parseTable caps the rows of one slot, which keeps the candidate arrays
+	// of a variant pick stack-sized (NPC-47).
+	std::string text;
+	for (uint32 v = 0; v <= (uint32)KAI_MAX_SLOT_ROWS; ++v)
+		text += "06:00;12:00;work;wp_post;matis;variant=" + std::to_string(v) + "\n";
+	SKaiSchedule table;
+	std::string error;
+	EXPECT_FALSE(parseTable(text, "oversized.sched", table, error));
+	EXPECT_NE(error.find("more than 64 rows"), std::string::npos) << error;
+
+	// Exactly the cap is accepted and compiles.
+	text.clear();
+	for (uint32 v = 0; v < (uint32)KAI_MAX_SLOT_ROWS; ++v)
+		text += "06:00;12:00;work;wp_post;matis;variant=" + std::to_string(v) + "\n";
+	ASSERT_TRUE(parseTable(text, "capped.sched", table, error)) << error;
+	EXPECT_EQ(table.slotCount(), (size_t)1);
+	EXPECT_EQ(table.Slots[0].RowCount, (uint32)KAI_MAX_SLOT_ROWS);
+	EXPECT_EQ(table.SlotRows.size(), (size_t)KAI_MAX_SLOT_ROWS);
+}
+
+TEST(KaiScheduleRunner, JitterWakeSetCache)
+{
+	// The runner keeps the jittered wake set of the registration's current
+	// Ryzom day and rebuilds it only on a day change or a re-registration.
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableDayVariation, "day_variation.sched", table, error)) << error;
+
+	const uint64 day3 = 3 * KAI_DAY_IN_TICKS;
+	const uint64 day4 = 4 * KAI_DAY_IN_TICKS;
+	const uint64 start = day3 + 700 * KAI_TICKS_PER_MINUTE;
+
+	CKaiScheduleRunner runner;
+	runner.registerNpc(112, &table, start, 10);
+	EXPECT_EQ(runner.nextWakeTick(112), day3 + 715 * KAI_TICKS_PER_MINUTE);
+
+	// Inside the same day: the cached set answers, the day 3 boundary after
+	// 13:00 is the shifted slot start 785.
+	runner.resync(day3 + 780 * KAI_TICKS_PER_MINUTE);
+	EXPECT_EQ(runner.nextWakeTick(112), day3 + 785 * KAI_TICKS_PER_MINUTE);
+
+	// Re-registering without jitter uses the raw table boundaries.
+	runner.registerNpc(112, &table, start, 0);
+	EXPECT_EQ(runner.nextWakeTick(112), day3 + 720 * KAI_TICKS_PER_MINUTE);
+	// And with jitter again: the wake set is rebuilt, not the stale one.
+	runner.registerNpc(112, &table, start, 10);
+	EXPECT_EQ(runner.nextWakeTick(112), day3 + 715 * KAI_TICKS_PER_MINUTE);
+
+	// Past the last boundary of day 3 the wake comes from the day 4 set
+	// (its first jittered boundary is 00:00).
+	runner.registerNpc(112, &table, day3 + 1400 * KAI_TICKS_PER_MINUTE, 10);
+	EXPECT_EQ(runner.nextWakeTick(112), day4);
+	runner.resync(day4 + 1);
+	EXPECT_EQ(runner.nextWakeTick(112), day4 + 364 * KAI_TICKS_PER_MINUTE);
+}

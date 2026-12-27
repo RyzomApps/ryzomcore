@@ -121,15 +121,47 @@ namespace KAI_SCHEDULE
 		float Probability;  // 0..1, 1 = always
 	};
 
-	/// A loaded and validated day table.
+	/// One slot of the compiled flat view (NPC-47): the unique (From, To)
+	/// pair and the span of its rows inside SKaiSchedule::SlotRows.
+	struct SKaiCompiledSlot
+	{
+		uint16 From;       // minutes since midnight, 0..1439
+		uint16 To;         // minutes since midnight, 1..1440
+		uint32 RowStart;   // first entry in SKaiSchedule::SlotRows
+		uint32 RowCount;   // entries, in table row order
+	};
+
+	/// One slot row of the compiled flat view: everything a runtime slot
+	/// resolution or variant pick needs, as integers (NPC-47). RollStream is
+	/// the roll stream of an optional row (1.. per slot, in row order; see
+	/// NPC-45), 0 for a row that always takes part; ProbLimit is the
+	/// precomputed threshold p * 2^32 its per-day roll must stay below.
+	struct SKaiCompiledRow
+	{
+		uint32 RowIndex;   // index into SKaiSchedule::Rows
+		uint32 ProbLimit;  // roll < ProbLimit to take part (RollStream != 0)
+		uint16 RollStream; // 0 = no roll, else 1.. inside the slot
+		uint8 DayMask;     // EKaiDayMask bits
+		uint8 Weight;      // 1..255
+	};
+
+	/// A loaded and validated day table. The Slots/SlotRows flat view is
+	/// compiled once per table (NPC-47): unique (From, To) pairs in
+	/// first-appearance order, the rows of each slot grouped in one integer
+	/// array. Slot lookup, variant pick and the jittered boundary sets walk
+	/// these arrays only - no string, map or float work and no temporary
+	/// allocation at runtime.
 	struct SKaiSchedule
 	{
 		std::vector<SKaiSlotRow> Rows;
 		std::vector<std::string> Waypoints; // 0 = "", then names in intern order
 		std::vector<std::string> Zones;     // 0 = "", then names in intern order
 		std::vector<uint16> Boundaries;     // sorted unique slot boundaries, 0..1439
+		std::vector<SKaiCompiledSlot> Slots;   // unique (From, To) slots, first-appearance order
+		std::vector<SKaiCompiledRow> SlotRows; // rows grouped per slot, table row order
 
 		size_t rowCount() const { return Rows.size(); }
+		size_t slotCount() const { return Slots.size(); }
 		const std::string &waypointName(uint16 id) const;
 		const std::string &zoneName(uint16 id) const;
 	};
@@ -145,6 +177,16 @@ namespace KAI_SCHEDULE
 	/// True when a row with mask `mask` applies on a day of type `dayType`
 	/// (KAI_DAY_WORKDAY or KAI_DAY_FESTIVAL).
 	bool dayMaskMatches(uint8 mask, uint8 dayType);
+
+	/// Upper bound for the rows of one slot (the variant rows sharing a
+	/// (from, to) window). parseTable rejects a table that exceeds it, which
+	/// is what keeps the candidate arrays of a pick stack-sized.
+	const uint16 KAI_MAX_SLOT_ROWS = 64;
+
+	/// Build the flat slot view of a table (see the SKaiSchedule note):
+	/// slots, grouped rows, roll streams and roll thresholds. parseTable
+	/// compiles every table it accepts; call it after filling Rows by hand.
+	bool compileSlots(SKaiSchedule &schedule, std::string &error);
 
 	/// Parse and validate one table from text. On failure `error` holds
 	/// "<source>:<line>: <message>" (or "line <line>: <message>" without source).
@@ -241,12 +283,21 @@ namespace KAI_SCHEDULE
 			uint64 WakeTick;
 			uint32 Generation;
 			uint16 Jitter;
+			// Jittered wake set of BoundaryDay (NPC-47): cached per
+			// registration, so arming and re-arming inside one Ryzom day do
+			// not rebuild it. Rebuilt when the day changes or the NPC is
+			// re-registered.
+			std::vector<uint16> Boundaries;
+			uint32 BoundaryDay;
+			bool BoundariesValid;
 		};
 		std::map<uint32, SKaiRegistration> _Registrations;
 		std::vector<SKaiWakeEntry> _Heap;
 		uint32 _NextGeneration;
 
 		void arm(uint32 alias, SKaiRegistration &reg, uint64 fromTick);
+		// Next wake of one registration, using its cached wake set.
+		bool nextWakeFor(uint32 alias, SKaiRegistration &reg, uint64 fromTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute);
 	};
 
 	// ------------------------------------------------------------------
