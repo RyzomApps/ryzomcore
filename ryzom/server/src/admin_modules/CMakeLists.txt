@@ -15,6 +15,8 @@ TARGET_LINK_LIBRARIES(ryzom_adminmodules
         PUBLIC
         NeL::misc
         NeL::net
+        PRIVATE
+        Ryzom::gameshare
 )
 NL_DEFAULT_PROPS(ryzom_adminmodules "Ryzom, Library: Service Admin Modules")
 NL_ADD_RUNTIME_FLAGS(ryzom_adminmodules)

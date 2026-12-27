@@ -29,26 +29,17 @@ enum TRyzomModuleSecurityTag
 
 struct TClientInfo : public NLNET::TSecurityData
 {
-	TClientInfo(const NLNET::TSecurityData::TCtorParam &param)
-		: TSecurityData(param)
-	{
-	}
+	TClientInfo(const NLNET::TSecurityData::TCtorParam &param);
 
 	uint32				UserId;
 	NLMISC::CEntityId	ClientEid;
 	std::string			UserPriv;
 	std::string			ExtendedPriv;
 
-	void serial(NLMISC::CMemStream &s) NL_OVERRIDE
-	{
-		s.serial(UserId);
-		s.serial(ClientEid);
-		s.serial(UserPriv);
-		s.serial(ExtendedPriv);
-	}
-
+	void serial(NLMISC::CMemStream &s) NL_OVERRIDE;
 };
 
-NLMISC_REGISTER_OBJECT(NLNET::TSecurityData, TClientInfo, uint8, rmst_client_info);
+/// Force-links the single TClientInfo registrar in module_security.cpp into a service.
+void forceLinkModuleSecurity();
 
 #endif // MODULE_SECURITY_H

@@ -20,6 +20,7 @@
 #include "nel/net/module_manager.h"
 #include "nel/net/module.h"
 #include "nel/net/module_builder_parts.h"
+#include "game_share/module_security.h"
 
 using namespace std;
 using namespace NLMISC;
@@ -34,6 +35,7 @@ void admin_modules_forceLink()
 	as_forceLink();
 	aes_forceLink();
 	aesclient_forceLink();
+	forceLinkModuleSecurity();
 }
 
 //NLMISC_DECL_PURE_LIB(CNelModuleLibrary);
