@@ -35,6 +35,7 @@
 
 #include "sheets.h"
 #include "kai_schedule.h"
+#include "kai_ambient.h"
 
 #include "game_share/r2_basic_types.h"
 
@@ -202,6 +203,11 @@ public:
 	/// boundaries. Empty until KAI-owned NPCs are registered with a schedule.
 	KAI_SCHEDULE::CKaiScheduleRunner &kaiScheduleRunner() { return _KaiScheduleRunner; }
 
+	/// Per-instance KAI ambient chatter manager (NPC-53): one timer, one
+	/// chatter per fire. Off until KaiAmbientFile is set and NPCs are
+	/// attached with their schedule.
+	KAI_AMBIENT::CKaiAmbient &kaiAmbient() { return _KaiAmbient; }
+
 	/// Main squad family accessor
 	COutpostSquadFamily *getSquadFamily() { return _SquadFamily; }
 
@@ -267,6 +273,8 @@ private:
 	CRingUpdateBudget _RingUpdateBudget;
 	/// Next KAI routine slot boundary per registered NPC of this instance
 	KAI_SCHEDULE::CKaiScheduleRunner _KaiScheduleRunner;
+
+	KAI_AMBIENT::CKaiAmbient _KaiAmbient;
 
 	/// Trampoline for the schedule runner callback; fires the slot user event.
 	static void kaiScheduleTransition(void *context, uint32 alias, uint16 minuteOfDay);
