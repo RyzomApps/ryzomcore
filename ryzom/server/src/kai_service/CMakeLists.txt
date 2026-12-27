@@ -20,6 +20,10 @@ LIST(REMOVE_ITEM SRC
         ${CMAKE_CURRENT_SOURCE_DIR}/sheets.h
         ${CMAKE_CURRENT_SOURCE_DIR}/commands_mlf.cpp)
 
+# Standalone performance harness (NPC-56), built as its own target below.
+LIST(REMOVE_ITEM SRC
+        ${CMAKE_CURRENT_SOURCE_DIR}/kai_bench.cpp)
+
 ADD_EXECUTABLE(ryzom_kai_service WIN32 ${SRC})
 
 TARGET_INCLUDE_DIRECTORIES(ryzom_kai_service PRIVATE ${RZ_SERVER_SRC_DIR} ${MYSQL_INCLUDE_DIR})
@@ -126,6 +130,29 @@ IF (WITH_TESTING)
             ${CMAKE_SOURCE_DIR}/ryzom/common/src)
     target_link_libraries(ryzom_kai_budget_test
             PRIVATE
+            NeL::misc
+            NeL::net
+            NeL::ligo)
+
+    # KAI performance harness (NPC-56): fixed 1000-group scene, prints a tick
+    # time / work / memory report and asserts the scene counters. Run it with
+    #   cmake --build build/ryzom --config Release --target ryzom_kai_bench
+    #   ryzom_kai_bench.exe            (prints the report)
+    # or through ctest: -R ryzom_kai_bench
+    add_test_executable(ryzom_kai_bench
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_bench.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_budget.cpp)
+    target_include_directories(ryzom_kai_bench
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${RZ_SERVER_SRC_DIR}
+            ${CMAKE_SOURCE_DIR}/ryzom/common/src)
+    target_link_libraries(ryzom_kai_bench
+            PRIVATE
+            Ryzom::aishare
+            Ryzom::gameshare
             NeL::misc
             NeL::net
             NeL::ligo)
