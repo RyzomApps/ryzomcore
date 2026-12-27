@@ -36,8 +36,8 @@ class CViewText;
 
 /*
  * FI-74 client presentation of a fishing fight (design/Fishing Presentation and Catch.md):
- * the drill window (fishing_drill.xml), the cast impact FX, the rod-up and the
- * catch splash. It draws from CFishingDrillWindow state and from the accepted cast spot; it
+ * the drill window (fishing_drill.xml), the cast impact FX and the rod-up. It draws
+ * from CFishingDrillWindow state and from the accepted cast spot; it
  * simulates nothing itself. Called from the main loop tick (update) and from the cast impulse
  * handler (onCast). FX names and durations are constants in the implementation.
  * FI-145 (owner decision 2026-12-25): the drill window is an in-scene panel anchored at the water
@@ -101,8 +101,7 @@ private:
 	/// Play the cast impact (FX and the FI-84 splash sound) at the spot when the cast travel ends.
 	void updateCastTravel(float dt);
 
-	/// Catch display and catch splash on FISHING:LANDED, proof line; once per landed result. Only a
-	/// fought catch (drill window open) plays the splash; a direct catch lands without one.
+	/// Catch display on FISHING:LANDED, proof line; once per landed result.
 	void updateLanded();
 
 	/// Play one short particle FX at a world position; scale 1 keeps the authored size. Returns
@@ -111,7 +110,7 @@ private:
 	    const NLMISC::CVector &pos, const char *tag, float scale = 1.f);
 
 	/// FI-125: end every one-shot FX the client still runs at the spot (cast splash, cast impact
-	/// ripple, bite ripple, catch splash). FXMngr deletes the instances; handles it already expired
+	/// ripple, bite ripple). FXMngr deletes the instances; handles it already expired
 	/// on their own timeout match nothing there and are simply dropped.
 	void silenceSpotFx();
 
@@ -137,7 +136,6 @@ private:
 	NLMISC::TTime _TravelTickStamp;
 	NLMISC::CVector _TravelTo;
 	float _TravelElapsed;
-	bool _CastSpotKnown; // a cast spot was accepted: the landed splash uses it
 
 	// FI-145: the water of the accepted strike, the anchor of the in-scene fight panel
 	NLMISC::CVector _FightSpot;
@@ -148,7 +146,6 @@ private:
 	NL3D::UParticleSystemInstance _CastSplashFx; // cast splash burst
 	NL3D::UParticleSystemInstance _CastRippleFx; // cast impact ripple
 	NL3D::UParticleSystemInstance _BiteRippleFx; // bite ripple
-	NL3D::UParticleSystemInstance _CatchSplashFx; // landed catch splash burst
 	bool _SpotRingSuppressed; // the ring of the fight spot is hidden
 	NLMISC::TTime _StrikeStamp; // CTime::getLocalTime() of FISHING:STRIKE, 0 when no strike
 

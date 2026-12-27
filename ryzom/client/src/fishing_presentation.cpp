@@ -57,9 +57,6 @@ const float CastSplashFxSeconds = 2.0f;
 const float CastSplashScale = 0.12f;
 // FI-84: the splash sound at the cast impact, timed on the same tick as the splash FX start.
 const std::string CastSplashSound = "water_fish";
-const std::string CatchSplashFxName = "clapclapsplash.ps";
-const float CatchSplashSeconds = 1.2f;
-const float CatchSplashScale = 0.12f;
 const float StrikeCueSeconds = 2.8f;
 
 // FI-125: a strike always keeps the spot ring hidden for this long, so it cannot blink back
@@ -195,7 +192,6 @@ CFishingPresentation::CFishingPresentation()
 	_TravelActive = false;
 	_TravelTickStamp = 0;
 	_TravelElapsed = 0.f;
-	_CastSpotKnown = false;
 	_FightSpot = CVector::Null;
 	_FightSpotKnown = false;
 	_AnchorLogged = false;
@@ -244,7 +240,6 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 
 	// a new cast also ends the travel still running from the previous cast
 	_TravelActive = false;
-	_CastSpotKnown = false;
 	_FightSpot = CVector::Null;
 	_FightSpotKnown = false;
 	_AnchorLogged = false;
@@ -262,7 +257,6 @@ void CFishingPresentation::onCast(float x, float y, uint8 method)
 
 	_TravelElapsed = 0.f;
 	_TravelActive = true;
-	_CastSpotKnown = true;
 }
 
 bool CFishingPresentation::findWindow()
@@ -425,9 +419,9 @@ void CFishingPresentation::updateWindowVisibility()
 	{
 		// FI-130: a landed catch never opens the window. A fish that lands directly on the accepted
 		// strike (FI-128, FightPulls == 0) has no drill state at all, so it gets no fight window;
-		// its result reads through updateLanded() (catch splash plus the server FISHING_CAUGHT
-		// system chat line). A catch of a fought fish keeps the panel that the drill already opened
-		// until the landed result expires, which is when the close pass below reports it.
+		// its result reads through updateLanded() (the server FISHING_CAUGHT system chat line). A
+		// catch of a fought fish keeps the panel that the drill already opened until the landed
+		// result expires, which is when the close pass below reports it.
 		return;
 	}
 
@@ -532,7 +526,7 @@ void CFishingPresentation::onStrike(float x, float y, bool hooked)
 
 void CFishingPresentation::silenceSpotFx()
 {
-	UParticleSystemInstance *const spotFx[] = { &_CastSplashFx, &_CastRippleFx, &_BiteRippleFx, &_CatchSplashFx };
+	UParticleSystemInstance *const spotFx[] = { &_CastSplashFx, &_CastRippleFx, &_BiteRippleFx };
 	for (size_t i = 0; i < sizeof(spotFx) / sizeof(spotFx[0]); ++i)
 	{
 		if (spotFx[i]->empty())
@@ -648,19 +642,6 @@ void CFishingPresentation::updateLanded()
 	_ShownLandedQuality = quality;
 	_ShownLandedTitleClass = titleClass;
 
-	// the landed body carries no coordinates: splash at the spot of the last accepted cast. Only a
-	// fought catch (the drill opened the window) lands with the catch splash; a direct catch on the
-	// accepted strike never opened the window and lands without any splash.
-	bool splashPlayed = false;
-	if (_WindowShown && _CastSpotKnown)
-	{
-		// keep the handle: a recast or strike that silences the spot must end this burst too,
-		// not only its own timeout (fishing-catch-splash-handle review fix).
-		_CatchSplashFx = playFx(CatchSplashFxName, CatchSplashSeconds,
-		    CVector(_TravelTo.x, _TravelTo.y, _TravelTo.z), "catch splash", CatchSplashScale);
-		splashPlayed = !_CatchSplashFx.empty();
-	}
-
 	// FI-130: a catch that fought keeps the panel the drill opened and writes the result into it. A
 	// direct catch never opened the window and must not open one: its result is the server
 	// FISHING_CAUGHT system chat line.
@@ -673,10 +654,9 @@ void CFishingPresentation::updateLanded()
 		_Cue->setActive(true);
 		_Cue->setText(CI18N::get("uiFishingLandedQuality") + " " + toString((uint32)quality));
 	}
-	nlinfo("FI-74: catch display, quality %u, title class %u, splash %s, scale %.2f, fight window %s",
+	nlinfo("FI-74: catch display, quality %u, title class %u, fight window %s",
 	    (uint32)quality, (uint32)titleClass,
-	    splashPlayed ? "played" : (_WindowShown ? "not played" : "skipped (direct catch)"),
-	    CatchSplashScale, _WindowShown ? "open" : "kept closed (direct catch)");
+	    _WindowShown ? "open" : "kept closed (direct catch)");
 }
 
 void CFishingPresentation::update()
