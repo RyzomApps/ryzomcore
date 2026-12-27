@@ -669,6 +669,28 @@ bool CKaiScheduleRunner::SWakeLater::operator()(const SKaiWakeEntry &a, const SK
 	return a.Alias > b.Alias;
 }
 
+uint16 kaiBatchStaggerMask(uint16 requestedTicks)
+{
+	// Largest phase count 2^k that does not exceed the request (and
+	// KAI_MAX_BATCH_STAGGER), returned as the mask 2^k - 1. A request of one
+	// phase means no staggering.
+	if (requestedTicks == 0)
+		return 0;
+	if (requestedTicks > KAI_MAX_BATCH_STAGGER)
+		requestedTicks = KAI_MAX_BATCH_STAGGER;
+	uint32 phases = 1;
+	while (phases * 2u <= (uint32)requestedTicks)
+		phases *= 2u;
+	return (uint16)(phases - 1u);
+}
+
+uint32 kaiBatchShift(uint32 alias, uint32 cycle, uint16 staggerMask)
+{
+	if (staggerMask == 0)
+		return 0;
+	return (alias + cycle) & (uint32)staggerMask;
+}
+
 bool nextBoundaryTick(const SKaiSchedule &schedule, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute)
 {
 	if (schedule.Boundaries.empty())
@@ -809,6 +831,24 @@ bool CKaiScheduleRunner::nextWakeFor(uint32 alias, SKaiRegistration &reg, uint64
 	return true;
 }
 
+// Queue one raw slot boundary for firing (NPC-52): the entry fires
+// `kaiBatchShift(alias, boundaryTick, StaggerMask)` ticks later, so the
+// transitions of many NPCs on the same boundary spread over the stagger
+// window. The entry keeps the raw boundary: re-arming and the callback
+// minute work on the boundary, never on the shifted tick.
+void CKaiScheduleRunner::pushWake(uint32 alias, SKaiRegistration &reg, uint64 boundaryTick)
+{
+	const uint64 wake = boundaryTick + kaiBatchShift(alias, (uint32)boundaryTick, reg.StaggerMask);
+	reg.WakeTick = wake;
+	SKaiWakeEntry entry;
+	entry.WakeTick = wake;
+	entry.BoundaryTick = boundaryTick;
+	entry.Alias = alias;
+	entry.Generation = reg.Generation;
+	_Heap.push_back(entry);
+	push_heap(_Heap.begin(), _Heap.end(), SWakeLater());
+}
+
 void CKaiScheduleRunner::arm(uint32 alias, SKaiRegistration &reg, uint64 fromTick)
 {
 	uint64 wake = 0;
@@ -818,16 +858,10 @@ void CKaiScheduleRunner::arm(uint32 alias, SKaiRegistration &reg, uint64 fromTic
 		reg.WakeTick = 0;
 		return;
 	}
-	reg.WakeTick = wake;
-	SKaiWakeEntry entry;
-	entry.WakeTick = wake;
-	entry.Alias = alias;
-	entry.Generation = reg.Generation;
-	_Heap.push_back(entry);
-	push_heap(_Heap.begin(), _Heap.end(), SWakeLater());
+	pushWake(alias, reg, wake);
 }
 
-void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes)
+void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes, uint16 staggerTicks)
 {
 	if (schedule == NULL)
 	{
@@ -838,6 +872,7 @@ void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule,
 	reg.Schedule = schedule;
 	reg.WakeTick = 0;
 	reg.Jitter = jitterMinutes > KAI_MAX_SLOT_JITTER ? KAI_MAX_SLOT_JITTER : jitterMinutes;
+	reg.StaggerMask = kaiBatchStaggerMask(staggerTicks);
 	reg.Boundaries.clear();
 	reg.BoundaryDay = 0;
 	reg.BoundariesValid = false;
@@ -876,18 +911,9 @@ void CKaiScheduleRunner::resync(uint64 nowRyzomTick)
 		uint64 wake = 0;
 		uint16 minute = 0;
 		if (nextWakeFor(it->first, reg, nowRyzomTick, wake, minute))
-		{
-			reg.WakeTick = wake;
-			SKaiWakeEntry entry;
-			entry.WakeTick = wake;
-			entry.Alias = it->first;
-			entry.Generation = reg.Generation;
-			_Heap.push_back(entry);
-		}
+			pushWake(it->first, reg, wake);
 		else
-		{
 			reg.WakeTick = 0;
-		}
 	}
 	make_heap(_Heap.begin(), _Heap.end(), SWakeLater());
 }
@@ -913,25 +939,16 @@ bool CKaiScheduleRunner::update(uint64 nowRyzomTick, TTransitionCallback callbac
 		if (reg.Generation != entry.Generation || reg.WakeTick != entry.WakeTick)
 			continue; // stale entry of a replaced or removed registration
 
-		const uint16 minute = (uint16)((entry.WakeTick % KAI_DAY_IN_TICKS) / KAI_TICKS_PER_MINUTE);
+		// The transition is about the boundary, not about the staggered tick.
+		const uint16 minute = (uint16)((entry.BoundaryTick % KAI_DAY_IN_TICKS) / KAI_TICKS_PER_MINUTE);
 
 		// Re-arm strictly after the boundary that just fired.
 		uint64 nextWake = 0;
 		uint16 nextMinute = 0;
-		if (nextWakeFor(entry.Alias, reg, entry.WakeTick, nextWake, nextMinute))
-		{
-			reg.WakeTick = nextWake;
-			SKaiWakeEntry nextEntry;
-			nextEntry.WakeTick = nextWake;
-			nextEntry.Alias = entry.Alias;
-			nextEntry.Generation = reg.Generation;
-			_Heap.push_back(nextEntry);
-			push_heap(_Heap.begin(), _Heap.end(), SWakeLater());
-		}
+		if (nextWakeFor(entry.Alias, reg, entry.BoundaryTick, nextWake, nextMinute))
+			pushWake(entry.Alias, reg, nextWake);
 		else
-		{
 			reg.WakeTick = 0;
-		}
 
 		fired = true;
 		if (callback != NULL)

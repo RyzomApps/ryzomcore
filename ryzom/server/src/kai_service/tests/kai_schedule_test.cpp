@@ -1443,3 +1443,120 @@ TEST(KaiScheduleRunner, JitterWakeSetCache)
 	runner.resync(day4 + 1);
 	EXPECT_EQ(runner.nextWakeTick(112), day4 + 364 * KAI_TICKS_PER_MINUTE);
 }
+
+TEST(KaiSchedule, BatchStaggerPhaseShift)
+{
+	// A stagger request becomes the largest phase count 2^k that still fits,
+	// as the mask 2^k - 1; a request below two phases means no staggering.
+	EXPECT_EQ(kaiBatchStaggerMask(0), (uint16)0);
+	EXPECT_EQ(kaiBatchStaggerMask(1), (uint16)0);
+	EXPECT_EQ(kaiBatchStaggerMask(3), (uint16)1);  // 2 phases
+	EXPECT_EQ(kaiBatchStaggerMask(16), (uint16)15); // 16 phases
+	EXPECT_EQ(kaiBatchStaggerMask(17), (uint16)15);
+	EXPECT_EQ(kaiBatchStaggerMask(1000), (uint16)(KAI_MAX_BATCH_STAGGER - 1));
+
+	// The shift of one batch item is (id + cycle) & mask: the items of one
+	// cycle spread over the phases, an item keeps its phase while the cycle
+	// term is the same, and a mask of 0 never shifts.
+	EXPECT_EQ(kaiBatchShift(112, 54000, (uint16)0), 0u);
+	const uint16 mask = kaiBatchStaggerMask(16);
+	bool seen[16];
+	for (uint32 i = 0; i < 16; ++i)
+		seen[i] = false;
+	for (uint32 n = 0; n < 100; ++n)
+		seen[kaiBatchShift(100 + n, 54000, mask)] = true;
+	for (uint32 i = 0; i < 16; ++i)
+		EXPECT_TRUE(seen[i]) << "phase " << i;
+	EXPECT_EQ(kaiBatchShift(112, 54000, mask), kaiBatchShift(112, 54000, mask));
+	EXPECT_LT(kaiBatchShift(42, 7, mask), (uint32)KAI_MAX_BATCH_STAGGER);
+}
+
+TEST(KaiScheduleRunner, BatchStaggerSpreadsTransitions)
+{
+	// 100 NPCs on one table: without a stagger they all wake on the boundary
+	// tick, with a stagger of 16 KAI ticks their wake-ups land on 16 different
+	// ticks and each still reports the minute of its boundary (NPC-52).
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableRunner, "runner.sched", table, error)) << error;
+
+	const uint64 day1 = KAI_DAY_IN_TICKS;
+	const uint64 start = day1 + 300 * KAI_TICKS_PER_MINUTE;    // 05:00 day 1
+	const uint64 boundary = day1 + 360 * KAI_TICKS_PER_MINUTE; // 06:00 day 1
+	const uint32 count = 100;
+
+	// Without staggering all 100 share the boundary tick.
+	uint32 sameTick = 0;
+	for (uint32 n = 0; n < count; ++n)
+	{
+		CKaiScheduleRunner probe;
+		probe.registerNpc(100 + n, &table, start);
+		if (probe.nextWakeTick(100 + n) == boundary)
+			++sameTick;
+	}
+	EXPECT_EQ(sameTick, count);
+
+	// With a stagger of 16 ticks an NPC wakes (alias + boundary) & 15 ticks
+	// after the boundary, so at most ceil(100 / 16) = 7 NPCs share a tick.
+	CKaiScheduleRunner runner;
+	uint32 perPhase[16];
+	for (uint32 i = 0; i < 16; ++i)
+		perPhase[i] = 0;
+	for (uint32 n = 0; n < count; ++n)
+	{
+		runner.registerNpc(100 + n, &table, start, 0, 16);
+		const uint64 wake = runner.nextWakeTick(100 + n);
+		EXPECT_EQ(wake, boundary + kaiBatchShift(100 + n, (uint32)boundary, 15)) << "alias " << (100 + n);
+		const uint32 phase = (uint32)(wake - boundary);
+		ASSERT_LT(phase, 16u) << "alias " << (100 + n);
+		++perPhase[phase];
+	}
+	uint32 usedPhases = 0;
+	for (uint32 i = 0; i < 16; ++i)
+	{
+		if (perPhase[i] > 0)
+			++usedPhases;
+		EXPECT_LE(perPhase[i], 7u) << "phase " << i;
+	}
+	EXPECT_EQ(usedPhases, 16u);
+
+	// Walking the stagger window fires all 100 transitions, spread over those
+	// ticks, each reporting the boundary minute 06:00 instead of the minute of
+	// the tick it fired on.
+	STransitionLog log;
+	uint32 fired[16];
+	for (uint32 i = 0; i < 16; ++i)
+		fired[i] = 0;
+	for (uint32 i = 0; i < 16; ++i)
+	{
+		log.NowTick = boundary + i;
+		const size_t before = log.Events.size();
+		runner.update(boundary + i, &STransitionLog::callback, &log);
+		const size_t added = log.Events.size() - before;
+		fired[i] = (uint32)added;
+		EXPECT_EQ(added, (size_t)perPhase[i]) << "tick " << (boundary + i);
+		for (size_t e = before; e < log.Events.size(); ++e)
+		{
+			const STransitionLog::SEvent &event = log.Events[e];
+			EXPECT_EQ(event.Minute, (uint16)360) << "tick " << (boundary + i);
+			EXPECT_EQ(event.Tick, boundary + i);
+			EXPECT_GE(event.Alias, (uint32)100);
+			EXPECT_LT(event.Alias, 100u + count);
+		}
+	}
+	EXPECT_EQ(log.Events.size(), (size_t)count);
+	for (uint32 i = 0; i < 16; ++i)
+		if (fired[i] > 0)
+			EXPECT_EQ(fired[i], perPhase[i]);
+
+	// Nothing fires between the stagger window and the next boundary, which
+	// is re-armed with the same phase rule.
+	log.Events.clear();
+	log.NowTick = boundary + 16;
+	EXPECT_FALSE(runner.update(boundary + 16, &STransitionLog::callback, &log));
+	EXPECT_EQ(log.Events.size(), (size_t)0);
+	const uint64 nextBoundary = day1 + 720 * KAI_TICKS_PER_MINUTE; // 12:00 day 1
+	for (uint32 n = 0; n < count; ++n)
+		EXPECT_EQ(runner.nextWakeTick(100 + n),
+				  nextBoundary + kaiBatchShift(100 + n, (uint32)nextBoundary, 15)) << "alias " << (100 + n);
+}

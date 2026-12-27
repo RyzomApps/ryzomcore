@@ -231,11 +231,38 @@ namespace KAI_SCHEDULE
 	/// nowRyzomTick, slot).
 	bool nextJitteredBoundaryTick(const SKaiSchedule &schedule, uint32 alias, uint16 jitterMinutes, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute);
 
+	// ------------------------------------------------------------------
+	// Batch staggering (NPC-52)
+	// ------------------------------------------------------------------
+	//
+	// All NPCs of one table have the same boundaries, so their transitions
+	// would all fall on one tick. Batch work is shifted by
+	// `(alias + cycle) & staggerMask` ticks, the idiom the AIS already uses
+	// to slice its per-cycle work over the aliases it owns. `cycle` is the
+	// caller's cycle term: the Ryzom tick of the boundary in the runner
+	// (stable per alias and boundary, so re-arming gives the same wake-up)
+	// or the service game cycle in a batch loop.
+
+	/// Upper bound for a stagger span in ticks. One KAI tick is 1/30 of a
+	/// Ryzom minute, so 256 phases spread one boundary over 8.5 Ryzom minutes.
+	const uint16 KAI_MAX_BATCH_STAGGER = 256;
+
+	/// Largest stagger mask (2^k - 1) whose phase count does not exceed
+	/// requestedTicks; 0 for requestedTicks 0 (staggering off).
+	uint16 kaiBatchStaggerMask(uint16 requestedTicks);
+
+	/// Stagger shift in ticks of one batch item: (alias + cycle) &
+	/// staggerMask, 0 when staggerMask is 0.
+	uint32 kaiBatchShift(uint32 alias, uint32 cycle, uint16 staggerMask);
+
 	/// One instance's routine wake-up list: a min-heap of the next boundary per
 	/// registered NPC. update() only compares the heap top with the clock, so
 	/// there is no per-NPC clock test in the tick and nothing happens between
 	/// boundaries. Each due boundary fires the callback once with the alias
-	/// and the new minute of day, then re-arms that alias.
+	/// and the minute of day of its boundary, then re-arms that alias. With a
+	/// stagger (NPC-52) an entry fires up to staggerMask ticks after its
+	/// boundary, which spreads the transitions of NPCs sharing a boundary over
+	/// that window; the callback minute stays the boundary minute.
 	class CKaiScheduleRunner
 	{
 	public:
@@ -248,7 +275,10 @@ namespace KAI_SCHEDULE
 		/// wake-up is the next boundary strictly after nowRyzomTick. The
 		/// schedule must stay alive while the alias is registered.
 		/// jitterMinutes > 0 arms at the NPC's jittered boundaries (NPC-46).
-		void registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes = 0);
+		/// staggerTicks > 0 spreads the transitions of many NPCs over up to
+		/// staggerTicks ticks (NPC-52): an NPC fires that far after its
+		/// boundary, the callback still reports the boundary minute.
+		void registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes = 0, uint16 staggerTicks = 0);
 		/// Remove an NPC; its heap entries are invalidated lazily.
 		void unregisterNpc(uint32 alias);
 		bool isRegistered(uint32 alias) const;
@@ -269,7 +299,8 @@ namespace KAI_SCHEDULE
 	private:
 		struct SKaiWakeEntry
 		{
-			uint64 WakeTick;
+			uint64 WakeTick;     // staggered tick the entry fires on
+			uint64 BoundaryTick; // raw slot boundary it woke for (NPC-52)
 			uint32 Alias;
 			uint32 Generation;
 		};
@@ -283,6 +314,7 @@ namespace KAI_SCHEDULE
 			uint64 WakeTick;
 			uint32 Generation;
 			uint16 Jitter;
+			uint16 StaggerMask; // NPC-52 stagger mask, 0 = off
 			// Jittered wake set of BoundaryDay (NPC-47): cached per
 			// registration, so arming and re-arming inside one Ryzom day do
 			// not rebuild it. Rebuilt when the day changes or the NPC is
@@ -298,6 +330,8 @@ namespace KAI_SCHEDULE
 		void arm(uint32 alias, SKaiRegistration &reg, uint64 fromTick);
 		// Next wake of one registration, using its cached wake set.
 		bool nextWakeFor(uint32 alias, SKaiRegistration &reg, uint64 fromTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute);
+		// Queue one boundary for firing, shifted by the NPC-52 stagger.
+		void pushWake(uint32 alias, SKaiRegistration &reg, uint64 boundaryTick);
 	};
 
 	// ------------------------------------------------------------------
