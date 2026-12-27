@@ -214,7 +214,23 @@ size_t CKaiHotReload::scan()
 	if (changedPaths.empty())
 		return 0;
 
-	map<string, bool> compileErrorsReported;
+	// Compile every changed file once, shared by all groups that use it.
+	map<string, KAI_SCRIPT::SKaiCompileResult> compiledByPath;
+	for (map<string, bool>::const_iterator pathIt = changedPaths.begin(); pathIt != changedPaths.end(); ++pathIt)
+	{
+		const string &path = pathIt->first;
+		const SFileRead &file = files[path];
+		if (!file.Ok)
+			continue;
+		const KAI_SCRIPT::SKaiCompileResult compiled = KAI_SCRIPT::compileScript(file.Content, path);
+		if (!compiled.ok())
+		{
+			for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
+				nlwarning("KAI hot reload: %s", compiled.Diagnostics[i].format().c_str());
+		}
+		compiledByPath[path] = compiled;
+	}
+
 	size_t accepted = 0;
 
 	for (map<SGroupKey, SGroup>::iterator it = _Groups.begin(); it != _Groups.end(); ++it)
@@ -240,15 +256,9 @@ size_t CKaiHotReload::scan()
 
 		group.ObservedHash = file.Hash;
 
-		const KAI_SCRIPT::SKaiCompileResult compiled = KAI_SCRIPT::compileScript(file.Content, group.FilePath);
+		const KAI_SCRIPT::SKaiCompileResult &compiled = compiledByPath[group.FilePath];
 		if (!compiled.ok())
 		{
-			if (compileErrorsReported[group.FilePath] == false)
-			{
-				compileErrorsReported[group.FilePath] = true;
-				for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
-					nlwarning("KAI hot reload: %s", compiled.Diagnostics[i].format().c_str());
-			}
 			nlwarning("KAI hot reload: group '%s' (%u:%u) script '%s' rejected, loaded script kept",
 				group.GroupName.c_str(), it->first.InstanceNumber, it->first.GroupAlias,
 				group.FilePath.c_str());
