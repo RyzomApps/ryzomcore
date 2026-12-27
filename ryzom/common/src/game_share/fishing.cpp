@@ -236,12 +236,13 @@ NLMISC::TGameCycle scaleByMethodFactor(NLMISC::TGameCycle ticks, float factor)
 float drillGreenHalfWidth(const SConfig &config, float tiredness)
 {
 	// FI-140: the band starts at DrillGreenHalfWidth and grows continuously with tiredness to
-	// the whole bar; a tired fish has the whole bar (FI-90 behaviour kept at the threshold).
-	const float base = std::min(std::max(config.DrillGreenHalfWidth, 0.0f), 100.0f);
+	// DrillGreenMaxHalfWidth. It never reaches the bar ends, so the red edge plates (the
+	// tiredness display) stay visible until the landed catch display hides the bar.
+	const float base = std::min(std::max(config.DrillGreenHalfWidth, 0.0f), DrillGreenMaxHalfWidth);
 	if (config.DrillTiredEnough <= 0.0f || tiredness >= config.DrillTiredEnough)
-		return 100.0f;
+		return DrillGreenMaxHalfWidth;
 	const float frac = std::max(tiredness, 0.0f) / config.DrillTiredEnough;
-	return base + frac * (100.0f - base);
+	return base + frac * (DrillGreenMaxHalfWidth - base);
 }
 
 void drillGreenBand(const SConfig &config, float tiredness, float &lo, float &hi)

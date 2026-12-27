@@ -1666,27 +1666,30 @@ TEST(FishingDrillBalance, ShoreDriftMatchesSeaRecovery)
 TEST(FishingDrillBalance, GreenBandStartsWideAndGrowsWithTiredness)
 {
 	// FI-140 (owner 2026-12-25): the green band is wider at fight start and grows continuously
-	// with tiredness instead of jumping to the whole bar only at DrillTiredEnough.
+	// with tiredness. Owner finding 2026-12-27: it stops at DrillGreenMaxHalfWidth so the red
+	// edge plates (the tiredness display) keep a visible width until the fish is landed.
 	const SConfig config;
 	EXPECT_FLOAT_EQ(22.0f, config.DrillGreenHalfWidth);
 	EXPECT_FLOAT_EQ(22.0f, drillGreenHalfWidth(config, 0.0f));
-	// Linear growth: at half tiredness the band is halfway to the whole bar.
-	EXPECT_FLOAT_EQ(22.0f + 0.5f * (100.0f - 22.0f), drillGreenHalfWidth(config, 50.0f));
-	// Still the whole bar at and above tiredEnough (FI-90 kept).
-	EXPECT_FLOAT_EQ(100.0f, drillGreenHalfWidth(config, config.DrillTiredEnough));
-	EXPECT_FLOAT_EQ(100.0f, drillGreenHalfWidth(config, config.DrillTiredEnough + 10.0f));
+	// Linear growth: at half tiredness the band is halfway to its maximum.
+	EXPECT_FLOAT_EQ(22.0f + 0.5f * (DrillGreenMaxHalfWidth - 22.0f), drillGreenHalfWidth(config, 50.0f));
+	// Stops short of the bar ends at and above tiredEnough (FI-90 kept).
+	EXPECT_FLOAT_EQ(DrillGreenMaxHalfWidth, drillGreenHalfWidth(config, config.DrillTiredEnough));
+	EXPECT_FLOAT_EQ(DrillGreenMaxHalfWidth, drillGreenHalfWidth(config, config.DrillTiredEnough + 10.0f));
+	EXPECT_LT(drillGreenHalfWidth(config, config.DrillTiredEnough), 50.0f);
 	// Negative tiredness clamps to the start band.
 	EXPECT_FLOAT_EQ(22.0f, drillGreenHalfWidth(config, -5.0f));
 
-	// Band edges widen around 50 and never leave 0..100; lo <= hi always.
+	// Band edges widen around 50 and never leave 0..100; lo <= hi always. The 4..96 band
+	// at full tiredness leaves both red edge plates a visible width.
 	float lo = 0.0f;
 	float hi = 0.0f;
 	drillGreenBand(config, 0.0f, lo, hi);
 	EXPECT_FLOAT_EQ(28.0f, lo);
 	EXPECT_FLOAT_EQ(72.0f, hi);
 	drillGreenBand(config, 100.0f, lo, hi);
-	EXPECT_FLOAT_EQ(0.0f, lo);
-	EXPECT_FLOAT_EQ(100.0f, hi);
+	EXPECT_FLOAT_EQ(4.0f, lo);
+	EXPECT_FLOAT_EQ(96.0f, hi);
 }
 
 TEST(FishingRegionSkill, AppendedSkillsStayAfterSFI)

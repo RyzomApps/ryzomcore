@@ -207,7 +207,6 @@ CFishingPresentation::CFishingPresentation()
 	_ShownLandedQuality = 0;
 	_ShownLandedTitleClass = 0;
 	_WindowShown = false;
-	_EdgesShown = true;
 	_RedrawDelay = 0.f;
 	_SpotRingSuppressed = false;
 	_StrikeStamp = 0;
@@ -339,41 +338,21 @@ void CFishingPresentation::drawDrill()
 	// FI-91: the countdown is not drawn. The design has no timer and the drill ends on the server
 	// side (snap, slack, timeout); s.TimeLeftDs stays in the snapshot for the proof lines only.
 
-	// FI-91: the static red edges are hidden once the fish is tired, the safe band takes the bar
-	const bool showEdges = !s.TiredEnough;
-	_FightLeft->setActive(showEdges);
-	_FightRight->setActive(showEdges);
-	if (_EdgesShown != showEdges)
-	{
-		_EdgesShown = showEdges;
-		if (!showEdges)
-			nlinfo("FI-91: red edges hidden (fish tired enough)");
-		else
-			nlinfo("FI-91: red edges shown (fish not tired)");
-	}
+	// Owner finding 2026-12-27: the red edge plates are the tiredness display. The shared band
+	// stops short of the bar ends (see DrillGreenMaxHalfWidth), so both plates shrink with
+	// tiredness and stay visible until the landed catch display hides the bar.
 
 	// The zones and the marker share one map (barValueX), which is what makes the window readable:
 	// the fish sits inside the safe band exactly while the reported tension is inside the reported
 	// band. Geometry is written on every draw, tired or not, so a zone cannot come back at a stale
 	// size. The server sends the band as lo <= hi; the spans below are the positive difference of
 	// two barValueX results, so the widths stay inside the bar.
-	sint32 greenLeft = barValueX(s.GreenHi);
-	sint32 greenRight = barValueX(s.GreenLo);
-	if (greenRight < greenLeft)
-		greenRight = greenLeft;
+	const sint32 greenLeft = barValueX(s.GreenHi);
+	const sint32 greenRight = barValueX(s.GreenLo);
 	const sint32 barRight = BarOriginX + FightBarWidth;
 	_FightLeft->setWAndInvalidateCoords(greenLeft - BarOriginX);
-	// FI-91: a tired enough fish makes the safe band the whole bar
-	if (s.TiredEnough)
-	{
-		_FightMid->setXAndInvalidateCoords(BarOriginX);
-		_FightMid->setWAndInvalidateCoords(FightBarWidth);
-	}
-	else
-	{
-		_FightMid->setXAndInvalidateCoords(greenLeft);
-		_FightMid->setWAndInvalidateCoords(greenRight - greenLeft);
-	}
+	_FightMid->setXAndInvalidateCoords(greenLeft);
+	_FightMid->setWAndInvalidateCoords(greenRight - greenLeft);
 	_FightRight->setXAndInvalidateCoords(greenRight);
 	_FightRight->setWAndInvalidateCoords(barRight - greenRight);
 

@@ -231,7 +231,7 @@ struct SConfig
 	float DrillSulkRate; // tension per second toward the sea side (6)
 	float DrillTiredRate; // tiredness per second inside the green band (4)
 	float DrillTiredEnough; // tiredness needed before the fish can land (100)
-	float DrillGreenHalfWidth; // FI-90/FI-109/FI-140: green band half-width around 50 at fight start, grows with tiredness to the whole bar (22)
+	float DrillGreenHalfWidth; // FI-90/FI-109/FI-140: green band half-width around 50 at fight start, grows with tiredness to DrillGreenMaxHalfWidth (22)
 	sint32 DrillSnapTension; // the line snaps at this tension while not tired enough (100)
 	sint32 DrillSlackTension; // the fish escapes at or below this tension (5)
 	NLMISC::TGameCycle DrillSlackGrace; // ticks at or below the slack tension before escape (5)
@@ -621,13 +621,18 @@ NLMISC::TGameCycle waitClosedTicks(const SConfig &config);
  */
 NLMISC::TGameCycle rollBiteDelayTicks(NLMISC::CRandom &rng, NLMISC::TGameCycle minBite, uint16 range);
 
+/// Owner finding 2026-12-27: green band half-width at full tiredness. The band stops at 4 and
+/// 96 so the red edge plates (the tiredness display) keep a visible 8 px each on the 200 px
+/// fight bar until the landed catch display hides the bar.
+const float DrillGreenMaxHalfWidth = 46.0f;
+
 /// FI-90/FI-109/FI-140: green band half-width at 'tiredness': DrillGreenHalfWidth at fight
-/// start, growing linearly with tiredness to 100 (whole bar); exactly 100 once tired enough;
-/// clamped to 0..100.
+/// start, growing linearly with tiredness to DrillGreenMaxHalfWidth; clamped to
+/// 0..DrillGreenMaxHalfWidth.
 float drillGreenHalfWidth(const SConfig &config, float tiredness);
 
 /// FI-90: green band edges at 'tiredness': centre 50 +/- the half width, clamped to 0..100;
-/// once tired enough the band is the whole bar 0..100.
+/// once tired enough the band stops at 4..96 so the red edge plates stay visible.
 void drillGreenBand(const SConfig &config, float tiredness, float &lo, float &hi);
 
 /**

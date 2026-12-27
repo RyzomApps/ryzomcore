@@ -157,7 +157,6 @@ private:
 
 	// window state
 	bool _WindowShown;
-	bool _EdgesShown; // FI-91: red edge views are visible (hidden when the fish is tired)
 	float _RedrawDelay;
 
 	// FI-117: bite window of the strike cue
