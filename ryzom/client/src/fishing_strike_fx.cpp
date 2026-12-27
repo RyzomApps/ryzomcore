@@ -25,10 +25,10 @@
 #include "fishing_presentation.h"
 
 /*
- * FI-80/FI-125: the strike signal at the fishing spot. Owner finding 2026-12-25: a strike plays
- * no FX of its own (the eauwaves.ps attempt still read as a splash at the spot).
- * CFishingPresentation::onStrike ends the spot FX still running and hides the ring of the fight
- * spot for the fight.
+ * FI-80/FI-125: the strike signal at the fishing spot. CFishingPresentation::onStrike ends the
+ * spot FX still running, plays the flat eauripple.ps ripple at the spot (owner finding
+ * 2026-12-27: no splash, just the surface ripple) and hides the ring of the fight spot for the
+ * fight.
  */
 
 /*
@@ -57,7 +57,7 @@ void impulseFishingStrikeFx(NLMISC::CBitMemStream &impulse)
 
 		FishingPresentation.onStrike(x, y, hooked);
 
-		nlinfo("FI-80: strike %s at the fishing spot (%.1f, %.1f), no strike FX",
+		nlinfo("FI-80: strike %s at the fishing spot (%.1f, %.1f), strike ripple",
 		    hooked ? "hooked" : "spooked", x, y);
 	}
 	catch (const NLMISC::Exception &e)

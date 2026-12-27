@@ -59,6 +59,13 @@ const float CastSplashScale = 0.12f;
 const std::string CastSplashSound = "water_fish";
 const float StrikeCueSeconds = 2.8f;
 
+// FI-125 (owner finding 2026-12-27): a strike plays the flat surface ripple eauripple.ps at the
+// spot, not a splash burst and no sound. The spot ring is hidden while the fight runs, so the
+// one-shot ripple reads on the open water.
+const std::string StrikeRippleFxName = "eauripple.ps";
+const float StrikeRippleSeconds = 1.5f;
+const float StrikeRippleScale = 1.0f;
+
 // FI-125: a strike always keeps the spot ring hidden for this long, so it cannot blink back
 // between the FISHING:STRIKE impulse and the first FISHING:DRILL snapshot of the fight.
 const float StrikeRingHoldSeconds = 1.0f;
@@ -496,9 +503,10 @@ void CFishingPresentation::onBiteRipple(const UParticleSystemInstance &rippleFx)
 
 /*
  * FI-125: FISHING:STRIKE ends the water FX still running at the spot - the cast impact ripple
- * (2.5 s) and the bite ripple (2.8 s) both outlive the 2.5 s server strike window - and hides
- * the ring of the fight spot while the fight runs. Owner finding 2026-12-25: a strike plays no
- * FX of its own (the eauwaves.ps attempt still read as a splash), so the spot is left quiet.
+ * (2.5 s) and the bite ripple (2.8 s) both outlive the 2.5 s server strike window - plays the
+ * flat eauripple.ps strike ripple at the spot and hides the ring of the fight spot while the
+ * fight runs. The ripple (owner finding 2026-12-27) is not the removed splash attempt: no
+ * splash burst, no wave system, no sound.
  */
 void CFishingPresentation::onStrike(float x, float y, bool hooked)
 {
@@ -511,17 +519,36 @@ void CFishingPresentation::onStrike(float x, float y, bool hooked)
 
 	// FI-145: the fight panel of this strike belongs to this spot, anchored at the water surface
 	// there. The spot ring is the only source; without a ring the anchor stays invalid and the
-	// panel is kept hidden (updateWindowAnchor).
+	// panel is kept hidden (updateWindowAnchor). The strike ripple uses the same water height.
 	_FightSpot = CVector(x, y, 0.f);
 	_FightSpotKnown = FishingSpotVisual.surfaceZNear(x, y, _FightSpot.z);
 	if (!_FightSpotKnown)
 		nlwarning("Fishing presentation: no spot ring at (%.1f, %.1f): water height unknown, fight panel anchor invalid", x, y);
 	_AnchorLogged = false;
 
+	bool ripplePlayed = false;
+	if (_FightSpotKnown)
+	{
+		UParticleSystemInstance ripple = playFx(StrikeRippleFxName, StrikeRippleSeconds, _FightSpot,
+		    "strike ripple", StrikeRippleScale);
+		if (!ripple.empty())
+		{
+			// same above-water setup as the bite ripple and ground_fx_manager: negative z bias pulls
+			// the flat ripple in front of the water surface, ordering layer 2 draws it with the
+			// above-water FX, forced instanciation makes it emit from the first frame.
+			ripple.setZBias(-0.2f);
+			ripple.setOrderingLayer(2);
+			ripple.forceInstanciate();
+			ripplePlayed = true;
+		}
+	}
+
 	_StrikeStamp = CTime::getLocalTime();
 	_SpotRingSuppressed = FishingSpotVisual.suppressRingNear(x, y);
-	nlinfo("FI-125: strike %s at the fishing spot (%.1f, %.1f): spot FX silenced, no strike FX, ring %s",
-	    hooked ? "hooked" : "spooked", x, y, _SpotRingSuppressed ? "hidden" : "not near");
+	const char *const rippleState = ripplePlayed ? "played" : (_FightSpotKnown ? "not created" : "skipped (no spot ring)");
+	nlinfo("FI-125: strike %s at the fishing spot (%.1f, %.1f): spot FX silenced, ripple '%s' scale %.2f %s, ring %s",
+	    hooked ? "hooked" : "spooked", x, y, StrikeRippleFxName.c_str(), StrikeRippleScale,
+	    rippleState, _SpotRingSuppressed ? "hidden" : "not near");
 }
 
 void CFishingPresentation::silenceSpotFx()
