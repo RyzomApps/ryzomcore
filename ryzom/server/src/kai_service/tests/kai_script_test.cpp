@@ -23,11 +23,14 @@
 #include "kai_script.h"
 #include "kai_script_compile.h"
 #include "kai_schedule.h"
+#include "kai_hot_reload.h"
 
 #include "nel/misc/string_mapper.h"
 
 #include <gtest/gtest.h>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
 
 using namespace KAI_SCRIPT;
 using namespace KAI_SCHEDULE;
@@ -63,6 +66,13 @@ namespace
 		ASSERT_NE((const SDiagnostic *)0, found) << "no diagnostic on line " << line << ":\n" << firstDiagnosticText(result);
 		EXPECT_NE(string::npos, found->Message.find(messagePart))
 			<< "line " << line << ": " << found->Message;
+	}
+
+	bool writeTextFile(const string &path, const string &text)
+	{
+		ofstream out(path.c_str(), ios::binary | ios::trunc);
+		out.write(text.data(), (streamsize)text.size());
+		return out.good();
 	}
 }
 
@@ -1156,4 +1166,124 @@ on start_of_state
 	expectSemanticError("npc a\non start_of_state\n  return\n", 3, "'return' outside a function");
 	expectSemanticError("npc a\non start_of_state\n  while 1:\n    say \"x\"\n", 3,
 		"while with a constant non-zero condition has no 'break'");
+}
+
+TEST(KaiHotReload, EditIsPendingUntilTheNextStateBoundary)
+{
+	const string path = "kai_hot_reload_edit_test.kai";
+	const string first = R"KAI(npc trainer_yubo
+  role trainer
+  post wp_post
+  sheet yubo_trainer
+
+routine
+  06:00-24:00 work wp_post
+
+on player_target_npc
+  say "Fine work you are doing."
+)KAI";
+	const string second = R"KAI(npc trainer_yubo
+  role trainer
+  post wp_post
+  sheet yubo_trainer
+
+routine
+  06:00-24:00 work wp_post
+
+on player_target_npc
+  say "Keep it up."
+  emote "smile"
+)KAI";
+	ASSERT_TRUE(writeTextFile(path, first));
+
+	KAI_HOT_RELOAD::CKaiHotReload reload;
+	vector<SDiagnostic> diagnostics;
+	ASSERT_TRUE(reload.watchScript(3, 42, "trainer_yubo", path, diagnostics))
+		<< (diagnostics.empty() ? "" : diagnostics[0].format());
+	const SKaiCompiledGroup *current = reload.currentGroup(3, 42);
+	ASSERT_NE((const SKaiCompiledGroup *)0, current);
+	EXPECT_EQ("trainer_yubo", current->Alias);
+	EXPECT_EQ("trainer", current->Role);
+	ASSERT_EQ(1u, current->Handlers.size());
+	const string firstDump = dumpCompiledGroup(*current);
+
+	// Off by default: update() does not scan at all.
+	ASSERT_TRUE(writeTextFile(path, second));
+	reload.update(1000);
+	EXPECT_FALSE(reload.hasPending(3, 42));
+
+	reload.scan();
+	EXPECT_TRUE(reload.hasPending(3, 42));
+	EXPECT_EQ(1u, reload.pendingCount());
+	EXPECT_EQ(firstDump, dumpCompiledGroup(*reload.currentGroup(3, 42)));
+
+	const SKaiCompiledGroup *reloaded = reload.onStateBoundary(3, 42, 43200);
+	ASSERT_NE((const SKaiCompiledGroup *)0, reloaded);
+	EXPECT_FALSE(reload.hasPending(3, 42));
+	EXPECT_EQ(1u, reloaded->Handlers.size());
+	EXPECT_NE(firstDump, dumpCompiledGroup(*reloaded));
+	EXPECT_EQ(reloaded, reload.currentGroup(3, 42));
+	EXPECT_EQ((const SKaiCompiledGroup *)0, reload.onStateBoundary(3, 42, 43200));
+	remove(path.c_str());
+}
+
+TEST(KaiHotReload, RejectedEditKeepsTheLoadedScript)
+{
+	const string path = "kai_hot_reload_reject_test.kai";
+	const string good = "npc keeper\n  sheet keeper\n\non start_of_state\n  say \"ready\"\n";
+	const string bad = "npc keeper\n  sheet keeper\n\non start_of_state\n  x = noSuchNative()\n";
+	const string fixed = "npc keeper\n  sheet keeper\n\non start_of_state\n  say \"fixed\"\n";
+	ASSERT_TRUE(writeTextFile(path, good));
+
+	KAI_HOT_RELOAD::CKaiHotReload reload;
+	vector<SDiagnostic> diagnostics;
+	ASSERT_TRUE(reload.watchScript(1, 7, "keeper", path, diagnostics));
+	const string before = dumpCompiledGroup(*reload.currentGroup(1, 7));
+
+	ASSERT_TRUE(writeTextFile(path, bad));
+	EXPECT_EQ(0u, reload.scan());
+	EXPECT_FALSE(reload.hasPending(1, 7));
+	EXPECT_EQ(before, dumpCompiledGroup(*reload.currentGroup(1, 7)));
+
+	ASSERT_TRUE(writeTextFile(path, fixed));
+	EXPECT_EQ(1u, reload.scan());
+	EXPECT_TRUE(reload.hasPending(1, 7));
+	ASSERT_NE((const SKaiCompiledGroup *)0, reload.onStateBoundary(1, 7, 100));
+	EXPECT_NE(before, dumpCompiledGroup(*reload.currentGroup(1, 7)));
+	remove(path.c_str());
+}
+
+TEST(KaiHotReload, OnlyChangedGroupsBecomePending)
+{
+	const string pathA = "kai_hot_reload_a_test.kai";
+	const string pathB = "kai_hot_reload_b_test.kai";
+	const string scriptA = "npc group_a\n  sheet a\n\non start_of_state\n  say \"a1\"\n";
+	const string changedA = "npc group_a\n  sheet a\n\non start_of_state\n  say \"a2\"\n";
+	const string scriptB = "npc group_b\n  sheet b\n\non start_of_state\n  say \"b1\"\n";
+	ASSERT_TRUE(writeTextFile(pathA, scriptA));
+	ASSERT_TRUE(writeTextFile(pathB, scriptB));
+
+	KAI_HOT_RELOAD::CKaiHotReload reload;
+	vector<SDiagnostic> diagnostics;
+	ASSERT_TRUE(reload.watchScript(1, 10, "group_a", pathA, diagnostics));
+	ASSERT_TRUE(reload.watchScript(1, 11, "group_b", pathB, diagnostics));
+	ASSERT_TRUE(reload.watchScript(2, 10, "group_a", pathA, diagnostics));
+	const string dumpB = dumpCompiledGroup(*reload.currentGroup(1, 11));
+	const string dumpA2 = dumpCompiledGroup(*reload.currentGroup(2, 10));
+
+	ASSERT_TRUE(writeTextFile(pathA, changedA));
+	// Two pending groups from file A (instance 1 and 2), none for B.
+	reload.scan();
+	EXPECT_EQ(2u, reload.pendingCount());
+	EXPECT_TRUE(reload.hasPending(1, 10));
+	EXPECT_TRUE(reload.hasPending(2, 10));
+	EXPECT_FALSE(reload.hasPending(1, 11));
+
+	EXPECT_EQ((const SKaiCompiledGroup *)0, reload.onStateBoundary(1, 11, 50));
+	ASSERT_NE((const SKaiCompiledGroup *)0, reload.onStateBoundary(1, 10, 50));
+	EXPECT_EQ(1u, reload.pendingCount());
+	EXPECT_EQ(dumpB, dumpCompiledGroup(*reload.currentGroup(1, 11)));
+	EXPECT_NE(dumpA2, dumpCompiledGroup(*reload.currentGroup(1, 10)));
+	remove(pathA.c_str());
+	remove(pathB.c_str());
 }
