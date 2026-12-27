@@ -2862,6 +2862,8 @@ CGrpProfileWanderNoPrim::CGrpProfileWanderNoPrim(CProfileOwner* owner, NLMISC::C
 	PROFILE_LOG("group", "wander", "ctor", "");
 	_BotStandProfileType = BOT_STAND_AT_POS;
 	_BotStandProfileFactory = &BotProfileStandAtPosFactory;
+	_DestinationReachedAll = false;
+	_DestinationReachedFirst = false;
 //	_RandomPos = &npcZone->getPlaceRandomPos();
 }
 /*
@@ -2936,6 +2938,11 @@ void CGrpProfileWanderNoPrim::beginProfile()
 	{
 		_Social = true;
 	}
+
+	_NpcDestinationReached.resize(grp->getPersistent().bots().size());
+	std::fill(_NpcDestinationReached.begin(), _NpcDestinationReached.end(), false);
+	_DestinationReachedFirst = false;
+	_DestinationReachedAll = false;
 }
 
 void CGrpProfileWanderNoPrim::addBot(CBot* bot) 
@@ -2984,6 +2991,7 @@ void CGrpProfileWanderNoPrim::updateProfile(uint ticksSinceLastUpdate)
 	// check all bot to see if there need to move 
 	CSpawnGroupNpc* grp = static_cast<CSpawnGroupNpc*>(static_cast<CSpawnGroup*>(_Grp));
 	CGroupNpc &pgrp = grp->getPersistent();
+	bool aNpcHasReachDestination = false;
 	
 	for (uint i=0; i<pgrp.bots().size(); ++i)
 	{
@@ -3011,6 +3019,24 @@ void CGrpProfileWanderNoPrim::updateProfile(uint ticksSinceLastUpdate)
 			CBotProfileMoveTo* mt = static_cast<CBotProfileMoveTo*>(profile);
 			if (mt->destinationReach())
 			{
+				if (!_DestinationReachedAll)
+				{
+					uint32 npcSize = (uint32)pgrp.bots().size();
+					uint32 reachedSize = (uint32)_NpcDestinationReached.size();
+					if (reachedSize != npcSize)
+					{
+						_NpcDestinationReached.resize(npcSize);
+						if (npcSize > reachedSize)
+							std::fill(_NpcDestinationReached.begin(), _NpcDestinationReached.end(), false);
+					}
+
+					if (!_NpcDestinationReached[i])
+					{
+						_NpcDestinationReached[i] = true;
+						aNpcHasReachDestination = true;
+					}
+				}
+
 				// look arround for interesting target
 				CAIVision<CPersistentOfPhysical> vision;
 				vision.updateBotsAndPlayers(_Grp->getPersistent().getAIInstance(), CAIVector(sbot->pos()), 10, 10);
@@ -3118,6 +3144,24 @@ void CGrpProfileWanderNoPrim::updateProfile(uint ticksSinceLastUpdate)
 		CBotProfileMoveTo* mts = new CBotProfileMoveTo(_NpcZone->getVerticalPos(), wp, sbot);
 		sbot->setAIProfile(mts);
 	}	
+
+	if (aNpcHasReachDestination && !_DestinationReachedAll)
+	{
+		if (!_DestinationReachedFirst)
+		{
+			_DestinationReachedFirst = true;
+			pgrp.processStateEvent(pgrp.mgr().EventDestinationReachedFirst);
+		}
+
+		uint32 first = 0, last = (uint32)_NpcDestinationReached.size();
+		for ( ; first != last && _NpcDestinationReached[first]; ++first) {}
+
+		if (first == last)
+		{
+			_DestinationReachedAll = true;
+			pgrp.processStateEvent(pgrp.mgr().EventDestinationReachedAll);
+		}
+	}
 }
 
 std::string CGrpProfileWanderNoPrim::getOneLineInfoString() const

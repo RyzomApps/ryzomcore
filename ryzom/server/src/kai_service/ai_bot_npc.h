@@ -247,6 +247,9 @@ public:
 	// Carried equipment management -------------------------------------
 	void equipmentInit();
 	void equipmentAdd(std::string const& kit);
+	// Meal outfit: while eating, weapons and hat are hidden and a hand prop is shown.
+	void setMealOutfit(bool active, NLMISC::CSheetId const& propSheet);
+	bool isMealOutfitActive() const { return _MealOutfitActive; }
 	
 	// Write accessors for NPC base parameters --------------------------
 	void setStartPos(double x, double y, float theta, AITYPES::TVerticalPos verticalPos);
@@ -338,6 +341,9 @@ protected:
 
 	// look parameters ---------------------------
 	bool			_Hat;
+	/// True while the meal outfit (prop in hand, no hat or weapons) is shown.
+	bool			_MealOutfitActive;
+	NLMISC::CSheetId	_MealPropSheet;
 	/// Posture of the bot once spawned (equipment entry 'MODE : SIT'), NORMAL when none
 	MBEHAV::EMode	_SpawnMode;
 	

@@ -624,6 +624,9 @@ private:
 
 //	NLMISC::CstCDbgPtr<CPlaceRandomPos> _RandomPos;
 	NLMISC::CSmartPtr<CNpcZonePlaceNoPrim> _NpcZone;
+	std::vector<bool>	_NpcDestinationReached;
+	bool _DestinationReachedAll;
+	bool _DestinationReachedFirst;
 
 	CAITimer _Timer;
 };

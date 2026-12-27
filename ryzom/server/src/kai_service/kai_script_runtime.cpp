@@ -20,6 +20,7 @@
 
 #include "ai.h"
 #include "ai_instance.h"
+#include "ai_bot_npc.h"
 #include "ai_grp_npc.h"
 #include "ai_logic_action.h"
 #include "ai_profile_npc.h"
@@ -27,6 +28,7 @@
 #include "kai_stat.h"
 #include "state_instance.h"
 #include "time_interface.h"
+#include "game_share/visual_slot_manager.h"
 
 #include "nel/misc/command.h"
 #include "nel/misc/path.h"
@@ -43,6 +45,12 @@ using namespace NLMISC;
 // routine destination can be resolved.
 CVariable<string> KaiWaypointsFile("kai", "KaiWaypointsFile",
 	"Waypoint table for KAI routines (name;x;y). Empty: no waypoints.",
+	"", 0, true);
+
+// Item sheet held while a KAI NPC sits at a routine eat slot; weapons and hat
+// are hidden for the meal. Empty (default): meal outfit off.
+CVariable<string> KaiMealLadleSheet("kai", "KaiMealLadleSheet",
+	"KAI: item sheet held while eating a routine meal (empty = off).",
 	"", 0, true);
 
 // Slot jitter in minutes applied to KAI routine controllers.
@@ -118,6 +126,51 @@ static bool readTextFile(const string &path, string &out, string &error)
 	buffer << in.rdbuf();
 	out = buffer.str();
 	return true;
+}
+
+static bool resolveMealLadleSheet(NLMISC::CSheetId &sheet)
+{
+	static string cachedName;
+	static NLMISC::CSheetId cachedSheet = NLMISC::CSheetId::Unknown;
+	const string configured = trimField(KaiMealLadleSheet.get());
+	if (configured.empty())
+		return false;
+	if (configured != cachedName)
+	{
+		cachedName = configured;
+		cachedSheet = NLMISC::CSheetId(configured);
+		if (cachedSheet == NLMISC::CSheetId::Unknown)
+		{
+			nlwarning("KAI routine: KaiMealLadleSheet '%s' is not a known item sheet; meal outfit disabled", configured.c_str());
+			return false;
+		}
+		CVisualSlotManager *slotManager = CVisualSlotManager::getInstance();
+		const uint32 visualIndex = slotManager != NULL ? slotManager->rightItem2Index(cachedSheet) : 0;
+		if (visualIndex == 0)
+		{
+			nlwarning("KAI routine: KaiMealLadleSheet '%s' has no right-hand visual slot; meal outfit disabled", configured.c_str());
+			cachedSheet = NLMISC::CSheetId::Unknown;
+			return false;
+		}
+		nlinfo("KAI routine: meal outfit prop '%s' right-hand visual index %u", configured.c_str(), visualIndex);
+	}
+	sheet = cachedSheet;
+	return sheet != NLMISC::CSheetId::Unknown;
+}
+
+static void applyMealOutfit(CGroup *group, bool active)
+{
+	if (!group)
+		return;
+	NLMISC::CSheetId propSheet = NLMISC::CSheetId::Unknown;
+	if (active && !resolveMealLadleSheet(propSheet))
+		active = false;
+	for (uint32 i = 0; i < group->bots().size(); ++i)
+	{
+		CBotNpc *const npc = dynamic_cast<CBotNpc*>(group->bots()[i]);
+		if (npc != NULL)
+			npc->setMealOutfit(active, propSheet);
+	}
 }
 
 static uint32 clampAttractionCapacity(uint32 capacity)
@@ -302,6 +355,10 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 		return false;
 	}
 
+	// A new routine decision always starts from the normal outfit; the meal
+	// outfit is applied again when the NPC sits down for an eat slot.
+	applyMealOutfit(group, false);
+
 	const string &waypointName = binding.Group.Schedule.waypointName(row->Waypoint);
 	const SWaypoint *waypoint = findWaypoint(waypointName);
 	if (!waypointName.empty() && waypointName != "-" && waypoint == NULL)
@@ -311,7 +368,8 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 		return false;
 	}
 
-	const bool sit = (row->Activity == KAI_SCHEDULE::KAI_ACT_EAT || row->Activity == KAI_SCHEDULE::KAI_ACT_SLEEP);
+	const bool eat = (row->Activity == KAI_SCHEDULE::KAI_ACT_EAT);
+	const bool sit = (eat || row->Activity == KAI_SCHEDULE::KAI_ACT_SLEEP);
 	binding.PendingSit = sit;
 
 	// stand up before walking or changing activity
@@ -338,6 +396,8 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 		{
 			CAILogicActionSitDownHelper::sitDown(group);
 			binding.PendingSit = false;
+			if (eat)
+				applyMealOutfit(group, true);
 		}
 	}
 
@@ -356,6 +416,7 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 				CSpawnGroupNpc *spawnGroup = group->getSpawnObj();
 				if (spawnGroup)
 					spawnGroup->movingProfile().setAIProfile(new CGrpProfileIdle(spawnGroup));
+				applyMealOutfit(group, false);
 				CAILogicActionSitDownHelper::standUp(group);
 			}
 			nlinfo("KAI routine: group '%s' (%u:%u) tick %llu gap (no slot)", binding.GroupName.c_str(),
@@ -478,6 +539,13 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		return;
 
 	SBinding &binding = it->second;
+	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
+	{
+		// Fighting interrupts a meal: restore hat and weapons.
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(group);
+		if (npc != NULL)
+			applyMealOutfit(npc, false);
+	}
 	handleAttractionEvent(*instance, *group, eventName, currentRyzomTick());
 	const bool arrival = (eventName == "destination_reached" || eventName == "destination_reached_first"
 		|| eventName == "destination_reached_all");
@@ -487,6 +555,9 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		if (npc)
 			CAILogicActionSitDownHelper::sitDown(npc);
 		binding.PendingSit = false;
+		const KAI_SCHEDULE::SKaiSlotRow *slotRow = binding.Controller.hasSlot() ? binding.Controller.slot().Row : NULL;
+		if (npc != NULL && slotRow != NULL && slotRow->Activity == KAI_SCHEDULE::KAI_ACT_EAT)
+			applyMealOutfit(npc, true);
 	}
 
 	for (size_t i = 0; i < binding.Group.Handlers.size(); ++i)
@@ -593,6 +664,7 @@ void CKaiScriptRuntime::processAttractionAssignments(CAIInstance &instance, uint
 		binding->HasApplied = false;
 		binding->LastRow = 0;
 		binding->PendingSit = false;
+		applyMealOutfit(group, false);
 		CAILogicActionSitDownHelper::standUp(group);
 		moveGroupTo(group, SWaypoint(assignment.TargetX, assignment.TargetY), 1.0);
 		nlinfo("KAI attraction: group '%s' (%u:%u) leaves routine to watch event %u at spot %u (%f,%f)",
@@ -801,6 +873,17 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 }
 
 } // namespace KAI_RUNTIME
+
+namespace KAI_RUNTIME
+{
+// Namespace-level entry used by CStateInstance::processStateEvent (declared
+// in state_instance.h) to keep the AI state machine independent of the
+// script runtime header.
+void dispatchStateEvent(CStateInstance *stateInstance, const string &eventName)
+{
+	CKaiScriptRuntime::instance().dispatchStateEvent(stateInstance, eventName);
+}
+}
 
 // ---------------------------------------------------------------------------
 // Commands used by the KAI service config.

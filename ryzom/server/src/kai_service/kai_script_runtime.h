@@ -62,6 +62,7 @@ class CStateInstance;
  *
  * CVars (group "kai"):
  *   KaiWaypointsFile          waypoint table path (default empty = no file)
+ *   KaiMealLadleSheet         item sheet held while eating (default empty = off)
  *   KaiRoutineJitterMinutes   slot jitter in minutes (default 0 = off)
  *   KaiRoutineAntiRepeatPercent  anti-repeat percentage (default 0 = off)
  *   KaiAttractionFight        start viewer events on NPC fights (default off)

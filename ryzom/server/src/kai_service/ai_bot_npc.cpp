@@ -646,6 +646,10 @@ void CBotNpc::fillDescriptionMsg(RYMSG::TGenNpcDescMsg& msg) const
 // :TODO: Clean that mess
 bool CBotNpc::finalizeSpawnNpc()
 {
+	// A fresh spawn always starts in the normal outfit.
+	_MealOutfitActive = false;
+	_MealPropSheet = NLMISC::CSheetId::Unknown;
+
 	// For squads, setup specific mirror properties
 	COutpost* ownerOutpost = dynamic_cast<COutpost*>(getOwner()->getOwner()->getOwner());
 	if (ownerOutpost)
@@ -718,6 +722,12 @@ void CBotNpc::sendVPA()	// alternate VPA
 		CVisualSlotManager* visualSlotManager = CVisualSlotManager::getInstance();
 		NLMISC::CSheetId rightSheet = getSheet()->RightItem();
 		NLMISC::CSheetId leftSheet = getSheet()->LeftItem();
+		if (_MealOutfitActive)
+		{
+			// Meal outfit: the prop replaces both hand items.
+			rightSheet = _MealPropSheet;
+			leftSheet = NLMISC::CSheetId::Unknown;
+		}
 		
 		visProp.Element.WeaponRightHand = visualSlotManager->rightItem2Index(rightSheet);
 		visProp.Element.WeaponLeftHand = visualSlotManager->leftItem2Index(leftSheet);
@@ -730,7 +740,7 @@ void CBotNpc::sendVPA()	// alternate VPA
 	visProp.Element.ColorGlove = getSheet()->ColorHands();
 	visProp.Element.ColorBoot  = getSheet()->ColorFeets();
 	visProp.Element.ColorArm   = getSheet()->ColorArms();
-	visProp.Element.Hat = _Hat;
+	visProp.Element.Hat = _MealOutfitActive ? false : _Hat;
 	visProp.Element.Seed = getAlias()!=0?getAlias():(uint32)(size_t)(void*)this;
 	LOG("BOT: %s  L: %d  R: %u  H: %u  CHEAD: %u  CARMS: %u  CHANDS: %u CBODY: %u CLEGS: %u CFEETS: %u SEED: %u",
 		getName().c_str(),
@@ -752,8 +762,25 @@ void CBotNpc::sendVisualProperties()	// VisualPropertyA, B, C
 {
 	if (getSpawn())
 	{
-		CMirrors::setVisualPropertyA( getSpawn()->dataSetRow(), _VisualPropertyA );
-		CMirrors::setVisualPropertyB( getSpawn()->dataSetRow(), _VisualPropertyB );
+		SPropVisualA propA(_VisualPropertyA);
+		if (_MealOutfitActive)
+		{
+			// Meal outfit: the prop replaces both hand items and the hat/hair model is hidden.
+			CVisualSlotManager* visualSlotManager = CVisualSlotManager::getInstance();
+			propA.PropertySubData.WeaponRightHand = visualSlotManager != NULL ? visualSlotManager->rightItem2Index(_MealPropSheet) : 0;
+			propA.PropertySubData.WeaponLeftHand = 0;
+			propA.PropertySubData.HatModel = 0;
+			propA.PropertySubData.HatColor = 0;
+		}
+		SPropVisualB propB(_VisualPropertyB);
+		if (_MealOutfitActive)
+		{
+			// No weapon trails without a weapon in hand.
+			propB.PropertySubData.RTrail = 0;
+			propB.PropertySubData.LTrail = 0;
+		}
+		CMirrors::setVisualPropertyA( getSpawn()->dataSetRow(), propA );
+		CMirrors::setVisualPropertyB( getSpawn()->dataSetRow(), propB );
 		CMirrors::setVisualPropertyC( getSpawn()->dataSetRow(), _VisualPropertyC );
 	}
 }
@@ -780,6 +807,8 @@ void CBotNpc::equipmentInit()
 {
 	_Sheet->reset();
 	_Hat = false;
+	_MealOutfitActive = false;
+	_MealPropSheet = NLMISC::CSheetId::Unknown;
 	_SpawnMode = MBEHAV::NORMAL;
 	_useVisualProperties = false;	// default is to use alternate VPA
 	_VisualPropertyA = 0;
@@ -913,6 +942,23 @@ void CBotNpc::equipmentAdd(std::string const& input)
 			getAliasFullName().c_str(),
 			getAliasString().c_str(),
 			input.c_str());
+	}
+}
+
+void CBotNpc::setMealOutfit(bool active, NLMISC::CSheetId const& propSheet)
+{
+	if (active && (propSheet == NLMISC::CSheetId::Unknown || propSheet.asInt() == 0))
+		active = false;
+	if (_MealOutfitActive == active && (!active || _MealPropSheet == propSheet))
+		return;
+	_MealOutfitActive = active;
+	_MealPropSheet = active ? propSheet : NLMISC::CSheetId::Unknown;
+	if (getSpawn())
+	{
+		if (_useVisualProperties)
+			sendVisualProperties();
+		else
+			sendVPA();
 	}
 }
 
