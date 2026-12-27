@@ -22,6 +22,7 @@
 #include "kai_script_compile.h"
 #include "kai_schedule.h"
 #include "kai_roles.h"
+#include "kai_attraction.h"
 
 #include <map>
 #include <string>
@@ -63,6 +64,12 @@ class CStateInstance;
  *   KaiWaypointsFile          waypoint table path (default empty = no file)
  *   KaiRoutineJitterMinutes   slot jitter in minutes (default 0 = off)
  *   KaiRoutineAntiRepeatPercent  anti-repeat percentage (default 0 = off)
+ *   KaiAttractionFight        start viewer events on NPC fights (default off)
+ *   KaiAttractionRadius / Capacity / DurationSeconds / WatchSeconds /
+ *   CooldownSeconds / StandRadius   viewer attraction tuning (NPC-77)
+ *
+ * Viewer attractions (NPC-77) are driven by the pure manager in
+ * kai_attraction.h; the command kaiAttract starts an event by hand.
  */
 
 namespace KAI_RUNTIME
@@ -106,6 +113,9 @@ namespace KAI_RUNTIME
 
 		/// True when at least one group is bound to this script runtime.
 		size_t bindingCount() const { return _Bindings.size(); }
+
+		/// Current absolute Ryzom tick (see kai_schedule.h).
+		static uint64 currentRyzomTick();
 
 		/// Event hook called from CStateInstance::processStateEvent for every
 		/// state event of a group. Runs the compiled handler bytecode of the
@@ -154,6 +164,8 @@ namespace KAI_RUNTIME
 			uint32 BreakDay;
 			KAI_ROLES::SKaiBreakPlan BreakPlan;
 			bool HasBreakPlan;
+			bool Watching;
+			uint32 WatchingEventId;
 
 			SBinding()
 				: InstanceNumber(0)
@@ -164,6 +176,8 @@ namespace KAI_RUNTIME
 				, BreakAway(false)
 				, BreakDay(0xFFFFFFFFu)
 				, HasBreakPlan(false)
+				, Watching(false)
+				, WatchingEventId(0)
 			{
 			}
 		};
@@ -174,7 +188,6 @@ namespace KAI_RUNTIME
 
 		CKaiScriptRuntime();
 
-		static uint64 currentRyzomTick();
 		void ensureWaypoints();
 		const SWaypoint *findWaypoint(const std::string &name) const;
 
@@ -183,6 +196,14 @@ namespace KAI_RUNTIME
 		void moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres);
 		void refreshBreakPlan(SBinding &binding, uint32 ryzomDay);
 		void applyBreakWindow(SBinding &binding, CAIInstance &instance, uint64 nowTick);
+
+		// NPC-77 viewer attraction points.
+		SBinding *findBinding(uint32 instanceNumber, uint32 alias);
+		void updateAttractions(CAIInstance &instance, uint64 nowRyzomTick);
+		void handleAttractionEvent(CAIInstance &instance, CGroup &group, const std::string &eventName, uint64 nowTick);
+		void collectAttractionCandidates(CAIInstance &instance, std::vector<KAI_ATTRACTION::SKaiAttractionCandidate> &out);
+		void processAttractionAssignments(CAIInstance &instance, uint64 nowTick, const std::vector<KAI_ATTRACTION::SKaiAttractionAssignment> &assignments);
+		void processAttractionReleases(CAIInstance &instance, uint64 nowTick, const std::vector<KAI_ATTRACTION::SKaiAttractionRelease> &releases);
 	};
 }
 

@@ -36,6 +36,7 @@
 #include "sheets.h"
 #include "kai_schedule.h"
 #include "kai_ambient.h"
+#include "kai_attraction.h"
 
 #include "game_share/r2_basic_types.h"
 
@@ -208,6 +209,11 @@ public:
 	/// attached with their schedule.
 	KAI_AMBIENT::CKaiAmbient &kaiAmbient() { return _KaiAmbient; }
 
+	/// Per-instance KAI viewer attraction manager (NPC-77): short-lived events
+	/// with viewing spots; NPCs in free routine time watch and return to the
+	/// routine slot valid at release.
+	KAI_ATTRACTION::CKaiAttractionManager &kaiAttractions() { return _KaiAttractions; }
+
 	/// Main squad family accessor
 	COutpostSquadFamily *getSquadFamily() { return _SquadFamily; }
 
@@ -275,6 +281,8 @@ private:
 	KAI_SCHEDULE::CKaiScheduleRunner _KaiScheduleRunner;
 
 	KAI_AMBIENT::CKaiAmbient _KaiAmbient;
+
+	KAI_ATTRACTION::CKaiAttractionManager _KaiAttractions;
 
 	/// Trampoline for the schedule runner callback; fires the slot user event.
 	static void kaiScheduleTransition(void *context, uint32 alias, uint16 minuteOfDay);

@@ -55,6 +55,30 @@ CVariable<uint32> KaiRoutineAntiRepeatPercent("kai", "KaiRoutineAntiRepeatPercen
 	"Routine anti-repeat percentage, 0..100 (0 = off).",
 	0, 0, true);
 
+// Viewer attraction points (NPC-77). Automatic fight events stay off until
+// KaiAttractionFight is set; the kaiAttract command can always start one.
+CVariable<bool> KaiAttractionFight("kai", "KaiAttractionFight",
+	"KAI: start a viewer attraction at a fighting NPC group (NPC-77). Off by default.",
+	false, 0, true);
+CVariable<uint32> KaiAttractionRadius("kai", "KaiAttractionRadius",
+	"KAI: viewer attraction radius in metres (0 = default 25).",
+	25, 0, true);
+CVariable<uint32> KaiAttractionCapacity("kai", "KaiAttractionCapacity",
+	"KAI: viewer attraction capacity, capped at 16 (0 = default 6).",
+	6, 0, true);
+CVariable<uint32> KaiAttractionDurationSeconds("kai", "KaiAttractionDurationSeconds",
+	"KAI: viewer attraction event lifetime in seconds (0 = default 60).",
+	60, 0, true);
+CVariable<uint32> KaiAttractionWatchSeconds("kai", "KaiAttractionWatchSeconds",
+	"KAI: how long one viewer stays in seconds (0 = default 30).",
+	30, 0, true);
+CVariable<uint32> KaiAttractionCooldownSeconds("kai", "KaiAttractionCooldownSeconds",
+	"KAI: per-NPC cooldown after watching in seconds.",
+	60, 0, true);
+CVariable<uint32> KaiAttractionStandRadius("kai", "KaiAttractionStandRadius",
+	"KAI: radius of the ring of viewing spots in metres (0 = default 3).",
+	3, 0, true);
+
 namespace KAI_RUNTIME
 {
 
@@ -94,6 +118,33 @@ static bool readTextFile(const string &path, string &out, string &error)
 	buffer << in.rdbuf();
 	out = buffer.str();
 	return true;
+}
+
+static uint32 clampAttractionCapacity(uint32 capacity)
+{
+	if (capacity == 0)
+		capacity = (uint32)KAI_ATTRACTION::KAI_ATTRACTION_DEFAULT_CAPACITY;
+	if (capacity > (uint32)KAI_ATTRACTION::KAI_ATTRACTION_MAX_CAPACITY)
+		capacity = (uint32)KAI_ATTRACTION::KAI_ATTRACTION_MAX_CAPACITY;
+	return capacity;
+}
+
+static KAI_ATTRACTION::SKaiAttractionParams makeAttractionParams(uint32 radius, uint32 standRadius,
+	uint32 capacity, uint32 durationSeconds, uint32 watchSeconds, uint32 cooldownSeconds)
+{
+	KAI_ATTRACTION::SKaiAttractionParams params;
+	params.Radius = radius > 0 ? (double)radius : KAI_ATTRACTION::KAI_ATTRACTION_DEFAULT_RADIUS;
+	params.StandRadius = standRadius > 0 ? (double)standRadius : KAI_ATTRACTION::KAI_ATTRACTION_DEFAULT_STAND_RADIUS;
+	params.Capacity = clampAttractionCapacity(capacity);
+	if (durationSeconds == 0)
+		durationSeconds = (uint32)(KAI_ATTRACTION::KAI_ATTRACTION_DEFAULT_DURATION_TICKS / KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND);
+	if (watchSeconds == 0)
+		watchSeconds = (uint32)(KAI_ATTRACTION::KAI_ATTRACTION_DEFAULT_WATCH_TICKS / KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND);
+	params.DurationTicks = (uint64)durationSeconds * KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND;
+	params.WatchTicks = (uint64)watchSeconds * KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND;
+	params.CooldownTicks = (uint64)cooldownSeconds * KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND;
+	params.AssignIntervalTicks = KAI_ATTRACTION::KAI_ATTRACTION_DEFAULT_ASSIGN_INTERVAL_TICKS;
+	return params;
 }
 
 CKaiScriptRuntime::CKaiScriptRuntime()
@@ -379,10 +430,13 @@ void CKaiScriptRuntime::applyBreakWindow(SBinding &binding, CAIInstance &instanc
 
 void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTick)
 {
+	updateAttractions(instance, nowRyzomTick);
 	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
 	{
 		if (it->second.InstanceNumber != instance.getInstanceNumber())
 			continue;
+		if (it->second.Watching)
+			continue; // the routine is suspended while the NPC watches
 		applyBreakWindow(it->second, instance, nowRyzomTick);
 	}
 }
@@ -395,6 +449,8 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 		binding = &it->second;
 	if (!binding)
 		return;
+	if (binding->Watching)
+		return; // the routine clock is derived again at resume (NPC-77)
 	if (!binding->Controller.schedule())
 		return;
 
@@ -422,6 +478,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		return;
 
 	SBinding &binding = it->second;
+	handleAttractionEvent(*instance, *group, eventName, currentRyzomTick());
 	const bool arrival = (eventName == "destination_reached" || eventName == "destination_reached_first"
 		|| eventName == "destination_reached_all");
 	if (arrival && binding.PendingSit)
@@ -438,6 +495,194 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		if (handler.Event != eventName || handler.Code.isNull())
 			continue;
 		stateInstance->interpretCode(NULL, handler.Code);
+	}
+}
+
+CKaiScriptRuntime::SBinding *CKaiScriptRuntime::findBinding(uint32 instanceNumber, uint32 alias)
+{
+	map<SKey, SBinding>::iterator it = _Bindings.find(SKey(instanceNumber, alias));
+	if (it == _Bindings.end())
+		return NULL;
+	return &it->second;
+}
+
+void CKaiScriptRuntime::updateAttractions(CAIInstance &instance, uint64 nowRyzomTick)
+{
+	KAI_ATTRACTION::CKaiAttractionManager &attractions = instance.kaiAttractions();
+	if (attractions.activeEventCount() == 0 && attractions.viewerCount() == 0)
+		return;
+
+	vector<KAI_ATTRACTION::SKaiAttractionRelease> released;
+	attractions.update(nowRyzomTick, released);
+	processAttractionReleases(instance, nowRyzomTick, released);
+
+	if (!attractions.wantsViewers(nowRyzomTick))
+		return;
+
+	vector<KAI_ATTRACTION::SKaiAttractionCandidate> candidates;
+	collectAttractionCandidates(instance, candidates);
+	vector<KAI_ATTRACTION::SKaiAttractionAssignment> assigned;
+	attractions.assignViewers(nowRyzomTick, candidates, assigned);
+	processAttractionAssignments(instance, nowRyzomTick, assigned);
+}
+
+void CKaiScriptRuntime::collectAttractionCandidates(CAIInstance &instance, vector<KAI_ATTRACTION::SKaiAttractionCandidate> &out)
+{
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	KAI_ATTRACTION::CKaiAttractionManager &attractions = instance.kaiAttractions();
+	for (map<SKey, SBinding>::const_iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+	{
+		const SBinding &binding = it->second;
+		if (binding.InstanceNumber != instanceNumber)
+			continue;
+		if (binding.Watching)
+			continue;
+		if (!binding.Controller.hasSlot() || binding.Controller.isInterrupted())
+			continue;
+		const KAI_SCHEDULE::SKaiSlotRow *row = binding.Controller.slot().Row;
+		if (row == NULL || !KAI_ATTRACTION::isFreeTimeActivity(row->Activity))
+			continue;
+
+		KAI_ROLES::EKaiRole role = KAI_ROLES::KAI_ROLE_NPC;
+		if (KAI_ROLES::roleFromName(binding.Group.Role, role) && KAI_ROLES::isAnchoredRole(role))
+			continue;
+		if (attractions.isWatching(binding.GroupAlias))
+			continue;
+
+		CGroupNpc *group = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+		if (group == NULL)
+			continue;
+		CSpawnGroupNpc *spawnGroup = group->getSpawnObj();
+		if (spawnGroup == NULL)
+			continue;
+		CAIVector pos;
+		if (!spawnGroup->calcCenterPos(pos))
+			continue;
+
+		KAI_ATTRACTION::SKaiAttractionCandidate candidate;
+		candidate.Alias = binding.GroupAlias;
+		candidate.X = pos.x().asDouble();
+		candidate.Y = pos.y().asDouble();
+		candidate.Free = true;
+		out.push_back(candidate);
+	}
+}
+
+void CKaiScriptRuntime::processAttractionAssignments(CAIInstance &instance, uint64 nowTick,
+	const vector<KAI_ATTRACTION::SKaiAttractionAssignment> &assignments)
+{
+	if (assignments.empty())
+		return;
+	KAI_ATTRACTION::CKaiAttractionManager &attractions = instance.kaiAttractions();
+	for (size_t i = 0; i < assignments.size(); ++i)
+	{
+		const KAI_ATTRACTION::SKaiAttractionAssignment &assignment = assignments[i];
+		SBinding *binding = findBinding(instance.getInstanceNumber(), assignment.Alias);
+		CGroupNpc *group = dynamic_cast<CGroupNpc*>(instance.findGroup(assignment.Alias));
+		CSpawnGroupNpc *spawnGroup = group != NULL ? group->getSpawnObj() : NULL;
+		if (binding == NULL || group == NULL || spawnGroup == NULL)
+		{
+			vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
+			attractions.releaseViewer(assignment.Alias, nowTick, dropped, true);
+			continue;
+		}
+
+		binding->Controller.interrupt(nowTick);
+		binding->Watching = true;
+		binding->WatchingEventId = assignment.EventId;
+		binding->HasApplied = false;
+		binding->LastRow = 0;
+		binding->PendingSit = false;
+		CAILogicActionSitDownHelper::standUp(group);
+		moveGroupTo(group, SWaypoint(assignment.TargetX, assignment.TargetY), 1.0);
+		nlinfo("KAI attraction: group '%s' (%u:%u) leaves routine to watch event %u at spot %u (%f,%f)",
+			binding->GroupName.c_str(), binding->InstanceNumber, binding->GroupAlias,
+			assignment.EventId, assignment.SpotId, assignment.TargetX, assignment.TargetY);
+	}
+}
+
+void CKaiScriptRuntime::processAttractionReleases(CAIInstance &instance, uint64 nowTick,
+	const vector<KAI_ATTRACTION::SKaiAttractionRelease> &releases)
+{
+	for (size_t i = 0; i < releases.size(); ++i)
+	{
+		const KAI_ATTRACTION::SKaiAttractionRelease &release = releases[i];
+		SBinding *binding = findBinding(instance.getInstanceNumber(), release.Alias);
+		if (binding == NULL || !binding->Watching)
+			continue;
+
+		binding->Watching = false;
+		binding->WatchingEventId = 0;
+
+		const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+		const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+		const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+		binding->Controller.setRyzomDay(day);
+		binding->Controller.resume(minute, dayType, nowTick);
+		// Force the routine slot valid now to be applied again: the spot
+		// and waypoint are chosen from the clock at release time.
+		binding->HasApplied = true;
+		binding->LastRow = (size_t)-1;
+		applyRoutineSlot(*binding, instance, nowTick);
+		nlinfo("KAI attraction: group '%s' (%u:%u) returns to routine from event %u at %02u:%02u",
+			binding->GroupName.c_str(), binding->InstanceNumber, binding->GroupAlias,
+			release.EventId, minute / 60, minute % 60);
+	}
+}
+
+void CKaiScriptRuntime::handleAttractionEvent(CAIInstance &instance, CGroup &group, const string &eventName, uint64 nowTick)
+{
+	KAI_ATTRACTION::CKaiAttractionManager &attractions = instance.kaiAttractions();
+	if (eventName == "group_attack_end")
+	{
+		vector<KAI_ATTRACTION::SKaiAttractionRelease> released;
+		if (attractions.endEvent(group.getAlias(), nowTick, released))
+			processAttractionReleases(instance, nowTick, released);
+		return;
+	}
+	if (eventName == "group_despawned")
+	{
+		vector<KAI_ATTRACTION::SKaiAttractionRelease> released;
+		if (attractions.endEvent(group.getAlias(), nowTick, released))
+			processAttractionReleases(instance, nowTick, released);
+		SBinding *binding = findBinding(instance.getInstanceNumber(), group.getAlias());
+		if (binding != NULL && binding->Watching)
+		{
+			vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
+			attractions.removeNpc(group.getAlias(), nowTick, dropped);
+			binding->Watching = false;
+			binding->WatchingEventId = 0;
+			binding->Controller.stop(nowTick);
+			binding->HasApplied = false;
+			binding->LastRow = 0;
+		}
+		return;
+	}
+	if (!KaiAttractionFight.get())
+		return;
+	if (eventName != "bot_begin_fight" && eventName != "group_under_attack")
+		return;
+
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(&group);
+	if (npc == NULL)
+		return;
+	CSpawnGroupNpc *spawnGroup = npc->getSpawnObj();
+	if (spawnGroup == NULL)
+		return;
+	CAIVector pos;
+	if (!spawnGroup->calcCenterPos(pos))
+		return;
+
+	const KAI_ATTRACTION::SKaiAttractionParams params = makeAttractionParams(KaiAttractionRadius.get(),
+		KaiAttractionStandRadius.get(), KaiAttractionCapacity.get(), KaiAttractionDurationSeconds.get(),
+		KaiAttractionWatchSeconds.get(), KaiAttractionCooldownSeconds.get());
+
+	const uint32 eventId = group.getAlias();
+	if (attractions.startEvent(eventId, pos.x().asDouble(), pos.y().asDouble(), params, nowTick))
+	{
+		nlinfo("KAI attraction: fight at group '%s' (%u) starts event %u, radius %f m, %u spots, %llu ticks",
+			group.getName().c_str(), eventId, eventId, params.Radius, params.Capacity,
+			(unsigned long long)params.DurationTicks);
 	}
 }
 
@@ -503,6 +748,8 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	if (_Bindings.find(key) != _Bindings.end())
 	{
 		instance.kaiScheduleRunner().unregisterNpc(alias);
+		vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
+		instance.kaiAttractions().removeNpc(alias, currentRyzomTick(), dropped);
 		_Bindings.erase(key);
 	}
 
@@ -609,5 +856,77 @@ NLMISC_COMMAND(kaiLoadScript, "bind a KAI .kai script to a group", "<aiInstanceN
 		return false;
 	}
 	log.displayNL("kaiLoadScript: '%s' bound to group '%s'", args[2].c_str(), group->getName().c_str());
+	return true;
+}
+
+NLMISC_COMMAND(kaiAttract, "start a viewer attraction event at a group (NPC-77)", "<aiInstanceNumber> <groupName> [durationSeconds] [radiusMetres] [capacity]")
+{
+	if (args.size() < 2 || args.size() > 5)
+		return false;
+	const uint32 instanceNumber = (uint32)atoi(args[0].c_str());
+	CAIInstance *instance = CAIS::instance().getAIInstance(instanceNumber);
+	if (!instance)
+	{
+		log.displayNL("kaiAttract: no AI instance %u", instanceNumber);
+		return false;
+	}
+
+	CGroup *group = NULL;
+	vector<CGroup*> groups;
+	instance->findGroup(groups, args[1]);
+	if (groups.size() == 1)
+		group = groups.front();
+	else if (groups.empty())
+	{
+		const uint32 alias = (uint32)atoi(args[1].c_str());
+		if (alias != 0)
+			group = instance->findGroup(alias);
+	}
+	if (!group)
+	{
+		log.displayNL("kaiAttract: group '%s' not found in instance %u (%u matches)",
+			args[1].c_str(), instanceNumber, (uint32)groups.size());
+		return false;
+	}
+
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(group);
+	CSpawnGroupNpc *spawnGroup = npc != NULL ? npc->getSpawnObj() : NULL;
+	if (spawnGroup == NULL)
+	{
+		log.displayNL("kaiAttract: group '%s' has no spawned NPC group", group->getName().c_str());
+		return false;
+	}
+	CAIVector pos;
+	if (!spawnGroup->calcCenterPos(pos))
+	{
+		log.displayNL("kaiAttract: group '%s' has no live bot position", group->getName().c_str());
+		return false;
+	}
+
+	uint32 durationSeconds = KaiAttractionDurationSeconds.get();
+	if (args.size() >= 3)
+		durationSeconds = (uint32)atoi(args[2].c_str());
+	uint32 radius = KaiAttractionRadius.get();
+	if (args.size() >= 4)
+		radius = (uint32)atoi(args[3].c_str());
+	uint32 capacity = KaiAttractionCapacity.get();
+	if (args.size() >= 5)
+		capacity = (uint32)atoi(args[4].c_str());
+
+	const KAI_ATTRACTION::SKaiAttractionParams params = makeAttractionParams(radius,
+		KaiAttractionStandRadius.get(), capacity, durationSeconds, KaiAttractionWatchSeconds.get(),
+		KaiAttractionCooldownSeconds.get());
+	const uint32 effectiveDurationSeconds = (uint32)(params.DurationTicks / KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND);
+
+	const uint64 nowTick = KAI_RUNTIME::CKaiScriptRuntime::currentRyzomTick();
+	if (!instance->kaiAttractions().startEvent(group->getAlias(), pos.x().asDouble(), pos.y().asDouble(), params, nowTick))
+	{
+		log.displayNL("kaiAttract: event for group '%s' (alias %u) not started (already active or invalid parameters)",
+			group->getName().c_str(), group->getAlias());
+		return false;
+	}
+	log.displayNL("kaiAttract: event %u started at group '%s' (%f,%f), %u s, radius %f m, %u spots",
+		group->getAlias(), group->getName().c_str(), pos.x().asDouble(), pos.y().asDouble(),
+		effectiveDurationSeconds, params.Radius, params.Capacity);
 	return true;
 }
