@@ -1,0 +1,189 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#ifndef KAI_SCRIPT_RUNTIME_H
+#define KAI_SCRIPT_RUNTIME_H
+
+#include "nel/misc/types_nl.h"
+
+#include "kai_script_compile.h"
+#include "kai_schedule.h"
+#include "kai_roles.h"
+
+#include <map>
+#include <string>
+#include <vector>
+
+class CAIInstance;
+class CGroup;
+class CGroupNpc;
+class CStateInstance;
+
+/*
+ * KAI script runtime: binds compiled v1 scripts to NPC groups and drives the
+ * routine schedule at run time.
+ *
+ * A group script is loaded with the command
+ *
+ *   kaiLoadScript <aiInstanceNumber> <groupName> <file.kai>
+ *
+ * after the primitive holding the group has been spawned. The runtime keeps
+ * one binding per (instance number, group alias): the compiled SKaiCompiledGroup,
+ * its routine controller and the current waypoint/activity state.
+ *
+ * Routine waypoints come from a small table file (KaiWaypointsFile):
+ *
+ *   name;x;y
+ *   name;x;y;z
+ *
+ * `#` starts a comment, blank lines are ignored, coordinates use the same
+ * world units as the primitive CPrimPoint points (metres).
+ *
+ * At a slot boundary the instance's CKaiScheduleRunner fires the user event
+ * user_event_9 on the group (ai_instance.cpp). The runtime moves the group to
+ * the row's waypoint with the existing moving profiles (wander for `wander`,
+ * a small radius for the other activities), sits down on arrival for `eat` and
+ * `sleep`, and then CStateInstance::processStateEvent dispatches the handler
+ * bytecode of the compiled script for the event.
+ *
+ * CVars (group "kai"):
+ *   KaiWaypointsFile          waypoint table path (default empty = no file)
+ *   KaiRoutineJitterMinutes   slot jitter in minutes (default 0 = off)
+ *   KaiRoutineAntiRepeatPercent  anti-repeat percentage (default 0 = off)
+ */
+
+namespace KAI_RUNTIME
+{
+	/// One waypoint position in world metres.
+	struct SWaypoint
+	{
+		double X;
+		double Y;
+
+		SWaypoint() : X(0.0), Y(0.0) {}
+		SWaypoint(double x, double y) : X(x), Y(y) {}
+	};
+
+	/// Result of one script load.
+	struct SLoadResult
+	{
+		bool Ok;
+		std::string Error;
+		std::vector<KAI_SCRIPT::SDiagnostic> Diagnostics;
+
+		SLoadResult() : Ok(false) {}
+	};
+
+	/// The service-wide KAI script runtime (one instance per process).
+	class CKaiScriptRuntime
+	{
+	public:
+		static CKaiScriptRuntime &instance();
+
+		/// Read the waypoint table from a file. Returns false and sets error
+		/// when the file cannot be read or has a bad line.
+		bool loadWaypoints(const std::string &path, std::string &error);
+
+		/// Load and compile a .kai script, bind it to a group of the given
+		/// instance and register its routine with the instance schedule runner.
+		SLoadResult bindScript(CAIInstance &instance, CGroup &group, const std::string &path);
+
+		/// Remove all bindings (service release / tests).
+		void clear();
+
+		/// True when at least one group is bound to this script runtime.
+		size_t bindingCount() const { return _Bindings.size(); }
+
+		/// Event hook called from CStateInstance::processStateEvent for every
+		/// state event of a group. Runs the compiled handler bytecode of the
+		/// bound group, if any, and handles routine arrival.
+		void dispatchStateEvent(CStateInstance *stateInstance, const std::string &eventName);
+
+		/// Slot boundary hook from CAIInstance::onKaiScheduleTransition before
+		/// the group's user_event_9 is fired.
+		void onScheduleBoundary(CAIInstance &instance, uint32 groupAlias, uint16 minuteOfDay);
+
+		/// Per-tick instance hook for anchored role break windows.
+		void updateInstance(CAIInstance &instance, uint64 nowRyzomTick);
+
+	private:
+		struct SKey
+		{
+			uint32 InstanceNumber;
+			uint32 GroupAlias;
+
+			SKey() : InstanceNumber(0), GroupAlias(0) {}
+			SKey(uint32 instanceNumber, uint32 groupAlias)
+				: InstanceNumber(instanceNumber), GroupAlias(groupAlias)
+			{
+			}
+
+			bool operator<(const SKey &other) const
+			{
+				if (InstanceNumber != other.InstanceNumber)
+					return InstanceNumber < other.InstanceNumber;
+				return GroupAlias < other.GroupAlias;
+			}
+		};
+
+		struct SBinding
+		{
+			uint32 InstanceNumber;
+			uint32 GroupAlias;
+			std::string GroupName;
+			std::string FilePath;
+			KAI_SCRIPT::SKaiCompiledGroup Group;
+			KAI_SCHEDULE::CKaiRoutineController Controller;
+			bool HasApplied;
+			size_t LastRow;
+			bool PendingSit;
+			bool BreakAway;
+			uint32 BreakDay;
+			KAI_ROLES::SKaiBreakPlan BreakPlan;
+			bool HasBreakPlan;
+
+			SBinding()
+				: InstanceNumber(0)
+				, GroupAlias(0)
+				, HasApplied(false)
+				, LastRow(0)
+				, PendingSit(false)
+				, BreakAway(false)
+				, BreakDay(0xFFFFFFFFu)
+				, HasBreakPlan(false)
+			{
+			}
+		};
+
+		std::map<SKey, SBinding> _Bindings;
+		std::map<std::string, SWaypoint> _Waypoints;
+		bool _WaypointsLoaded;
+
+		CKaiScriptRuntime();
+
+		static uint64 currentRyzomTick();
+		void ensureWaypoints();
+		const SWaypoint *findWaypoint(const std::string &name) const;
+
+		void applyRoutineSlot(SBinding &binding, CAIInstance &instance, uint64 nowTick);
+		bool applyActivity(SBinding &binding, CAIInstance &instance, uint64 nowTick, bool breakAway);
+		void moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres);
+		void refreshBreakPlan(SBinding &binding, uint32 ryzomDay);
+		void applyBreakWindow(SBinding &binding, CAIInstance &instance, uint64 nowTick);
+	};
+}
+
+#endif // KAI_SCRIPT_RUNTIME_H

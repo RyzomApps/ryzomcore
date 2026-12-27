@@ -31,9 +31,12 @@
 class CStateMachine;
 class CGroup;
 class CAIState;
+class CStateInstance;
 
 class CPersistentStateInstance;
 class CAliasTreeOwner;
+
+namespace KAI_RUNTIME { void dispatchStateEvent(CStateInstance *stateInstance, const std::string &eventName); }
 
 extern NLLIGO::CLigoConfig LigoConfig;
 
@@ -531,6 +534,10 @@ void CStateInstance::processStateEvent(CAIEvent const& stateEvent, CAIState cons
 	CScenarioWorkScope work(this, true);
 	if (!work.isAllowed())
 		return;
+
+	// KAI v1 script handlers and routine arrival run for every event of a
+	// group that has a .kai script bound (kai_script_runtime.cpp).
+	KAI_RUNTIME::dispatchStateEvent(this, stateEvent.getName());
 
 	//	NOTE: This is a quick and inefficient implementation of event treatment - needs to be re-worked
 	//	note that it is OK for state to be 'NULL'

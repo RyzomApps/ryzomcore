@@ -1,0 +1,613 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#include "stdpch.h"
+
+#include "kai_script_runtime.h"
+
+#include "ai.h"
+#include "ai_instance.h"
+#include "ai_grp_npc.h"
+#include "ai_logic_action.h"
+#include "ai_profile_npc.h"
+#include "continent.h"
+#include "kai_stat.h"
+#include "state_instance.h"
+#include "time_interface.h"
+
+#include "nel/misc/command.h"
+#include "nel/misc/path.h"
+#include "nel/misc/variable.h"
+
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+
+using namespace std;
+using namespace NLMISC;
+
+// Waypoint table for routine rows. Empty (default): scripts load, but no
+// routine destination can be resolved.
+CVariable<string> KaiWaypointsFile("kai", "KaiWaypointsFile",
+	"Waypoint table for KAI routines (name;x;y). Empty: no waypoints.",
+	"", 0, true);
+
+// Slot jitter in minutes applied to KAI routine controllers.
+CVariable<uint32> KaiRoutineJitterMinutes("kai", "KaiRoutineJitterMinutes",
+	"Routine slot jitter in minutes (0 = off).",
+	0, 0, true);
+
+// Anti-repeat percentage for KAI routine variant picks.
+CVariable<uint32> KaiRoutineAntiRepeatPercent("kai", "KaiRoutineAntiRepeatPercent",
+	"Routine anti-repeat percentage, 0..100 (0 = off).",
+	0, 0, true);
+
+namespace KAI_RUNTIME
+{
+
+static string trimField(const string &text)
+{
+	const size_t begin = text.find_first_not_of(" \t\r\n");
+	if (begin == string::npos)
+		return "";
+	const size_t end = text.find_last_not_of(" \t\r\n");
+	return text.substr(begin, end - begin + 1);
+}
+
+static string resolveFile(const string &path)
+{
+	try
+	{
+		const string resolved = CPath::lookup(path, false);
+		if (!resolved.empty())
+			return resolved;
+	}
+	catch (...)
+	{
+	}
+	return path;
+}
+
+static bool readTextFile(const string &path, string &out, string &error)
+{
+	const string resolved = resolveFile(path);
+	ifstream in(resolved.c_str(), ios::in | ios::binary);
+	if (!in)
+	{
+		error = "cannot open '" + path + "'";
+		return false;
+	}
+	ostringstream buffer;
+	buffer << in.rdbuf();
+	out = buffer.str();
+	return true;
+}
+
+CKaiScriptRuntime::CKaiScriptRuntime()
+: _WaypointsLoaded(false)
+{
+}
+
+CKaiScriptRuntime &CKaiScriptRuntime::instance()
+{
+	static CKaiScriptRuntime runtime;
+	return runtime;
+}
+
+uint64 CKaiScriptRuntime::currentRyzomTick()
+{
+	const CRyzomTime &rt = CTimeInterface::getRyzomTime();
+	uint32 dayTick = (uint32)(rt.getRyzomTime() * (float)(KAI_SCHEDULE::KAI_TICKS_PER_MINUTE * 60) + 0.5f);
+	if (dayTick >= KAI_SCHEDULE::KAI_DAY_IN_TICKS)
+		dayTick = 0;
+	return (uint64)rt.getRyzomDay() * KAI_SCHEDULE::KAI_DAY_IN_TICKS + dayTick;
+}
+
+bool CKaiScriptRuntime::loadWaypoints(const string &path, string &error)
+{
+	_Waypoints.clear();
+	_WaypointsLoaded = true;
+	if (path.empty())
+		return true;
+
+	string text;
+	if (!readTextFile(path, text, error))
+		return false;
+
+	size_t lineNumber = 0;
+	size_t pos = 0;
+	while (pos < text.size())
+	{
+		++lineNumber;
+		size_t lineEnd = text.find('\n', pos);
+		string line = text.substr(pos, lineEnd == string::npos ? string::npos : lineEnd - pos);
+		pos = lineEnd == string::npos ? text.size() : lineEnd + 1;
+		const size_t comment = line.find('#');
+		if (comment != string::npos)
+			line.erase(comment);
+		line = trimField(line);
+		if (line.empty())
+			continue;
+
+		vector<string> fields;
+		size_t fieldPos = 0;
+		while (true)
+		{
+			const size_t sep = line.find(';', fieldPos);
+			fields.push_back(trimField(line.substr(fieldPos, sep == string::npos ? string::npos : sep - fieldPos)));
+			if (sep == string::npos)
+				break;
+			fieldPos = sep + 1;
+		}
+		if (fields.size() != 3 && fields.size() != 4)
+		{
+			error = path + ":" + toString((uint32)lineNumber) + ": expected 'name;x;y'";
+			_Waypoints.clear();
+			return false;
+		}
+		const string &name = fields[0];
+		if (name.empty() || name.size() > 64)
+		{
+			error = path + ":" + toString((uint32)lineNumber) + ": invalid waypoint name";
+			_Waypoints.clear();
+			return false;
+		}
+		char *endX = NULL;
+		char *endY = NULL;
+		const double x = strtod(fields[1].c_str(), &endX);
+		const double y = strtod(fields[2].c_str(), &endY);
+		if (endX == fields[1].c_str() || *endX != '\0' || endY == fields[2].c_str() || *endY != '\0')
+		{
+			error = path + ":" + toString((uint32)lineNumber) + ": invalid coordinates for '" + name + "'";
+			_Waypoints.clear();
+			return false;
+		}
+		_Waypoints[name] = SWaypoint(x, y);
+	}
+
+	nlinfo("KAI runtime: loaded %u waypoints from '%s'", (uint32)_Waypoints.size(), path.c_str());
+	return true;
+}
+
+void CKaiScriptRuntime::ensureWaypoints()
+{
+	if (_WaypointsLoaded)
+		return;
+	const string path = KaiWaypointsFile.get();
+	if (path.empty())
+	{
+		_WaypointsLoaded = true;
+		return;
+	}
+	string error;
+	if (!loadWaypoints(path, error))
+		nlwarning("KAI runtime: waypoint file rejected: %s", error.c_str());
+}
+
+const CKaiScriptRuntime::SWaypoint *CKaiScriptRuntime::findWaypoint(const string &name) const
+{
+	if (name.empty() || name == "-")
+		return NULL;
+	map<string, SWaypoint>::const_iterator it = _Waypoints.find(name);
+	if (it == _Waypoints.end())
+		return NULL;
+	return &it->second;
+}
+
+void CKaiScriptRuntime::clear()
+{
+	_Bindings.clear();
+	_Waypoints.clear();
+	_WaypointsLoaded = false;
+}
+
+void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres)
+{
+	if (!group)
+		return;
+	CSpawnGroupNpc *spawnGroup = group->getSpawnObj();
+	if (!spawnGroup)
+		return;
+
+	CSmartPtr<CNpcZonePlaceNoPrim> destination = new CNpcZonePlaceNoPrim();
+	destination->setPosAndRadius(AITYPES::vp_auto, CAIPos(CAIVector(spot.X, spot.Y), 0, 0),
+		(uint32)(radiusMetres * 1000.0));
+	spawnGroup->movingProfile().setAIProfile(new CGrpProfileWanderNoPrim(spawnGroup, destination));
+}
+
+bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, uint64 nowTick, bool breakAway)
+{
+	if (!binding.Controller.hasSlot())
+		return false;
+	const KAI_SCHEDULE::SKaiSlotRow *row = binding.Controller.slot().Row;
+	if (!row)
+		return false;
+
+	CGroup *groupBase = instance.findGroup(binding.GroupAlias);
+	CGroupNpc *group = dynamic_cast<CGroupNpc*>(groupBase);
+	if (!group)
+	{
+		nlwarning("KAI runtime: group %u not found in instance %u", binding.GroupAlias, binding.InstanceNumber);
+		return false;
+	}
+	CSpawnGroupNpc *spawnGroup = group->getSpawnObj();
+	if (!spawnGroup)
+	{
+		nlwarning("KAI runtime: group '%s' (%u:%u) has no spawned group", binding.GroupName.c_str(),
+			binding.InstanceNumber, binding.GroupAlias);
+		return false;
+	}
+
+	const string &waypointName = binding.Group.Schedule.waypointName(row->Waypoint);
+	const SWaypoint *waypoint = findWaypoint(waypointName);
+	if (!waypointName.empty() && waypointName != "-" && waypoint == NULL)
+	{
+		nlwarning("KAI runtime: group '%s' routine waypoint '%s' not found in the waypoint table",
+			binding.GroupName.c_str(), waypointName.c_str());
+		return false;
+	}
+
+	const bool sit = (row->Activity == KAI_SCHEDULE::KAI_ACT_EAT || row->Activity == KAI_SCHEDULE::KAI_ACT_SLEEP);
+	binding.PendingSit = sit;
+
+	// stand up before walking or changing activity
+	CAILogicActionSitDownHelper::standUp(group);
+
+	if (waypoint != NULL)
+	{
+		SWaypoint target = *waypoint;
+		if (breakAway)
+		{
+			// a short step away from the post, KAI_ROLES break plan
+			target.X += 3.0;
+			target.Y += 3.0;
+		}
+		const double radius = (row->Activity == KAI_SCHEDULE::KAI_ACT_WANDER) ? 8.0 : 1.0;
+		moveGroupTo(group, target, radius);
+		if (waypointName == binding.Group.Post && !breakAway)
+			binding.BreakAway = false;
+	}
+	else
+	{
+		spawnGroup->movingProfile().setAIProfile(new CGrpProfileIdle(spawnGroup));
+		if (sit)
+		{
+			CAILogicActionSitDownHelper::sitDown(group);
+			binding.PendingSit = false;
+		}
+	}
+
+	return true;
+}
+
+void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instance, uint64 nowTick)
+{
+	if (!binding.Controller.hasSlot())
+	{
+		if (binding.HasApplied)
+		{
+			CGroupNpc *group = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+			if (group)
+			{
+				CSpawnGroupNpc *spawnGroup = group->getSpawnObj();
+				if (spawnGroup)
+					spawnGroup->movingProfile().setAIProfile(new CGrpProfileIdle(spawnGroup));
+				CAILogicActionSitDownHelper::standUp(group);
+			}
+			nlinfo("KAI routine: group '%s' (%u:%u) tick %llu gap (no slot)", binding.GroupName.c_str(),
+				binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick);
+		}
+		binding.HasApplied = false;
+		binding.LastRow = 0;
+		return;
+	}
+
+	const size_t rowIndex = binding.Controller.slot().RowIndex;
+	if (binding.HasApplied && binding.LastRow == rowIndex)
+		return;
+	const KAI_SCHEDULE::SKaiSlotRow *row = binding.Controller.slot().Row;
+	if (!row)
+		return;
+
+	const string &waypointName = binding.Group.Schedule.waypointName(row->Waypoint);
+	const uint32 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+	nlinfo("KAI routine: group '%s' (%u:%u) tick %llu minute %02u:%02u slot %02u:%02u-%02u:%02u activity=%s waypoint=%s%s",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick,
+		minute / 60, minute % 60, row->From / 60, row->From % 60, row->To / 60, row->To % 60,
+		KAI_SCHEDULE::activityName(row->Activity), waypointName.empty() ? "-" : waypointName.c_str(),
+		binding.BreakAway ? " (break)" : "");
+
+	binding.HasApplied = true;
+	binding.LastRow = rowIndex;
+	applyActivity(binding, instance, nowTick, binding.BreakAway);
+}
+
+void CKaiScriptRuntime::refreshBreakPlan(SBinding &binding, uint32 ryzomDay)
+{
+	binding.HasBreakPlan = false;
+	binding.BreakAway = false;
+	if (ryzomDay == binding.BreakDay)
+		return;
+	binding.BreakDay = ryzomDay;
+
+	KAI_ROLES::EKaiRole role;
+	if (!KAI_ROLES::roleFromName(binding.Group.Role, role) || !KAI_ROLES::isAnchoredRole(role))
+		return;
+	if (!binding.Group.HasRoutine)
+		return;
+
+	KAI_ROLES::SRoleRules rules;
+	binding.BreakPlan = KAI_ROLES::planBreak(role, binding.Group.Post, binding.Group.Schedule,
+		binding.GroupAlias, ryzomDay, rules);
+	binding.HasBreakPlan = binding.BreakPlan.Active;
+	if (binding.BreakPlan.Active)
+		nlinfo("KAI routine: group '%s' (%u:%u) day %u rare break %02u:%02u-%02u:%02u",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, ryzomDay,
+			binding.BreakPlan.FromMinute / 60, binding.BreakPlan.FromMinute % 60,
+			binding.BreakPlan.ToMinute / 60, binding.BreakPlan.ToMinute % 60);
+}
+
+void CKaiScriptRuntime::applyBreakWindow(SBinding &binding, CAIInstance &instance, uint64 nowTick)
+{
+	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+	refreshBreakPlan(binding, day);
+	if (!binding.HasBreakPlan)
+		return;
+	const uint32 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+	const bool inBreak = minute >= binding.BreakPlan.FromMinute && minute < binding.BreakPlan.ToMinute;
+	if (inBreak == binding.BreakAway)
+		return;
+	binding.BreakAway = inBreak;
+	nlinfo("KAI routine: group '%s' (%u:%u) rare break %s at %02u:%02u",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
+		inBreak ? "started" : "ended", minute / 60, minute % 60);
+	applyActivity(binding, instance, nowTick, binding.BreakAway);
+}
+
+void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTick)
+{
+	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+	{
+		if (it->second.InstanceNumber != instance.getInstanceNumber())
+			continue;
+		applyBreakWindow(it->second, instance, nowRyzomTick);
+	}
+}
+
+void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAlias, uint16 minuteOfDay)
+{
+	SBinding *binding = NULL;
+	map<SKey, SBinding>::iterator it = _Bindings.find(SKey(instance.getInstanceNumber(), groupAlias));
+	if (it != _Bindings.end())
+		binding = &it->second;
+	if (!binding)
+		return;
+	if (!binding->Controller.schedule())
+		return;
+
+	const uint64 nowTick = currentRyzomTick();
+	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+	KAI_STAT::CKaiStat::routineSlotChecked();
+	binding->Controller.setRyzomDay(day);
+	binding->Controller.onBoundary(KAI_SCHEDULE::normalizeDayMinute(minuteOfDay), dayType, nowTick);
+	applyRoutineSlot(*binding, instance, nowTick);
+}
+
+void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const string &eventName)
+{
+	if (!stateInstance || _Bindings.empty())
+		return;
+	CGroup *group = stateInstance->getGroup();
+	if (!group)
+		return;
+	CAIInstance *instance = group->getAIInstance();
+	if (!instance)
+		return;
+	map<SKey, SBinding>::iterator it = _Bindings.find(SKey(instance->getInstanceNumber(), group->getAlias()));
+	if (it == _Bindings.end())
+		return;
+
+	SBinding &binding = it->second;
+	const bool arrival = (eventName == "destination_reached" || eventName == "destination_reached_first"
+		|| eventName == "destination_reached_all");
+	if (arrival && binding.PendingSit)
+	{
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(group);
+		if (npc)
+			CAILogicActionSitDownHelper::sitDown(npc);
+		binding.PendingSit = false;
+	}
+
+	for (size_t i = 0; i < binding.Group.Handlers.size(); ++i)
+	{
+		const KAI_SCRIPT::SKaiCompiledHandler &handler = binding.Group.Handlers[i];
+		if (handler.Event != eventName || handler.Code.isNull())
+			continue;
+		stateInstance->interpretCode(NULL, handler.Code);
+	}
+}
+
+SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, const string &path)
+{
+	SLoadResult result;
+	ensureWaypoints();
+
+	CGroupNpc *npcGroup = dynamic_cast<CGroupNpc*>(&group);
+	if (!npcGroup)
+	{
+		result.Error = "group '" + group.getName() + "' is not an NPC group";
+		return result;
+	}
+	CStateInstance *stateInstance = npcGroup->getPersistentStateInstance();
+	if (!stateInstance)
+	{
+		result.Error = "group '" + group.getName() + "' has no state instance";
+		return result;
+	}
+
+	string source;
+	string readError;
+	if (!readTextFile(path, source, readError))
+	{
+		result.Error = readError;
+		nlwarning("KAI script: %s", readError.c_str());
+		return result;
+	}
+
+	const KAI_SCRIPT::SKaiCompileResult compiled = KAI_SCRIPT::compileScript(source, path);
+	result.Diagnostics = compiled.Diagnostics;
+	if (!compiled.ok())
+	{
+		for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
+			nlwarning("KAI script: %s", compiled.Diagnostics[i].format().c_str());
+		result.Error = compiled.Diagnostics.empty() ? "compile failed" : compiled.Diagnostics[0].format();
+		return result;
+	}
+
+	KAI_ROLES::EKaiRole role;
+	if (!KAI_ROLES::roleFromName(compiled.Group.Role, role))
+	{
+		result.Error = path + ": unknown role '" + compiled.Group.Role + "'";
+		nlwarning("KAI script: %s", result.Error.c_str());
+		return result;
+	}
+	if (compiled.Group.HasRoutine)
+	{
+		KAI_ROLES::SRoleRules rules;
+		string roleError;
+		if (!KAI_ROLES::validateSchedule(role, compiled.Group.Post, compiled.Group.Schedule, rules, roleError))
+		{
+			result.Error = path + ": " + roleError;
+			nlwarning("KAI script: %s", result.Error.c_str());
+			return result;
+		}
+	}
+
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	const uint32 alias = npcGroup->getAlias();
+	const SKey key(instanceNumber, alias);
+	if (_Bindings.find(key) != _Bindings.end())
+	{
+		instance.kaiScheduleRunner().unregisterNpc(alias);
+		_Bindings.erase(key);
+	}
+
+	SBinding &binding = _Bindings[key];
+	binding.InstanceNumber = instanceNumber;
+	binding.GroupAlias = alias;
+	binding.GroupName = npcGroup->getName();
+	binding.FilePath = path;
+	binding.Group = compiled.Group;
+
+	if (compiled.Group.Alias != npcGroup->getName() && compiled.Group.Alias != toString(alias))
+	{
+		nlwarning("KAI script: group '%s' (%u) script '%s' names group '%s'",
+			npcGroup->getName().c_str(), alias, path.c_str(), compiled.Group.Alias.c_str());
+	}
+
+	const uint64 nowTick = currentRyzomTick();
+	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+	const uint16 jitterMinutes = (uint16)std::min<uint32>((uint32)KAI_SCHEDULE::KAI_MAX_SLOT_JITTER, KaiRoutineJitterMinutes.get());
+	const uint8 antiRepeat = (uint8)std::min<uint32>(100u, KaiRoutineAntiRepeatPercent.get());
+
+	if (compiled.Group.HasRoutine)
+	{
+		instance.kaiScheduleRunner().registerNpc(alias, &binding.Group.Schedule, nowTick, jitterMinutes, 0);
+		binding.Controller.setSchedule(&binding.Group.Schedule, alias);
+		binding.Controller.setSlotJitter(jitterMinutes);
+		binding.Controller.setAntiRepeatPercent(antiRepeat);
+		binding.Controller.deriveFromTick(nowTick, dayType);
+	}
+
+	nlinfo("KAI script: group '%s' (%u:%u) loaded from '%s' role=%s routineRows=%u handlers=%u jitter=%u antiRepeat=%u",
+		binding.GroupName.c_str(), instanceNumber, alias, path.c_str(), compiled.Group.Role.c_str(),
+		(uint32)compiled.Group.Schedule.Rows.size(), (uint32)compiled.Group.Handlers.size(),
+		(uint32)jitterMinutes, (uint32)antiRepeat);
+
+	if (compiled.Group.HasRoutine)
+	{
+		applyRoutineSlot(binding, instance, nowTick);
+		refreshBreakPlan(binding, day);
+	}
+
+	// the group may have spawned before the script was loaded: run the
+	// spawn handler now.
+	dispatchStateEvent(stateInstance, "start_of_state");
+
+	result.Ok = true;
+	return result;
+}
+
+} // namespace KAI_RUNTIME
+
+// ---------------------------------------------------------------------------
+// Commands used by the KAI service config.
+// ---------------------------------------------------------------------------
+
+NLMISC_COMMAND(kaiWaypointsFile, "load the KAI routine waypoint table", "<file>")
+{
+	if (args.size() != 1)
+		return false;
+	string error;
+	if (!KAI_RUNTIME::CKaiScriptRuntime::instance().loadWaypoints(args[0], error))
+	{
+		log.displayNL("kaiWaypointsFile failed: %s", error.c_str());
+		return false;
+	}
+	return true;
+}
+
+NLMISC_COMMAND(kaiLoadScript, "bind a KAI .kai script to a group", "<aiInstanceNumber> <groupName> <file>")
+{
+	if (args.size() != 3)
+		return false;
+	const uint32 instanceNumber = (uint32)atoi(args[0].c_str());
+	CAIInstance *instance = CAIS::instance().getAIInstance(instanceNumber);
+	if (!instance)
+	{
+		log.displayNL("kaiLoadScript: no AI instance %u", instanceNumber);
+		return false;
+	}
+
+	CGroup *group = NULL;
+	vector<CGroup*> groups;
+	instance->findGroup(groups, args[1]);
+	if (groups.size() == 1)
+		group = groups.front();
+	else if (groups.empty())
+	{
+		const uint32 alias = (uint32)atoi(args[1].c_str());
+		if (alias != 0)
+			group = instance->findGroup(alias);
+	}
+	if (!group)
+	{
+		log.displayNL("kaiLoadScript: group '%s' not found in instance %u (%u matches)",
+			args[1].c_str(), instanceNumber, (uint32)groups.size());
+		return false;
+	}
+
+	const KAI_RUNTIME::SLoadResult result = KAI_RUNTIME::CKaiScriptRuntime::instance().bindScript(*instance, *group, args[2]);
+	if (!result.Ok)
+	{
+		log.displayNL("kaiLoadScript: '%s' rejected: %s", args[2].c_str(), result.Error.c_str());
+		return false;
+	}
+	log.displayNL("kaiLoadScript: '%s' bound to group '%s'", args[2].c_str(), group->getName().c_str());
+	return true;
+}

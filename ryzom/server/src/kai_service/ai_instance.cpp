@@ -33,6 +33,7 @@
 #include "commands.h"
 #include "messages.h"
 #include "kai_stat.h"
+#include "kai_script_runtime.h"
 
 using namespace std;
 using namespace NLMISC;
@@ -443,8 +444,10 @@ void CAIInstance::onKaiScheduleTransition(uint32 alias, uint16 minuteOfDay)
 	CGroup *grp = findGroup(alias);
 	if (grp == NULL)
 		return;
-	// A slot boundary came: trigger the new slot's user event. The schedule
-	// itself is derived from the clock, no routine state is stored.
+	// A slot boundary came: apply the new slot (movement/activity) and then
+	// trigger the new slot's user event. The schedule itself is derived
+	// from the clock, no routine state is stored.
+	KAI_RUNTIME::CKaiScriptRuntime::instance().onScheduleBoundary(*this, alias, minuteOfDay);
 	grp->setEvent(KAI_SCHEDULE::KAI_USER_EVENT_SLOT);
 }
 
@@ -465,6 +468,8 @@ void CAIInstance::update()
 		// Ambient chatter (NPC-53): at most one line or emote per fire,
 		// every 30..120 s, from the pool of the NPC's current routine slot.
 		_KaiAmbient.update(*this, nowRyzomTick);
+		// Anchored role rare break windows (kai_script_runtime.cpp).
+		KAI_RUNTIME::CKaiScriptRuntime::instance().updateInstance(*this, nowRyzomTick);
 	}
 
 	// The scripts of the scenario of a Ring session have a number of operations from one update of
