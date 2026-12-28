@@ -28,7 +28,6 @@
 
 extern NLMISC::CVariable<bool>	LogAcceptablePos;
 extern NLMISC::CVariable<bool>	LogGroupCreationFailure;
-extern NLMISC::CVariable<bool>	LogOutpostDebug;
 
 //////////////////////////////////////////////////////////////////////////////
 // CPopulationRecord                                                        //
@@ -251,26 +250,26 @@ CAIRefPlaceXYRFauna::CAIRefPlaceXYRFauna(CPlaceOwner*	owner, CAIPlace const* zon
 }
 
 //////////////////////////////////////////////////////////////////////////////
-// CRebuildContinentAndOutPost                                              //
+// CRebuildContinent                                              //
 //////////////////////////////////////////////////////////////////////////////
 
 inline
-CRebuildContinentAndOutPost::CRebuildContinentAndOutPost(CContinent* continent)
+CRebuildContinent::CRebuildContinent(CContinent* continent)
 : _Continent(continent)
 {
 }
 
 inline
-bool CRebuildContinentAndOutPost::absorb(CLazyProcess const& lazyProcess) const
+bool CRebuildContinent::absorb(CLazyProcess const& lazyProcess) const
 {
-	CRebuildContinentAndOutPost const* other = dynamic_cast<CRebuildContinentAndOutPost const*>(&lazyProcess);
+	CRebuildContinent const* other = dynamic_cast<CRebuildContinent const*>(&lazyProcess);
 	if (!other)
 		return false;
 	return *other==*this;
 }
 
 inline
-bool CRebuildContinentAndOutPost::operator==(CRebuildContinentAndOutPost const& other) const
+bool CRebuildContinent::operator==(CRebuildContinent const& other) const
 {
 	return other._Continent==_Continent;
 }
@@ -925,8 +924,6 @@ std::string CGroupDesc<FamilyT>::getIndexString() const
 // ContextGroupDesc actions                                                 //
 //////////////////////////////////////////////////////////////////////////////
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_SHEE,FamilyT)
 {
 	CGroupDesc<FamilyT>* groupDesc = static_cast<CGroupDesc<FamilyT>*>(CWorkPtr::groupDesc());
@@ -946,8 +943,6 @@ DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_SHEE,FamilyT)
 	}
 }
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_LVLD,FamilyT)
 {
 	CGroupDesc<FamilyT>* groupDesc = static_cast<CGroupDesc<FamilyT>*>(CWorkPtr::groupDesc());
@@ -962,8 +957,6 @@ DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_LVLD,FamilyT)
 	groupDesc->setLevelDelta(levelDelta);
 }
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_SEAS,FamilyT)
 {
 	CGroupDesc<FamilyT>* groupDesc = static_cast<CGroupDesc<FamilyT>*>(CWorkPtr::groupDesc());
@@ -978,8 +971,6 @@ DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_SEAS,FamilyT)
 	groupDesc->setSeasonFlags(seasons);
 }
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_ACT,FamilyT)
 {
 	CGroupDesc<FamilyT>* groupDesc = static_cast<CGroupDesc<FamilyT>*>(CWorkPtr::groupDesc());
@@ -993,8 +984,6 @@ DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_ACT,FamilyT)
 	groupDesc->setSpawnType((AITYPES::TSpawnType)spawnType);
 }
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_APRM,FamilyT)
 {
 	CGroupDesc<FamilyT>* groupDesc = static_cast<CGroupDesc<FamilyT>*>(CWorkPtr::groupDesc());
@@ -1009,8 +998,6 @@ DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_APRM,FamilyT)
 	}
 }
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_NRG,FamilyT)
 {
 	CGroupDesc<FamilyT>* groupDesc = static_cast<CGroupDesc<FamilyT>*>(CWorkPtr::groupDesc());
@@ -1025,8 +1012,6 @@ DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_NRG,FamilyT)
 	groupDesc->setWeightLevels(weight);
 }
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_EQUI,FamilyT)
 {
 	CGroupDesc<FamilyT>* groupDesc = static_cast<CGroupDesc<FamilyT>*>(CWorkPtr::groupDesc());
@@ -1043,8 +1028,6 @@ DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_EQUI,FamilyT)
 	}
 }
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_GPRM,FamilyT)
 {
 	CGroupDesc<FamilyT>* groupDesc = static_cast<CGroupDesc<FamilyT>*>(CWorkPtr::groupDesc());
@@ -1059,7 +1042,6 @@ DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_GPRM,FamilyT)
 		param = NLMISC::toLowerAscii(param);
 		
 		if	(	param == "contact camp"
-			||	param == "contact outpost"
 			||	param == "contact city"
 			||	param == "boss"	)
 			groupDesc->properties().addProperty(param);
@@ -1068,8 +1050,6 @@ DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_GPRM,FamilyT)
 	}
 }
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,BOTTMPL,FamilyT)
 {
 	CGroupDesc<FamilyT>* groupDesc = static_cast<CGroupDesc<FamilyT>*>(CWorkPtr::groupDesc());
@@ -1096,8 +1076,6 @@ DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,BOTTMPL,FamilyT)
 	CContextStack::setContext(CAISActionEnums::ContextBotDesc);
 }
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextBotDesc,BT_EQUI,FamilyT)
 {
 	CBotDesc<FamilyT>* botDesc = static_cast<CBotDesc<FamilyT>*>(CWorkPtr::botDesc());
@@ -1112,8 +1090,6 @@ DEFINE_ACTION_TEMPLATE1(ContextBotDesc,BT_EQUI,FamilyT)
 	}
 }
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextBotDesc,BT_LVLD,FamilyT)
 {
 	CBotDesc<FamilyT>* botDesc = static_cast<CBotDesc<FamilyT>*>(CWorkPtr::botDesc());
@@ -1129,8 +1105,6 @@ DEFINE_ACTION_TEMPLATE1(ContextBotDesc,BT_LVLD,FamilyT)
 }
 
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_GNRJ,FamilyT)
 {
 	CGroupDesc<FamilyT>* groupDesc = static_cast<CGroupDesc<FamilyT>*>(CWorkPtr::groupDesc());
@@ -1143,8 +1117,6 @@ DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_GNRJ,FamilyT)
 		return;
 }
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,POPVER,FamilyT)
 {
 	// add a population version for a group
@@ -1191,8 +1163,6 @@ DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,POPVER,FamilyT)
 
 }
 
-/// :KLUDGE: This code is copied in ai_outpost_actions.h. Update both if you
-/// make a modification.
 // scales bot energy .. to match with group's one.
 DEFINE_ACTION_TEMPLATE1(ContextGroupDesc,GT_END,FamilyT)
 {

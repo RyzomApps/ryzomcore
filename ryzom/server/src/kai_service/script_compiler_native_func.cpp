@@ -215,9 +215,6 @@ removeProfileParameter_s_
 	
 ignoreOffensiveActions_f_
 	
-getOutpostStateName__s
-isOutpostTribeOwner__f
-isOutpostGuildOwner__f
 	
 dataGetVar_s_s
 dataGetVar_s_f

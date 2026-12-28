@@ -853,35 +853,6 @@ private:
 };
 
 //////////////////////////////////////////////////////////////////////////////
-// CGrpProfileSquad                                                         //
-// The Manager Parent of the Manager of this Grp class is COutpost          //
-//////////////////////////////////////////////////////////////////////////////
-
-class CGrpProfileSquad
-: public CGrpProfileFaction
-{
-public:
-	CGrpProfileSquad(CProfileOwner* owner);
-	virtual ~CGrpProfileSquad() NL_OVERRIDE;
-
-	/// @name IAIProfile implementation
-	//@{
-	virtual void beginProfile() NL_OVERRIDE;
-	virtual	AITYPES::TProfiles getAIProfileType() const NL_OVERRIDE { return AITYPES::ACTIVITY_SQUAD; }
-	virtual std::string getOneLineInfoString() const NL_OVERRIDE;
-	//@}
-
-	virtual void aggroEntity(CAIEntityPhysical const* entity) NL_OVERRIDE;
-
-	NLMISC::CSmartPtr<CAIPlace const> buildFirstHitPlace(TDataSetRow const& aggroBot);
-
-protected:
-
-	/// Return the outpost to which the squad belongs, or NULL if not found
-	COutpost* getDefendedOutpost() { return dynamic_cast<COutpost*>(_Grp->getPersistent().getOwner()->getOwner()); }
-};
-
-//////////////////////////////////////////////////////////////////////////////
 // CGrpProfileFight                                                    //
 //////////////////////////////////////////////////////////////////////////////
 
@@ -965,9 +936,6 @@ typedef CAIGenericProfileFactory<CGrpProfileGuardEscorted> CGrpProfileGuardEscor
 
 // CGrpProfileFactionFactory
 typedef CAIGenericProfileFactory<CGrpProfileFaction> CGrpProfileFactionFactory;
-
-// CGrpProfileSquadFactory
-typedef CAIGenericProfileFactory<CGrpProfileSquad> CGrpProfileSquadFactory;
 
 // CGrpProfileStandOnVerticesFactory
 typedef CAIGenericProfileFactory<CGrpProfileStandOnVertices> CGrpProfileStandOnVerticesFactory;

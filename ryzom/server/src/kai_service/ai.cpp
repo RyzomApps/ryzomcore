@@ -40,7 +40,6 @@
 #include "ais_user_models.h"
 #include "continent.h"
 #include "client_message.h"
-#include "ai_outpost.h"
 // Georges
 #include "nel/georges/u_form_loader.h"
 #include "nel/georges/u_form_elm.h"

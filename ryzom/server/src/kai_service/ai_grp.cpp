@@ -441,13 +441,6 @@ std::vector<std::string> CSpawnGroup::getMultiLineInfoString() const
 	return container;
 }
 
-NLMISC::CSmartPtr<CAIPlace const> CSpawnGroup::buildFirstHitPlace(TDataSetRow const& aggroBot) const
-{
-	if (_ActivityProfile.getAIProfileType()==AITYPES::ACTIVITY_SQUAD)
-		return static_cast<CGrpProfileSquad*>(_ActivityProfile.getAIProfile())->buildFirstHitPlace(aggroBot);
-	return NULL;
-}
-
 void CSpawnGroup::addAggroFor(TDataSetRow const& bot, float aggro, bool forceReturnAggro, NLMISC::CSmartPtr<CAIPlace const> place)
 {
 	CGroup& grp = getPersistent();

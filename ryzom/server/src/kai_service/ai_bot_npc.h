@@ -312,8 +312,6 @@ public:
 		return _Sheet!=NULL && _Sheet->isValid();
 	}
 	
-	void setOutpostSide(OUTPOSTENUMS::TPVPSide side) { _OutpostSide = side; }
-	
 	virtual bool getFaunaBotUseBotName() const NL_OVERRIDE;
 	
 protected:
@@ -367,8 +365,6 @@ protected:
 	// static chat parameters --------------------
 	NLMISC::CSmartPtr<CNpcChatProfileImp> _ChatProfile;
 	
-	// Outpost side
-	OUTPOSTENUMS::TPVPSide _OutpostSide;
 
 	// Max range a PC can hit this bot
 	float _MaxHitRangeForPC;

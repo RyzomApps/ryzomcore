@@ -50,9 +50,6 @@ AIS hierarchy:
 
 CAIS
 +- CAIInstance
-   +- COutpostSquadFamily
-   |  \- CGroupDesc<COutpostSquadFamily>
-   |     \- CBotDesc<COutpostSquadFamily>
    +- CContinent
    |  +- CRegion
    |  |  +- CCellZone
@@ -70,11 +67,6 @@ CAIS
    |  |     \- CMgrFauna : CManager
    |  |        \- CGroup
    |  |           \- CBot
-   |  \- COutpost
-   |     +- COutpostSpawnZone
-   |     \- COutpostManager : CManager
-   |        \- CGroup
-   |           \- CBot
    \- CManager
       \- CGroup
          \- CBot
@@ -166,24 +158,6 @@ void buildFamilyBehaviorList(TContainer& container)
 }
 
 template <class TContainer>
-void buildOutpostList(TContainer& container)
-{
-	std::deque<CContinent*> continents;
-	buildContinentList(continents);
-	FOREACH(itContinent, std::deque<CContinent*>, continents)
-	{
-		CContinent* continent = *itContinent;
-		if (continent == NULL)
-			continue;
-		FOREACH(itOutpost, CCont<COutpost>, continent->outposts())
-		{
-			COutpost* outpost = *itOutpost;
-			container.push_back(outpost);
-		}
-	}
-}
-
-template <class TContainer>
 void buildManagerList(TContainer& container)
 {
 	std::deque<CFamilyBehavior*> familyBehaviors;
@@ -206,19 +180,6 @@ void buildManagerList(TContainer& container)
 		FOREACH(itManager, CCont<CManager>, aiinstance->managers())
 		{
 			CManager* manager = *itManager;
-			container.push_back(manager);
-		}
-	}
-	std::deque<COutpost*> outposts;
-	buildOutpostList(outposts);
-	FOREACH(itOutpost, std::deque<COutpost*>, outposts)
-	{
-		COutpost* outpost = *itOutpost;
-		if (outpost == NULL)
-			continue;
-		FOREACH(itManager, CCont<COutpostManager>, outpost->managers())
-		{
-			CManager* manager = static_cast<CManager*>(*itManager);
 			container.push_back(manager);
 		}
 	}

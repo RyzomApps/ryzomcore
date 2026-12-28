@@ -68,7 +68,7 @@ public:
 	virtual bool calcRandomPos(CAIPos& pos) const NL_OVERRIDE;
 	//@}
 	
-	/// name, when given, names the place in the shape's warnings where it has no alias of its own (an outpost's)
+	/// name, when given, names the place in the shape's warnings where it has no alias of its own
 	bool setPatat(AITYPES::TVerticalPos verticalPos, std::vector<CAIVector> const& points, std::string const& name = std::string());
 
 private:
@@ -76,71 +76,6 @@ private:
 	CAIPos	_MidPos;
 	
 	CShape	_Shape;
-};
-
-//////////////////////////////////////////////////////////////////////////////
-// CAIPlaceShape                                                            //
-//////////////////////////////////////////////////////////////////////////////
-
-///	This class implements places defined by an outpost (it takes into account delays)
-class CAIPlaceOutpost
-: public CAIPlaceShape
-{
-public:
-	CAIPlaceOutpost(CPlaceOwner* owner, CAIAliasDescriptionNode* aliasDescription = NULL);
-	
-	/// @name CAIPlace implementation
-	//@{
-	virtual bool atPlace(CAIEntityPhysical const* entity) const NL_OVERRIDE;
-	//@}
-
-	void setOutpostAlias(uint32 outpostAlias);
-	
-private:
-	uint32	_OutpostAlias;
-};
-
-//////////////////////////////////////////////////////////////////////////////
-// CAIPlaceIntersect                                                        //
-//////////////////////////////////////////////////////////////////////////////
-
-// :KLUDGE: Intersection is not respected for some methods (and anyway a NULL
-// intersection is theorically possible, although empty place is not allowed
-// by CAIPlace interface specification.
-class CAIPlaceIntersect
-: public CAIPlace
-, public CPlaceRandomPos
-{
-public:
-	CAIPlaceIntersect(CPlaceOwner* owner, CAIAliasDescriptionNode* aliasDescription = NULL);
-	
-	/// @name CAIPlace implementation
-	//@{
-	virtual bool atPlace(CAIVector const& pos) const NL_OVERRIDE;
-	virtual bool atPlace(const CAIVectorMirror &pos) const NL_OVERRIDE;
-	virtual bool atPlace(CAIEntityPhysical const* entity) const NL_OVERRIDE;
-	virtual CAIPos const& midPos() const NL_OVERRIDE;
-	virtual RYAI_MAP_CRUNCH::CWorldPosition const& worldValidPos() const NL_OVERRIDE;
-	virtual float getRadius() const NL_OVERRIDE;
-	virtual void display(CStringWriter& stringWriter) const NL_OVERRIDE { }
-	virtual AITYPES::TVerticalPos getVerticalPos() const NL_OVERRIDE;
-	virtual void getRandomPos(RYAI_MAP_CRUNCH::CWorldPosition& pos) const NL_OVERRIDE;
-	//@}
-	
-	/// @name CPlaceRandomPos implementation
-	//@{
-	virtual bool calcRandomPos(CAIPos& pos) const NL_OVERRIDE;
-	//@}
-	
-	void setPlace1(NLMISC::CSmartPtr<CAIPlace const> const& place);
-	void setPlace2(NLMISC::CSmartPtr<CAIPlace const> const& place);
-	
-private:
-	NLMISC::CSmartPtr<CAIPlace const>	_Place1;
-	NLMISC::CSmartPtr<CAIPlace const>	_Place2;
-	// :TODO: Make _DummyMidPos and _DummyValidPos static as soon as there's a cpp file for this class.
-	/*static */CAIPos	_DummyMidPos;
-	/*static */RYAI_MAP_CRUNCH::CWorldPosition	_DummyValidPos;
 };
 
 #endif

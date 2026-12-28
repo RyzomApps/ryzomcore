@@ -106,7 +106,7 @@ DEFINE_ACTION(ContextGlobal,DYN_END)	//	ContextContinent
 
 //	dumpContinentImp(0, continent->ContinentName, *NLMISC::DebugLog);
 
-	continent->pushLazyProcess(new CRebuildContinentAndOutPost(continent));
+	continent->pushLazyProcess(new CRebuildContinent(continent));
 }
 
 DEFINE_ACTION(ContextContinent,DYNREG)

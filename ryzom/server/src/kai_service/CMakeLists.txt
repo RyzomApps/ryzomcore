@@ -1,24 +1,9 @@
 FILE(GLOB SRC *.cpp *.h)
 
+# Local copy of the shared aissheets header (Ryzom::aissheets), not a target
+# source.
 LIST(REMOVE_ITEM SRC
-        ${CMAKE_CURRENT_SOURCE_DIR}/ai_entity_id.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/ai_entity_id.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/ai_entity_id_inline.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/ai_world_map.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/ai_world_map.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/combat_move.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/combat_move.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/gpms_interface.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/gpms_interface.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/ios_interface.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/ios_interface.h)
-
-# Part of the ais sheets library (Ryzom::aissheets), compiled once and shared
-# with sheets_packer_shard.
-LIST(REMOVE_ITEM SRC
-        ${CMAKE_CURRENT_SOURCE_DIR}/sheets.cpp
-        ${CMAKE_CURRENT_SOURCE_DIR}/sheets.h
-        ${CMAKE_CURRENT_SOURCE_DIR}/commands_mlf.cpp)
+        ${CMAKE_CURRENT_SOURCE_DIR}/sheets.h)
 
 # Standalone performance harness (NPC-56), built as its own target below.
 LIST(REMOVE_ITEM SRC

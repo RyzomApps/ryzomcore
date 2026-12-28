@@ -650,15 +650,6 @@ bool CBotNpc::finalizeSpawnNpc()
 	_MealOutfitActive = false;
 	_MealPropSheet = NLMISC::CSheetId::Unknown;
 
-	// For squads, setup specific mirror properties
-	COutpost* ownerOutpost = dynamic_cast<COutpost*>(getOwner()->getOwner()->getOwner());
-	if (ownerOutpost)
-	{
-		// Propagate the alliance id and outpost alias to the instanciated bot
-		// Currently, all squads are assumed to be defender of the outpost (not attacker)
-		getSpawn()->setOutpostAlias(ownerOutpost->getAlias());
-		getSpawn()->setOutpostSide(_OutpostSide);
-	}
 	
 	CMirrors::initSheetServer(getSpawn()->dataSetRow(), getSheet()->SheetId());
 	

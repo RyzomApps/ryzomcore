@@ -26,7 +26,6 @@
 
 using namespace MULTI_LINE_FORMATER;
 
-extern NLLIGO::CLigoConfig LigoConfig;
 extern NLMISC::CRefPtr<CAIEntityPhysical> TempSpeaker;
 
 //////////////////////////////////////////////////////////////////////////////
@@ -186,10 +185,6 @@ std::vector<std::string> CSpawnBot::getMultiLineInfoString() const
 		container.back() += NLMISC::toString(" stuned");
 	if (isFeared())
 		container.back() += NLMISC::toString(" feared");
-	pushEntry(container, "outpost: ");
-	container.back() += " alias=" + LigoConfig.aliasToString(outpostAlias());
-	container.back() += " side=";
-	container.back() += outpostSide()?"attacker":"defender";
 	pushEntry(container, "haveAggro=" + NLMISC::toString(haveAggro()));
 	container.back() += " isReturning=" + NLMISC::toString(isReturning());
 	pushFooter(container);
@@ -200,18 +195,10 @@ std::vector<std::string> CSpawnBot::getMultiLineInfoString() const
 
 NLMISC::CSmartPtr<CAIPlace const> CSpawnBot::buildFirstHitPlace(TDataSetRow const& aggroBot) const
 {
-	NLMISC::CSmartPtr<CAIPlace const> thisPlace, groupPlace;
+	NLMISC::CSmartPtr<CAIPlace const> thisPlace;
 	{
 		NLMISC::CSmartPtr<CAIPlaceFastXYR> place = NLMISC::CSmartPtr<CAIPlaceFastXYR>(new CAIPlaceFastXYR(NULL));
 		place->setPosAndRadius(AITYPES::vp_auto, pos(), (uint32)(getD1Radius()*1000.f));
-		thisPlace = place;
-	}
-	groupPlace = getPersistent().getOwner()->getSpawnObj()->buildFirstHitPlace(aggroBot);
-	if (groupPlace)
-	{
-		NLMISC::CSmartPtr<CAIPlaceIntersect> place = NLMISC::CSmartPtr<CAIPlaceIntersect>(new CAIPlaceIntersect(NULL));
-		place->setPlace1(thisPlace);
-		place->setPlace2(groupPlace);
 		thisPlace = place;
 	}
 	return thisPlace;

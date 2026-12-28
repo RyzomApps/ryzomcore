@@ -47,7 +47,6 @@ CAIInstance::CAIInstance(CAIS* owner)
 	_PetManager = static_cast<CMgrPet*>(newMgr(AITYPES::MgrTypePet, 0, "Pet Manager", "MapName: Pet Manager", ""));
 	_EventNpcManager = static_cast<CMgrNpc*>(newMgr(AITYPES::MgrTypeNpc, 0, "Event NPCs Manager", "MapName: Event NPCs Manager", ""));
 	_EasterEggManager = static_cast<CMgrNpc*>(newMgr(AITYPES::MgrTypeNpc, 0, "Easter Eggs Manager", "MapName: Easter Eggs Manager", ""));
-	_SquadFamily = new COutpostSquadFamily(this, 0, "Squads");
 }
 
 CAIInstance::~CAIInstance()
@@ -65,9 +64,6 @@ CAIInstance::~CAIInstance()
 	// check if ref pointers were notified of the destruction
 	nlassert(_EasterEggGroup == NULL);
 	nlassert(_EasterEggManager == NULL);
-
-	_SquadFamily = NULL;
-	_SquadVariantNameToGroupDesc.clear();
 
 	// delete continents
 	_Continents.clear();

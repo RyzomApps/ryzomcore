@@ -252,9 +252,6 @@ public:
 	TYPE_VISION_COUNTER		currentVisionCounter()	const { return _VisionCounter(); }
 	bool					havePlayersAround()		const;
 	
-	/// Return the alias of the outpost where the bot is, or 0 if outside of an outpost
-	TAIAlias				outpostAlias()			const { return _InOutpostAlias.getValue(); }
-	uint8					outpostSide()			const { return _InOutpostSide.getValue(); }
 
 	uint32					getInstanceNumber()		const { return _instanceNumber(); };
 	MBEHAV::EMode			getMode()				const { return (MBEHAV::EMode)_mode().Mode; }
@@ -351,8 +348,6 @@ private:
 	CMirrorPropValueRO<TYPE_CURRENT_HIT_POINTS>	_CurrentHitPoint;
 	CMirrorPropValueRO<TYPE_MAX_HIT_POINTS>		_MaxHitPoint;
 	CMirrorPropValueRO<TYPE_VISION_COUNTER>		_VisionCounter;
-	CMirrorPropValue<TYPE_IN_OUTPOST_ZONE_ALIAS> _InOutpostAlias;
-	CMirrorPropValue<TYPE_IN_OUTPOST_ZONE_SIDE> _InOutpostSide;
 
 	/// flags used by AI service to know the state of the entity
 	CMirrorPropValue<uint16>	_ActionFlags;
@@ -394,10 +389,6 @@ public:
 	void setInstanceNumber(uint32 instanceNumber) { _instanceNumber = instanceNumber; };
 	void setBehaviour(MBEHAV::EBehaviour b) { CMirrors::setBehaviour(dataSetRow(), b); }
 	
-	/// The AIS may set only the alias of the outpost where a bot is, or a character the EGS sets is
-	void setOutpostAlias(TAIAlias alias) { _InOutpostAlias = alias; }
-	/// 
-	void setOutpostSide(OUTPOSTENUMS::TPVPSide side) { _InOutpostSide = (side==OUTPOSTENUMS::OutpostAttacker); }
 	//@}
 	
 	/// @name Targeting overrides

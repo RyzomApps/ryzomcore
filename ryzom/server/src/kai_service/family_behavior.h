@@ -199,17 +199,6 @@ class CFamilyBehavior
 		_EffectiveLevel=effectiveLevel;
 	}
 
-	/// Fill a vector of outpost id name assigned to tribe
-	void	fillOutpostNames(std::vector<NLMISC::TStringId> outpostNames);
-	/// Add an outpost for the tribe (nb : the family must be a tribe)
-	void	outpostAdd(NLMISC::TStringId outpostName);
-	/// Remove an from the tribe
-	void	outpostRemove(NLMISC::TStringId outpostName);
-
-	void	outpostEvent(NLMISC::TStringId outpostName, ZCSTATE::TZcState	state);
-
-	void	spawnBoss(NLMISC::TStringId outpostName);
-
 	uint32	energyScale	(uint32 levelIndex=std::numeric_limits<uint32>::max())	const;
 
 	void	setModifier	(const	float	&value, const	uint32	&index)

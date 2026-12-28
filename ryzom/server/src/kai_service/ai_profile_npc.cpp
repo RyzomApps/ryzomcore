@@ -1127,7 +1127,7 @@ void CGrpProfileGuard::updateProfile(uint ticksSinceLastUpdate)
 			sint32 const fame = ep->getFameIndexed(factionIndex);
 			
 			// if player is kos attack him (only if bot is attackable by player)
-			if	((_Grp->getPersistent().getPlayerAttackable() || (factionIndex!=CStaticFames::INVALID_FACTION_INDEX && _Grp->getPersistent().isFactionAttackable(CStaticFames::getInstance().getFactionName(factionIndex), fame))) && ((factionIndex!=CStaticFames::INVALID_FACTION_INDEX && fame<fameForGuardAttack) || OUTPOSTHELPERS::isAttackingFaction(factionIndex, ep)))
+			if	((_Grp->getPersistent().getPlayerAttackable() || (factionIndex!=CStaticFames::INVALID_FACTION_INDEX && _Grp->getPersistent().isFactionAttackable(CStaticFames::getInstance().getFactionName(factionIndex), fame))) && (factionIndex!=CStaticFames::INVALID_FACTION_INDEX && fame<fameForGuardAttack))
 			{
 				// the guard attack the player !
 				_Grp->setAggroMinimumFor(ep->dataSetRow(), 1.f, false);
@@ -1161,7 +1161,7 @@ void CGrpProfileGuard::updateProfile(uint ticksSinceLastUpdate)
 					}
 				default:
 					// guard defend only player with a not too bad fame
-					if (fame >= FameForGuardHelp && !OUTPOSTHELPERS::isAttackingFaction(factionIndex, ep))
+					if (fame >= FameForGuardHelp)
 						_Grp->setAggroMinimumFor(phys->dataSetRow(), 1.f, false);
 					break;
 				}
@@ -1302,7 +1302,7 @@ void CGrpProfileTribu::updateProfile(uint ticksSinceLastUpdate)
 			sint32 const fame = ep->getFameIndexed(factionIndex);
 			
 			//	check if player is attacked.
-			if	(fame<-10000 || OUTPOSTHELPERS::isAttackingFaction(factionIndex, ep))
+			if	(fame<-10000)
 			{
 				_Grp->setAggroMinimumFor(ep->dataSetRow(), 1.f, false);
 			}
@@ -3649,66 +3649,6 @@ std::string CGrpProfileGuardEscorted::getOneLineInfoString() const
 }
 
 //////////////////////////////////////////////////////////////////////////////
-// CGrpProfileSquad                                                         //
-//////////////////////////////////////////////////////////////////////////////
-
-CGrpProfileSquad::CGrpProfileSquad(CProfileOwner* const owner)
-: CGrpProfileFaction(owner)
-{
-	PROFILE_LOG("group", "squad", "ctor", "");
-}
-
-CGrpProfileSquad::~CGrpProfileSquad()
-{
-	PROFILE_LOG("group", "squad", "dtor", "");
-}
-
-void CGrpProfileSquad::beginProfile()
-{
-	PROFILE_LOG("group", "squad", "begin", "");
-	CGrpProfileFaction::beginProfile();
-	CGroupNpc& thisGrpNpc = _Grp->getPersistent();	
-
-	// Set aggro parameters
-	thisGrpNpc._AggroRange = 25;
-	thisGrpNpc._UpdateNbTicks = 10;
-}
-
-string CGrpProfileSquad::getOneLineInfoString()	const
-{
-	return "squad profile";
-}
-
-void CGrpProfileSquad::aggroEntity(CAIEntityPhysical const* entity)
-{
-//	COutpost* outpost = getDefendedOutpost();
-//	if (!outpost || outpost->getShape()->atPlace(CAIVector(entity->pos())))
-		_Grp->setAggroMinimumFor(entity->dataSetRow(), 0.5f, false);
-}
-
-NLMISC::CSmartPtr<CAIPlace const> CGrpProfileSquad::buildFirstHitPlace(TDataSetRow const& aggroBot)
-{
-	COutpost* outpost = getDefendedOutpost();
-	if (outpost)
-		return &*(outpost->getShape());
-	else
-		return NULL;
-}
-/*
-void CGrpProfileSquad::aggroEntity(CAIEntityPhysical const* entity)
-{
-	COutpost* outpost = getDefendedOutpost();
-	if (outpost)
-	{
-		// Check that the (player) entity is in the outpost zone (according to the rules of the EGS with timers)
-		CMirrorPropValueRO<TYPE_IN_OUTPOST_ZONE_ALIAS> entityInOutpostAlias(TheDataset, entity->dataSetRow(), DSPropertyIN_OUTPOST_ZONE_ALIAS);
-		if (entityInOutpostAlias != outpost->getAlias())
-			return;
-	}
-	_Grp->setBotAggroMinimum(entity->dataSetRow(), -0.5f);
-}
-*/
-//////////////////////////////////////////////////////////////////////////////
 // CGrpProfileFaction                                                       //
 //////////////////////////////////////////////////////////////////////////////
 
@@ -3841,12 +3781,6 @@ bool CGrpProfileFaction::entityHavePartOfFactions(CAIEntityPhysical const* entit
 				//	nldebug("Entity has faction Player");
 				return true;
 			}
-			// Test if the entity is involved in an outpost war
-			if (entity->outpostAlias()!=0)
-			{
-				if (factions.have(NLMISC::toString("outpost:%s:%s", LigoConfig.aliasToString(entity->outpostAlias()).c_str(), entity->outpostSide()?"attacker":"defender")))
-					return true;
-			}
 			// Test entity fame value
 			std::set<TStringId> factionsSet = factions.properties();
 			std::set<TStringId>::const_iterator it, end = factionsSet.end();
@@ -3972,7 +3906,7 @@ void CGrpProfileFaction::checkTargetsAround()
 	// We don't assist or attack players if our friends/ennemies are not in factions
 	bool const assistPlayers = (thisFriendFactions.containsPartOfStrictFilter("Famous*") || thisFriendFactions.have(AITYPES::CPropertyId("Player")));
 	bool const assistBots    = !thisFriendFactions.empty() && !bNoAssist;
-	bool const attackPlayers = (!thisEnnemyFactions.extraSetEmpty()) || thisEnnemyFactions.containsPartOfStrictFilter("Famous*") || thisEnnemyFactions.have(AITYPES::CPropertyId("Player")) || thisEnnemyFactions.containsPartOfStrictFilter("outpost:*");
+	bool const attackPlayers = (!thisEnnemyFactions.extraSetEmpty()) || thisEnnemyFactions.containsPartOfStrictFilter("Famous*") || thisEnnemyFactions.have(AITYPES::CPropertyId("Player"));
 	bool const attackBots    = !thisEnnemyFactions.empty();
 	
 	CAIVision<CPersistentOfPhysical>	Vision;
@@ -4143,9 +4077,6 @@ RYAI_REGISTER_PROFILE_FACTORY(CGrpProfileEscortedFactory, "escorted");
 
 // CGrpProfileGuardEscorted Factory
 RYAI_REGISTER_PROFILE_FACTORY(CGrpProfileGuardEscortedFactory, "guard_escorted");
-
-// CGrpProfileSquadFactory
-RYAI_REGISTER_PROFILE_FACTORY(CGrpProfileSquadFactory, "squad");
 
 // CGrpProfileFactionFactory
 RYAI_REGISTER_PROFILE_FACTORY(CGrpProfileFactionFactory, "faction");

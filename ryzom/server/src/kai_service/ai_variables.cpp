@@ -30,7 +30,6 @@ CVariable<bool>	LogGroupCreationFailure("ai", "LogGroupCreationFailure", "Log th
 
 CVariable<bool>	LogAliasTreeOwner("ai", "LogAliasTreeOwner", "Log the alias tree owner creation.", false, 0, true);
 
-CVariable<bool>	LogOutpostDebug("ai", "LogOutpostDebug", "Log the outpost debug log.", false, 0, true);
 
 CVariable<uint32>	RandomPosMaxRetry("ai", "RandomPosMaxRetry", "The total number of try to find the random position around place.", 32*200, 0, true);
 

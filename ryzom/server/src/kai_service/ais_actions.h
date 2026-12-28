@@ -82,14 +82,6 @@ namespace CAISActionEnums
 		ContextGroupDesc,
 		ContextBotDesc,
 
-		ContextSquadTemplate,
-		ContextSquadTemplateVariant,
-		
-		ContextOutpost,
-		ContextOutpostCharge,
-		ContextOutpostSquadFamily,
-		ContextOutpostGroupDesc,
-		ContextOutpostBotDesc,
 
 		ContextNumContexts
 	};
@@ -125,11 +117,6 @@ namespace CAISActionEnums
 			case ContextRoadTrigger:		return ContextRoad;
 			case ContextGroupDesc:			return ContextGroupFamily;
 			case ContextBotDesc:			return ContextGroupDesc;
-			case ContextOutpost:			NO_PARENT
-			case ContextOutpostCharge:		return ContextOutpost;
-			case ContextOutpostSquadFamily:	return ContextOutpost;
-			case ContextOutpostGroupDesc:	return ContextOutpostSquadFamily;
-			case ContextOutpostBotDesc:		return ContextOutpostGroupDesc;
 			case ContextGroupFamily:		return ContextRegion;
 					
 			default:
@@ -315,7 +302,6 @@ public:
 
 	static CMgrFauna			*mgrFauna()							{ return dynamic_cast<CMgrFauna			*>(Mgr); }
 	static CMgrNpc				*mgrNpc()							{ return dynamic_cast<CMgrNpc			*>(Mgr); }
-	static COutpostManager		*mgrOutpost()						{ return dynamic_cast<COutpostManager	*>(Mgr); }
 
 	static void					grp(CGroup*	g)						{ Grp=g; }
 	static CGroup				*grp()								{ return Grp; }
@@ -368,18 +354,6 @@ public:
 	static CBotDesc<CGroupFamily>	*botDesc()								{ return BotDesc;}
 	*/
 
-	static void					outpost(COutpost *o)				{ Outpost = o;}
-	static COutpost				*outpost()							{ return Outpost;}
-//	static void					outpostCharge(COutpostCharge *oc)	{ OutpostCharge = oc;}
-//	static COutpostCharge		*outpostCharge()					{ return OutpostCharge;}
-	static void					squadVariantName(const std::string& n)	{ SquadVariantName = n;}
-	static const std::string&	squadVariantName()					{ return SquadVariantName;}
-	/*
-	static void								outpostGroupDesc(CGroupDesc<COutpostSquadFamily> *d)	{ OutpostGroupDesc = d;}
-	static CGroupDesc<COutpostSquadFamily>	*outpostGroupDesc()										{ return OutpostGroupDesc;}
-	static void								outpostBotDesc(CBotDesc<COutpostSquadFamily> *d)		{ OutpostBotDesc = d;}
-	static CBotDesc<COutpostSquadFamily>	*outpostBotDesc()										{ return OutpostBotDesc;}
-	*/
 	static void					groupDesc(IGroupDesc *d)	{ GroupDesc = d;}
 	static IGroupDesc			*groupDesc()				{ return GroupDesc;}
 	static void					botDesc(IBotDesc *d)		{ BotDesc = d;}
@@ -419,11 +393,6 @@ public:
 //	static CGroupDesc<CGroupFamily>*	GroupDesc;
 //	static CBotDesc<CGroupFamily>*		BotDesc;
 
-	static COutpost*		Outpost;
-//	static COutpostCharge*	OutpostCharge;
-	static std::string		SquadVariantName;
-//	static CGroupDesc<COutpostSquadFamily>*	OutpostGroupDesc;
-//	static CBotDesc<COutpostSquadFamily>*	OutpostBotDesc;
 	static IGroupDesc*		GroupDesc;
 	static IBotDesc*		BotDesc;
 	

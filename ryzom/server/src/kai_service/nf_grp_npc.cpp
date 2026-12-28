@@ -69,10 +69,6 @@ Special factions are:
 initials and without underscores (ie: tribe_beachcombers ->
 FamousTribeBeachcombers), it represents players with a positive fame with the
 specified faction
-- outpost:<id>:<side> where id is the outpost alias as an int, and side is
-either attacker ou defender (these faction may see their format change soon
-and shouldn't be used without prior discussion with the responsible coder), it
-represents players and squads fighting in an outpost conflict
 
 Arguments: s(Property),s(Content) ->
 @param Property is the property to modify
@@ -126,63 +122,6 @@ void setFactionProp_ss_(CStateInstance* entity, CScriptStack& stack)
 		RYAI_SCRIPT_WARNING(entity, toString("'%s' is not a correct faction name", CStringMapper::unmap(factionType).c_str()));
 		return;
 	}
-}
-
-void setOupostMode_ss_(CStateInstance* entity, CScriptStack& stack)
-{
-	std::string sideStr = stack.top(); stack.pop();
-	std::string aliasStr = stack.top();
-	stack.pop();
-	CGroupNpc* const npcGroup = dynamic_cast<CGroupNpc*>(entity->getGroup());
-	if ( ! npcGroup)
-	{
-		nlwarning("setOutpostMode on a non Npc Group, doesnt work");
-		return;
-	}
-
-	OUTPOSTENUMS::TPVPSide side;
-	if (sideStr == "attacker")
-	{
-		side = OUTPOSTENUMS::OutpostAttacker;
-	}
-	else if (sideStr == "owner")
-	{
-		side = OUTPOSTENUMS::OutpostOwner;
-	}
-	else
-	{
-		nlwarning("setOutpostMode: invalid side '%s' for outpost '%s' on group '%s', nothing is changed (the side is 'attacker' or 'owner')",
-		    sideStr.c_str(), aliasStr.c_str(), npcGroup->getName().c_str());
-		return;
-	}
-	
-	// The factions and the bots take the same outpost alias, in the form the players' side
-	// of the faction test is built with
-	const TAIAlias outpostAlias = LigoConfig.aliasFromString(aliasStr);
-	if (outpostAlias == 0)
-	{
-		nlwarning("setOutpostMode: '%s' is not the alias of an outpost (an alias reads '(A:<static part>:<dynamic part>)') on group '%s', nothing is changed",
-		    aliasStr.c_str(), npcGroup->getName().c_str());
-		return;
-	}
-	npcGroup->setOutpostSide(side);
-	npcGroup->setOutpostFactions(LigoConfig.aliasToString(outpostAlias), side);
-	FOREACH(botIt, CCont<CBot>, npcGroup->bots())
-	{
-		CBot* bot = *botIt;
-		CBotNpc* botNpc = NLMISC::safe_cast<CBotNpc*>(bot);
-		if (botNpc)
-		{
-			CSpawnBotNpc* spawnBotNpc = botNpc->getSpawn();
-			if (spawnBotNpc)
-			{
-				spawnBotNpc->setOutpostSide(side);
-				spawnBotNpc->setOutpostAlias(outpostAlias);
-			}
-		}
-	}
-	if (npcGroup->isSpawned())
-		npcGroup->getSpawnObj()->sendInfoToEGS();
 }
 
 //----------------------------------------------------------------------------
@@ -2792,7 +2731,6 @@ std::map<std::string, FScrptNativeFunc> nfGetNpcGroupNativeFunctions()
 #define REGISTER_NATIVE_FUNC(cont, func) cont.insert(std::make_pair(std::string(#func), &func))
 
 	REGISTER_NATIVE_FUNC(functions, setFactionProp_ss_);
-	REGISTER_NATIVE_FUNC(functions, setOupostMode_ss_);
 	REGISTER_NATIVE_FUNC(functions, moveToZone_ss_);
 	REGISTER_NATIVE_FUNC(functions, setActivity_s_);
 	REGISTER_NATIVE_FUNC(functions, startWander_f_);

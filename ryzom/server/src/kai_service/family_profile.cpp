@@ -30,9 +30,6 @@
 
 #include "continent_inline.h"
 
-//extern bool LogOutpostDebug;
-extern NLMISC::CVariable<bool>	LogOutpostDebug;
-
 #include "dyn_grp_inline.h"
 
 using namespace std;

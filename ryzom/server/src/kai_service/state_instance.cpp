@@ -22,7 +22,6 @@
 #include "script_compiler.h"
 #include "event_reaction_container.h"
 #include "ai_grp.h"
-#include "ai_outpost.h"
 #include "ai_instance.h"
 #include "ring_scenario_guard.h"
 

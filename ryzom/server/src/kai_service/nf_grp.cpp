@@ -2208,122 +2208,6 @@ void removePersistentProfileParameter_s_(CStateInstance* entity, CScriptStack& s
 //----------------------------------------------------------------------------
 /** @page code
 
-@subsection getOutpostState__s
-Returns the name of the current outpost state (group must be in an outpost).
-
-Arguments: -> s(StateName)
-@param[out] StateName is the name of the current outpost state
-
-@code
-($name)getOutpostState();
-@endcode
-
-*/
-// CGroup
-void getOutpostStateName__s(CStateInstance* si, CScriptStack& stack)
-{
-	string str;
-	
-	breakable
-	{
-		if (!si)
-			break;
-		
-		CGroup* group = si->getGroup();
-		if (!group)
-			break;
-		
-		COutpostManager* manager = dynamic_cast<COutpostManager*>(group->getOwner());
-		if (!manager)
-			break;
-		
-		str = static_cast<COutpost*>(manager->getOwner())->getStateName();
-	}
-	
-	stack.push(str);
-}
-
-//----------------------------------------------------------------------------
-/** @page code
-
-@subsection isOutpostTribeOwner__f
-Returns whether the current outpost owner is a tribe (group must be in an outpost).
-
-Arguments: -> f(TribeOwner)
-@param[out] TribeOwner is whether the current outpost owner is a tribe (1) or not (0)
-
-@code
-(tribeOwner)isOutpostTribeOwner();
-@endcode
-
-*/
-// CGroup
-void isOutpostTribeOwner__f(CStateInstance* si, CScriptStack& stack)
-{
-	float tribeOwner = 0.f;
-	
-	breakable
-	{
-		if (!si)
-			break;
-		
-		CGroup* group = si->getGroup();
-		if (!group)
-			break;
-
-		COutpostManager* manager = dynamic_cast<COutpostManager*>(group->getOwner());
-		if (!manager)
-			break;
-		
-		if (!static_cast<COutpost*>(manager->getOwner())->isBelongingToAGuild())
-			tribeOwner = 1.f;
-	}
-	
-	stack.push(tribeOwner);
-}
-
-//----------------------------------------------------------------------------
-/** @page code
-
-@subsection isOutpostGuildOwner__f
-Returns whether the current outpost owner is a guild (group must be in an outpost).
-
-Arguments: -> f(TribeOwner)
-@param[out] TribeOwner is whether the current outpost owner is a guild (1) or not (0)
-
-@code
-(guildOwner)isOutpostGuildOwner();
-@endcode
-
-*/
-// CGroup
-void isOutpostGuildOwner__f(CStateInstance* si, CScriptStack& stack)
-{
-	float guildOwner = 0.f;
-	
-	breakable
-	{
-		if (!si)
-			break;
-		
-		CGroup* group = si->getGroup();
-		if (!group)
-			break;
-
-		COutpostManager* manager = dynamic_cast<COutpostManager*>(group->getOwner());
-		if (!manager)
-			break;
-		
-		if (static_cast<COutpost*>(manager->getOwner())->isBelongingToAGuild())
-			guildOwner = 1.f;
-	}
-	
-	stack.push(guildOwner);
-}
-
-//----------------------------------------------------------------------------
-/** @page code
-
 @subsection getEventParam_f_f
 Returns the content of a param
 
@@ -4856,9 +4740,6 @@ std::map<std::string, FScrptNativeFunc> nfGetGroupNativeFunctions()
 	REGISTER_NATIVE_FUNC(functions, addPersistentProfileParameter_ss_);
 	REGISTER_NATIVE_FUNC(functions, addPersistentProfileParameter_sf_);
 	REGISTER_NATIVE_FUNC(functions, removePersistentProfileParameter_s_);
-	REGISTER_NATIVE_FUNC(functions, getOutpostStateName__s);
-	REGISTER_NATIVE_FUNC(functions, isOutpostTribeOwner__f);
-	REGISTER_NATIVE_FUNC(functions, isOutpostGuildOwner__f);
 	REGISTER_NATIVE_FUNC(functions, getEventParam_f_f);
 	REGISTER_NATIVE_FUNC(functions, getEventParam_f_s);
 	REGISTER_NATIVE_FUNC(functions, setSheet_s_);

@@ -78,11 +78,6 @@ CRoadTrigger		*CWorkPtr::RoadTrigger=NULL;
 //CGroupDesc<CGroupFamily>	*CWorkPtr::GroupDesc=NULL;
 //CBotDesc<CGroupFamily>		*CWorkPtr::BotDesc=NULL;
 
-COutpost			*CWorkPtr::Outpost = NULL;
-//COutpostCharge		*CWorkPtr::OutpostCharge = NULL;
-std::string			CWorkPtr::SquadVariantName;
-//CGroupDesc<COutpostSquadFamily>	*CWorkPtr::OutpostGroupDesc = NULL;
-//CBotDesc<COutpostSquadFamily>	*CWorkPtr::OutpostBotDesc = NULL;
 IGroupDesc			*CWorkPtr::GroupDesc=NULL;
 IBotDesc			*CWorkPtr::BotDesc=NULL;
 
@@ -164,20 +159,4 @@ void CAISActions::closeFile(const std::string &fileName)
 	// need to delete all root alias that are still tagged to delete
 	const	string	f=CFile::getFilename(CFile::getFilenameWithoutExtension(fileName));
 	CAIS::instance().deleteTaggedAlias(f);
-
-	// need to relink tribes and outpost
-	// check for outpost modification to update tribe outpost
-	/*
-	if (!ChangedOutposts.empty())
-	{
-		set<CContinent*>::iterator first(ChangedOutposts.begin()), last(ChangedOutposts.end());
-		for (; first != last; ++first)
-		{
-			CContinent *cont = *first;
-			cont->relinkOutpost();
-		}
-		
-	}
-	ChangedOutposts.clear();
-	*/
 }

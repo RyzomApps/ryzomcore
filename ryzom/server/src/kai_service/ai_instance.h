@@ -59,7 +59,6 @@ class CManagerPlayer;
 class CAIS;
 class CContinent;
 class CCell;
-class COutpostSquadFamily;
 class CBotPlayer;
 class CBotEasterEgg;
 
@@ -214,32 +213,6 @@ public:
 	/// routine slot valid at release.
 	KAI_ATTRACTION::CKaiAttractionManager &kaiAttractions() { return _KaiAttractions; }
 
-	/// Main squad family accessor
-	COutpostSquadFamily *getSquadFamily() { return _SquadFamily; }
-
-	/// Store mapping 'name:variant' -> squad to be used later by getSquadByVariantName()
-	void registerSquadVariant(const std::string& nameAndVariant, CGroupDesc<COutpostSquadFamily> *squad )
-	{
-		if ( ! _SquadVariantNameToGroupDesc.insert( std::make_pair( NLMISC::toLowerAscii( nameAndVariant ), squad ) ).second )
-			nlwarning( "Duplicate squad template / squad variant '%s'", nameAndVariant.c_str() );
-	}
-
-	/// Clear mapping 'name:variant' -> squad when it's not useful anymore
-	void clearSquadVariantNames()
-	{
-		_SquadVariantNameToGroupDesc.clear();
-	}
-
-	/// Get a squad by name:variant (works only during primitive parsing), or NULL if not found. Not case-sensitive.
-	CGroupDesc<COutpostSquadFamily> *getSquadByVariantName(const std::string& nameAndVariant)
-	{
-		std::map<std::string, NLMISC::CSmartPtr< CGroupDesc<COutpostSquadFamily> > >::iterator it = _SquadVariantNameToGroupDesc.find( NLMISC::toLowerAscii( nameAndVariant ) );
-		if ( it != _SquadVariantNameToGroupDesc.end() )
-			return (*it).second;
-		else
-			return NULL;
-	}
-
 	/// heightKnown: height is the height in millimetres of the ground at pos (the player it spawns at, or a z given with
 	/// the command), and the bots stand on the layer nearest to it rather than on the upper one
 	CGroupNpc *eventCreateNpcGroup(uint nbBots, NLMISC::CSheetId const &sheetId, CAIVector const &pos, double dispersionRadius, bool spawnBots, double orientation, const std::string &botsName, const std::string &look, bool heightKnown = false, sint32 height = 0);
@@ -317,11 +290,6 @@ private:
 	std::map<std::string, std::vector<NLMISC::CDbgPtr<CGroup> > > _GroupFromNames;
 	std::map<uint32, NLMISC::CDbgPtr<CGroup> > _GroupFromAlias;
 
-	// Container for all the squad templates
-	NLMISC::CSmartPtr<COutpostSquadFamily>	_SquadFamily;
-
-	// Squad look-up (only valid during primitive parsing)
-	std::map< std::string, NLMISC::CSmartPtr< CGroupDesc<COutpostSquadFamily> > >	_SquadVariantNameToGroupDesc;
 };
 
 #endif

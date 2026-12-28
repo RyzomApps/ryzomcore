@@ -528,8 +528,8 @@ set_timer_t0 .. set_timer_t3
 In v1 `emot` is written `emote`, and every verb lowers to the native call of
 the table in section 5.11.
 
-The other 24 action-table names are not v1 statements; their work has a v1
-form (section 5.11) or is state-machine/outpost/Ring machinery not exposed
+The other 21 action-table names are not v1 statements; their work has a v1
+form (section 5.11) or is state-machine/Ring machinery not exposed
 to v1 scripts:
 
 ```
@@ -539,8 +539,6 @@ set_state_timeout  set_punctual_state_timeout
 condition_if  condition_if_else  dynamic_if  modify_variable  code
 send_message  facing  npc_say
 set_fauna_activity  set_flags_on_dyn_zones  spawn_dyn_group
-outpost_send_squad_status  outpost_report_squad_leader_death
-outpost_report_squad_death
 ```
 
 ### 6.4 Event names (36, `CStateMachine::registerEvents`)

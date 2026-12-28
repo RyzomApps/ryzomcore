@@ -36,7 +36,6 @@
 #include "ai_mgr_fauna.h"
 #include "ai_grp_fauna.h"
 #include "ai_profile_fauna.h"	// for CCorpseFaunaProfile
-#include "dyn_mission.h"
 #include "mirrors.h"
 
 
@@ -134,16 +133,6 @@ extern void cbR2NpcBotScriptById( NLNET::CMessage& msgin, const std::string &ser
 extern void cbR2NpcGroupScriptByName( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 static void cbValidateSourceSpawn( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 static void cbValidateSimpleSourceSpawn( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbOutpostCreateSquad( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbOutpostSpawnSquad( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbOutpostDespawnSquad( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbOutpostDeleteSquad( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbOutpostDespawnAllSquads( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbOutpostSetOwner( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbOutpostSetAttacker( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbOutpostSetState( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbOutpostEvent( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbOutpostSetBuildingBotSheet( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 extern void cbEventCreateNpcGroup( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 extern void cbEventNpcGroupScript( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 extern void cbEventFaunaBotSetRadii( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
@@ -167,16 +156,6 @@ TUnifiedCallbackItem CbArray[] =
 	{	"R2_GROUP_USER_EVENT",				cbR2GroupUserEvent				},
 	{	"R2_NPC_BOT_SCRIPT_BY_ID",			cbR2NpcBotScriptById			},
 	{	"R2_NPC_GROUP_SCRIPT_BY_NAME",		cbR2NpcGroupScriptByName		},
-	{	"OUTPOST_CREATE_SQUAD",				cbOutpostCreateSquad			},
-	{	"OUTPOST_SPAWN_SQUAD",				cbOutpostSpawnSquad				},
-	{	"OUTPOST_DESPAWN_SQUAD",			cbOutpostDespawnSquad			},
-	{	"OUTPOST_DELETE_SQUAD",				cbOutpostDeleteSquad			},
-	{	"OUTPOST_DESPAWN_ALL_SQUADS",		cbOutpostDespawnAllSquads		},
-	{	"OUTPOST_OWNER",					cbOutpostSetOwner				},
-	{	"OUTPOST_ATTACKER",					cbOutpostSetAttacker			},
-	{	"OUTPOST_STATE",					cbOutpostSetState				},
-	{	"OUTPOST_EVENT",					cbOutpostEvent					},
-	{	"OUTPOST_SET_BUILDING_BOT_SHEET",	cbOutpostSetBuildingBotSheet	},
 	{	"EVENT_CREATE_NPC_GROUP",			cbEventCreateNpcGroup			},
 	{	"EVENT_NPC_GROUP_SCRIPT",			cbEventNpcGroupScript			},
 	{	"EVENT_FAUNA_BOT_SET_RADII",		cbEventFaunaBotSetRadii			},
@@ -810,11 +789,7 @@ void CMessages::init()
 	TRANSPORT_CLASS_REGISTER (CAddEffectsMessage);
 	TRANSPORT_CLASS_REGISTER (CRemoveEffectsMessage);
 
-//	TRANSPORT_CLASS_REGISTER (COutpostList);
-//	TRANSPORT_CLASS_REGISTER (COutpostDescription);
 	TRANSPORT_CLASS_REGISTER (CDutyDescription);
-//	TRANSPORT_CLASS_REGISTER (COutpostStateImp);
-//	TRANSPORT_CLASS_REGISTER (COutpostWarEnd);
 
 	TRANSPORT_CLASS_REGISTER (CAITauntImp);
 

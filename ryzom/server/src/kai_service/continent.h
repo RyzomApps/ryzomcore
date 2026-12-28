@@ -29,13 +29,11 @@
 #include "server_share/mission_messages.h"
 #include <set>
 #include "family_behavior.h"
-#include "ai_outpost.h"
 #include "service_dependencies.h"
 #include "sheets.h"
 
 class CContinent;
 class CRegion;
-class COutpost;
 class CCellZone;
 class CGroupFamily;
 class IGroupDesc;
@@ -543,19 +541,19 @@ public:
 };
 
 //////////////////////////////////////////////////////////////////////////////
-// CRebuildContinentAndOutPost                                              //
+// CRebuildContinent                                              //
 //////////////////////////////////////////////////////////////////////////////
 
-class CRebuildContinentAndOutPost
+class CRebuildContinent
 : public CLazyProcess
 {
 public:
-	CRebuildContinentAndOutPost(CContinent* continent);
+	CRebuildContinent(CContinent* continent);
 	
 protected:
 	void update () const NL_OVERRIDE;
 	bool absorb(CLazyProcess const& lazyProcess) const NL_OVERRIDE;
-	bool operator==(CRebuildContinentAndOutPost const& other) const;
+	bool operator==(CRebuildContinent const& other) const;
 	
 private:
 	CContinent* _Continent;
@@ -581,8 +579,6 @@ public:
 	CAIInstance* getAIInstance() const NL_OVERRIDE { return getOwner(); }
 
 	CAliasCont<CRegion>& regions() { return _Regions;}
-	CAliasCont<COutpost>& outposts() { return _Outposts;}
-	CAliasCont<COutpost> const& outposts() const { return _Outposts;}
 
 	CNpcZone* findNpcZone(CAIVector const& posInside);
 	
@@ -623,8 +619,6 @@ private:
 	//@{
 	/// The set of regions stored in this continent
 	CAliasCont<CRegion> _Regions;
-	/// The set of outpost stored in this continent
-	CAliasCont<COutpost> _Outposts;
 	//@}
 	
 	/// Name of the continent

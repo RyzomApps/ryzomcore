@@ -658,8 +658,6 @@ IAliasCont* CContinent::getAliasCont(TAIType type)
 	{
 	case AITypeDynamicRegion:
 		return &_Regions;
-	case AITypeOutpost:
-		return &_Outposts;
 	default:
 		return	NULL;
 	}
@@ -713,7 +711,6 @@ bool CContinent::markTagForDelete(NLMISC::TStringId fileId)
 {
 	CAliasTreeRoot::CMarkTagForDelete const deleteMarker(fileId);
 	for_each(_Regions.begin(),_Regions.end(),deleteMarker);
-	for_each(_Outposts.begin(),_Outposts.end(),deleteMarker);
 	return	true;
 }
 
@@ -721,7 +718,6 @@ bool CContinent::markTagForDelete(NLMISC::TStringId fileId)
 bool	CContinent::deleteTaggedAlias(NLMISC::TStringId fileId)
 {
 	for_each(_Regions.begin(),_Regions.end(),	CAliasTreeRoot::CDeleteTagged<CRegion>	(_Regions));
-	for_each(_Outposts.begin(),_Outposts.end(),	CAliasTreeRoot::CDeleteTagged<COutpost>	(_Outposts));
 	return	true;
 }
 
@@ -745,7 +741,7 @@ void	CContinent::pushLazyProcess(CSmartPtr<CLazyProcess>	lazyProcess)
 	_LazyProcess.push_back(lazyProcess);
 }
 
-void	CRebuildContinentAndOutPost::update()	const
+void	CRebuildContinent::update()	const
 {
 	nlinfo	("Build Continent %s dependencies ..", _Continent->getFullName().c_str());
 	// rebuild the bounding box
@@ -754,18 +750,6 @@ void	CRebuildContinentAndOutPost::update()	const
 
 	FOREACH(region,CAliasCont<CRegion>,_Continent->regions())
 		region->rebuildConnectivity();
-	/*
-	// relocate the outpost into the correct cellZone
-	FOREACH(outpost, CAliasCont<COutpost>, _Continent->outposts())
-	{
-		CCellZone	*const	czone = _Continent->getOwner()->locateCellZoneForPos(outpost->getPosition());
-
-		outpost->setCellZone(czone);
-
-		// relink outpost and tribe
-		_Continent->relinkOutpost();
-	}
-	*/
 }
 
 void	CContinent::update()
@@ -777,12 +761,6 @@ void	CContinent::update()
 		// update all the regions
 		FOREACH(region,CAliasCont<CRegion>,_Regions)
 			(*region)->update();
-	}
-	{
-		H_AUTO(OutpostsUpdate)
-		// update all the outpost
-		FOREACH(outpost, CAliasCont<COutpost>, _Outposts)
-			(*outpost)->update();
 	}
 
 }
@@ -811,12 +789,6 @@ void	CContinent::serviceEvent	(const	CServiceEvent	&info)
 		itRegion->serviceEvent(info);
 		++itRegion;
 	}
-	CCont<COutpost>::iterator	itOutpost=_Outposts.begin(), itOutpostEnd=_Outposts.end();
-	while	(itOutpost!=itOutpostEnd)
-	{
-		itOutpost->serviceEvent(info);
-		++itOutpost;
-	}
 }
 
 bool CContinent::spawn()
@@ -828,14 +800,6 @@ bool CContinent::spawn()
 		if (!region)
 			continue;
 		region->spawn();
-	}
-	// Spawn outposts
-	for (size_t i=0; i<_Outposts.size(); ++i)
-	{
-		COutpost* outpost = _Outposts[(uint32)i];
-		if (!outpost)
-			continue;
-		outpost->spawn();
 	}
 	// We should check individual errors, but fake success here :)
 	return true;
@@ -850,14 +814,6 @@ bool CContinent::despawn()
 		if (!region)
 			continue;
 		region->despawn();
-	}
-	// Despawn outposts
-	for (size_t i=0; i<_Outposts.size(); ++i)
-	{
-		COutpost* outpost = _Outposts[(uint32)i];
-		if (!outpost)
-			continue;
-		outpost->despawn();
 	}
 	// We should check individual errors, but fake success here :)
 	return true;

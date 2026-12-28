@@ -590,37 +590,6 @@ void	CFamilyBehavior::update(uint32 nbTicks)
 
 }
 
-void CFamilyBehavior::fillOutpostNames(std::vector<NLMISC::TStringId> outpostNames)
-{
-	if	(_FamilyProfile)
-		_FamilyProfile->fillOutpostNames(outpostNames);
-}
-
-
-void CFamilyBehavior::outpostAdd(NLMISC::TStringId outpostName)
-{
-	if	(_FamilyProfile)
-		_FamilyProfile->outpostAdd(outpostName);
-}
-void CFamilyBehavior::outpostRemove(NLMISC::TStringId outpostName)
-{
-	if	(_FamilyProfile)
-		_FamilyProfile->outpostRemove(outpostName);
-}
-
-void CFamilyBehavior::outpostEvent(NLMISC::TStringId outpostName, ZCSTATE::TZcState	state)
-{
-	if	(_FamilyProfile)
-		_FamilyProfile->outpostEvent(outpostName,state);
-}
-
-void CFamilyBehavior::spawnBoss(NLMISC::TStringId outpostName)
-{
-	if	(_FamilyProfile)
-		_FamilyProfile->spawnBoss(outpostName);
-}
-
-
 void	CFamilyBehavior::groupDead(CGroup *grp)
 {
 #ifdef NL_DEBUG
