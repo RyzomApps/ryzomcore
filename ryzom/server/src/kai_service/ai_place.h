@@ -22,7 +22,6 @@
 #define RYAI_PLACE_H
 
 #include "nel/misc/variable.h"
-#include "ai_route.h"
 #include "ai_share/world_map.h"
 #include "world_container.h"
 #include "ai.h"
