@@ -27,6 +27,7 @@
 #include "kai_patrol.h"
 #include "kai_reaction.h"
 #include "kai_event_chain.h"
+#include "kai_guard_post.h"
 
 #include <map>
 #include <string>
@@ -89,6 +90,8 @@ class CStateInstance;
  *   KaiReactionsEnabled     gate player target/follow/zone/help reactions
  *                           (default off, NPC-61b); help fires user event 5
  *                           on neighbour groups
+ *   KaiGuardPostsEnabled    guards leave the post on a fight and return
+ *                           after group_attack_end (default off, NPC-64b)
  *
  * World state wiring (NPC-62b): the existing persistent variable set `kai`
  * (`kai:<flag>`) is read through CKaiWorldState at startup before the first
@@ -104,6 +107,13 @@ class CStateInstance;
  * The per-instance patrol runners are ticked from updateInstance() (the
  * existing CAIInstance::update() call), so no new timer or extra instance
  * call is needed.
+ *
+ * Guard post wiring (NPC-64b): with KaiGuardPostsEnabled set, guards with a
+ * routine register in the per-instance guard table, schedule boundaries go
+ * through the guard table (suppressed while engaged), bot_begin_fight and
+ * group_under_attack interrupt the post routine, group_attack_end resumes the
+ * slot valid at the fight-end minute and re-claims the post spot, and
+ * group_despawned stops the routine and releases the post.
  *
  * Viewer attractions (NPC-77) are driven by the pure manager in
  * kai_attraction.h; the command kaiAttract starts an event by hand.
@@ -364,6 +374,10 @@ namespace KAI_RUNTIME
 		// Reaction wiring (NPC-61b): one reaction gate per instance.
 		std::map<uint32, KAI_REACTION::CKaiReactions> _Reactions;
 		KAI_REACTION::CKaiReactions &reactionsFor(uint32 instanceNumber);
+
+		// Guard post wiring (NPC-64b): one guard table per instance.
+		std::map<uint32, KAI_GUARD_POST::CKaiGuardPosts> _GuardPosts;
+		KAI_GUARD_POST::CKaiGuardPosts &guardsFor(uint32 instanceNumber);
 
 		// Event chain wiring (NPC-63b): one chain runner per instance.
 		struct SChainRuntime

@@ -66,6 +66,12 @@ CVariable<bool> KaiReactionsEnabled("kai", "KaiReactionsEnabled",
 	"KAI: gate player target/follow/zone reactions and help calls (NPC-61b).",
 	false, 0, true);
 
+// Guard post wiring (NPC-64b): off by default, so guards behave exactly as
+// before the wiring.
+CVariable<bool> KaiGuardPostsEnabled("kai", "KaiGuardPostsEnabled",
+	"KAI: guards leave the post on a fight and return after group_attack_end (NPC-64b).",
+	false, 0, true);
+
 // Item sheet held while a KAI NPC sits at a routine eat slot; weapons and hat
 // are hidden for the meal. Empty (default): meal outfit off.
 CVariable<string> KaiMealLadleSheet("kai", "KaiMealLadleSheet",
@@ -399,6 +405,7 @@ void CKaiScriptRuntime::clear()
 	_PatrolAssignmentsLoaded = false;
 	_WorldStateLogged = false;
 	_Reactions.clear();
+	_GuardPosts.clear();
 	_EventChains.clear();
 	_ChainDefs.clear();
 	_ChainsLoaded = false;
@@ -621,7 +628,20 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
 	KAI_STAT::CKaiStat::routineSlotChecked();
 	binding->Controller.setRyzomDay(day);
-	binding->Controller.onBoundary(KAI_SCHEDULE::normalizeDayMinute(minuteOfDay), dayType, nowTick);
+	const uint16 minute = KAI_SCHEDULE::normalizeDayMinute(minuteOfDay);
+	if (KaiGuardPostsEnabled.get())
+	{
+		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instance.getInstanceNumber());
+		if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(groupAlias))
+		{
+			guardIt->second.onBoundary(groupAlias, minute, dayType, nowTick);
+			if (guardIt->second.inFight(groupAlias))
+				return;
+			applyRoutineSlot(*binding, instance, nowTick);
+			return;
+		}
+	}
+	binding->Controller.onBoundary(minute, dayType, nowTick);
 	applyRoutineSlot(*binding, instance, nowTick);
 }
 
@@ -643,6 +663,48 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	const uint64 nowTick = currentRyzomTick();
 	if (eventName == "group_despawned" && binding.PatrolRegistered)
 		stopPatrol(*instance, binding, nowTick);
+	KAI_GUARD_POST::CKaiGuardPosts *guards = NULL;
+	if (KaiGuardPostsEnabled.get())
+	{
+		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instance->getInstanceNumber());
+		if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(group->getAlias()))
+			guards = &guardIt->second;
+	}
+	if (guards != NULL)
+	{
+		if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
+		{
+			const bool wasInFight = guards->inFight(group->getAlias());
+			const KAI_SCHEDULE::CKaiRoutineController::EEvent guardEvent = guards->fightBegin(group->getAlias(), nowTick);
+			if (!wasInFight && guards->inFight(group->getAlias()))
+			{
+				binding.HasApplied = false;
+				binding.LastRow = 0;
+				nlinfo("KAI guard post: group '%s' (%u:%u) leaves post on %s (event=%d tick=%llu)",
+					group->getName().c_str(), instance->getInstanceNumber(), group->getAlias(), eventName.c_str(),
+					(int)guardEvent, (unsigned long long)nowTick);
+			}
+		}
+		else if (eventName == "group_attack_end" && guards->inFight(group->getAlias()))
+		{
+			const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+			const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+			const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+			const KAI_SCHEDULE::CKaiRoutineController::EEvent guardEvent = guards->fightEnd(group->getAlias(), minute, dayType, nowTick);
+			binding.HasApplied = true;
+			binding.LastRow = (size_t)-1;
+			applyRoutineSlot(binding, *instance, nowTick);
+			nlinfo("KAI guard post: group '%s' (%u:%u) returns to post after group_attack_end (event=%d minute=%02u:%02u)",
+				group->getName().c_str(), instance->getInstanceNumber(), group->getAlias(), (int)guardEvent,
+				minute / 60, minute % 60);
+		}
+		else if (eventName == "group_despawned")
+		{
+			guards->despawn(group->getAlias(), nowTick);
+			nlinfo("KAI guard post: group '%s' (%u:%u) despawned, post released",
+				group->getName().c_str(), instance->getInstanceNumber(), group->getAlias());
+		}
+	}
 	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
 	{
 		// Fighting interrupts a meal: restore hat and weapons.
@@ -1413,6 +1475,11 @@ KAI_REACTION::CKaiReactions &CKaiScriptRuntime::reactionsFor(uint32 instanceNumb
 	return _Reactions[instanceNumber];
 }
 
+KAI_GUARD_POST::CKaiGuardPosts &CKaiScriptRuntime::guardsFor(uint32 instanceNumber)
+{
+	return _GuardPosts[instanceNumber];
+}
+
 void CKaiScriptRuntime::handleReactionEvent(CAIInstance &instance, CGroup &group, const string &eventName, uint64 nowTick, bool &suppressHandlers)
 {
 	if (!KaiReactionsEnabled.get())
@@ -1597,6 +1664,9 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	if (_Bindings.find(key) != _Bindings.end())
 	{
 		reactionsFor(instanceNumber).unregisterNpc(alias);
+		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
+		if (guardIt != _GuardPosts.end())
+			guardIt->second.unregisterGuard(alias);
 		stopPatrol(instance, _Bindings[key], currentRyzomTick());
 		instance.kaiScheduleRunner().unregisterNpc(alias);
 		vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
@@ -1631,6 +1701,8 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		binding.Controller.setSlotJitter(jitterMinutes);
 		binding.Controller.setAntiRepeatPercent(antiRepeat);
 		binding.Controller.deriveFromTick(nowTick, dayType);
+		if (KaiGuardPostsEnabled.get() && role == KAI_ROLES::KAI_ROLE_GUARD)
+			guardsFor(instanceNumber).registerGuard(alias, &binding.Controller);
 	}
 
 	nlinfo("KAI script: group '%s' (%u:%u) loaded from '%s' role=%s routineRows=%u handlers=%u jitter=%u antiRepeat=%u",
