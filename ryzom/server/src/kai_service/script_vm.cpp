@@ -21,9 +21,13 @@
 
 #include "script_vm.h"
 #include "script_compiler.h"
+#include "kai_stat.h"
 
 using namespace std;
 using namespace NLMISC;
+
+CVariable<uint32> KaiScriptMaxOps("kai", "KaiScriptMaxOps",
+	"KAI: maximum script VM opcodes per handler run. 0: no limit", 0, 0, true);
 
 namespace AIVM
 {
@@ -129,6 +133,15 @@ static void appendPrintText(std::string &text, const std::string &part)
 	text += part;
 }
 
+/// Event name of a compiled handler bytecode: source names are '<file>:<event>'.
+static std::string eventFromByteCodeSource(const std::string &sourceName)
+{
+	const size_t pos = sourceName.rfind(':');
+	if (pos != std::string::npos && pos + 1 < sourceName.size())
+		return sourceName.substr(pos + 1);
+	return sourceName;
+}
+
 void CScriptVM::interpretCode(
 	IScriptContext* thisContext,
 	IScriptContext* parentContext,
@@ -143,14 +156,36 @@ void CScriptVM::interpretCode(
 	vector<size_t> const& opcodes = byteCode->_opcodes;
 	static TStringId parentStrId = CStringMapper::map("parent");
 	static TStringId callerStrId = CStringMapper::map("caller");
-	
 	CScriptStack stack;
 	size_t index = startIndex;
 	string currentString;
+
+	// NPC-95: instruction budget per bytecode run. An abort waits until an
+	// in-progress tuple target assignment is complete, so no target is left
+	// half-applied when the limit is reached in the middle of a tuple write.
+	const uint32 maxOps = KaiScriptMaxOps.get();
+	uint64 executedOps = 0;
+	size_t tupleCommitEnd = 0;
+	const auto reportBudgetStop = [&]()
+	{
+		const std::string alias = thisContext ? thisContext->getContextName() : std::string();
+		const std::string event = eventFromByteCodeSource(byteCode->_sourceName);
+		nlwarning("KAI script budget: group '%s' event '%s' stopped after %llu ops (KaiScriptMaxOps=%u)",
+			alias.c_str(), event.c_str(), (unsigned long long)executedOps, maxOps);
+		KAI_STAT::CKaiStat::scriptBudgetStop();
+	};
 	
 	while (index < opcodes.size())
 	{
-	#if !FINAL_VERSION
+		if (tupleCommitEnd != 0 && index >= tupleCommitEnd)
+			tupleCommitEnd = 0;
+		if (maxOps != 0 && executedOps >= (uint64)maxOps && tupleCommitEnd == 0)
+		{
+			reportBudgetStop();
+			return;
+		}
+		++executedOps;
+		#if !FINAL_VERSION
 		EOpcode	op = (EOpcode)opcodes[index];
 	#endif
 		
@@ -972,6 +1007,34 @@ void CScriptVM::interpretCode(
 				}
 				
 				++index;
+
+				// A multi-output native call is followed by one variable write per
+				// output. Those writes belong to the same tuple target, so the
+				// budget abort waits for them to finish.
+				tupleCommitEnd = index;
+				const size_t outCount = outParamsSig.size();
+				if (outCount > 1)
+				{
+					size_t scan = index;
+					bool tupleWrites = true;
+					for (size_t i = 0; i < outCount; ++i)
+					{
+						if (scan >= opcodes.size())
+						{
+							tupleWrites = false;
+							break;
+						}
+						const EOpcode writeOp = (EOpcode)opcodes[scan];
+						if (writeOp != SET_VAR_VAL && writeOp != SET_STR_VAR_VAL && writeOp != SET_CTX_VAR_VAL)
+						{
+							tupleWrites = false;
+							break;
+						}
+						scan += 2;
+					}
+					if (tupleWrites && scan <= opcodes.size())
+						tupleCommitEnd = scan;
+				}
 			}
 			continue;
 		case	RAND:
@@ -1080,6 +1143,10 @@ void CScriptVM::interpretCode(
 		}
 		nlassert(false);	//	must use continue !!	Not implemented.
 	}
+
+	// A protected tuple commit may have finished at the very end of the code.
+	if (maxOps != 0 && executedOps > (uint64)maxOps)
+		reportBudgetStop();
 }
 
 }

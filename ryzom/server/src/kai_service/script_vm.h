@@ -22,10 +22,14 @@
 
 #include "nel/misc/smart_ptr.h"
 #include "nel/misc/common.h"
+#include "nel/misc/variable.h"
 //#include "ai_grp.h"
 
 #include <limits>
 #include <cstring>
+
+/// KAI script VM instruction budget per handler run (NPC-95). 0: no limit.
+extern NLMISC::CVariable<uint32> KaiScriptMaxOps;
 
 namespace AIVM
 {
