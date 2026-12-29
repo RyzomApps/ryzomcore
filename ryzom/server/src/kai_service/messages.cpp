@@ -524,12 +524,7 @@ void	CEnableAggroOnPlayerImp::callback (const std::string &name, NLNET::TService
 	CAIEntityPhysical	*phys=CAIS::instance().getEntityPhysical(EntityRowId);
 	if	(!phys)
 	{
-		// When go from test to edition the ai instance is destroyed
-		if (!IsRingShard)
-		{
-			nlwarning("CEnableAggroOnPlayerImp::callback: unknow entity %s on this AIS !", EntityRowId.toString().c_str());
-		}
-		
+		nlwarning("CEnableAggroOnPlayerImp::callback: unknow entity %s on this AIS !", EntityRowId.toString().c_str());
 		return;
 	}
 

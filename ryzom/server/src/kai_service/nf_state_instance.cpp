@@ -28,7 +28,6 @@
 
 #include "ai_script_data_manager.h"
 #include "ai_logic_action.h"
-#include "game_share/r2_basic_types.h"
 using std::string;
 using std::vector;
 using namespace NLMISC;
@@ -74,19 +73,7 @@ void setEvent_f_(CStateInstance* entity, CScriptStack& stack)
 	size_t const eventIndex = (size_t)eventArg;
 
 
-	if (IsRingShard.get())
-	{
-		if ( entity->isUserEventBlocked( (uint32)eventIndex)	) { return; } // Do not allow uservent recursion on ring shard
-		entity->blockUserEvent((uint32)eventIndex);
-	}	
-	
 	entity->processStateEvent(entity->getPersistentStateInstance()->getEventContainer().EventUserEvent[eventIndex]);
-
-	if (IsRingShard.get())
-	{
-		entity->unblockUserEvent((uint32)eventIndex);
-	}
-
 }
 
 //----------------------------------------------------------------------------
@@ -450,47 +437,6 @@ void timerAdd_ff_(CStateInstance* si, CScriptStack& stack)
 //----------------------------------------------------------------------------
 /** @page code
 
-@subsection dssStartAct_ff_
-Request the start of a dss Act.
-
-Arguments: f(SessionId), f(ActId)->
-@param[in] SessionId is the id session
-@param[in] ActId is the id of the act (0 = permanent content)
-
-@code
-()dssStartAct(42,2); // Start the 2ond act of the session 42
-
-@endcode
-
-*/
-// CStateInstance
-void dssStartAct_ff_(CStateInstance* si, CScriptStack& stack)
-{
-
-	float const actId = (float)stack.top();
-	stack.pop();
-
-
-	float const sessionId= (float)stack.top();
-	stack.pop();
-
-	
-	if (!(0 <= actId && 0 <= sessionId))
-	{
-		return;
-	}
-
-	TSessionId session(static_cast<uint32>(sessionId));
-	uint32 act = static_cast<uint32>(actId);
-	NLNET::CMessage msgout("DSS_START_ACT");
-	msgout.serial(session);
-	msgout.serial(act);
-	NLNET::CUnifiedNetwork::getInstance()->send("DSS", msgout);
-}
-
-//----------------------------------------------------------------------------
-/** @page code
-
 @subsection postNextState_s_
 Triggers a state change.
 
@@ -815,7 +761,6 @@ std::map<std::string, FScrptNativeFunc> nfGetStateInstanceNativeFunctions()
 	REGISTER_NATIVE_FUNC(functions, timerAdd_ff_);
 	REGISTER_NATIVE_FUNC(functions, timerIsEnabled_f_f);
 	REGISTER_NATIVE_FUNC(functions, timerIsSuspended_f_f);
-	REGISTER_NATIVE_FUNC(functions, dssStartAct_ff_);
 	REGISTER_NATIVE_FUNC(functions, postNextState_s_);
 	REGISTER_NATIVE_FUNC(functions, import_s_);
 	REGISTER_NATIVE_FUNC(functions, setNelVar_sf_);

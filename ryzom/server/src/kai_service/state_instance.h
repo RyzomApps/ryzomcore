@@ -154,9 +154,6 @@ public:
 	virtual void callScriptCallBack(AIVM::IScriptContext* caller, NLMISC::TStringId const& funcName, int mode = 0, std::string const& inParamsSig = "", std::string const& outParamsSig = "", AIVM::CScriptStack* stack = NULL) NL_OVERRIDE;
 	virtual void callNativeCallBack(AIVM::IScriptContext* caller, std::string const&       funcName, int mode = 0, std::string const& inParamsSig = "", std::string const& outParamsSig = "", AIVM::CScriptStack* stack = NULL) NL_OVERRIDE;
 
-	void blockUserEvent(uint32 eventId);
-	void unblockUserEvent(uint32 eventId);
-	bool isUserEventBlocked(uint32 eventId) const;
 	//@}
 
 protected:
@@ -205,7 +202,6 @@ protected:
 	bool _CancelPunctualState;
 	bool _FirstBotSpawned;
 
-	uint32 _UserEventBlocked;
 };
 
 //////////////////////////////////////////////////////////////////////////////
@@ -267,7 +263,6 @@ private:
 inline
 CStateInstance::CStateInstance(CAIState* startState)
 {
-	_UserEventBlocked = 0;
 	init(startState);
 }
 

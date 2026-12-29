@@ -17,7 +17,6 @@
 #ifndef RYAI_GRP_FAUNA_H
 #define RYAI_GRP_FAUNA_H
 
-#include "server_share/r2_variables.h"
 #include "ai_vision.h"
 #include "timer.h"
 #include "ai_place_xyr.h"
@@ -80,7 +79,7 @@ public:
 	uint32 getLastUpdate() const { return _LastUpdate; }
 	
 	//	Update Rate feature.
-	int getUpdatePriority() const NL_OVERRIDE { return IsRingShard? (_UpdatePriority&7): _UpdatePriority; }
+	int getUpdatePriority() const NL_OVERRIDE { return _UpdatePriority; }
 	//	overloading to recalc the priority update rate.
 	void recalcUpdatePriorityDeltaAndGroupPos();
 	

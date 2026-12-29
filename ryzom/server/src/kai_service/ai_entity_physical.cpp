@@ -17,7 +17,6 @@
 
 
 #include "stdpch.h"
-#include "server_share/r2_variables.h"
 #include "server_share/r2_vision.h"
 #include "ai_mgr.h"
 #include "ai_entity_physical.h"
@@ -33,16 +32,6 @@ const	float	repulsCoef=1.f/6.f;	// arbitrary
 int CAIEntityPhysical::_PlayerVisibilityDistance = 64;
 bool CAIEntityPhysical::havePlayersAround() const
 {
-  // todo Sadge: fixme! The correct fix is to handle the vision count mirror field in GPMS
-  // until then, ring shard swill do much more work than required moving NPCs about
-  if (IsRingShard)
-  {
-#ifdef NL_DEBUG
-	nlwarning("FIXME: Quick hack to work round drunken NPC problem");
-#endif
-	return true;
-  }
-
   TYPE_VISION_COUNTER n = 255-currentVisionCounter();
   ++AISStat::VisionCtr[n];
   if (n==255)
@@ -151,86 +140,6 @@ CAIVector	CModEntityPhysical::calcRepulsionFrom(const CAIVector& pos, const std:
 	return	repulse;
 }
 
-inline
-bool	CModEntityPhysical::calcStraightRepulsionFrom(const CAIVector& pos, const std::vector<const CAIEntityPhysical*>& entities, CAIVector& repulsion) const
-{
-	H_AUTO(CalcStraightRepulsionFrom)
-
-	// init the repulsion to (0,0)
-	repulsion.setXY(0.0, 0.0);
-
-	const CAIVector	move		= pos - this->pos();
-	const double	moveNorm	= move.quickNorm();
-	const double	moveAngle	= move.asAngle().asRadians();
-	const double	orientation	= theta().asRadians();
-	
-	// collide with entities
-	FOREACHC(it, std::vector<const CAIEntityPhysical*>, entities)
-	{
-		const	CAIEntityPhysical*	entityPhysical = *it;
-		nlassert(entityPhysical != NULL);
-
-		CAIVector	deltaPos = pos;
-		deltaPos	-= entityPhysical->pos();
-		const double	norm	=	deltaPos.quickNorm();
-		const double	cmpDist	=	radius() + entityPhysical->radius() + 0.5;
-
-		// if the entity is colliding us
-		if	(norm < cmpDist)
-		{
-			// first do a perpendicular repulsion
-			deltaPos.normalize(float( 1000.0 * (cmpDist - norm) ));
-			repulsion += deltaPos;
-
-			// then add an oriented repulsion
-			double	speedFactor = 1.0;
-			double	repulsionAngle = deltaPos.asAngle().asRadians();
-			double	angle = computeShortestAngle( moveAngle, (-deltaPos).asAngle().asRadians() );
-			if (angle > -NLMISC::Pi/2 && angle < NLMISC::Pi/2)
-			{
-				const double	angle1 =  NLMISC::Pi/2 - angle;
-				const double	angle2 = -NLMISC::Pi/2 - angle;
-				const double	deviation1 = computeShortestAngle(orientation, repulsionAngle + angle1);
-				const double	deviation2 = computeShortestAngle(orientation, repulsionAngle + angle2);
-				if (fabs(deviation1) < fabs(deviation2))
-				{
-					angle = angle1;
-				}
-				else
-				{
-					angle = angle2;
-				}
-				speedFactor = 1.0 - fabs(angle)/NLMISC::Pi;
-				repulsionAngle += angle;
-				deltaPos = CAngle(repulsionAngle).asVector2d() * norm;
-			}
-			deltaPos.normalize(float( 1000.0 * speedFactor * (cmpDist - norm) ));
-			repulsion += deltaPos;
-		}
-	}
-
-	// now check that the repulsed position does not collide any entity
-	const CAIVector repulsedPos = pos + repulsion;
-	FOREACHC(it, std::vector<const CAIEntityPhysical*>, entities)
-	{
-		const	CAIEntityPhysical*	entityPhysical = *it;
-		nlassert(entityPhysical != NULL);
-
-		CAIVector	deltaPos = repulsedPos;
-		deltaPos	-= entityPhysical->pos();
-
-		const double	norm	=	deltaPos.quickNorm();
-		const double	cmpDist	=	radius() + entityPhysical->radius();
-		if	(norm < cmpDist)
-		{
-			return false;
-		}
-	}
-
-	// ok the repulsion is successful
-	return	true;
-}
-
 CAIVector	CModEntityPhysical::calcRepulsion(const	CAIPos&	pos, bool withPlayers)	const
 {
 	H_AUTO(CalcRepulsion)
@@ -263,7 +172,7 @@ CAIVector	CModEntityPhysical::calcRepulsion(const	CAIPos&	pos, bool withPlayers)
 				&&	entityPhysical->isAlive()
 				&&	entityPhysical!=this)
 			{
-				// an invisible player (GM, Ring DM) repulses nobody: a bot that steers around it gives its position away
+				// an invisible player (GM) repulses nobody: a bot that steers around it gives its position away
 				if (!R2_VISION::isEntityVisibleToPlayers(NLMISC::safe_cast<const CBotPlayer *>(&*it)->whoSeesMe()))
 					continue;
 
@@ -273,85 +182,6 @@ CAIVector	CModEntityPhysical::calcRepulsion(const	CAIPos&	pos, bool withPlayers)
 	}
 
 	return	calcRepulsionFrom(pos, nearbyEntities);
-}
-
-bool	CModEntityPhysical::calcStraightRepulsion(CAIPos const& pos, CAIVector& repulsion, bool withPlayers)	const
-{
-	H_AUTO(CalcStraightRepulsion)
-
-	const CAIVector	move		= pos - this->pos();
-	const double	moveNorm	= move.quickNorm();
-	const CAngle	moveAngle	= move.asAngle();
-
-	const double	thisDist=radius()+0.5;
-	const double	botDist=(double)thisDist+5;		//	worth case scenario FOR CREATURES.
-	const double	humanDist=(double)thisDist+2;	//	worth case scenario FOR HUMANS.
-
-	std::vector<const CAIEntityPhysical*> nonTraversableBots;
-	std::vector<const CAIEntityPhysical*> nearbyEntities;
-	{
-		CAIEntityMatrix<CPersistentOfPhysical>::CEntityIteratorLinear it;
-
-		// get nearby bots
-		for (it=getAIInstance()->botMatrix().beginEntities(CAIS::instance().bestLinearMatrixIteratorTbl((uint32) botDist),pos);!it.end();++it)
-		{
-			const CBot*	bot = NLMISC::safe_cast<const CBot*>(&*it);
-			const CAIEntityPhysical*	entityPhysical = bot->getSpawnObj();
-			if (	entityPhysical
-				&&	entityPhysical->isAlive()
-				&&	entityPhysical!=this)
-			{
-				// if it is a bot object with a significant radius
-				// TODO: kxu: add a sheet param to recognize these bots that MUST not be crossed by other bots
-				if (	bot->getSheet()->NotTraversable()
-					&&	entityPhysical->radius() > 1.f
-					&&	entityPhysical->walkSpeed() == 0.f
-					&&	entityPhysical->runSpeed() == 0.f)
-				{
-					nonTraversableBots.push_back(entityPhysical);
-				}
-				else
-				{
-					nearbyEntities.push_back(entityPhysical);
-				}
-			}
-		}
-
-		// get nearby players
-		for (it=getAIInstance()->playerMatrix().beginEntities(CAIS::instance().bestLinearMatrixIteratorTbl((uint32) humanDist),pos);withPlayers && !it.end();++it)
-		{
-			const	CAIEntityPhysical*	entityPhysical=(*it).getSpawnObj();
-			if (	entityPhysical
-				&&	entityPhysical->isAlive()
-				&&	entityPhysical!=this)
-			{
-				// an invisible player (GM, Ring DM) repulses nobody: a bot that steers around it gives its position away
-				if (!R2_VISION::isEntityVisibleToPlayers(NLMISC::safe_cast<const CBotPlayer *>(&*it)->whoSeesMe()))
-					continue;
-
-				nearbyEntities.push_back(entityPhysical);
-			}
-		}
-	}
-
-	repulsion = calcRepulsionFrom(pos, nearbyEntities);
-	// scale the repulsion
-	// repulsion speed is 71% of movement speed
-	repulsion.normalize(float( 710.0 * std::max(moveNorm, 0.025) ));
-	if (nonTraversableBots.empty())
-	{
-		return true;
-	}
-
-	CAIVector	straightRepulsion;
-	if (calcStraightRepulsionFrom(repulsion+pos, nonTraversableBots, straightRepulsion))
-	{
-		repulsion += straightRepulsion;
-		return true;
-	}
-
-	// did not find a repulsion without collision
-	return false;
 }
 
 void	CModEntityPhysical::setPos(const CAIPos &pos, const RYAI_MAP_CRUNCH::CWorldPosition &wpos)

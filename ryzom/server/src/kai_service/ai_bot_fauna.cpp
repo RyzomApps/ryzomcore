@@ -1322,7 +1322,7 @@ void CBotFauna::sheetChanged()
 		// :TODO: Save profile info
 		
 		// If stuck bot position may be outside collision and must be recomputed
-		if (isStuck() || IsRingShard)
+		if (isStuck())
 			getSpawnPos(lastTriedPos, botWPos, CWorldContainer::getWorldMap(), spawnTheta);
 		
 		// Delete old bot

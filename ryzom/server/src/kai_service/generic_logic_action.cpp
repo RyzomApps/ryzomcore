@@ -241,7 +241,7 @@ public:
 	// depending on the whim of the level designers
 	virtual bool executeAction(CStateInstance *entity,const IAIEvent *event) NL_OVERRIDE
 	{
-		// a group of the list that was removed (the act of a scenario that ended) makes the names
+		// a group of the list that was removed makes the names
 		// be looked up again
 		for (uint i = 0; i < _groups.size(); ++i)
 		{
@@ -1799,7 +1799,6 @@ public:
 		uint32 emot = std::numeric_limits<uint32>::max();
 		// without an emot, the action does nothing
 		_EmotNumber = MBEHAV::NUMBER_OF_BEHAVIOURS;
-		_R2 = false;
 
 		if (!subActions.empty())
 		{
@@ -1837,29 +1836,7 @@ public:
 			}
 			else
 			{
-
-				std::string str = s;
-				string::size_type pos = str.find(":");
-				if (pos != string::npos)
-				{
-					const string groupName = str.substr(0, pos);
-					CGroup* grp = CAIGroupFinder::findGroup(groupName,container);
-					if(grp == NULL)
-					{
-						nlwarning("npc_say (%s) bad group name (%s) !", eventNode->fullName().c_str(), groupName.c_str());
-						return;
-					}
-					_Groups.push_back(grp);
-					str = str.substr(pos+1);
-					_BotNames.push_back(str);
-					_R2 = true;
-				}
-				else
-				{
-					_BotNames.push_back(s);
-					_Groups.push_back(0);
-				}
-		
+				_BotNames.push_back(s);
 			}
 
 		}
@@ -1894,33 +1871,6 @@ public:
 		}
 		else
 		{
-
-			// r2 mode groupename:botname
-			if (_R2)
-			{
-				uint first = 0, last = (uint)_Groups.size();
-				for (; first != last; ++first)
-				{
-					CGroup	*grp = _Groups[first];
-					if (grp == 0 ) { grp = group; }
-					CAliasCont<CBot> const& bots = grp->bots();
-					if(bots.size()!=0)
-					{
-							
-						CBot* chld = bots.getChildByName(_BotNames[first]);
-						if (chld )
-						{
-							CAIEntityPhysical *const ep = chld->getSpawnObj();
-							if (ep)
-							{
-								eps.push_back(ep);
-							}
-						}					
-					}
-				}
-			}
-			// normal behavior botname or id
-			else
 			{
 
 				for (uint i=0; i<group->bots().size(); ++i)
@@ -2005,10 +1955,8 @@ private:
 	MBEHAV::EBehaviour	_EmotNumber;
 	// a list of bot names that will play the emot
 	vector<string>		_BotNames;
-	vector<CGroup*>     _Groups;
 	// a list of bot order number that will play the emot
 	vector<uint32>		_BotNumber;
-	bool				_R2;
 };
 
 
@@ -2732,7 +2680,6 @@ public:
 	CAILogicActionNpcSay (const std::vector<std::string> &args, const std::vector<IAILogicAction::TSmartPtr> 
 								&subActions, const CAIAliasDescriptionNode *eventNode, CStateMachine *container)
 	{
-		_Arg = false;
 		if (args.empty())
 		{
 			nlwarning("CAILogicActionNpcSay need a sentence !");
@@ -2785,44 +2732,11 @@ public:
 			}
 			_Sentence=args[1];
 		}
-		/*
-		//string with variables
-		else if (args.size()>=3)
-		{
-			uint32 i =2;
-			CAIVariableParser::TVariable var;
-			for(;i<args.size();++i)
-			{
-				if (!parseVar(var, args[i],container))
-				{
-					nlwarning("Error while parsing variable %s !",args[i].c_str());
-					return;
-				}
-				nlinfo("npc_say use variable <%s> !",args[i].c_str());
-				_Vars.push_back(var);
-			}
-			_Arg=true;
-		}*/
 		else
 		{
 			nlwarning("<npc_say> error parameters count!");
 		}
 
-		std::string cstring =NLMISC::CSString (_Sentence).left(4);
-
-		if(cstring=="DSS_")
-		{
-			_Id=true;
-			NLMISC::CSString tmp = NLMISC::CSString (_Sentence).right((uint)_Sentence.length()-4);
-			NLMISC::CSString tmp2 = tmp.strtok(" ",false,false,false,false);
-			_ScenarioId = tmp2.atoui();
-			_Sentence = tmp;
-			nlwarning("<npc_say> scenario id : %d string id : %s ",_ScenarioId,_Sentence.c_str());
-		}
-		else
-		{
-			_Id=false;
-		}
 	}
 
 	bool	executeAction(CStateInstance *entity,const IAIEvent *event) NL_OVERRIDE
@@ -2883,41 +2797,15 @@ public:
 				return true;
 		}	
 
-		if(!_Id)
-		{
-			ucstring ucstr = _Sentence;
-			npcChatToChannelSentence(bot->dataSetRow(),CChatGroup::say, ucstr);
-		}
-		else
-		{
-			if(!_Arg)
-			{
-				forwardToDss(bot->dataSetRow(),CChatGroup::say,_Sentence,_ScenarioId);
-			}
-			else
-			{
-				float val;
-				uint32 size=(uint32)_Vars.size(),i=0;
-				std::vector<float> values;
-				for(;i<size;++i)
-				{
-					val = retreiveValue(entity,_Vars[i]);
-					values.push_back(val);
-				}
-				forwardToDssArg(bot->dataSetRow(),CChatGroup::say,_Sentence,_ScenarioId,values);
-			}
-		}
+		ucstring ucstr = _Sentence;
+		npcChatToChannelSentence(bot->dataSetRow(),CChatGroup::say, ucstr);
 		return true;
 	}
 private:
 
 	std::string _Sentence;
-	uint32 _ScenarioId;
 	std::string _Npc;
 	CGroup* _Group;
-	bool _Id;
-	bool _Arg;
-	vector<CAIVariableParser::TVariable> _Vars;
 };
 class CAILogicActionNull : public IAILogicAction
 {

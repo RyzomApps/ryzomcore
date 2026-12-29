@@ -276,8 +276,7 @@ public:
 
 	virtual void setClientSheet(const std::string & clientSheetName);  
 
-	// Can be redefine by NpcGroup in case of a BotNpc with a fauna sheet but that we don't want the name to ignore
-	// Especialy for Ring Creatures
+	// Can be redefined by NpcGroup for a BotNpc with a fauna sheet that should keep its bot name
 	virtual bool getFaunaBotUseBotName() const { return false;} 
 
 protected:

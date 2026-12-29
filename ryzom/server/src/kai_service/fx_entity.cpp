@@ -20,8 +20,6 @@
 #include "ai_instance.h"
 #include "game_share/ryzom_entity_id.h"
 #include "ai_grp_npc.h"
-#include "server_share/r2_variables.h"
-#include "server_share/r2_vision.h"
 
 using namespace MULTI_LINE_FORMATER;
 
@@ -61,7 +59,7 @@ bool CFxEntity::spawn()
 	mode = md;
 	
 	// Set the WhoSeesMe bitfield (every bit set to 1)
-	const uint64 bitfield = IsRingShard? R2_VISION::buildWhoSeesMe(R2_VISION::VISIBLE, true): UINT64_CONSTANT(0xffffffffffffffff);
+	const uint64 bitfield = UINT64_CONSTANT(0xffffffffffffffff);
 	CMirrorPropValue<TYPE_WHO_SEES_ME> whoSeesMe(TheDataset, _DataSetRow, DSPropertyWHO_SEES_ME );
 	whoSeesMe = bitfield;
 	

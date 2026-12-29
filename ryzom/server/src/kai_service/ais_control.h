@@ -27,8 +27,6 @@ class IAisControl
 {
 public:
 
-	virtual void dssMessage(TSessionId sessionId, const std::string& mode, const std::string& who, const std::string &msg) =0;
-
 	virtual void giveRewardMessage(TDataSetRow characterRowId, TDataSetRow creatureRowId,
 								const std::string& rewardText,
 								const std::string& rareRewardText,
@@ -39,9 +37,6 @@ public:
 
 	virtual void reportNpcControl(const NLMISC::CEntityId& playerEntityId, const NLMISC::CEntityId& botEntityId) = 0;
 	virtual void reportStopNpcControl(const NLMISC::CEntityId& playerEntityId, const NLMISC::CEntityId& botEntityId) = 0;
-	virtual void setScenarioPoints(TSessionId sessionId, float scenarioPoints) = 0;
-	virtual void startScenarioTiming(TSessionId sessionId) = 0; 
-	virtual void endScenarioTiming(TSessionId sessionId) = 0;
 	
 
 };

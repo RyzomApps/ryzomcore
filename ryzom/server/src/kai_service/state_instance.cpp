@@ -278,22 +278,6 @@ void CStateInstance::setGlobalNelVar(std::string const& varId, std::string value
 		nlwarning("Nel variable \"%s\" do not exist", varId.c_str());
 }
 
-
-void CStateInstance::blockUserEvent(uint32 eventId)
-{
-	_UserEventBlocked |= (1 << eventId); 
-}
-
-void CStateInstance::unblockUserEvent(uint32 eventId)
-{
-	_UserEventBlocked &= ~(1 << eventId); 
-}
-
-bool CStateInstance::isUserEventBlocked(uint32 eventId) const
-{
-	return ((1 << eventId) & _UserEventBlocked) != 0;
-}
-
 //////////////////////////////////////////////////////////////////////////////
 // CPersistentStateInstance                                                 //
 //////////////////////////////////////////////////////////////////////////////

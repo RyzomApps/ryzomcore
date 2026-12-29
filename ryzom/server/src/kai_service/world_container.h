@@ -154,9 +154,9 @@ public:
 	}
 	
 	/// As calcNearestWPosFromPosAnRadius, each try on the layer nearest to a height in millimetres
-	/// (CWorldMap::setWorldPositionNearestHeight): for the positions of a Ring scenario, which carry the heights the
-	/// editor gave them. The height was measured distance metres from pos at most; a try further from that
-	/// place, or with no layer near the height, takes the layer of the vertical pos rule fallback.
+	/// (CWorldMap::setWorldPositionNearestHeight): for the positions that carry a height. The height was measured
+	/// distance metres from pos at most; a try further from that place, or with no layer near the height, takes the
+	/// layer of the vertical pos rule fallback.
 	template <class T>
 	static bool calcNearestWPosAtHeight(sint32 height, double distance, AITYPES::TVerticalPos fallback, const RYAI_MAP_CRUNCH::CWorldMap &worldMap, RYAI_MAP_CRUNCH::CWorldPosition &wpos, const T &pos, float radius, uint32 tries, const CPosValidator &validator)
 	{

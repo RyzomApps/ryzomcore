@@ -26,7 +26,6 @@ using namespace RYAI_MAP_CRUNCH;
 using namespace CAISActionEnums;
 
 
-NLMISC::CVariable<bool>	ActivateStraightRepulsion("ai", "ActivateStraightRepulsion", "Activate the straight repulsion for follow route (only available with Ring shards for moment).", true, 0, true);
 NLMISC::CVariable<bool>	LogTimeConsumingAStar("ai", "LogTimeConsumingAStar", "Activate logging of time consuming path finding operations", false, 0, true);
 
 
@@ -495,52 +494,19 @@ reStartFollowTopo:
 	if (simulateBug(8))
 	{
 		rAdd = add;
-		if (IsRingShard.get() && ActivateStraightRepulsion.get())
-		{
-			// straight repulsion
-			CAIVector repulsion;
-			if (bot->calcStraightRepulsion(startPos+rAdd, repulsion, pushedByPlayers))
-			{
-				rAdd += moveDecalage;
-				rAdd += repulsion;
-			}
-			else
-			{
-				return FOLLOW_BLOCKED;
-			}
-		}
-		else
-		{
-			// repulsion
-			CAIVector repulsion = bot->calcRepulsion(startPos+rAdd, pushedByPlayers);
-			rAdd += moveDecalage;
-			repulsion.normalize((float)(std::max((float)rAdd.norm(),repulsSpeed)*710));	// minimum of 0.25m/s.
-			rAdd += repulsion;
-		}
+		// repulsion
+		CAIVector repulsion = bot->calcRepulsion(startPos+rAdd, pushedByPlayers);
+		rAdd += moveDecalage;
+		repulsion.normalize((float)(std::max((float)rAdd.norm(),repulsSpeed)*710));	// minimum of 0.25m/s.
+		rAdd += repulsion;
 	}
 	else
 	{
 		rAdd = add + moveDecalage;
-		if (IsRingShard.get() && ActivateStraightRepulsion.get())
-		{
-			// straight repulsion
-			CAIVector repulsion;
-			if (bot->calcStraightRepulsion(startPos+rAdd, repulsion, pushedByPlayers))
-			{
-				rAdd += repulsion;
-			}
-			else
-			{
-				return FOLLOW_BLOCKED;
-			}
-		}
-		else
-		{
-			// repulsion
-			CAIVector repulsion = bot->calcRepulsion(startPos+rAdd, pushedByPlayers);	
-			repulsion.normalize((float)(std::max((float)rAdd.norm(),repulsSpeed)*710));	// minimum of 0.25m/s.
-			rAdd += repulsion;
-		}
+		// repulsion
+		CAIVector repulsion = bot->calcRepulsion(startPos+rAdd, pushedByPlayers);
+		repulsion.normalize((float)(std::max((float)rAdd.norm(),repulsSpeed)*710));	// minimum of 0.25m/s.
+		rAdd += repulsion;
 	}
 	
 	if (!rAdd.isNull() && !bot->moveBy(rAdd, pathCont.denyFlags()))

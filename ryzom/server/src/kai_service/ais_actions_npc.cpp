@@ -465,7 +465,7 @@ DEFINE_ACTION(ContextPositionalState, HEIGHTS)
 	if (state == NULL)
 		return;
 
-	// the heights in millimetres of the points of the PATH or PATAT that follows (a state of a Ring scenario)
+	// the heights in millimetres of the points of the PATH or PATAT that follows
 	std::vector<sint32> heights;
 	for (uint i = 0; i < args.size(); ++i)
 	{
@@ -1000,7 +1000,7 @@ DEFINE_ACTION(ContextNpcBot, STARTHGT)
 	if (bot == NULL)
 		return;
 
-	// the height of the start position in millimetres (a bot of a Ring scenario), after its STARTPOS
+	// the height of the start position in millimetres, after its STARTPOS
 	sint32 height;
 	if (!getArgs(args, name(), height))
 		return;

@@ -18,7 +18,6 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "stdpch.h"
-#include "server_share/r2_variables.h"
 #include "ai_grp_npc.h"
 #include "ai_mgr_npc.h"
 #include "kai_update_class.h"
@@ -27,7 +26,6 @@
 #include "npc_description_msg.h"
 #include "ai_player.h"
 #include "ai_profile_npc.h"
-#include "server_share/r2_variables.h"
 
 extern bool simulateBug(int bugId);
 
@@ -617,11 +615,8 @@ void CGroupNpc::addParameter(std::string const& parameter)
 		{
 			// the bots are attackable ! 
 			_PlayerAttackable = true;
-			if (!IsRingShard) // In Ring shard, BotAttackable means attackable by bot not vulnerable 
-			{			
-				// attackable implie vulnerable!
-				_BotAttackable = true;
-			}
+			// attackable implies vulnerable
+			_BotAttackable = true;
 			break;
 		}
 		

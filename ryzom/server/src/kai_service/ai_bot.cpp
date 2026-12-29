@@ -21,7 +21,6 @@
 #include "ai_bot.h"
 #include "visual_properties_interface.h"
 #include "server_share/msg_brick_service.h"
-#include "server_share/r2_variables.h"
 
 using namespace MULTI_LINE_FORMATER;
 
@@ -111,7 +110,7 @@ void CSpawnBot::setVisualPropertiesName()
 		return;
 	
 	
-	// In ringshard we use npc with fauna sheet but we want to be enable to change theire name
+	// an NPC with a fauna sheet can keep its bot name
 	if (! botRef.getFaunaBotUseBotName()) //false by default
 	{
 		if (botRef.getSheet()->ForceDisplayCreatureName())
@@ -588,7 +587,7 @@ bool CBot::finalizeSpawn(RYAI_MAP_CRUNCH::CWorldPosition const& botWPos, CAngle 
 	spawnBot->setVisualPropertiesName();
 	
 	CAIPos botPos;
-	if (!isStuck() && !IsRingShard)
+	if (!isStuck())
 		botPos = CAIPos(botWPos.toAIVector(),0,0);
 	else
 		botPos = CAIPos(lastTriedPos, 0, 0);
@@ -686,7 +685,7 @@ void CBot::sheetChanged()
 		// :TODO: Save profile info
 		
 		// If stuck bot position may be outside collision and must be recomputed
-		if (isStuck() || IsRingShard)
+		if (isStuck())
 			getSpawnPos(lastTriedPos, botWPos, CWorldContainer::getWorldMap(), spawnTheta);
 		
 		// Delete old bot

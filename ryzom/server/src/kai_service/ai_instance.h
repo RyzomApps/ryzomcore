@@ -37,8 +37,6 @@
 #include "kai_ambient.h"
 #include "kai_attraction.h"
 
-#include "game_share/r2_basic_types.h"
-
 class CBot;
 class CGroup;
 class CManager;

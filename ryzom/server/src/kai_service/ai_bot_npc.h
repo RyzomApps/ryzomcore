@@ -252,7 +252,7 @@ public:
 	// Write accessors for NPC base parameters --------------------------
 	void setStartPos(double x, double y, float theta, AITYPES::TVerticalPos verticalPos);
 	/// The height in millimetres of the start position: the bot spawns on the layer nearest to it, not on the one
-	/// its vertical pos rule takes (a bot of a Ring scenario). setStartPos forgets it.
+	/// its vertical pos rule takes. setStartPos forgets it.
 	void setStartHeight(sint32 height);
 	
 	void setColour(uint8 colour);

@@ -20,7 +20,6 @@
 #include "stdpch.h"
 
 #include "game_share/visual_slot_manager.h"
-#include "server_share/r2_variables.h"
 
 #include "ai_bot_npc.h"
 #include "ai_grp_npc.h"
@@ -197,27 +196,6 @@ void CSpawnBotNpc::processEvent(CCombatInterface::CEvent const& event)
 		this->CBotAggroOwner::update(ticks);
 	}
 
-	// If sit and move then stand up
-
-	if (IsRingShard)
-	{	
-		if (getMode() == MBEHAV::SIT
-			&& (x().asInt() != startPos.x().asInt() || y().asInt() != startPos.y().asInt()) )
-		{
-   			setMode(MBEHAV::NORMAL);
-		}
-
-		
-		if (_FacingTick != 0)
-		{	
-			uint32 tick = CTimeInterface::gameCycle();
-			if ( (tick - _FacingTick) > 40)
-			{
-				setTheta(_FacingTheta);
-				_FacingTick = 0;
-			}
-		}
-	}
 
 	KAI_GAZE::updateNpc(*this, _PlayerController != NULL);
 }
@@ -656,7 +634,7 @@ bool CBotNpc::finalizeSpawnNpc()
 	getSpawn()->setCurrentChatProfile(_ChatProfile);
 	getSpawn()->sendInfoToEGS();
 	
-	// a bot with a posture (builder tool) sits or rests from its spawn; nothing in its profile stands it up (see CSpawnBotNpc::update for the Ring)
+	// a bot with a posture (builder tool) sits or rests from its spawn; nothing in its profile stands it up
 	if (_SpawnMode != MBEHAV::NORMAL)
 		getSpawn()->setMode(_SpawnMode);
 	
@@ -1268,7 +1246,7 @@ void CBotNpc::getSpawnPos(CAIVector& triedPos, RYAI_MAP_CRUNCH::CWorldPosition& 
 	if (_StartPos.isNull())
 		calcSpawnPos(worldMap);
 	
-	if ((isStuck() || IsRingShard) && m_HasStartHeight)
+	if (isStuck() && m_HasStartHeight)
 	{
 		bool atHeight;
 		if (worldMap.setWorldPositionNearestHeight(m_StartHeight, 0.0, _VerticalPos, pos, _StartPos, NULL, &atHeight) && !atHeight && !m_StartHeightReported)
@@ -1278,7 +1256,7 @@ void CBotNpc::getSpawnPos(CAIVector& triedPos, RYAI_MAP_CRUNCH::CWorldPosition& 
 			    getAliasFullName().c_str(), _StartPos.toString().c_str(), m_StartHeight / 1000.0);
 		}
 	}
-	else if (isStuck() || IsRingShard)
+	else if (isStuck())
 		worldMap.setWorldPosition(_VerticalPos, pos, _StartPos);
 	else if (m_HasStartHeight)
 		CWorldContainer::calcNearestWPosAtHeight(m_StartHeight, 0.0, _VerticalPos, worldMap, pos, _StartPos, 10, 200, CWorldContainer::CPosValidatorDefault());
@@ -1330,7 +1308,7 @@ void CBotNpc::sheetChanged()
 		// :TODO: Save profile info
 		
 		// If stuck bot position may be outside collision and must be recomputed
-		if (isStuck() || IsRingShard)
+		if (isStuck())
 			getSpawnPos(lastTriedPos, botWPos, CWorldContainer::getWorldMap(), spawnTheta);
 		
 		// Delete old bot

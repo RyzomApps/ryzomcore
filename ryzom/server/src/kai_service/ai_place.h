@@ -115,7 +115,7 @@ public:
 	}
 
 	/// A position of the place on the map: on the layer the vertical pos rule takes. A place that has the heights of
-	/// its points (a shape of a Ring scenario) puts it on the layer nearest to the height there.
+	/// its points puts it on the layer nearest to the height there.
 	virtual bool placePos(RYAI_MAP_CRUNCH::CWorldPosition &wpos, const CAIVector &pos) const
 	{
 		return CWorldContainer::getWorldMap().setWorldPosition(_VerticalPos, wpos, pos);

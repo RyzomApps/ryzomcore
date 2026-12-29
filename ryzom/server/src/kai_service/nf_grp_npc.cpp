@@ -34,7 +34,6 @@
 
 #include "ai_script_data_manager.h"
 #include "ais_control.h"
-#include "game_share/r2_basic_types.h"
 
 using std::string;
 using std::vector;
@@ -2145,11 +2144,6 @@ void facing_cscs_(CStateInstance* entity, CScriptStack& stack)
 
 Make a npc say a text
 
-There are 3 type of text
-- Classic  StringId (IOS does traduction)
-- RING "complete text (no traduction)
-- RING StringId	(DSS does traduction)
-
 Arguments: c(group), s(botname), s(text),  ->
 @param[in] group is the npc group of the boot that does the emote
 @param[in] botname is the name of the bot
@@ -2157,7 +2151,6 @@ Arguments: c(group), s(botname), s(text),  ->
 
 @code
 (@group)group_name.context();
-()npcSay(@group, "bob", "DSS_1601 RtEntryText_6") ;// Send To dss
 ()npcSay(@group, "bob", "RAW Ca farte?"); // phrase direcly send to IOS as raw (for debug)
 ()npcSay(@group, "bob", "answer_group_no_m"); //phrase id
 
@@ -2175,16 +2168,6 @@ void execSayHelper(CSpawnBot *spawnBot, NLMISC::CSString text, CChatGroup::TGrou
 	if (spawnBot)
 	{
 		NLMISC::CSString prefix = text.left(4);
-		if (prefix=="DSS_")
-		{
-			
-			NLMISC::CSString phrase = text.right(text.length() - 4);
-			NLMISC::CSString idStr = phrase.strtok(" ",false,false,false,false);
-			uint32 scenarioId = atoi(idStr.c_str());
-			forwardToDss(spawnBot->dataSetRow(), mode, phrase, scenarioId);
-			return;
-		}
-		
 		if (prefix=="RAW ")
 		{
 			std::string phrase = text.right(text.length()-4);
@@ -2267,107 +2250,6 @@ void npcSay_ss_(CStateInstance* entity, CScriptStack& stack)
 }
 
 
-
-//----------------------------------------------------------------------------
-/** @page code
-
-@subsection dssMessage_fsss_
-
-Call the DSS function CAnimationModule::dssMessage
-
-Arguments: f(scenarioInstance), s(mode), s(who), s(msg) ->
-
-@code
-()dssMessage(114, "BC", "Bob", "Life is harde");
-@endcode
-
-*/
-
-void dssMessage_fsss_(CStateInstance* entity, CScriptStack& stack)
-{
-	string msg = (string)stack.top(); stack.pop();	
-	string who = (string)stack.top(); stack.pop();	
-	string mode = (string)stack.top(); stack.pop();	
-	float instance = (float)stack.top();
-	stack.pop();
-	
-	IAisControl::getInstance()->dssMessage(TSessionId(uint32(instance)), mode, who, msg);
-	return;
-}
-
-
-//----------------------------------------------------------------------------
-/** @page code
-
-@subsection setScenarioPoints
-
-Call the DSS function CAnimationModule::setScenarioPoints
-
-Arguments: f(scenarioInstance), f(scenarioPoints) ->
-
-@code
-()setScenarioPoints(114, 42);
-@endcode
-
-*/
-
-void setScenarioPoints_ff_(CStateInstance* entity, CScriptStack& stack)
-{
-	float scenarioPoints = (float)stack.top(); stack.pop();	
-	float instance = (float)stack.top();
-	stack.pop();
-	
-	IAisControl::getInstance()->setScenarioPoints(TSessionId(uint32(instance)), scenarioPoints);
-	return;
-}
-
-//----------------------------------------------------------------------------
-/** @page code
-
-@subsection startScenarioTiming
-
-Call the DSS function CAnimationModule::startScenarioTiming
-
-Arguments: f(scenarioInstance),
-
-@code
-()startScenarioTiming(114, 42);
-@endcode
-
-*/
-
-void startScenarioTiming_f_(CStateInstance* entity, CScriptStack& stack)
-{	
-	float instance = (float)stack.top();
-	stack.pop();
-	
-	IAisControl::getInstance()->startScenarioTiming(TSessionId(uint32(instance)));
-	return;
-}
-
-//----------------------------------------------------------------------------
-/** @page code
-
-@subsection endScenarioTiming
-
-Call the DSS function CAnimationModule::endScenarioTiming
-
-Arguments: f(scenarioInstance),
-
-@code
-()endScenarioTiming(114, 42);
-@endcode
-
-*/
-
-void endScenarioTiming_f_(CStateInstance* entity, CScriptStack& stack)
-{	
-	float instance = (float)stack.top();
-	stack.pop();
-	
-	IAisControl::getInstance()->endScenarioTiming(TSessionId(uint32(instance)));
-	return;
-}
 
 //----------------------------------------------------------------------------
 /** @page code
@@ -2709,14 +2591,9 @@ std::map<std::string, FScrptNativeFunc> nfGetNpcGroupNativeFunctions()
 	REGISTER_NATIVE_FUNC(functions, vpx_s_);
 	REGISTER_NATIVE_FUNC(functions, npcSay_css_);
 	REGISTER_NATIVE_FUNC(functions, npcSay_ss_);
-	REGISTER_NATIVE_FUNC(functions, dssMessage_fsss_);
 	REGISTER_NATIVE_FUNC(functions, despawnBotByAlias_s_);	
 	REGISTER_NATIVE_FUNC(functions, giveReward_ssssc_);
 	REGISTER_NATIVE_FUNC(functions, teleportNear_fffc_);
-
-	REGISTER_NATIVE_FUNC(functions, setScenarioPoints_ff_);
-	REGISTER_NATIVE_FUNC(functions, startScenarioTiming_f_);
-	REGISTER_NATIVE_FUNC(functions, endScenarioTiming_f_);
 
 	REGISTER_NATIVE_FUNC(functions, maxHitRange_f_);
 

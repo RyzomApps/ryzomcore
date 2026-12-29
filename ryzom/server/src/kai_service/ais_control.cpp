@@ -21,7 +21,6 @@
 #include "nel/net/module_builder_parts.h"
 
 #include "game_share/r2_modules_itf.h"
-#include "server_share/r2_variables.h"
 
 #include "ais_control.h"
 
@@ -85,13 +84,6 @@ public:
 	 */
 
 
-	virtual void dssMessage(TSessionId sessionId, const std::string& mode, const std::string& who, const std::string &msg) NL_OVERRIDE 
-	{
-		DROP_IF( !_ServerAnimationProxy, "ServerAnimation module not present", return );
-		CServerAnimationItfProxy ServerAnimation( _ServerAnimationProxy );
-		ServerAnimation.dssMessage(this, sessionId, mode, who, msg);
-	}
-
 	virtual void giveRewardMessage(TDataSetRow characterRowId, TDataSetRow creatureRowId,
 								const std::string& rewardText,
 								const std::string& rareRewardText,
@@ -126,30 +118,9 @@ public:
 		module.reportStopNpcControl(this, playerEntityId, botEntityId);
 	}
 
-	virtual void setScenarioPoints(TSessionId sessionId, float scenarioPoints) NL_OVERRIDE 
-	{
-		DROP_IF( !_ServerAnimationProxy, "ServerAnimation module not present", return );
-		CServerAnimationItfProxy ServerAnimation( _ServerAnimationProxy );
-		ServerAnimation.setScenarioPoints(this, sessionId, scenarioPoints);
-	}
-
-	virtual void startScenarioTiming(TSessionId sessionId) NL_OVERRIDE 
-	{
-		DROP_IF( !_ServerAnimationProxy, "ServerAnimation module not present", return );
-		CServerAnimationItfProxy ServerAnimation( _ServerAnimationProxy );
-		ServerAnimation.startScenarioTiming(this, sessionId);
-	}
- 
-	virtual void endScenarioTiming(TSessionId sessionId) NL_OVERRIDE 
-	{
-		DROP_IF( !_ServerAnimationProxy, "ServerAnimation module not present", return );
-		CServerAnimationItfProxy ServerAnimation( _ServerAnimationProxy );
-		ServerAnimation.endScenarioTiming(this, sessionId);
-	}
-
 private:
 
-	// Proxy to the module to reach in the DSS
+	// Proxy to the modules used for NPC control and rewards
 	TModuleProxyPtr			_ServerAnimationProxy;
 	TModuleProxyPtr			_CharacterControlProxy;
 

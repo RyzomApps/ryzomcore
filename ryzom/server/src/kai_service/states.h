@@ -112,7 +112,7 @@ public:
 	bool	setPatat(AITYPES::TVerticalPos verticalPos, const std::vector <CAIVector> &points);
 
 	/// The heights in millimetres of the points the next setPath or setPatat gets, one for each point: the shape then
-	/// puts its points and its random positions on the layer nearest to them (the states of a Ring scenario)
+	/// puts its points and its random positions on the layer nearest to them
 	void	setNextHeights(const std::vector<sint32> &heights) { m_NextHeights = heights; }
 	/// The name of the state or place the shape belongs to, for its warnings
 	void	setOwnerName(const std::string &name) { m_OwnerName = name; }
