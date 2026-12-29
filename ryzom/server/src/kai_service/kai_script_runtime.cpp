@@ -1344,12 +1344,19 @@ void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, dou
 		binding->RoadTarget = spot;
 		binding->RoadRadius = radiusMetres;
 		++_RoadCounters.Routed;
+		KAI_STAT::CKaiStat::roadRouted();
 		return;
 	}
 	if (decision == KAI_ROADS::KAI_ROAD_MOVE_WANDER_NO_PATH)
+	{
 		++_RoadCounters.NoPath;
+		KAI_STAT::CKaiStat::roadNoPath();
+	}
 	else if (decision == KAI_ROADS::KAI_ROAD_MOVE_WANDER_NO_ZONE)
+	{
 		++_RoadCounters.NoZone;
+		KAI_STAT::CKaiStat::roadNoZone();
+	}
 
 	wanderGroupTo(spawnGroup, spot, radiusMetres);
 }
@@ -1472,12 +1479,13 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 	const string &waypointName = binding.Group.Schedule.waypointName(row->Waypoint);
 	const uint32 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
 	const EKaiRoutinePosture posture = kaiRoutinePosture(row->Activity, kaiSleepPostureFromSetting(KaiSleepPose.get()));
-	nlinfo("KAI routine: group '%s' (%u:%u) tick %llu minute %02u:%02u slot %02u:%02u-%02u:%02u activity=%s posture=%s waypoint=%s%s",
+	nlinfo("KAI routine: group '%s' (%u:%u) tick %llu minute %02u:%02u slot %02u:%02u-%02u:%02u activity=%s posture=%s waypoint=%s%s road routed=%u noPath=%u noZone=%u",
 		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick,
 		minute / 60, minute % 60, row->From / 60, row->From % 60, row->To / 60, row->To % 60,
 		KAI_SCHEDULE::activityName(row->Activity), kaiPostureName(posture),
 		waypointName.empty() ? "-" : waypointName.c_str(),
-		binding.BreakAway ? " (break)" : "");
+		binding.BreakAway ? " (break)" : "",
+		_RoadCounters.Routed, _RoadCounters.NoPath, _RoadCounters.NoZone);
 	binding.HasApplied = true;
 	binding.LastRow = rowIndex;
 }

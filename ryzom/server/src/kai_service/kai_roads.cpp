@@ -18,8 +18,10 @@
 
 #include "kai_roads.h"
 
+#include <functional>
 #include <map>
 #include <queue>
+#include <utility>
 #include <vector>
 
 namespace KAI_ROADS
@@ -63,6 +65,59 @@ namespace KAI_ROADS
 		if (!pathNonEmpty)
 			return KAI_ROAD_MOVE_WANDER_NO_PATH;
 		return KAI_ROAD_MOVE_FOLLOW_PATH;
+	}
+
+	bool findPathCost(const std::vector<SWeightedRoad> &roads, uint32 startZone,
+		uint32 endZone, float &cost)
+	{
+		cost = 0.f;
+		if (startZone == endZone)
+			return true;
+
+		typedef std::pair<uint32, float> TEdge;
+		std::map<uint32, std::vector<TEdge> > adjacency;
+		for (size_t i = 0; i < roads.size(); ++i)
+		{
+			const SWeightedRoad &road = roads[i];
+			if (road.StartZone == road.EndZone)
+				continue;
+			adjacency[road.StartZone].push_back(TEdge(road.EndZone, road.Cost));
+			adjacency[road.EndZone].push_back(TEdge(road.StartZone, road.Cost));
+		}
+
+		typedef std::pair<float, uint32> TQueueItem;
+		std::priority_queue<TQueueItem, std::vector<TQueueItem>, std::greater<TQueueItem> > open;
+		std::map<uint32, float> distance;
+		distance[startZone] = 0.f;
+		open.push(TQueueItem(0.f, startZone));
+		while (!open.empty())
+		{
+			const TQueueItem item = open.top();
+			open.pop();
+			const std::map<uint32, float>::const_iterator known = distance.find(item.second);
+			if (known != distance.end() && item.first > known->second)
+				continue;
+			if (item.second == endZone)
+			{
+				cost = item.first;
+				return true;
+			}
+			const std::map<uint32, std::vector<TEdge> >::const_iterator edges = adjacency.find(item.second);
+			if (edges == adjacency.end())
+				continue;
+			for (size_t i = 0; i < edges->second.size(); ++i)
+			{
+				const TEdge &edge = edges->second[i];
+				const float next = item.first + edge.second;
+				const std::map<uint32, float>::iterator found = distance.find(edge.first);
+				if (found == distance.end() || next < found->second)
+				{
+					distance[edge.first] = next;
+					open.push(TQueueItem(next, edge.first));
+				}
+			}
+		}
+		return false;
 	}
 
 	SReport analyze(const SGraph &graph, const std::vector<SWaypoint> &waypoints)

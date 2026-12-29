@@ -31,6 +31,9 @@ CVariable<uint32> StatKaiRoutineSlotChecks("kai_stat", "StatKaiRoutineSlotChecks
 CVariable<uint32> StatKaiRoutineTransitions("kai_stat", "StatKaiRoutineTransitions", "KAI: routine slot transitions fired in the last tick", 0, 0, false);
 CVariable<uint32> StatKaiPlausibilityMisses("kai_stat", "StatKaiPlausibilityMisses", "KAI: routine slot plausibility misses in the last tick (NPC-103)", 0, 0, false);
 CVariable<uint32> StatKaiScriptBudgetStops("kai_stat", "StatKaiScriptBudgetStops", "KAI: script VM budget aborts in the last tick (NPC-95)", 0, 0, false);
+CVariable<uint32> StatKaiRoadRouted("kai_stat", "StatKaiRoadRouted", "KAI: road route moves started in the last tick (NPC-126/127)", 0, 0, false);
+CVariable<uint32> StatKaiRoadNoPath("kai_stat", "StatKaiRoadNoPath", "KAI: road route fallbacks without path in the last tick (NPC-126/127)", 0, 0, false);
+CVariable<uint32> StatKaiRoadNoZone("kai_stat", "StatKaiRoadNoZone", "KAI: road route fallbacks without zone in the last tick (NPC-126/127)", 0, 0, false);
 CVariable<uint32> StatKaiWorkUnitsPerTick("kai_stat", "StatKaiWorkUnitsPerTick", "KAI: total work units counted in the last tick", 0, 0, false);
 CVariable<float> StatKaiWorkUnitsPerInstance("kai_stat", "StatKaiWorkUnitsPerInstance", "KAI: work units per CAIInstance update in the last tick", 0.f, 0, false);
 CVariable<uint32> LogKaiStatsPeriod("kai_stat", "LogKaiStatsPeriod", "KAI: log the cost stats every N ticks. 0: off", 0, 0, true);
@@ -47,6 +50,9 @@ uint32 CKaiStat::_RoutineSlotCheckCtr = 0;
 uint32 CKaiStat::_RoutineTransitionCtr = 0;
 uint32 CKaiStat::_PlausibilityMissCtr = 0;
 uint32 CKaiStat::_ScriptBudgetStopCtr = 0;
+uint32 CKaiStat::_RoadRoutedCtr = 0;
+uint32 CKaiStat::_RoadNoPathCtr = 0;
+uint32 CKaiStat::_RoadNoZoneCtr = 0;
 uint32 CKaiStat::_WorkUnitsThisTick = 0;
 float CKaiStat::_WorkUnitsPerInstance = 0.f;
 uint32 CKaiStat::_TickCount = 0;
@@ -61,6 +67,9 @@ void CKaiStat::resetCounters()
 	_RoutineTransitionCtr = 0;
 	_PlausibilityMissCtr = 0;
 	_ScriptBudgetStopCtr = 0;
+	_RoadRoutedCtr = 0;
+	_RoadNoPathCtr = 0;
+	_RoadNoZoneCtr = 0;
 	_WorkUnitsThisTick = 0;
 	_WorkUnitsPerInstance = 0.f;
 	_TickCount = 0;
@@ -73,6 +82,9 @@ void CKaiStat::countersBegin()
 	_RoutineTransitionCtr = 0;
 	_PlausibilityMissCtr = 0;
 	_ScriptBudgetStopCtr = 0;
+	_RoadRoutedCtr = 0;
+	_RoadNoPathCtr = 0;
+	_RoadNoZoneCtr = 0;
 	_WorkUnitsThisTick = 0;
 	_WorkUnitsPerInstance = 0.f;
 	_TickStartTicks = CTime::getPerformanceTime();
@@ -96,6 +108,9 @@ void CKaiStat::countersEnd()
 	StatKaiRoutineTransitions = _RoutineTransitionCtr;
 	StatKaiPlausibilityMisses = _PlausibilityMissCtr;
 	StatKaiScriptBudgetStops = _ScriptBudgetStopCtr;
+	StatKaiRoadRouted = _RoadRoutedCtr;
+	StatKaiRoadNoPath = _RoadNoPathCtr;
+	StatKaiRoadNoZone = _RoadNoZoneCtr;
 	StatKaiWorkUnitsPerTick = _WorkUnitsThisTick;
 	StatKaiWorkUnitsPerInstance = _WorkUnitsPerInstance;
 
@@ -105,10 +120,12 @@ void CKaiStat::countersEnd()
 	{
 		nlinfo("KAI cost stats: tick %u ms, work units %u (%.2f per instance), "
 			"instance updates %u, routine slot checks %u, routine transitions %u, "
-			"plausibility misses %u, script budget stops %u, group updates %u",
+			"plausibility misses %u, script budget stops %u, group updates %u, "
+			"road routed %u, road no path %u, road no zone %u",
 			_TickDurationMs, _WorkUnitsThisTick, _WorkUnitsPerInstance,
 			_InstanceUpdateCtr, _RoutineSlotCheckCtr, _RoutineTransitionCtr,
-			_PlausibilityMissCtr, _ScriptBudgetStopCtr, AISStat::GrpTotalUpdCtr);
+			_PlausibilityMissCtr, _ScriptBudgetStopCtr, AISStat::GrpTotalUpdCtr,
+			_RoadRoutedCtr, _RoadNoPathCtr, _RoadNoZoneCtr);
 	}
 }
 

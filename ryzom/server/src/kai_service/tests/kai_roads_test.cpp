@@ -123,6 +123,40 @@ TEST(KaiRoads, FirstWaypointOutsideZoneHasNoReachability)
 	EXPECT_EQ(0u, report.ReachableZonesFromFirst);
 }
 
+TEST(KaiRoads, FindPathCostPicksCheapestRoute)
+{
+	std::vector<SWeightedRoad> roads;
+	roads.push_back(SWeightedRoad(1, 5, 100.f)); // direct but expensive
+	roads.push_back(SWeightedRoad(1, 2, 10.f));
+	roads.push_back(SWeightedRoad(2, 3, 10.f));
+	roads.push_back(SWeightedRoad(3, 5, 10.f));
+	roads.push_back(SWeightedRoad(3, 4, 5.f));
+	roads.push_back(SWeightedRoad(4, 5, 60.f));
+	float cost = -1.f;
+	ASSERT_TRUE(findPathCost(roads, 1, 5, cost));
+	EXPECT_FLOAT_EQ(30.f, cost);
+
+	// Reverse direction uses the same bidirectional roads.
+	cost = -1.f;
+	ASSERT_TRUE(findPathCost(roads, 5, 1, cost));
+	EXPECT_FLOAT_EQ(30.f, cost);
+
+	// Same zone: zero cost, no road needed.
+	cost = -1.f;
+	EXPECT_TRUE(findPathCost(roads, 2, 2, cost));
+	EXPECT_FLOAT_EQ(0.f, cost);
+
+	// Disconnected zone: no path.
+	cost = -1.f;
+	EXPECT_FALSE(findPathCost(roads, 1, 9, cost));
+	EXPECT_FLOAT_EQ(0.f, cost);
+
+	// Empty graph: only the same-zone case succeeds.
+	std::vector<SWeightedRoad> none;
+	EXPECT_FALSE(findPathCost(none, 1, 2, cost));
+	EXPECT_TRUE(findPathCost(none, 7, 7, cost));
+}
+
 TEST(KaiRoads, RouteMoveDecision)
 {
 	// CVar off: present wander, regardless of zones and path.

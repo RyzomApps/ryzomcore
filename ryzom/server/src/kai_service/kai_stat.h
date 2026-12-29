@@ -45,6 +45,9 @@ extern NLMISC::CVariable<uint32> StatKaiRoutineSlotChecks;   // schedule runner 
 extern NLMISC::CVariable<uint32> StatKaiRoutineTransitions;  // routine slot transitions fired
 extern NLMISC::CVariable<uint32> StatKaiPlausibilityMisses;   // routine slot plausibility misses (NPC-103)
 extern NLMISC::CVariable<uint32> StatKaiScriptBudgetStops;   // script VM budget aborts (NPC-95)
+extern NLMISC::CVariable<uint32> StatKaiRoadRouted;          // road route moves this tick (NPC-126/127)
+extern NLMISC::CVariable<uint32> StatKaiRoadNoPath;          // road route fallbacks: no path (NPC-126/127)
+extern NLMISC::CVariable<uint32> StatKaiRoadNoZone;          // road route fallbacks: unknown zone (NPC-126/127)
 extern NLMISC::CVariable<uint32> StatKaiWorkUnitsPerTick;    // total work units this tick
 extern NLMISC::CVariable<float> StatKaiWorkUnitsPerInstance; // work units per CAIInstance update
 extern NLMISC::CVariable<uint32> LogKaiStatsPeriod;          // log the stats every N ticks, 0: off
@@ -64,6 +67,9 @@ namespace KAI_STAT
 		static void routineTransition() { ++_RoutineTransitionCtr; }
 		static void plausibilityMiss() { ++_PlausibilityMissCtr; }
 		static void scriptBudgetStop() { ++_ScriptBudgetStopCtr; }
+		static void roadRouted() { ++_RoadRoutedCtr; }
+		static void roadNoPath() { ++_RoadNoPathCtr; }
+		static void roadNoZone() { ++_RoadNoZoneCtr; }
 
 		// Current-tick values, valid between countersBegin() and countersEnd();
 		// the mirrored tick duration and work units stay readable afterwards.
@@ -72,6 +78,9 @@ namespace KAI_STAT
 		static uint32 routineTransitions() { return _RoutineTransitionCtr; }
 		static uint32 plausibilityMisses() { return _PlausibilityMissCtr; }
 		static uint32 scriptBudgetStops() { return _ScriptBudgetStopCtr; }
+		static uint32 roadRoutedCount() { return _RoadRoutedCtr; }
+		static uint32 roadNoPathCount() { return _RoadNoPathCtr; }
+		static uint32 roadNoZoneCount() { return _RoadNoZoneCtr; }
 		static uint32 workUnitsThisTick() { return _WorkUnitsThisTick; }
 		static float workUnitsPerInstance() { return _WorkUnitsPerInstance; }
 		static uint32 lastTickDurationMs() { return _TickDurationMs; }
@@ -89,6 +98,9 @@ namespace KAI_STAT
 		static uint32 _RoutineTransitionCtr;
 		static uint32 _PlausibilityMissCtr;
 		static uint32 _ScriptBudgetStopCtr;
+		static uint32 _RoadRoutedCtr;
+		static uint32 _RoadNoPathCtr;
+		static uint32 _RoadNoZoneCtr;
 		static uint32 _WorkUnitsThisTick;
 		static float _WorkUnitsPerInstance;
 		static uint32 _TickCount; // for LogKaiStatsPeriod

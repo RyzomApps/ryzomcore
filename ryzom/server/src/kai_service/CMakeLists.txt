@@ -186,7 +186,8 @@ IF (WITH_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_budget.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_lod.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_lod.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roads.cpp)
     target_include_directories(ryzom_kai_bench
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}

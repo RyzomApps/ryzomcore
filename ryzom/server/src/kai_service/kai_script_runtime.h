@@ -87,7 +87,11 @@ class CStateInstance;
  * CVars (group "kai"):
  *   KaiWaypointsFile          waypoint table path (default empty = no file)
  *   KaiRoadsEnable            route moves between waypoint zones along the
- *                             NPC road path (default off, NPC-126)
+ *                             NPC road path (default off, NPC-126); road
+ *                             counters routed/no path/no zone appear in the
+ *                             routine line and the cost log (NPC-127)
+ *   kaiRoadsReport            console command, no CVar: report zones, roads
+ *                             and waypoint zones of the AI instances (NPC-124)
  *   KaiMealLadleSheet         item sheet held while eating (default empty = off)
  *   KaiRoutineJitterMinutes   slot jitter in minutes (default 0 = off)
  *   KaiRoutineAntiRepeatPercent  anti-repeat percentage (default 0 = off)

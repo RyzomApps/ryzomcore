@@ -18,6 +18,7 @@
 #include "kai_budget.h"
 #include "kai_freepoint.h"
 #include "kai_lod.h"
+#include "kai_roads.h"
 #include "kai_schedule.h"
 
 #include "nel/misc/time_nl.h"
@@ -179,6 +180,13 @@ namespace KAI_BENCH
 		double LodMsPerTick[3];   // classification pass per tier
 		uint32 LodTierCount[3];   // final groups per tier
 		uint64 LodStateBytes[3];  // accounted state bytes per tier
+
+		// NPC-127 road routing: path find cost for 100 groups at a slot
+		// boundary (Dijkstra over a town-like zone graph; the live graph
+		// needs a shard).
+		uint32 RoadGroups;
+		double RoadMsPerBoundaryAvg;
+		double RoadMsPerBoundaryWorst;
 
 		// memory
 		uint64 ProcessRssBytes;  // 0 when the platform does not report it
@@ -510,6 +518,7 @@ namespace KAI_BENCH
 			if (Report.ProcessRssBytes == 0)
 				Report.ProcessRssBytes = kaiProcessMemoryBytes();
 			fillLodReport(ticks);
+			measureRoadPathFind();
 			return true;
 		}
 
@@ -534,6 +543,8 @@ namespace KAI_BENCH
 				(unsigned long long)Report.BudgetEnqueued, (unsigned long long)Report.BudgetDrained,
 				(unsigned long long)Report.BudgetProcessed, (unsigned long long)Report.BudgetDropped,
 				(unsigned long long)Report.PeakBudgetPending);
+			fprintf(out, "roads: groups=%u avgMsPerBoundary=%.6f worstMsPerBoundary=%.6f\n",
+				Report.RoadGroups, Report.RoadMsPerBoundaryAvg, Report.RoadMsPerBoundaryWorst);
 			if (Report.LodGroups != 0)
 			{
 				fprintf(out, "lod: groups=%u split close=%u middle=%u far=%u updates=%llu tierChanges=%llu switchEntries=%llu\n",
@@ -686,6 +697,66 @@ namespace KAI_BENCH
 			_LodUpdates += close + middle + far;
 		}
 
+		// NPC-127: path find cost of 100 groups at one slot boundary. The
+		// engine path find runs on the live zone graph and is not available in
+		// this headless scene; this builds a town-like 8x8 zone graph with
+		// length x difficulty road costs and runs one Dijkstra per group per
+		// boundary over it (the same zone expansion CContinent::pathFind runs
+		// when a routine slot starts). Reported: ms per boundary, worst and
+		// average over the measured boundaries.
+		void measureRoadPathFind()
+		{
+			const uint32 side = 8;
+			const uint32 zoneCount = side * side;
+			vector<KAI_ROADS::SWeightedRoad> roads;
+			for (uint32 y = 0; y < side; ++y)
+			{
+				for (uint32 x = 0; x < side; ++x)
+				{
+					const uint32 zone = 1 + y * side + x;
+					if (x + 1 < side)
+						roads.push_back(KAI_ROADS::SWeightedRoad(zone, zone + 1, 20.f + (float)((x * 7 + y * 3) % 5) * 10.f));
+					if (y + 1 < side)
+						roads.push_back(KAI_ROADS::SWeightedRoad(zone, zone + side, 20.f + (float)((x * 5 + y * 11) % 5) * 10.f));
+					if (x + 1 < side && y + 1 < side && ((x + y) % 3) == 0)
+						roads.push_back(KAI_ROADS::SWeightedRoad(zone, zone + side + 1, 45.f));
+				}
+			}
+
+			const uint32 groups = 100;
+			const uint32 boundaries = 2000;
+			vector<uint32> starts(groups), ends(groups);
+			for (uint32 g = 0; g < groups; ++g)
+			{
+				starts[g] = 1 + (g * 7) % zoneCount;
+				ends[g] = 1 + (g * 29 + 13) % zoneCount;
+				if (ends[g] == starts[g])
+					ends[g] = 1 + (ends[g] % zoneCount);
+			}
+
+			double totalMs = 0.0;
+			double worstMs = 0.0;
+			float sink = 0.f;
+			for (uint32 b = 0; b < boundaries; ++b)
+			{
+				const sint64 begin = CTime::getPerformanceTime();
+				for (uint32 g = 0; g < groups; ++g)
+				{
+					float cost = 0.f;
+					if (KAI_ROADS::findPathCost(roads, starts[g], ends[g], cost))
+						sink += cost;
+				}
+				const double ms = CTime::ticksToSecond(CTime::getPerformanceTime() - begin) * 1000.0;
+				totalMs += ms;
+				if (ms > worstMs)
+					worstMs = ms;
+			}
+			(void)sink;
+			Report.RoadGroups = groups;
+			Report.RoadMsPerBoundaryAvg = totalMs / (double)boundaries;
+			Report.RoadMsPerBoundaryWorst = worstMs;
+		}
+
 		// NPC-105: per-tier numbers of the classification pass that just ran.
 		void fillLodReport(uint32 ticks)
 		{
@@ -750,6 +821,9 @@ TEST(KaiBench, FixedSceneCounters)
 	EXPECT_EQ(r.Transitions, r.BudgetProcessed);
 	EXPECT_EQ(0ull, r.BudgetDropped);
 	EXPECT_EQ(0ull, r.PeakBudgetPending);
+	EXPECT_EQ(100u, r.RoadGroups);
+	EXPECT_GE(r.RoadMsPerBoundaryAvg, 0.0);
+	EXPECT_GE(r.RoadMsPerBoundaryWorst, r.RoadMsPerBoundaryAvg);
 }
 
 // The same scene with the NPC-46 jitter on (20 minutes): a jittered day has up

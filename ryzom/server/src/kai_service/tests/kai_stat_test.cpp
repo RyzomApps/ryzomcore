@@ -137,3 +137,29 @@ TEST(KaiStat, ZeroInstanceUpdatesNoDivideByZero)
 	EXPECT_FLOAT_EQ(0.0f, KAI_STAT::CKaiStat::workUnitsPerInstance());
 	EXPECT_FLOAT_EQ(0.0f, StatKaiWorkUnitsPerInstance.get());
 }
+
+TEST(KaiStat, RoadCountersCountedAndMirrored)
+{
+	// NPC-127: road move decisions are counted per tick (not work units)
+	// and mirrored into the kai_stat CVars for the periodic cost log.
+	KAI_STAT::CKaiStat::countersBegin();
+	AISStat::GrpTotalUpdCtr = 0;
+	KAI_STAT::CKaiStat::roadRouted();
+	KAI_STAT::CKaiStat::roadRouted();
+	KAI_STAT::CKaiStat::roadNoPath();
+	KAI_STAT::CKaiStat::roadNoZone();
+	KAI_STAT::CKaiStat::countersEnd();
+	EXPECT_EQ(2u, KAI_STAT::CKaiStat::roadRoutedCount());
+	EXPECT_EQ(1u, KAI_STAT::CKaiStat::roadNoPathCount());
+	EXPECT_EQ(1u, KAI_STAT::CKaiStat::roadNoZoneCount());
+	EXPECT_EQ(2u, StatKaiRoadRouted.get());
+	EXPECT_EQ(1u, StatKaiRoadNoPath.get());
+	EXPECT_EQ(1u, StatKaiRoadNoZone.get());
+	EXPECT_EQ(0u, KAI_STAT::CKaiStat::workUnitsThisTick());
+
+	KAI_STAT::CKaiStat::countersBegin();
+	EXPECT_EQ(0u, KAI_STAT::CKaiStat::roadRoutedCount());
+	EXPECT_EQ(0u, KAI_STAT::CKaiStat::roadNoPathCount());
+	EXPECT_EQ(0u, KAI_STAT::CKaiStat::roadNoZoneCount());
+	KAI_STAT::CKaiStat::resetCounters();
+}

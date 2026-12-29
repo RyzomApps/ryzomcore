@@ -75,6 +75,19 @@ namespace KAI_ROADS
 		SWaypoint(const std::string &name, uint32 zoneId) : Name(name), ZoneId(zoneId) {}
 	};
 
+	/// One weighted road edge for the pure path search (bench and tests): same
+	/// cost input as the engine pathFind (road length x difficulty).
+	struct SWeightedRoad
+	{
+		uint32 StartZone;
+		uint32 EndZone;
+		float Cost;
+
+		SWeightedRoad() : StartZone(0), EndZone(0), Cost(0.f) {}
+		SWeightedRoad(uint32 startZone, uint32 endZone, float cost)
+			: StartZone(startZone), EndZone(endZone), Cost(cost) {}
+	};
+
 	/// Result of one probe pass (pure counts, no engine types).
 	struct SReport
 	{
@@ -119,6 +132,13 @@ namespace KAI_ROADS
 	/// wander; otherwise it follows the road path only when a path exists.
 	EKaiRoadMoveDecision chooseRoadMove(bool enabled, bool haveZoneFrom, bool haveZoneTo,
 		bool sameZone, bool pathNonEmpty);
+
+	/// Shortest route cost between two zones over the weighted road graph
+	/// (Dijkstra, the same zone expansion the engine pathFind runs). Roads are
+	/// bidirectional as in analyze(). Returns false when no path exists;
+	/// startZone == endZone yields cost 0 and true.
+	bool findPathCost(const std::vector<SWeightedRoad> &roads, uint32 startZone,
+		uint32 endZone, float &cost);
 
 	/// Count zones, roads, missing zone links, isolated zones, connected
 	/// components and waypoint zone coverage/reachability. Waypoint order is
