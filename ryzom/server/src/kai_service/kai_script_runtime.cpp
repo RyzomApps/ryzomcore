@@ -1499,10 +1499,13 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 
 void CKaiScriptRuntime::refreshBreakPlan(SBinding &binding, uint32 ryzomDay)
 {
-	binding.HasBreakPlan = false;
-	binding.BreakAway = false;
 	if (ryzomDay == binding.BreakDay)
 		return;
+	binding.BreakAway = false;
+	binding.BreakPlan = KAI_ROLES::SKaiBreakPlan();
+	binding.HasBreakPlan = false;
+	binding.BreakCheckDay = 0xFFFFFFFFu;
+	binding.BreakCheckMinute = 0xFFFFu;
 	binding.BreakDay = ryzomDay;
 
 	KAI_ROLES::EKaiRole role;
@@ -1525,10 +1528,15 @@ void CKaiScriptRuntime::refreshBreakPlan(SBinding &binding, uint32 ryzomDay)
 void CKaiScriptRuntime::applyBreakWindow(SBinding &binding, CAIInstance &instance, uint64 nowTick)
 {
 	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
-	refreshBreakPlan(binding, day);
+	const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+	if (day == binding.BreakCheckDay && minute == binding.BreakCheckMinute)
+		return;
+	if (day != binding.BreakDay)
+		refreshBreakPlan(binding, day);
+	binding.BreakCheckDay = day;
+	binding.BreakCheckMinute = minute;
 	if (!binding.HasBreakPlan)
 		return;
-	const uint32 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
 	const bool inBreak = minute >= binding.BreakPlan.FromMinute && minute < binding.BreakPlan.ToMinute;
 	if (inBreak == binding.BreakAway)
 		return;
@@ -2002,18 +2010,18 @@ void CKaiScriptRuntime::runAttractions(CAIInstance &instance, uint64 nowRyzomTic
 	if (attractions.activeEventCount() == 0 && attractions.viewerCount() == 0)
 		return;
 
-	vector<KAI_ATTRACTION::SKaiAttractionRelease> released;
-	attractions.update(nowRyzomTick, released);
-	processAttractionReleases(instance, nowRyzomTick, released);
+	_AttractionReleased.clear();
+	attractions.update(nowRyzomTick, _AttractionReleased);
+	processAttractionReleases(instance, nowRyzomTick, _AttractionReleased);
 
 	if (!attractions.wantsViewers(nowRyzomTick))
 		return;
 
-	vector<KAI_ATTRACTION::SKaiAttractionCandidate> candidates;
-	collectAttractionCandidates(instance, candidates);
-	vector<KAI_ATTRACTION::SKaiAttractionAssignment> assigned;
-	attractions.assignViewers(nowRyzomTick, candidates, assigned);
-	processAttractionAssignments(instance, nowRyzomTick, assigned);
+	_AttractionCandidates.clear();
+	collectAttractionCandidates(instance, _AttractionCandidates);
+	_AttractionAssignments.clear();
+	attractions.assignViewers(nowRyzomTick, _AttractionCandidates, _AttractionAssignments);
+	processAttractionAssignments(instance, nowRyzomTick, _AttractionAssignments);
 }
 
 // Budget wiring (NPC-58b). With KaiBudgetWiring 0 the ambient and attraction

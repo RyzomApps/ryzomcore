@@ -399,16 +399,31 @@ bool CKaiAmbient::enabled() const
 
 void CKaiAmbient::attachNpc(uint32 alias, const KAI_SCHEDULE::SKaiSchedule *schedule, const string &role)
 {
+	for (size_t i = 0; i < _Npcs.size(); ++i)
+	{
+		if (_Npcs[i].Alias != alias)
+			continue;
+		_Npcs[i].Schedule = schedule;
+		_Npcs[i].Role = role;
+		return;
+	}
 	SNpc npc;
 	npc.Alias = alias;
 	npc.Schedule = schedule;
 	npc.Role = role;
-	_Npcs[alias] = npc;
+	_Npcs.push_back(npc);
 }
 
 void CKaiAmbient::detachNpc(uint32 alias)
 {
-	_Npcs.erase(alias);
+	for (size_t i = 0; i < _Npcs.size(); ++i)
+	{
+		if (_Npcs[i].Alias != alias)
+			continue;
+		_Npcs[i] = _Npcs.back();
+		_Npcs.pop_back();
+		break;
+	}
 	_LastChatterTick.erase(alias);
 	_LastPhrase.erase(alias);
 }
@@ -434,11 +449,9 @@ void CKaiAmbient::update(CAIInstance &instance, uint64 nowRyzomTick)
 	const size_t tries = count < 8 ? count : 8;
 	for (size_t t = 0; t < tries; ++t)
 	{
-		std::map<uint32, SNpc>::const_iterator it = _Npcs.begin();
-		for (size_t i = 0; i < index; ++i)
-			++it;
+		const SNpc &npc = _Npcs[index];
 		index = (index + 1) % count;
-		if (chatterFor(it->second, instance, ryzomDay, minuteOfDay, dayType, season, nowRyzomTick))
+		if (chatterFor(npc, instance, ryzomDay, minuteOfDay, dayType, season, nowRyzomTick))
 			return;
 	}
 }

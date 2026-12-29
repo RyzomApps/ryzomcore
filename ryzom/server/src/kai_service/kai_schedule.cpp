@@ -1559,7 +1559,7 @@ void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule,
 		unregisterNpc(alias);
 		return;
 	}
-	map<uint32, SKaiRegistration>::iterator oldIt = _Registrations.find(alias);
+	unordered_map<uint32, SKaiRegistration>::iterator oldIt = _Registrations.find(alias);
 	if (oldIt != _Registrations.end() && oldIt->second.DistrictId != 0)
 		dropBackstage(oldIt->second); // replace: drop the old district count
 	SKaiRegistration &reg = _Registrations[alias];
@@ -1591,7 +1591,7 @@ void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule,
 
 void CKaiScheduleRunner::unregisterNpc(uint32 alias)
 {
-	map<uint32, SKaiRegistration>::iterator it = _Registrations.find(alias);
+	unordered_map<uint32, SKaiRegistration>::iterator it = _Registrations.find(alias);
 	if (it == _Registrations.end())
 		return;
 	if (it->second.DistrictId != 0)
@@ -1606,7 +1606,7 @@ bool CKaiScheduleRunner::isRegistered(uint32 alias) const
 
 uint64 CKaiScheduleRunner::nextWakeTick(uint32 alias) const
 {
-	map<uint32, SKaiRegistration>::const_iterator it = _Registrations.find(alias);
+	unordered_map<uint32, SKaiRegistration>::const_iterator it = _Registrations.find(alias);
 	if (it == _Registrations.end())
 		return 0;
 	return it->second.WakeTick;
@@ -1616,7 +1616,7 @@ void CKaiScheduleRunner::resync(uint64 nowRyzomTick)
 {
 	_Heap.clear();
 	_Heap.reserve(_Registrations.size());
-	for (map<uint32, SKaiRegistration>::iterator it = _Registrations.begin(); it != _Registrations.end(); ++it)
+	for (unordered_map<uint32, SKaiRegistration>::iterator it = _Registrations.begin(); it != _Registrations.end(); ++it)
 	{
 		SKaiRegistration &reg = it->second;
 		if (reg.DistrictId != 0 && _Backstage.isBackstage(reg.DistrictId))
@@ -1649,7 +1649,7 @@ bool CKaiScheduleRunner::update(uint64 nowRyzomTick, TTransitionCallback callbac
 		pop_heap(_Heap.begin(), _Heap.end(), SWakeLater());
 		_Heap.pop_back();
 
-		map<uint32, SKaiRegistration>::iterator it = _Registrations.find(entry.Alias);
+		unordered_map<uint32, SKaiRegistration>::iterator it = _Registrations.find(entry.Alias);
 		if (it == _Registrations.end())
 			continue;
 		SKaiRegistration &reg = it->second;
@@ -1797,7 +1797,7 @@ void CKaiScheduleRunner::dropBackstage(SKaiRegistration &reg)
 
 uint8 CKaiScheduleRunner::offscreenMode(uint32 alias) const
 {
-	map<uint32, SKaiRegistration>::const_iterator it = _Registrations.find(alias);
+	unordered_map<uint32, SKaiRegistration>::const_iterator it = _Registrations.find(alias);
 	if (it == _Registrations.end())
 		return KAI_OFF_WALK;
 	return it->second.CurrentOffMode;
@@ -1805,7 +1805,7 @@ uint8 CKaiScheduleRunner::offscreenMode(uint32 alias) const
 
 uint64 CKaiScheduleRunner::pendingOffscreenArrival(uint32 alias) const
 {
-	map<uint32, SKaiRegistration>::const_iterator it = _Registrations.find(alias);
+	unordered_map<uint32, SKaiRegistration>::const_iterator it = _Registrations.find(alias);
 	if (it == _Registrations.end())
 		return 0;
 	return it->second.OffArrivalTick;
@@ -1819,7 +1819,7 @@ bool CKaiScheduleRunner::setDistrictPresence(uint32 districtId, bool playersPres
 	if (_Backstage.isBackstage(districtId) == backstage)
 		return false;
 	_Backstage.setBackstage(districtId, backstage);
-	for (map<uint32, SKaiRegistration>::iterator it = _Registrations.begin(); it != _Registrations.end(); ++it)
+	for (unordered_map<uint32, SKaiRegistration>::iterator it = _Registrations.begin(); it != _Registrations.end(); ++it)
 	{
 		if (it->second.DistrictId != districtId)
 			continue;

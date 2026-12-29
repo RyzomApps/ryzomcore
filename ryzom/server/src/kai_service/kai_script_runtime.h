@@ -553,6 +553,10 @@ namespace KAI_RUNTIME
 			EKaiRoutinePosture PendingPosture;
 			bool BreakAway;
 			uint32 BreakDay;
+			// NPC-116: last day/minute the break window check ran for this
+			// binding; repeated ticks inside one minute do no work.
+			uint32 BreakCheckDay;
+			uint16 BreakCheckMinute;
 			KAI_ROLES::SKaiBreakPlan BreakPlan;
 			bool HasBreakPlan;
 			bool Watching;
@@ -582,6 +586,8 @@ namespace KAI_RUNTIME
 				, PendingPosture(KAI_POSTURE_NORMAL)
 				, BreakAway(false)
 				, BreakDay(0xFFFFFFFFu)
+				, BreakCheckDay(0xFFFFFFFFu)
+				, BreakCheckMinute(0xFFFFu)
 				, HasBreakPlan(false)
 				, Watching(false)
 				, WatchingEventId(0)
@@ -765,6 +771,11 @@ namespace KAI_RUNTIME
 		void collectAttractionCandidates(CAIInstance &instance, std::vector<KAI_ATTRACTION::SKaiAttractionCandidate> &out);
 		void processAttractionAssignments(CAIInstance &instance, uint64 nowTick, const std::vector<KAI_ATTRACTION::SKaiAttractionAssignment> &assignments);
 		void processAttractionReleases(CAIInstance &instance, uint64 nowTick, const std::vector<KAI_ATTRACTION::SKaiAttractionRelease> &releases);
+		// NPC-116: scratch buffers reused on every attraction tick; clear()
+		// keeps the capacity so the active path does no vector allocation.
+		std::vector<KAI_ATTRACTION::SKaiAttractionRelease> _AttractionReleased;
+		std::vector<KAI_ATTRACTION::SKaiAttractionCandidate> _AttractionCandidates;
+		std::vector<KAI_ATTRACTION::SKaiAttractionAssignment> _AttractionAssignments;
 	};
 }
 

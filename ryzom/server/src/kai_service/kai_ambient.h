@@ -206,7 +206,9 @@ private:
 		std::string Role;
 	};
 
-	std::map<uint32, SNpc> _Npcs;
+	// NPC-116: contiguous storage, one index pick per fire instead of walking
+	// a map from begin() up to the random index.
+	std::vector<SNpc> _Npcs;
 	CAITimer _Timer;
 
 	// Last chatter tick and last phrase per NPC (cooldown, last-line memory).

@@ -22,6 +22,7 @@
 
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 /*
@@ -597,7 +598,7 @@ namespace KAI_SCHEDULE
 		/// helper for the KAI natives); 0 when unregistered or district-less.
 		uint32 districtOf(uint32 alias) const
 		{
-			std::map<uint32, SKaiRegistration>::const_iterator it = _Registrations.find(alias);
+			std::unordered_map<uint32, SKaiRegistration>::const_iterator it = _Registrations.find(alias);
 			return it == _Registrations.end() ? 0u : it->second.DistrictId;
 		}
 
@@ -662,7 +663,7 @@ namespace KAI_SCHEDULE
 			uint64 OffArrivalTick;
 			uint32 OffGeneration;
 		};
-		std::map<uint32, SKaiRegistration> _Registrations;
+		std::unordered_map<uint32, SKaiRegistration> _Registrations;
 		std::vector<SKaiWakeEntry> _Heap;
 		uint32 _NextGeneration;
 		CKaiBackstage _Backstage;
