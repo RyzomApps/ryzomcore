@@ -1,0 +1,87 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  bierdosenhalter
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#include "stdpch.h"
+#include "kai_witness.h"
+
+using namespace std;
+using namespace NLMISC;
+
+namespace KAI_WITNESS
+{
+
+sint32 scoreForKind(EWitnessKind kind)
+{
+	return kind == Attack ? KAI_WITNESS_ATTACK_SCORE : KAI_WITNESS_FIGHT_SCORE;
+}
+
+sint32 storeWitness(KAI_GOSSIP::CKaiGossip &digest, EWitnessKind kind, uint32 playerId, uint64 nowTick)
+{
+	// What the NPC saw itself is the closer hearsay path (NPC-87 merge rule):
+	// a report it only heard about this player is replaced by the witnessed
+	// entry. A witnessed impression keeps accumulating over repeated events.
+	for (uint32 i = 0; i < digest.entryCount(); ++i)
+	{
+		if (digest.entryAt(i).PlayerId == playerId && digest.entryAt(i).Hop > 0)
+		{
+			digest.forget(playerId);
+			break;
+		}
+	}
+	return digest.addScore(playerId, scoreForKind(kind), nowTick);
+}
+
+sint32 witnessScoreOf(const KAI_GOSSIP::CKaiGossip &digest, uint32 playerId, uint64 nowTick)
+{
+	// scoreOf decays the digest lazily and forgets entries that reach 0.
+	return digest.scoreOf(playerId, nowTick);
+}
+
+bool hostile(sint32 score)
+{
+	return score <= KAI_WITNESS_HOSTILE_SCORE;
+}
+
+bool friendly(sint32 score)
+{
+	return score >= KAI_WITNESS_FRIENDLY_SCORE;
+}
+
+const char *poolKey(sint32 score)
+{
+	if (hostile(score))
+		return "hostile";
+	if (friendly(score))
+		return "friendly";
+	return NULL;
+}
+
+sint32 combineFame(sint32 fame, sint32 witnessScore)
+{
+	sint32 combined = fame + witnessScore;
+	if (combined < KAI_WITNESS_FAME_MIN)
+		combined = KAI_WITNESS_FAME_MIN;
+	if (combined > KAI_WITNESS_FAME_MAX)
+		combined = KAI_WITNESS_FAME_MAX;
+	return combined;
+}
+
+KAI_GOSSIP::CKaiGossip witnessDigest()
+{
+	return KAI_GOSSIP::CKaiGossip(43200, KAI_GOSSIP::KAI_GOSSIP_DEFAULT_MAX_ENTRIES, KAI_GOSSIP::KAI_GOSSIP_GUARD_DECAY);
+}
+
+} // namespace KAI_WITNESS

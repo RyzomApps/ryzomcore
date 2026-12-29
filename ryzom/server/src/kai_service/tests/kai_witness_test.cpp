@@ -1,0 +1,170 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  bierdosenhalter
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+// NPC-101: witnessed violence as a gossip entry - stored once per player,
+// decays over Ryzom days, moves the greeting band, is relayed by gossip and
+// survives a restart.
+
+#include "stdpch.h"
+#include "kai_witness.h"
+
+#include "kai_gossip.h"
+#include "kai_reaction.h"
+
+#include <gtest/gtest.h>
+
+using namespace KAI_WITNESS;
+using namespace KAI_GOSSIP;
+using namespace KAI_REACTION;
+
+namespace
+{
+	const uint64 DAY = 43200; // KAI_DAY_IN_TICKS: one Ryzom day
+}
+
+TEST(KaiWitness, EntryStoredOnceAndDecays)
+{
+	CKaiGossip digest;
+	EXPECT_EQ(storeWitness(digest, Attack, 7, 1000), (sint32)-45);
+	EXPECT_EQ(digest.entryCount(), (uint32)1); // one entry per player
+	EXPECT_EQ(storeWitness(digest, Attack, 7, 1000), (sint32)-90);
+	EXPECT_EQ(storeWitness(digest, FightInSight, 7, 1000), (sint32)-120);
+	EXPECT_EQ(digest.entryCount(), (uint32)1);
+	EXPECT_TRUE(hostile(witnessScoreOf(digest, 7, 1000)));
+
+	// Day decay pulls the impression back toward neutral, then forgets it.
+	EXPECT_EQ(witnessScoreOf(digest, 7, 1000 + 3 * DAY), (sint32)-90);
+	EXPECT_EQ(witnessScoreOf(digest, 7, 1000 + 12 * DAY), (sint32)0);
+	EXPECT_FALSE(digest.hasImpression(7, 1000 + 12 * DAY));
+	EXPECT_EQ(digest.entryCount(), (uint32)0);
+
+	// A player nobody hit is not hostile.
+	EXPECT_FALSE(hostile(witnessScoreOf(digest, 9, 1000)));
+	EXPECT_EQ(poolKey(0), (const char *)NULL);
+}
+
+TEST(KaiWitness, GuardDigestKeepsReportsAlive)
+{
+	const uint64 now = 1000;
+	CKaiGossip common;
+	storeWitness(common, FightInSight, 7, now);
+	CKaiGossip guard = witnessDigest();
+	storeWitness(guard, FightInSight, 7, now);
+
+	// Five days later the guard still remembers what a common NPC half forgot.
+	const sint32 commonScore = witnessScoreOf(common, 7, now + 5 * DAY);
+	const sint32 guardScore = witnessScoreOf(guard, 7, now + 5 * DAY);
+	EXPECT_LT(commonScore, guardScore);
+	EXPECT_TRUE(hostile(guardScore));
+}
+
+TEST(KaiWitness, HostileMemoryMovesTheGreetingBand)
+{
+	CKaiReactions reactions;
+	reactions.registerNpc(40);
+
+	// Faction fame alone never reaches the hostile band of NPC-61.
+	const SKaiReaction neutral = reactions.greet(40, 7, 0, false, 1000);
+	EXPECT_EQ(neutral.Kind, KAI_REACT_GREET);
+	EXPECT_EQ(neutral.LineIndex, (uint8)1);
+
+	// Three witnessed hits plus a cold faction greet in the hostile band.
+	CKaiGossip digest;
+	storeWitness(digest, Attack, 7, 1000);
+	storeWitness(digest, Attack, 7, 1100);
+	storeWitness(digest, FightInSight, 7, 1200);
+	const sint32 combined = combineFame(-20, witnessScoreOf(digest, 7, 1200));
+	const SKaiReaction hostileGreet = reactions.greet(40, 7, combined, false, 1200);
+	EXPECT_EQ(hostileGreet.Kind, KAI_REACT_GREET);
+	EXPECT_EQ(hostileGreet.LineIndex, (uint8)0);
+
+	// After the memory decays the greeting returns to the neutral band.
+	const sint32 faded = combineFame(-20, witnessScoreOf(digest, 7, 1200 + 12 * DAY));
+	EXPECT_EQ(faded, (sint32)-20);
+	EXPECT_EQ(CKaiReactions::fameBand(faded, false), (uint8)1);
+
+	// The combined fame stays inside the clamp of the module.
+	EXPECT_EQ(combineFame(-100, -150), KAI_WITNESS_FAME_MIN);
+	EXPECT_EQ(combineFame(100, 150), KAI_WITNESS_FAME_MAX);
+}
+
+TEST(KaiWitness, NeighbourLearnsItByGossip)
+{
+	const uint64 now = 1000;
+	CKaiGossip witness = witnessDigest();
+	storeWitness(witness, Attack, 7, now);
+
+	// A guard passes what it saw on: hearsay lands one hop away, weaker.
+	const std::vector<SGossipEntry> rumors = witness.collectRumors(now);
+	ASSERT_EQ(rumors.size(), (size_t)1);
+	EXPECT_EQ(rumors[0].Hop, (uint32)1);
+
+	CKaiGossip neighbour;
+	EXPECT_EQ(neighbour.applyRumors(rumors, now), (uint32)1);
+	const sint32 heard = witnessScoreOf(neighbour, 7, now);
+	EXPECT_EQ(heard, (sint32)-45 - KAI_GOSSIP_HEARSAY_PENALTY);
+	EXPECT_TRUE(hostile(heard));
+
+	// The relay chain fades out: the report is not passed on past the hop limit.
+	const std::vector<SGossipEntry> relayed = neighbour.collectRumors(now);
+	CKaiGossip second;
+	second.applyRumors(relayed, now);
+	EXPECT_TRUE(hostile(witnessScoreOf(second, 7, now)));
+
+	const std::vector<SGossipEntry> third = second.collectRumors(now);
+	CKaiGossip thirdNode;
+	thirdNode.applyRumors(third, now);
+	EXPECT_TRUE(thirdNode.collectRumors(now).empty()); // hop 3: passed on too often
+
+	// The witness own memory is untouched by relaying.
+	EXPECT_EQ(witnessScoreOf(witness, 7, now), (sint32)-45);
+}
+
+TEST(KaiWitness, WhatItSawItselfBeatsARumour)
+{
+	const uint64 now = 1000;
+	CKaiGossip witness;
+	// The NPC first heard a report about the player.
+	std::vector<SGossipEntry> heard;
+	heard.push_back(SGossipEntry(7, 30, now, 2));
+	EXPECT_EQ(witness.applyRumors(heard, now), (uint32)1);
+	EXPECT_EQ(witness.entryAt(0).Hop, (uint32)2);
+
+	// Then it sees the player hit it: the witnessed entry replaces the hearsay.
+	EXPECT_EQ(storeWitness(witness, Attack, 7, now), (sint32)-45);
+	ASSERT_EQ(witness.entryCount(), (uint32)1);
+	EXPECT_EQ(witness.entryAt(0).Hop, (uint32)0);
+	EXPECT_TRUE(hostile(witnessScoreOf(witness, 7, now)));
+}
+
+TEST(KaiWitness, RestartKeepsTheWitnessEntry)
+{
+	const uint64 now = 1000;
+	CKaiGossip witness = witnessDigest();
+	storeWitness(witness, FightInSight, 7, now);
+
+	NLMISC::CMemStream stream;
+	witness.serialize(stream);
+
+	CKaiGossip restored = witnessDigest();
+	ASSERT_TRUE(restored.unserialize(stream));
+	EXPECT_EQ(restored.entryCount(), (uint32)1);
+	EXPECT_EQ(witnessScoreOf(restored, 7, now), (sint32)-30);
+	EXPECT_TRUE(hostile(witnessScoreOf(restored, 7, now)));
+
+	// Decay continues from the stored tick, so an old grudge has faded.
+	EXPECT_EQ(witnessScoreOf(restored, 7, now + 8 * DAY), (sint32)0);
+}
