@@ -17,6 +17,7 @@
 #include "stdpch.h"
 
 #include "kai_scene.h"
+#include "kai_emote.h"
 
 using namespace NLMISC;
 
@@ -96,6 +97,8 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 	size_t lineNumber = 0;
 	bool ok = true;
 	size_t pos = 0;
+	std::string pendingEmote;
+	size_t pendingEmoteLine = 0;
 	while (pos <= text.size() && ok)
 	{
 		size_t nl = text.find('\n', pos);
@@ -105,6 +108,12 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 		line = trim(line);
 		if (line.empty() || line[0] == '#')
 			continue;
+		if (!pendingEmote.empty() && line.compare(0, 4, "say;") != 0)
+		{
+			error = file + ":" + toString(pendingEmoteLine) + ": emote '" + pendingEmote + "' without following say";
+			ok = false;
+			break;
+		}
 		std::vector<std::string> fields;
 		SKaiSceneDef *def = defs.empty() ? NULL : &defs.back();
 		if (line.compare(0, 6, "scene;") == 0)
@@ -199,6 +208,31 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 			def->Participants.push_back((uint32)alias);
 			continue;
 		}
+		if (line.compare(0, 6, "emote;") == 0)
+		{
+			if (!splitFields(line, 2, fields))
+			{
+				error = file + ":" + toString(lineNumber) + ": expected emote;<name>";
+				ok = false;
+				break;
+			}
+			const std::string emote = trim(fields[1]);
+			if (emote.empty())
+			{
+				error = file + ":" + toString(lineNumber) + ": empty emote name";
+				ok = false;
+				break;
+			}
+			if (!KAI_EMOTE::isValidEmote(emote))
+			{
+				error = file + ":" + toString(lineNumber) + ": unknown animation emote '" + emote + "'";
+				ok = false;
+				break;
+			}
+			pendingEmote = emote;
+			pendingEmoteLine = lineNumber;
+			continue;
+		}
 		if (line.compare(0, 4, "say;") == 0)
 		{
 			if (!splitFields(line, 2, fields))
@@ -220,11 +254,18 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 				break;
 			}
 			def->Lines.push_back(fields[1]);
+			def->Emotes.push_back(pendingEmote);
+			pendingEmote.clear();
 			continue;
 		}
 		error = file + ":" + toString(lineNumber) + ": unknown directive";
 		ok = false;
 		break;
+	}
+	if (ok && !pendingEmote.empty())
+	{
+		error = file + ":" + toString(pendingEmoteLine) + ": emote '" + pendingEmote + "' without following say";
+		ok = false;
 	}
 	if (!ok)
 	{
@@ -362,6 +403,7 @@ bool CKaiScenes::startScene(uint32 sceneId, uint32 cellId, KAI_FREEPOINT::CKaiFr
 			event.PointName = i < def.PointNames.size() ? def.PointNames[i] : std::string();
 			event.BeatIndex = 0;
 			event.Line.clear();
+			event.Emote.clear();
 			callback(event);
 		}
 	}
@@ -393,6 +435,7 @@ void CKaiScenes::update(uint64 nowTick, SceneCallback callback)
 				event.PointName = pointIndex < def.PointNames.size() ? def.PointNames[pointIndex] : std::string();
 				event.BeatIndex = it->second.BeatIndex;
 				event.Line = def.Lines[it->second.BeatIndex];
+				event.Emote = it->second.BeatIndex < def.Emotes.size() ? def.Emotes[it->second.BeatIndex] : std::string();
 				callback(event);
 			}
 			++it->second.BeatIndex;
@@ -411,6 +454,7 @@ void CKaiScenes::update(uint64 nowTick, SceneCallback callback)
 				event.PointName.clear();
 				event.BeatIndex = 0;
 				event.Line.clear();
+				event.Emote.clear();
 				callback(event);
 			}
 			ended.push_back(it->second.SceneId);

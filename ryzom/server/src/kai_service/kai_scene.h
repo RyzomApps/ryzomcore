@@ -50,7 +50,13 @@
  *   scene;<name>;<cooldownTicks>   starts a scene, 0..10000 ticks
  *   point;<waypointId>|<name>      one per participant (2..3 points)
  *   npc;<alias>                    participants (2..3)
+ *   emote;<name>                   optional (NPC-130), attaches to the next say
  *   say;<text>                     lines (1..8), spoken in order
+ *
+ * An `emote;` directive must be immediately followed by a `say;` line in the
+ * same scene; the name must be a catalog animation (doc/kai_emote_catalog.md).
+ * The beat carries it in SKaiSceneBeat::Emote and the runtime plays it after
+ * the line when KaiSceneEmotes is on. Max lines counts say lines only.
  *
  * Lines starting with `#` are comments. Points and participants pair up by
  * order: participant i stands on point i. A point is either a numeric
@@ -98,6 +104,7 @@ namespace KAI_SCENE
 		std::string PointName; // named travel point (empty for a numeric point)
 		uint8 BeatIndex; // beat number for SAY, 0 otherwise
 		std::string Line; // say text (empty for TRAVEL and END)
+		std::string Emote; // NPC-130: optional animation emote of a SAY beat
 	};
 
 	/// Callback invoked per event, in scene id order, TRAVEL before beats.
@@ -110,6 +117,7 @@ namespace KAI_SCENE
 		std::vector<std::string> PointNames; // parallel to Points; empty = numeric
 		std::vector<uint32> Participants;
 		std::vector<std::string> Lines;
+		std::vector<std::string> Emotes; // NPC-130: parallel to Lines, empty = none
 		uint32 CooldownTicks;
 	};
 

@@ -97,6 +97,68 @@ TEST(KaiScene, ParseAcceptReject)
 	EXPECT_NE(error.find("cooldownTicks"), std::string::npos);
 }
 
+TEST(KaiScene, ParseEmoteDirectives)
+{
+	std::vector<SKaiSceneDef> scenes;
+	std::string error;
+	const char *text =
+		"scene;emotes;100\n"
+		"point;1\n"
+		"point;2\n"
+		"npc;10\n"
+		"npc;11\n"
+		"emote;smile\n"
+		"say;hello there\n"
+		"say;plain line\n"
+		"emote;laugh\n"
+		"say;good bye\n";
+	ASSERT_TRUE(parseScenes(text, "scenes.txt", scenes, error)) << error;
+	ASSERT_EQ(scenes.size(), (size_t)1);
+	ASSERT_EQ(scenes[0].Lines.size(), (size_t)3);
+	ASSERT_EQ(scenes[0].Emotes.size(), (size_t)3);
+	EXPECT_EQ(scenes[0].Emotes[0], "smile");
+	EXPECT_EQ(scenes[0].Emotes[1], "");
+	EXPECT_EQ(scenes[0].Emotes[2], "laugh");
+
+	// The beat carries the emote of its own say line only.
+	CKaiScenes manager;
+	uint32 sceneId = manager.addScene(scenes[0]);
+	CKaiFreepoints spots;
+	ASSERT_TRUE(spots.addSpot(100, 1));
+	ASSERT_TRUE(spots.addSpot(100, 2));
+	Events.clear();
+	ASSERT_TRUE(manager.startScene(sceneId, 100, &spots, 1000, collect));
+	manager.update(1000, collect);
+	ASSERT_EQ(Events.size(), (size_t)3); // 2 TRAVEL + beat 0
+	EXPECT_EQ(Events[2].Kind, KAI_SCENE_SAY);
+	EXPECT_EQ(Events[2].Emote, "smile");
+	manager.update(1100, collect);
+	ASSERT_EQ(Events.size(), (size_t)4);
+	EXPECT_EQ(Events[3].Kind, KAI_SCENE_SAY);
+	EXPECT_EQ(Events[3].Emote, "");
+	manager.update(1200, collect);
+	ASSERT_EQ(Events.size(), (size_t)5);
+	EXPECT_EQ(Events[4].Kind, KAI_SCENE_SAY);
+	EXPECT_EQ(Events[4].Emote, "laugh");
+
+	// Two emote directives in a row are rejected.
+	EXPECT_FALSE(parseScenes("scene;a\npoint;1\npoint;2\nnpc;1\nnpc;2\nemote;smile\nemote;laugh\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("without following say"), std::string::npos);
+	// An emote at the end without a say is rejected.
+	EXPECT_FALSE(parseScenes("scene;a\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\nemote;smile\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("without following say"), std::string::npos);
+	// Unknown emote names are rejected with file:line.
+	EXPECT_FALSE(parseScenes("scene;a\npoint;1\npoint;2\nnpc;1\nnpc;2\nemote;appreciate\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("scenes.txt:6:"), std::string::npos);
+	EXPECT_NE(error.find("unknown animation emote 'appreciate'"), std::string::npos);
+
+	// Max lines still counts say lines only: 8 say lines with emotes load.
+	std::string many = "scene;a\nnpc;1\nnpc;2\npoint;1\npoint;2\n";
+	for (int i = 0; i < 8; ++i)
+		many += "emote;smile\nsay;line\n";
+	EXPECT_TRUE(parseScenes(many, "scenes.txt", scenes, error)) << error;
+}
+
 TEST(KaiScene, RunClaimsPointsAndAlternatesBeats)
 {
 	std::vector<SKaiSceneDef> scenes;

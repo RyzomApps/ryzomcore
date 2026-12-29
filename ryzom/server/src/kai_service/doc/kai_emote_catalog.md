@@ -91,3 +91,34 @@ The situation lists are only the default layer for global KAI features. A local
 
 Dynamic expressions (`emote str`, `emote nameOf(...)`) stay loadable: their
 value is only known at runtime, where the same catalog check applies.
+
+## 6. Data-file animations (NPC-130)
+
+KAI-only data files can attach a catalog animation to an ambient line or a
+scene line. Both forms are validated at load time against the same 79 names;
+the CVars only gate playing them, default off.
+
+Ambient pool (`KaiAmbientFile`, CVar `KaiAmbientAnimations`):
+
+```
+chat;NPC_AMB_TAVERN_LAUGH;say;role=merchant;anim=laugh;prio=15
+work;NPC_AMB_FORGE_YAWN;shout;anim=sleepy_yawn_tired
+```
+
+Scene file (`KaiSceneFile`, CVar `KaiSceneEmotes`):
+
+```
+scene;market;1200
+point;wp_tavern_table_1
+point;wp_tavern_table_2
+npc;190166155
+npc;190166546
+emote;smile
+say;The market was busy again today.
+emote;laugh
+say;It was. The caravans brought fresh tool steel.
+```
+
+`anim=` is optional and may appear anywhere among the condition tokens, at
+most once per row. `emote;<name>` must be followed by its `say;` line in the
+same scene. Invalid or repeated names reject the file with `file:line`.
