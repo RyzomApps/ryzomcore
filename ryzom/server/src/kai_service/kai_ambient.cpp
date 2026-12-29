@@ -22,6 +22,8 @@
 #include "ai_bot.h"
 #include "ai_grp.h"
 #include "ai_instance.h"
+#include "kai_emote.h"
+#include "kai_emote_runtime.h"
 
 #include "game_share/chat_group.h"
 #include "game_share/send_chat.h"
@@ -34,6 +36,12 @@ using namespace NLMISC;
 CVariable<string> KaiAmbientFile("kai", "KaiAmbientFile",
     "Phrase pool file for ambient chatter (routine activity;phraseId;say|shout|emot). Empty: no chatter.",
     "", 0, true);
+
+// NPC-130: optional anim= catalog animation on an ambient entry, played after
+// the line/shout/emot text. Off by default, parsing and validation stay on.
+CVariable<bool> KaiAmbientAnimations("kai", "KaiAmbientAnimations",
+    "KAI: play anim= catalog animations on ambient chatter (NPC-130). Off by default.",
+    false, 0, true);
 
 namespace KAI_AMBIENT {
 
@@ -203,6 +211,7 @@ bool parsePool(const string &text, const string &sourceName, SKaiAmbientPool &ou
 		bool seenDay = false;
 		bool seenSeason = false;
 		bool seenPrio = false;
+		bool seenAnim = false;
 		for (size_t f = 3; f < fields.size(); ++f)
 		{
 			const string &token = fields[f];
@@ -292,6 +301,21 @@ bool parsePool(const string &text, const string &sourceName, SKaiAmbientPool &ou
 				}
 				entry.Priority = (uint8)priority;
 				seenPrio = true;
+			}
+			else if (key == "anim")
+			{
+				if (seenAnim)
+				{
+					error = lineError(sourceName, lineNumber, "repeated anim token");
+					return false;
+				}
+				if (!KAI_EMOTE::isValidEmote(value))
+				{
+					error = lineError(sourceName, lineNumber, "unknown animation emote '" + value + "'");
+					return false;
+				}
+				entry.Anim = value;
+				seenAnim = true;
 			}
 			else
 			{
@@ -514,6 +538,12 @@ bool CKaiAmbient::chatterFor(const SNpc &npc, CAIInstance &instance, uint32 ryzo
 		nlinfo("KAI ambient: %s '%s' on group alias %u (%s)",
 		    entry.Mode == KAI_AMB_SHOUT ? "shout" : "say", entry.PhraseId.c_str(), npc.Alias,
 		    KAI_SCHEDULE::activityName(row.Activity));
+	}
+	if (shouldPlayAmbientAnimation(entry, KaiAmbientAnimations.get()))
+	{
+		if (KAI_RUNTIME::sendGroupAnimationEmote(grp, entry.Anim, "ambient"))
+			nlinfo("KAI ambient: animation '%s' on group alias %u (%s)", entry.Anim.c_str(), npc.Alias,
+			    KAI_SCHEDULE::activityName(row.Activity));
 	}
 	return true;
 }

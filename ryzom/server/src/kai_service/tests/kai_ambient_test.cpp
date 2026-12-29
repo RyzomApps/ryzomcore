@@ -169,3 +169,47 @@ TEST(KaiAmbient, PickEntryTiesUseRandomValue)
 	ASSERT_TRUE(parsePool("chat;P_A;say;prio=7\nchat;P_B;say;prio=7\nchat;P_C;say;prio=3\n", "ambient.txt", pool, error)) << error;
 	EXPECT_EQ(pickEntry(pool, KAI_SCHEDULE::KAI_ACT_CHAT, ctx(600, KAI_SCHEDULE::KAI_DAY_WORKDAY, KAI_AMB_SPRING, ""), noLast, 4)->PhraseId, "P_B");
 }
+
+TEST(KaiAmbient, ParseAnimToken)
+{
+	SKaiAmbientPool pool;
+	std::string error;
+	const std::string text =
+		"chat;P_PLAIN;say\n"
+		"chat;P_LAUGH;say;role=merchant;anim=laugh;win=480-720;prio=15\n"
+		"work;P_YAWN;shout;anim=sleepy_yawn_tired\n";
+	ASSERT_TRUE(parsePool(text, "ambient.txt", pool, error)) << error;
+
+	const std::vector<SAmbientEntry> &chat = pool.entries(KAI_SCHEDULE::KAI_ACT_CHAT);
+	ASSERT_EQ(chat.size(), (size_t)2);
+	EXPECT_TRUE(chat[0].Anim.empty());
+	EXPECT_EQ(chat[1].Anim, "laugh");
+	EXPECT_EQ(chat[1].Role, "merchant");
+	EXPECT_EQ(chat[1].WinStart, (uint16)480);
+	EXPECT_EQ(chat[1].WinEnd, (uint16)720);
+	EXPECT_EQ(chat[1].Priority, (uint8)15);
+	const std::vector<SAmbientEntry> &work = pool.entries(KAI_SCHEDULE::KAI_ACT_WORK);
+	ASSERT_EQ(work.size(), (size_t)1);
+	EXPECT_EQ(work[0].Anim, "sleepy_yawn_tired");
+
+	// The gate is off unless the CVar is on, and an empty Anim never plays.
+	EXPECT_TRUE(shouldPlayAmbientAnimation(chat[1], true));
+	EXPECT_FALSE(shouldPlayAmbientAnimation(chat[1], false));
+	EXPECT_FALSE(shouldPlayAmbientAnimation(chat[0], true));
+
+	// Matching and picking stay unchanged and keep the animation with the row.
+	const std::string *noLast = NULL;
+	const SAmbientEntry *picked = pickEntry(pool, KAI_SCHEDULE::KAI_ACT_CHAT,
+		ctx(600, KAI_SCHEDULE::KAI_DAY_WORKDAY, KAI_AMB_WINTER, "merchant"), noLast, 0);
+	ASSERT_TRUE(picked != NULL);
+	EXPECT_EQ(picked->PhraseId, "P_LAUGH");
+	EXPECT_EQ(picked->Anim, "laugh");
+
+	// Unknown emote name rejects the file with file:line.
+	EXPECT_FALSE(parsePool("chat;P;say;anim=appreciate\n", "ambient.txt", pool, error));
+	EXPECT_NE(error.find("ambient.txt:1:"), std::string::npos);
+	EXPECT_NE(error.find("unknown animation emote 'appreciate'"), std::string::npos);
+	// Repeated anim token rejects the file.
+	EXPECT_FALSE(parsePool("chat;P;say;anim=laugh;anim=smile\n", "ambient.txt", pool, error));
+	EXPECT_NE(error.find("repeated anim token"), std::string::npos);
+}

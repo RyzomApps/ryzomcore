@@ -58,6 +58,12 @@
  *         prio=<0..100> priority; higher wins. When several entries match,
  *                       the highest priority tier is chosen; inside a tier
  *                       the caller's random value picks the entry.
+ *         anim=<name>   NPC-130 animation emote played with the line; an
+ *                       exact name of the KAI_EMOTE catalog (NPC-129).
+ *                       Validated in every file, played only when the
+ *                       KaiAmbientAnimations cvar is on.
+ *
+ *   An unknown or repeated anim= token rejects the whole file.
  *
  * Season convention: KAI has no weather source (weather lives in EGS), so
  * the season comes from the Ryzom day number: KAI_AMBIENT_SEASON_LENGTH_DAYS
@@ -73,6 +79,7 @@
  *     # merchant bark in the market window, louder on festival days
  *     chat;NPC_AMB_MARKET_OPEN;say;role=merchant;win=480-720;season=summer;prio=10
  *     chat;NPC_AMB_MARKET_FESTIVAL;shout;role=merchant;day=festival;prio=20
+ *     chat;NPC_AMB_TAVERN_LAUGH;say;role=merchant;anim=laugh;prio=15
  *
  * Validation (loader rejects the whole file, error names file and line):
  *   - at least one row
@@ -140,7 +147,14 @@ struct SAmbientEntry
 	uint8 DayType;          // KAI_SCHEDULE day mask, KAI_DAY_ANY = always
 	uint8 Season;           // EKaiAmbientSeason
 	uint8 Priority;         // 0..KAI_AMBIENT_MAX_PRIORITY
+	std::string Anim;       // NPC-130: optional catalog animation, empty = none
 };
+
+/// True when the entry carries an animation and the KaiAmbientAnimations gate is on.
+inline bool shouldPlayAmbientAnimation(const SAmbientEntry &entry, bool animationsEnabled)
+{
+	return animationsEnabled && !entry.Anim.empty();
+}
 
 /// Phrase pool keyed by routine activity.
 struct SKaiAmbientPool
