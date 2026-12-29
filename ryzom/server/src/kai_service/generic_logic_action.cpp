@@ -1979,12 +1979,12 @@ void CAILogicActionSitDownHelper::sitDown(CGroup* group)
 
 void CAILogicActionSitDownHelper::standUp(CGroup* group)
 {
-			// stand up each bots		
+			// stand up each bots (SIT and the REST sleep pose)		
 		for (CCont<CBot>::iterator it=group->bots().begin(), itEnd=group->bots().end(); it!=itEnd; ++it)
 		{
 			CSpawnBot *const sb = it->getSpawnObj();
 			if	(	!sb
-				||	sb->getMode() != MBEHAV::SIT)
+				||	(sb->getMode() != MBEHAV::SIT && sb->getMode() != MBEHAV::REST))
 				continue;
 
 			sb->setMode(MBEHAV::NORMAL);

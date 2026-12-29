@@ -67,6 +67,12 @@ CVariable<uint32> KaiRoutineAntiRepeatPercent("kai", "KaiRoutineAntiRepeatPercen
 	"Routine anti-repeat percentage, 0..100 (0 = off).",
 	0, 0, true);
 
+// Sleep slot posture: `sit` (default, MBEHAV::SIT) or `rest` (MBEHAV::REST,
+// the AFK sleep pose; NPC-128).
+CVariable<string> KaiSleepPose("kai", "KaiSleepPose",
+	"KAI: sleep slot posture, 'sit' (default) or 'rest' (NPC-128).",
+	"sit", 0, true);
+
 // Seconds before the same NPC speaks to the same player again after a click
 // interaction (player_target_npc / player_follow_npc). 0 = off.
 CVariable<uint32> KaiInteractionSpeechCooldownSeconds("kai", "KaiInteractionSpeechCooldownSeconds",
@@ -180,6 +186,26 @@ static void applyMealOutfit(CGroup *group, bool active)
 		CBotNpc *const npc = dynamic_cast<CBotNpc*>(group->bots()[i]);
 		if (npc != NULL)
 			npc->setMealOutfit(active, propSheet);
+	}
+}
+
+static void applyRoutinePosture(CGroup *group, KAI_RUNTIME::EKaiRoutinePosture posture)
+{
+	if (!group)
+		return;
+	if (posture == KAI_RUNTIME::KAI_POSTURE_SIT)
+	{
+		CAILogicActionSitDownHelper::sitDown(group);
+		return;
+	}
+	if (posture != KAI_RUNTIME::KAI_POSTURE_REST)
+		return;
+	for (CCont<CBot>::iterator it = group->bots().begin(), itEnd = group->bots().end(); it != itEnd; ++it)
+	{
+		CSpawnBot *const sb = it->getSpawnObj();
+		if (!sb || sb->getMode() == MBEHAV::REST)
+			continue;
+		sb->setMode(MBEHAV::REST);
 	}
 }
 
@@ -381,8 +407,11 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 	}
 
 	const bool eat = (row->Activity == KAI_SCHEDULE::KAI_ACT_EAT);
-	const bool sit = (eat || row->Activity == KAI_SCHEDULE::KAI_ACT_SLEEP);
+	const EKaiRoutinePosture sleepPosture = kaiSleepPostureFromSetting(KaiSleepPose.get());
+	const EKaiRoutinePosture posture = kaiRoutinePosture(row->Activity, sleepPosture);
+	const bool sit = (posture != KAI_POSTURE_NORMAL);
 	binding.PendingSit = sit;
+	binding.PendingPosture = posture;
 
 	// stand up before walking or changing activity
 	CAILogicActionSitDownHelper::standUp(group);
@@ -406,7 +435,7 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 		spawnGroup->movingProfile().setAIProfile(new CGrpProfileIdle(spawnGroup));
 		if (sit)
 		{
-			CAILogicActionSitDownHelper::sitDown(group);
+			applyRoutinePosture(group, posture);
 			binding.PendingSit = false;
 			if (eat)
 				applyMealOutfit(group, true);
@@ -430,9 +459,12 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 					spawnGroup->movingProfile().setAIProfile(new CGrpProfileIdle(spawnGroup));
 				applyMealOutfit(group, false);
 				CAILogicActionSitDownHelper::standUp(group);
+				binding.PendingPosture = kaiPostureAfterWakeup(binding.PendingPosture);
 			}
-			nlinfo("KAI routine: group '%s' (%u:%u) tick %llu gap (no slot)", binding.GroupName.c_str(),
-				binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick);
+			nlinfo("KAI routine: group '%s' (%u:%u) tick %llu gap (no slot) posture=%s",
+				binding.GroupName.c_str(),
+				binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick,
+				kaiPostureName(binding.PendingPosture));
 		}
 		binding.HasApplied = false;
 		binding.LastRow = 0;
@@ -455,10 +487,12 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 
 	const string &waypointName = binding.Group.Schedule.waypointName(row->Waypoint);
 	const uint32 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
-	nlinfo("KAI routine: group '%s' (%u:%u) tick %llu minute %02u:%02u slot %02u:%02u-%02u:%02u activity=%s waypoint=%s%s",
+	const EKaiRoutinePosture posture = kaiRoutinePosture(row->Activity, kaiSleepPostureFromSetting(KaiSleepPose.get()));
+	nlinfo("KAI routine: group '%s' (%u:%u) tick %llu minute %02u:%02u slot %02u:%02u-%02u:%02u activity=%s posture=%s waypoint=%s%s",
 		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick,
 		minute / 60, minute % 60, row->From / 60, row->From % 60, row->To / 60, row->To % 60,
-		KAI_SCHEDULE::activityName(row->Activity), waypointName.empty() ? "-" : waypointName.c_str(),
+		KAI_SCHEDULE::activityName(row->Activity), kaiPostureName(posture),
+		waypointName.empty() ? "-" : waypointName.c_str(),
 		binding.BreakAway ? " (break)" : "");
 	binding.HasApplied = true;
 	binding.LastRow = rowIndex;
@@ -579,7 +613,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	{
 		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(group);
 		if (npc)
-			CAILogicActionSitDownHelper::sitDown(npc);
+			applyRoutinePosture(npc, binding.PendingPosture);
 		binding.PendingSit = false;
 		const KAI_SCHEDULE::SKaiSlotRow *slotRow = binding.Controller.hasSlot() ? binding.Controller.slot().Row : NULL;
 		if (npc != NULL && slotRow != NULL && slotRow->Activity == KAI_SCHEDULE::KAI_ACT_EAT)

@@ -65,6 +65,7 @@ class CStateInstance;
  *   KaiMealLadleSheet         item sheet held while eating (default empty = off)
  *   KaiRoutineJitterMinutes   slot jitter in minutes (default 0 = off)
  *   KaiRoutineAntiRepeatPercent  anti-repeat percentage (default 0 = off)
+ *   KaiSleepPose              sleep slot posture: `sit` (default) or `rest` (NPC-128)
  *   KaiAttractionFight        start viewer events on NPC fights (default off)
  *   KaiAttractionRadius / Capacity / DurationSeconds / WatchSeconds /
  *   CooldownSeconds / StandRadius   viewer attraction tuning (NPC-77)
@@ -84,6 +85,49 @@ namespace KAI_RUNTIME
 		SWaypoint() : X(0.0), Y(0.0) {}
 		SWaypoint(double x, double y) : X(x), Y(y) {}
 	};
+
+	/// Routine posture of a KAI NPC (NPC-128). REST is the AFK sleep pose.
+	enum EKaiRoutinePosture
+	{
+		KAI_POSTURE_NORMAL,
+		KAI_POSTURE_SIT,
+		KAI_POSTURE_REST
+	};
+
+	/// Parse the KaiSleepPose CVar value: only `rest` selects REST, everything
+	/// else stays on the default SIT.
+	inline EKaiRoutinePosture kaiSleepPostureFromSetting(const std::string &value)
+	{
+		return value == "rest" ? KAI_POSTURE_REST : KAI_POSTURE_SIT;
+	}
+
+	/// Posture a routine slot asks for: sleep uses the configured sleep pose,
+	/// eat always sits, every other activity stands.
+	inline EKaiRoutinePosture kaiRoutinePosture(uint8 activity, EKaiRoutinePosture sleepPosture)
+	{
+		if (activity == KAI_SCHEDULE::KAI_ACT_SLEEP)
+			return sleepPosture == KAI_POSTURE_REST ? KAI_POSTURE_REST : KAI_POSTURE_SIT;
+		if (activity == KAI_SCHEDULE::KAI_ACT_EAT)
+			return KAI_POSTURE_SIT;
+		return KAI_POSTURE_NORMAL;
+	}
+
+	/// A boundary wake-up returns to NORMAL from SIT and REST alike.
+	inline EKaiRoutinePosture kaiPostureAfterWakeup(EKaiRoutinePosture posture)
+	{
+		(void)posture;
+		return KAI_POSTURE_NORMAL;
+	}
+
+	inline const char *kaiPostureName(EKaiRoutinePosture posture)
+	{
+		switch (posture)
+		{
+			case KAI_POSTURE_SIT: return "sit";
+			case KAI_POSTURE_REST: return "rest";
+			default: return "normal";
+		}
+	}
 
 	/// Result of one script load.
 	struct SLoadResult
@@ -195,6 +239,7 @@ namespace KAI_RUNTIME
 			bool HasApplied;
 			size_t LastRow;
 			bool PendingSit;
+			EKaiRoutinePosture PendingPosture;
 			bool BreakAway;
 			uint32 BreakDay;
 			KAI_ROLES::SKaiBreakPlan BreakPlan;
@@ -208,6 +253,7 @@ namespace KAI_RUNTIME
 				, HasApplied(false)
 				, LastRow(0)
 				, PendingSit(false)
+				, PendingPosture(KAI_POSTURE_NORMAL)
 				, BreakAway(false)
 				, BreakDay(0xFFFFFFFFu)
 				, HasBreakPlan(false)

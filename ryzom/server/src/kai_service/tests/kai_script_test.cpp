@@ -24,6 +24,7 @@
 #include "kai_script_compile.h"
 #include "kai_schedule.h"
 #include "kai_hot_reload.h"
+#include "kai_script_runtime.h"
 
 #include "nel/misc/string_mapper.h"
 
@@ -1413,4 +1414,26 @@ TEST(KaiHotReload, OnlyChangedGroupsBecomePending)
 	EXPECT_NE(dumpA2, dumpCompiledGroup(*reload.currentGroup(1, 10)));
 	remove(pathA.c_str());
 	remove(pathB.c_str());
+}
+
+TEST(KaiSleepPose, SettingAndRoutinePosture)
+{
+	using namespace KAI_RUNTIME;
+	EXPECT_EQ(KAI_POSTURE_REST, kaiSleepPostureFromSetting("rest"));
+	EXPECT_EQ(KAI_POSTURE_SIT, kaiSleepPostureFromSetting("sit"));
+	EXPECT_EQ(KAI_POSTURE_SIT, kaiSleepPostureFromSetting(""));
+	EXPECT_EQ(KAI_POSTURE_REST, kaiRoutinePosture(KAI_SCHEDULE::KAI_ACT_SLEEP, KAI_POSTURE_REST));
+	EXPECT_EQ(KAI_POSTURE_SIT, kaiRoutinePosture(KAI_SCHEDULE::KAI_ACT_SLEEP, KAI_POSTURE_SIT));
+	EXPECT_EQ(KAI_POSTURE_SIT, kaiRoutinePosture(KAI_SCHEDULE::KAI_ACT_EAT, KAI_POSTURE_REST));
+	EXPECT_EQ(KAI_POSTURE_NORMAL, kaiRoutinePosture(KAI_SCHEDULE::KAI_ACT_WORK, KAI_POSTURE_REST));
+	EXPECT_STREQ("sit", kaiPostureName(KAI_POSTURE_SIT));
+	EXPECT_STREQ("rest", kaiPostureName(KAI_POSTURE_REST));
+}
+
+TEST(KaiSleepPose, WakeupClearsBothPostures)
+{
+	using namespace KAI_RUNTIME;
+	EXPECT_EQ(KAI_POSTURE_NORMAL, kaiPostureAfterWakeup(KAI_POSTURE_SIT));
+	EXPECT_EQ(KAI_POSTURE_NORMAL, kaiPostureAfterWakeup(KAI_POSTURE_REST));
+	EXPECT_EQ(KAI_POSTURE_NORMAL, kaiPostureAfterWakeup(KAI_POSTURE_NORMAL));
 }
