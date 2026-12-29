@@ -114,6 +114,7 @@ block           = INDENT statement NEWLINE
 
 statement       = simple_statement | compound_statement ;
 simple_statement = assignment | call | verb_stmt
+                 | "wait" expr | "cancel_wait"
                  | "break" | return_stmt ;
 compound_statement = if_stmt | while_stmt | for_stmt ;
 
@@ -161,7 +162,9 @@ const_item      = [ "-" ] ( NUMBER | DURATION )
   names the NPC-40 table uses (`kai_schedule.h`).
 - `TRIGGER_EVENT`: `trigger_event_0` .. `trigger_event_8` (section 5.4;
   `trigger_event_9` is reserved for the schedule runner).
-- `SET_TIMER_T`: `set_timer_t0` .. `set_timer_t3`.
+- `SET_TIMER_T`: `set_timer_t0` .. `set_timer_t3`. `wait` (section 5.10)
+  uses a user timer reserved by the compiler; it is not a `SET_TIMER_T`
+  token and reserves its slot automatically (section 5.4).
 - `INT`: a `NUMBER` with no fractional part in the places the grammar says
   `INT` (`variant`, `weight`, `postfix` index).
 - A `comparison` does not chain: `a < b < c` is a syntax error, parenthesise.
@@ -267,6 +270,11 @@ User events and timers:
 - `set_timer_tN <expr>` sets user timer N (0..3) to the expression value in
   game ticks (use a duration literal for readability); it fires
   `timer_tN_triggered`.
+- `wait <duration>` (section 5.10) uses one of the four user timers
+  reserved by the compiler. A slot used by a `set_timer_tN` statement, an
+  `on timer_tN_triggered` handler or the wait of another handler is
+  reserved; a file whose waits find no free slot is a load error
+  (`no timer left for wait`).
 - `timerDisable`, `timerSuspend`, `timerResume`, `timerAdd`,
   `timerIsEnabled`, `timerIsSuspended` (natives) stay available as ordinary
   calls.
@@ -419,6 +427,25 @@ Other calls rules:
 - `x += e` (and `-=`, `*=`, `/=`) requires `x` and `e` to be `num`.
 - Strings cannot be changed in place; `s += e` with `str` operands is a
   load error (concatenation is `+` on two `str` values).
+- `wait <duration>` suspends the handler at that point and continues with
+  the next statement when the duration is over. `<duration>` is `num`
+  (ticks, or a duration literal). It lowers to a user timer reserved by
+  the compiler (section 5.4) plus a continuation inside the same handler
+  block: every wait site has its own compiler variable
+  `__kai_wait_<slot>_<n>` holding its resume flag, the handler block is
+  also dispatched on `timer_t<slot>_triggered`, and the resume closes the
+  wait out (`timerDisable`, clearing the flag) before the body continues.
+  Inside a `fn`: load error.
+- The group has one outstanding wait. Arming a wait disables the timers of
+  the waits of the other handlers. Re-entering a handler while its wait is
+  outstanding continues at the wait point instead of running the body from
+  the start.
+- A wait is cancelled by `cancel_wait`, by `user_event_9` (the routine
+  slot boundary, section 5.4) and by `bot_begin_fight` or
+  `group_under_attack`. A handler for one of these events in the file
+  clears the outstanding waits before its body runs; a file without one
+  gets a compiler-synthesized cancel-only handler. `cancel_wait` without a
+  `wait` in the file is a load error.
 
 ### 5.11 Verb statements
 
@@ -437,6 +464,8 @@ section 6.3) lowered to the existing natives:
 | `despawn immediately` | `despawn` (`immediately`) | `despawn(1)` | `despawn_f_` |
 | `trigger_event_N` (0..8) | `trigger_event_N` | `setEvent(N)` | `setEvent_f_` |
 | `set_timer_tN <expr>` (0..3) | `set_timer_tN` | `setTimer(<expr>, N)` | `setTimer_ff_` |
+| `wait <expr>` | - (timer reserved by the compiler, section 5.10) | `setTimer(<expr>, <slot>)` | `setTimer_ff_` |
+| `cancel_wait` | - (clears the resume flags, section 5.10) | `timerDisable(<slot>)` | `timerDisable_f_` |
 
 The verb words are reserved keywords (section 6.1), so a variable cannot be
 named `say` or `spawn`.
@@ -485,7 +514,7 @@ Section 6.6 shows the commands that extract the lists.
 
 ### 6.1 Keywords (reserved words)
 
-25 words, from the grammar in section 4:
+27 words, from the grammar in section 4:
 
 ```
 npc      role     post     sheet
@@ -494,6 +523,7 @@ on       fn
 return   if       else     while    for      in       break
 and      or       not      true     false
 say      emote    sit_down stand_up spawn    despawn
+wait     cancel_wait
 ```
 
 Reserved word patterns, also keywords (13 words): `trigger_event_0` ..
@@ -775,6 +805,43 @@ a user timer (`set_timer_t1 10m`, answer `timer_t1_triggered`) and
 `trigger_event_0` continuing on `user_event_0`; the group variable `step`
 carries the chain state (consequences can be saved with `dataSetVar`).
 
+### 7.7 Wait
+
+```kai
+# shrine_wait.kai
+# Same scene as 7.6 written with `wait`: the handler suspends at the wait
+# and continues when the duration is over. The fight handlers cancel an
+# outstanding wait, as does the routine slot boundary (handled by the
+# compiler-synthesized cancel handlers, section 5.10).
+npc shrine_keeper
+  role   giver
+  post   wp_shrine
+  sheet  yubo_keeper
+
+on start_of_state
+  step = 0
+
+on player_arrived_trigger_zone
+  if step == 0:
+    say "Welcome, pilgrim."
+    step = 1
+    wait 10m
+    step = 2
+    trigger_event_0
+
+on user_event_0
+  if step == 2:
+    step = 3
+    say "The candles are lit."
+    emote "appreciate"
+
+on bot_begin_fight
+  say "Leave the shrine!"
+```
+
+Shows: `wait` inside a conditional block (resume continues with the
+statements after it), `cancel_wait` semantics for `bot_begin_fight`.
+
 ## 8. Compile target
 
 What the v1 compiler produces from each section, in the existing structures:
@@ -807,6 +874,17 @@ Lowering notes for NPC-73:
   replaced by the element literal.
 - A handler body is compiled to a fresh bytecode block; the handler's
   bytecode ends with `EOP` like every compiled script.
+- `wait` (NPC-91) compiles to the timer statements above plus a resume
+  dispatch at the block entry: for every wait site of the handler
+  `PUSH_VAR_VAL __kai_wait_<slot>_<n>` / `JNE` to the resume point of that
+  site, and a second handler entry for `timer_t<slot>_triggered` over the
+  same block, so the existing dispatch (`kai_script_runtime.cpp`
+  `dispatchStateEvent`) runs the continuation when the timer fires. Arming
+  a wait first clears the flags and timers of the other wait sites (one
+  outstanding wait per group). A handler for a cancel cause of section 5.10
+  runs the cancel-all prefix instead of the dispatch on its own event (its
+  wait timer still runs the dispatch); a file without such a handler gets a
+  synthesized cancel-only handler.
 - No new opcode, no VM change, no native change.
 
 ## 9. Regeneration

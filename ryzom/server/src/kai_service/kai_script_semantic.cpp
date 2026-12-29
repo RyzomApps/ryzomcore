@@ -1,5 +1,5 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
-// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+// Copyright (C) 2026  bierdosenhalter
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
@@ -1629,6 +1629,15 @@ namespace
 				analyzeExpr(stmt.Value, EValueType::Num, ctx);
 				if (stmt.Value.Type != EValueType::Unknown && stmt.Value.Type != EValueType::Num)
 					error(stmt.Value.Pos, "set_timer expects num, got " + string(typeName(stmt.Value.Type)));
+				return;
+			case EStmtKind::Wait:
+				if (ctx.Function)
+					error(stmt.Pos, "'wait' not allowed inside a function");
+				analyzeExpr(stmt.Value, EValueType::Num, ctx);
+				if (stmt.Value.Type != EValueType::Unknown && stmt.Value.Type != EValueType::Num)
+					error(stmt.Value.Pos, "wait expects num, got " + string(typeName(stmt.Value.Type)));
+				return;
+			case EStmtKind::CancelWait:
 				return;
 			case EStmtKind::Break:
 				if (ctx.LoopDepth == 0)

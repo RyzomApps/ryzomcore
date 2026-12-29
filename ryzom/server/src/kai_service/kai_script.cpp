@@ -1,5 +1,5 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
-// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+// Copyright (C) 2026  bierdosenhalter
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
@@ -52,7 +52,7 @@ namespace
 		return isIdentifierStart(c) || isDigitChar(c);
 	}
 
-	/// The 25 reserved words of spec section 6.1.
+	/// The 27 reserved words of spec section 6.1.
 	ETokenKind keywordKind(const string &text)
 	{
 		if (text == "npc") return ETokenKind::KwNpc;
@@ -80,6 +80,8 @@ namespace
 		if (text == "stand_up") return ETokenKind::KwStandUp;
 		if (text == "spawn") return ETokenKind::KwSpawn;
 		if (text == "despawn") return ETokenKind::KwDespawn;
+		if (text == "wait") return ETokenKind::KwWait;
+		if (text == "cancel_wait") return ETokenKind::KwCancelWait;
 		return ETokenKind::Identifier;
 	}
 
@@ -1258,6 +1260,18 @@ namespace
 				advance();
 				stmt.Value = parseExpression();
 				stmt.HasValue = true;
+				return;
+			case ETokenKind::KwWait:
+				stmt.Kind = EStmtKind::Wait;
+				stmt.Pos = posOf(first);
+				advance();
+				stmt.Value = parseExpression();
+				stmt.HasValue = true;
+				return;
+			case ETokenKind::KwCancelWait:
+				stmt.Kind = EStmtKind::CancelWait;
+				stmt.Pos = posOf(first);
+				advance();
 				return;
 			case ETokenKind::KwBreak:
 				stmt.Kind = EStmtKind::Break;

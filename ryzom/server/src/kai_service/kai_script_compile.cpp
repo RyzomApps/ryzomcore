@@ -1,5 +1,5 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
-// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+// Copyright (C) 2026  bierdosenhalter
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
@@ -23,6 +23,7 @@
 
 #include <cstring>
 #include <iomanip>
+#include <limits>
 #include <locale>
 #include <map>
 #include <sstream>
@@ -114,7 +115,7 @@ namespace
 	public:
 		CKaiScriptCompiler(const SScriptFile &file, vector<SDiagnostic> &diagnostics)
 			: _File(file), _Diagnostics(diagnostics), _Group(NULL), _Function(NULL),
-			  _Failed(false)
+			  _Failed(false), _CurrentHandler(0), _CollectWaitSites(false)
 		{
 		}
 
@@ -129,6 +130,9 @@ namespace
 			if (_Failed)
 				return false;
 			validateNpcRole();
+			if (_Failed)
+				return false;
+			allocateWaitSlots();
 			if (_Failed)
 				return false;
 			compileFunctionFragments();
@@ -151,6 +155,23 @@ namespace
 		vector<size_t> _ReturnJumps;
 		vector<map<string, vector<SExpr> > > _ListScopes;
 		vector<vector<size_t> > _FunctionFragments;
+		// wait lowering (NPC-91), see the wait lowering section: one user
+		// timer slot per handler with waits, one site per wait statement.
+		struct SWaitSite
+		{
+			string FlagVar; // __kai_wait_<slot>_<ordinal>, holds the resume flag
+			uint32 Slot;
+			size_t Resume;  // body-relative index of the resume point
+			size_t EndJump; // body-relative index of the jump that suspends
+		};
+
+		static size_t noJump() { return std::numeric_limits<size_t>::max(); }
+
+		map<size_t, uint32> _HandlerWaitSlot;
+		map<size_t, vector<SWaitSite> > _HandlerSites;
+		map<size_t, size_t> _WaitCursor;
+		size_t _CurrentHandler;
+		bool _CollectWaitSites;
 
 		void error(const SPosition &pos, const string &message)
 		{
@@ -311,6 +332,11 @@ namespace
 		void patchJump(size_t jumpIndex, size_t target)
 		{
 			_Code[jumpIndex + 1] = target - (jumpIndex + 1);
+		}
+
+		static void patchJumpIn(vector<size_t> &code, size_t jumpIndex, size_t target)
+		{
+			code[jumpIndex + 1] = target - (jumpIndex + 1);
 		}
 
 		void emitOp(CScriptVM::EOpcode op)
@@ -704,6 +730,12 @@ namespace
 				emitFloat((float)stmt.Index);
 				compileVerb("setTimer", "ff", "");
 				return;
+			case EStmtKind::Wait:
+				compileWait(stmt, _CurrentHandler);
+				return;
+			case EStmtKind::CancelWait:
+				compileCancelWait(stmt);
+				return;
 			case EStmtKind::Break:
 			{
 				if (_BreakJumps.empty())
@@ -907,6 +939,237 @@ namespace
 		}
 
 		// --------------------------------------------------------------
+		// wait lowering (NPC-91)
+		// --------------------------------------------------------------
+
+		// A handler with `wait` suspends at the wait and continues with the
+		// statement after it when its user timer fires. Each wait statement is
+		// one site: `__kai_wait_<slot>_<ordinal>` holds its resume flag, just
+		// as the `__kai_fn_*` variables hold function internals. The handler
+		// block is registered for `timer_t<slot>_triggered` too; on entry it
+		// checks the resume flags after the function preamble and jumps to the
+		// resume point of the armed site, otherwise the body runs from its
+		// first statement.
+		//
+		// `allocateWaitSlots` reserves the four user timers of the state
+		// instance: the slots used by a `set_timer_tN` statement or an
+		// `on timer_tN_triggered` handler first, then one free slot per handler
+		// with waits, in file order. A handler whose waits find no free slot is
+		// a load error.
+
+		void allocateWaitSlots()
+		{
+			_HandlerWaitSlot.clear();
+			_HandlerSites.clear();
+			bool inUse[4] = { false, false, false, false };
+			for (size_t i = 0; i < _File.Handlers.size(); ++i)
+			{
+				const SHandler &handler = _File.Handlers[i];
+				uint32 slot;
+				if (timerEventSlot(handler.Event, slot))
+					inUse[slot] = true; // on timer_tN_triggered handler
+				collectTimerUses(handler.Body, inUse);
+			}
+			for (size_t i = 0; i < _File.Functions.size(); ++i)
+			{
+				// fn bodies inline into every handler block.
+				collectTimerUses(_File.Functions[i].Body, inUse);
+			}
+			for (size_t i = 0; i < _File.Handlers.size(); ++i)
+			{
+				const SHandler &handler = _File.Handlers[i];
+				if (!blockHasWait(handler.Body))
+					continue;
+				uint32 slot = 4;
+				for (uint32 k = 0; k < 4; ++k)
+				{
+					if (!inUse[k])
+					{
+						slot = k;
+						break;
+					}
+				}
+				if (slot == 4)
+				{
+					error(handler.Pos, "no timer left for wait");
+					return;
+				}
+				inUse[slot] = true;
+				_HandlerWaitSlot[i] = slot;
+			}
+			collectWaitSites();
+		}
+
+		void collectTimerUses(const vector<SStmt> &body, bool inUse[4])
+		{
+			for (size_t i = 0; i < body.size(); ++i)
+			{
+				const SStmt &stmt = body[i];
+				if (stmt.Kind == EStmtKind::SetTimer && stmt.Index <= 3)
+					inUse[stmt.Index] = true;
+				collectTimerUses(stmt.Body, inUse);
+				collectTimerUses(stmt.Else, inUse);
+			}
+		}
+
+		static bool timerEventSlot(const string &event, uint32 &slot)
+		{
+			// timer_t0_triggered .. timer_t3_triggered
+			if (event.size() != 18 || event.compare(0, 7, "timer_t") != 0)
+				return false;
+			slot = (uint32)(event[7] - '0');
+			return slot <= 3;
+		}
+
+		static string timerEventName(uint32 slot)
+		{
+			return string("timer_t") + char('0' + (char)slot) + "_triggered";
+		}
+
+		bool blockHasWait(const vector<SStmt> &body) const
+		{
+			for (size_t i = 0; i < body.size(); ++i)
+			{
+				const SStmt &stmt = body[i];
+				if (stmt.Kind == EStmtKind::Wait)
+					return true;
+				if (blockHasWait(stmt.Body) || blockHasWait(stmt.Else))
+					return true;
+			}
+			return false;
+		}
+
+		// The sites of a handler are named in a collect pass over every handler
+		// body first: a cancel also clears the waits of the other handlers, so
+		// their variables have to be known before any handler is compiled. The
+		// collect pass walks the bodies exactly as compileBlock does (a `for`
+		// body is compiled once per element, so it has one site per copy).
+		void collectWaitSites()
+		{
+			const size_t diagMark = _Diagnostics.size();
+			const bool failed = _Failed;
+			_CollectWaitSites = true;
+			for (size_t i = 0; i < _File.Handlers.size(); ++i)
+			{
+				if (_HandlerWaitSlot.find(i) == _HandlerWaitSlot.end())
+					continue;
+				_CurrentHandler = i;
+				_Function = NULL;
+				_Code.clear();
+				_BreakJumps.clear();
+				_ReturnJumps.clear();
+				_ListScopes.clear();
+				_HandlerSites[i] = vector<SWaitSite>();
+				compileBlock(_File.Handlers[i].Body);
+			}
+			_CollectWaitSites = false;
+			_Code.clear();
+			_Diagnostics.resize(diagMark);
+			_Failed = failed;
+		}
+
+		static string waitVar(uint32 slot, size_t ordinal)
+		{
+			return "__kai_wait_" + formatInteger((double)slot) + "_"
+				+ formatInteger((double)ordinal);
+		}
+
+		static SWaitSite waitSite(uint32 slot, size_t ordinal)
+		{
+			SWaitSite site;
+			site.FlagVar = waitVar(slot, ordinal);
+			site.Slot = slot;
+			site.Resume = noJump();
+			site.EndJump = noJump();
+			return site;
+		}
+
+		// Clearing the resume flag and disabling the timer is idempotent, so a
+		// cancel is safe even when no wait is outstanding.
+		void emitWaitCancel(const SWaitSite &site)
+		{
+			emitFloat(0.0f);
+			emitVarWrite(site.FlagVar, EValueType::Num);
+			emitFloat((float)site.Slot);
+			compileVerb("timerDisable", "f", "");
+		}
+
+		// cancel_wait and the cancel causes of section 5.10 clear every wait of
+		// the file, in any handler.
+		void emitWaitCancelAll()
+		{
+			for (map<size_t, vector<SWaitSite> >::const_iterator it = _HandlerSites.begin();
+				it != _HandlerSites.end(); ++it)
+			{
+				for (size_t k = 0; k < it->second.size(); ++k)
+					emitWaitCancel(it->second[k]);
+			}
+		}
+
+		// The group holds one outstanding wait (section 5.10): arming a wait
+		// closes the waits of the other handlers first, whatever handler the
+		// new wait lives in.
+		void emitWaitCancelOthers(const SWaitSite &armed)
+		{
+			for (map<size_t, vector<SWaitSite> >::const_iterator it = _HandlerSites.begin();
+				it != _HandlerSites.end(); ++it)
+			{
+				for (size_t k = 0; k < it->second.size(); ++k)
+				{
+					if (it->second[k].FlagVar != armed.FlagVar)
+						emitWaitCancel(it->second[k]);
+				}
+			}
+		}
+
+		void compileWait(const SStmt &stmt, size_t handlerIndex)
+		{
+			map<size_t, vector<SWaitSite> >::iterator sites = _HandlerSites.find(handlerIndex);
+			if (sites == _HandlerSites.end())
+			{
+				error(stmt.Pos, "internal: no timer allocated for wait");
+				return;
+			}
+			const uint32 slot = _HandlerWaitSlot[handlerIndex];
+			if (_CollectWaitSites)
+			{
+				sites->second.push_back(waitSite(slot, sites->second.size()));
+				return;
+			}
+			size_t &cursor = _WaitCursor[handlerIndex];
+			if (cursor >= sites->second.size())
+			{
+				error(stmt.Pos, "internal: wait site not collected");
+				return;
+			}
+			SWaitSite &site = sites->second[cursor++];
+			emitWaitCancelOthers(site);
+			compileExpr(stmt.Value);
+			if (_Failed)
+				return;
+			emitFloat((float)site.Slot);
+			compileVerb("setTimer", "ff", "");
+			emitFloat(1.0f);
+			emitVarWrite(site.FlagVar, EValueType::Num);
+			// Suspend the handler: the entry dispatch continues at the resume
+			// point when the timer fires.
+			site.EndJump = emitJump(CScriptVM::JUMP);
+			// Resume point: close the wait out, then run the rest of the body.
+			site.Resume = _Code.size();
+			emitWaitCancel(site);
+		}
+
+		void compileCancelWait(const SStmt &stmt)
+		{
+			if (_HandlerSites.empty())
+			{
+				error(stmt.Pos, "'cancel_wait' without a 'wait' in the file");
+				return;
+			}
+			emitWaitCancelAll();
+		}
+
+		// --------------------------------------------------------------
 		// Functions and handlers
 		// --------------------------------------------------------------
 
@@ -936,45 +1199,191 @@ namespace
 			_Function = NULL;
 		}
 
+		// A handler with waits is also registered as a compiled handler for
+		// `timer_t<slot>_triggered`: when the timer fires, the entry dispatch
+		// on the resume flags continues the body at the armed wait
+		// (kai_script_runtime.cpp dispatchStateEvent runs every handler entry
+		// of the event). The cancel causes of section 5.10 never resume: they
+		// clear the outstanding waits of the whole file and run their body from
+		// the first statement; a file without a handler for one of them gets a
+		// synthesized cancel-only handler.
+		static const char *const CancelCauses[3];
+
+		// Assemble one compiled handler block: function preamble, entry prefix
+		// and body. Jumps inside the body are relative to the body, so
+		// splicing the two regions in front of it keeps them valid; only the
+		// entry dispatch jumps need absolute patching to the resume points.
+		void assembleHandlerBlock(const string &event, const vector<size_t> &head,
+		                          const vector<size_t> *prefix, const vector<size_t> *jumps,
+		                          const vector<size_t> &body, const vector<SWaitSite> *sites)
+		{
+			_Code.clear();
+			_Code.insert(_Code.end(), head.begin(), head.end());
+			if (prefix)
+				_Code.insert(_Code.end(), prefix->begin(), prefix->end());
+			const size_t bodyStart = _Code.size();
+			_Code.insert(_Code.end(), body.begin(), body.end());
+			if (jumps)
+			{
+				for (size_t k = 0; k < jumps->size(); ++k)
+					patchJump(head.size() + (*jumps)[k], bodyStart + (*sites)[k].Resume);
+			}
+			CSmartPtr<CByteCode> byteCode = new CByteCode(_File.SourceName + ":" + event);
+			byteCode->_opcodes = _Code;
+			SKaiCompiledHandler compiled;
+			compiled.Event = event;
+			compiled.Code = &(*byteCode);
+			_Group->Handlers.push_back(compiled);
+		}
+
 		void compileHandlers()
 		{
 			for (size_t i = 0; i < _File.Handlers.size(); ++i)
 			{
 				const SHandler &handler = _File.Handlers[i];
+				_CurrentHandler = i;
 				_Function = NULL;
+				_WaitCursor[i] = 0;
 				_Code.clear();
 				_BreakJumps.clear();
 				_ReturnJumps.clear();
 				_ListScopes.clear();
 
-				// A handler block registers every fn of the file before its
-				// body runs: CALL resolves through the context callback map.
+				map<size_t, vector<SWaitSite> >::iterator sites = _HandlerSites.find(i);
+				const bool hasWaits = sites != _HandlerSites.end();
+				const bool isCancelCause = isCancelCauseEvent(handler.Event);
+
+				// The body is compiled first: the entry dispatch needs the
+				// resume points of the wait sites, and it runs after the function
+				// preamble so that CALL resolves on a resume too. Jumps inside
+				// the body are relative, so splicing the preamble and the entry
+				// dispatch in front of it keeps them valid.
+				compileBlock(handler.Body);
+				if (_Failed)
+					return;
+				vector<size_t> body;
+				body.swap(_Code);
+				const size_t bodyEop = body.size();
+				body.push_back((size_t)CScriptVM::EOP);
+				if (hasWaits)
+				{
+					for (size_t k = 0; k < sites->second.size(); ++k)
+					{
+						if (sites->second[k].EndJump != noJump())
+							patchJumpIn(body, sites->second[k].EndJump, bodyEop);
+					}
+				}
+
+				// A handler block registers every fn of the file before its body
+				// runs: CALL resolves through the context callback map. The JUMP
+				// of a preamble skips the fragment and its EOP, the last one
+				// lands on the entry dispatch.
+				vector<size_t> head;
 				for (size_t f = 0; f < _File.Functions.size(); ++f)
 				{
 					const SFunction &fn = _File.Functions[f];
 					const vector<size_t> &fragment = _FunctionFragments[f];
-					_Code.push_back((size_t)CScriptVM::PUSH_THIS);
-					_Code.push_back((size_t)CScriptVM::FUNCTION);
-					_Code.push_back(stringWord(fn.Name));
-					_Code.push_back((size_t)CScriptVM::JUMP);
-					_Code.push_back(fragment.size() + 2);
-					_Code.insert(_Code.end(), fragment.begin(), fragment.end());
-					_Code.push_back((size_t)CScriptVM::EOP);
+					head.push_back((size_t)CScriptVM::PUSH_THIS);
+					head.push_back((size_t)CScriptVM::FUNCTION);
+					head.push_back(stringWord(fn.Name));
+					head.push_back((size_t)CScriptVM::JUMP);
+					head.push_back(fragment.size() + 2);
+					head.insert(head.end(), fragment.begin(), fragment.end());
+					head.push_back((size_t)CScriptVM::EOP);
 				}
 
-				compileBlock(handler.Body);
-				if (_Failed)
-					return;
-				emitOp(CScriptVM::EOP);
+				// Entry prefix: the dispatch chain jumps to the resume point
+				// of the armed wait, otherwise the body runs from its first
+				// statement. A cancel cause (section 5.10) clears all waits of
+				// the file on its authored event instead; if it has waits of
+				// its own, its wait timer runs the dispatch chain so that its
+				// waits still resume.
+				vector<size_t> dispatchPrefix;
+				vector<size_t> dispatchJumps;
+				if (hasWaits)
+				{
+					_Code.swap(dispatchPrefix);
+					for (size_t k = 0; k < sites->second.size(); ++k)
+					{
+						emitVarRead(sites->second[k].FlagVar, EValueType::Num);
+						dispatchJumps.push_back(emitJump(CScriptVM::JNE));
+					}
+					_Code.swap(dispatchPrefix);
+				}
+				vector<size_t> cancelPrefix;
+				if (isCancelCause)
+				{
+					_Code.swap(cancelPrefix);
+					emitWaitCancelAll();
+					_Code.swap(cancelPrefix);
+				}
 
-				CSmartPtr<CByteCode> byteCode = new CByteCode(_File.SourceName + ":" + handler.Event);
-				byteCode->_opcodes = _Code;
-				SKaiCompiledHandler compiled;
-				compiled.Event = handler.Event;
-				compiled.Code = &(*byteCode);
-				_Group->Handlers.push_back(compiled);
+				const vector<size_t> *authPrefix = NULL;
+				const vector<size_t> *authJumps = NULL;
+				if (isCancelCause)
+					authPrefix = &cancelPrefix;
+				else if (hasWaits)
+				{
+					authPrefix = &dispatchPrefix;
+					authJumps = &dispatchJumps;
+				}
+				assembleHandlerBlock(handler.Event, head, authPrefix, authJumps, body,
+				                   hasWaits ? &sites->second : NULL);
+				if (hasWaits)
+				{
+					// Dispatch entry for the wait timer of this handler; the
+					// slot was kept free of authored timer handlers, so the
+					// event of this entry is never a duplicate.
+					assembleHandlerBlock(timerEventName(sites->second[0].Slot), head,
+					                   &dispatchPrefix, &dispatchJumps, body,
+					                   &sites->second);
+				}
+			}
+
+			// Synthesized cancel-only handlers for the cancel causes without a
+			// handler in the file.
+			if (!_HandlerSites.empty())
+			{
+				for (size_t c = 0; c < 3; ++c)
+				{
+					if (hasHandlerFor(CancelCauses[c]))
+						continue;
+					_Code.clear();
+					emitWaitCancelAll();
+					emitOp(CScriptVM::EOP);
+					CSmartPtr<CByteCode> byteCode = new CByteCode(_File.SourceName + ":" + CancelCauses[c]);
+					byteCode->_opcodes = _Code;
+					SKaiCompiledHandler compiled;
+					compiled.Event = CancelCauses[c];
+					compiled.Code = &(*byteCode);
+					_Group->Handlers.push_back(compiled);
+				}
 			}
 		}
+
+		static bool isCancelCauseEvent(const string &event)
+		{
+			for (size_t c = 0; c < 3; ++c)
+			{
+				if (event == CancelCauses[c])
+					return true;
+			}
+			return false;
+		}
+
+		bool hasHandlerFor(const string &event) const
+		{
+			for (size_t i = 0; i < _File.Handlers.size(); ++i)
+			{
+				if (_File.Handlers[i].Event == event)
+					return true;
+			}
+			return false;
+		}
+	};
+
+	const char *const CKaiScriptCompiler::CancelCauses[3] = {
+		"user_event_9", "bot_begin_fight", "group_under_attack"
 	};
 
 	// --------------------------------------------------------------

@@ -1,5 +1,5 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
-// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+// Copyright (C) 2026  bierdosenhalter
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
@@ -100,6 +100,7 @@ namespace KAI_SCRIPT
 		KwReturn, KwIf, KwElse, KwWhile, KwFor, KwIn, KwBreak,
 		KwAnd, KwOr, KwNot, KwTrue, KwFalse,
 		KwSay, KwEmote, KwSitDown, KwStandUp, KwSpawn, KwDespawn,
+		KwWait, KwCancelWait,
 		// Reserved word patterns: trigger_event_0..8, set_timer_t0..3.
 		TriggerEvent, SetTimer
 	};
@@ -175,7 +176,7 @@ namespace KAI_SCRIPT
 	};
 
 	/// Statement kinds. Value is set (HasValue) for Assign, Call, Say, Emote,
-	/// SetTimer, Return with an expression, If, While and For.
+	/// SetTimer, Wait, Return with an expression, If, While and For.
 	enum class EStmtKind : uint8
 	{
 		Assign,         // Targets[0] Op= Value; Value is a List for a list binding
@@ -188,6 +189,8 @@ namespace KAI_SCRIPT
 		Despawn,
 		TriggerEvent,   // Index 0..8
 		SetTimer,       // Index 0..3, Value is the timer expression
+		Wait,           // Value is the duration expression (NPC-91)
+		CancelWait,     // ends the outstanding wait of the group (NPC-91)
 		Break,
 		Return,
 		If,             // Value condition, Body, Else

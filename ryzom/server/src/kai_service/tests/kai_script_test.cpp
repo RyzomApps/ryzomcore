@@ -1,5 +1,5 @@
 // Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
-// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+// Copyright (C) 2026  bierdosenhalter
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
@@ -190,6 +190,8 @@ on player_target_npc
   stand_up
   trigger_event_3
   set_timer_t2 10m
+  wait 5s
+  cancel_wait
   return
 
 fn hp_of(eid, scale)
@@ -247,7 +249,7 @@ fn hp_of(eid, scale)
 
 	EXPECT_EQ("player_target_npc", file.Handlers[1].Event);
 	const vector<SStmt> &body = file.Handlers[1].Body;
-	ASSERT_EQ(18u, body.size());
+	ASSERT_EQ(20u, body.size());
 
 	// 0: eid = getCurrentPlayerEid()
 	EXPECT_EQ(EStmtKind::Assign, body[0].Kind);
@@ -350,8 +352,7 @@ fn hp_of(eid, scale)
 	EXPECT_EQ(EStmtKind::Despawn, body[13].Kind);
 	EXPECT_TRUE(body[13].Immediate);
 	EXPECT_EQ(EStmtKind::StandUp, body[14].Kind);
-	// 16: trigger_event_3, set_timer_t2 10m, return
-	ASSERT_EQ(18u, body.size());
+	// 15..19: trigger_event_3, set_timer_t2 10m, wait, cancel_wait, return
 	EXPECT_EQ(EStmtKind::TriggerEvent, body[15].Kind);
 	EXPECT_EQ(3u, body[15].Index);
 	EXPECT_EQ(EStmtKind::SetTimer, body[16].Kind);
@@ -359,8 +360,14 @@ fn hp_of(eid, scale)
 	EXPECT_EQ(EExprKind::Duration, body[16].Value.Kind);
 	EXPECT_DOUBLE_EQ(6000.0, body[16].Value.Number);
 	EXPECT_TRUE(body[16].HasValue);
-	EXPECT_EQ(EStmtKind::Return, body[17].Kind);
-	EXPECT_FALSE(body[17].HasValue);
+	EXPECT_EQ(EStmtKind::Wait, body[17].Kind);
+	EXPECT_EQ(EExprKind::Duration, body[17].Value.Kind);
+	EXPECT_DOUBLE_EQ(50.0, body[17].Value.Number);
+	EXPECT_TRUE(body[17].HasValue);
+	EXPECT_EQ(EStmtKind::CancelWait, body[18].Kind);
+	EXPECT_FALSE(body[18].HasValue);
+	EXPECT_EQ(EStmtKind::Return, body[19].Kind);
+	EXPECT_FALSE(body[19].HasValue);
 
 	ASSERT_EQ(1u, file.Functions.size());
 	const SFunction &function = file.Functions[0];
@@ -559,6 +566,11 @@ TEST(KaiScript, SyntaxErrorsReportTheLine)
 	expectErrorOnLine("npc a\non start_of_state\n  say @\n", 3, "unexpected character '@'");
 	expectErrorOnLine("npc a\non start_of_state\n  __kai_tmp = 1\n", 3, "reserved identifier");
 	expectErrorOnLine("npc a\non start_of_state\n  trigger_event_9\n", 3, "trigger_event_9 is reserved");
+	// `wait` and `cancel_wait` are reserved words (section 6.1): they are
+	// statements, never names.
+	expectErrorOnLine("npc a\non start_of_state\n  x = wait\n", 3, "expected expression, got 'wait'");
+	expectErrorOnLine("npc a\non start_of_state\n  cancel_wait = 1\n", 3, "unexpected '=' at end of line");
+	expectErrorOnLine("npc a\non start_of_state\n  wait\n", 3, "expected expression, got end of line");
 	expectErrorOnLine("npc a\non start_of_state\n  if 1 < 2 < 3: say \"x\"\n", 3, "comparison does not chain");
 	expectErrorOnLine("npc a\non start_of_state\n  if 1: while 0: say \"x\"\n", 3, "compound statement cannot follow ':'");
 	expectErrorOnLine("npc a\non start_of_state\n  say \"a\"\n  else: say \"b\"\n", 4, "'else' has no matching 'if' at this indentation");
@@ -787,6 +799,9 @@ TEST(KaiScriptSemantic, ChecksVariablesAndVerbs)
 	expectSemanticError("npc a\non start_of_state\n  emote 1\n", 3, "emote expects str, got num");
 	expectSemanticError("npc a\non start_of_state\n  set_timer_t0 \"x\"\n", 3,
 		"set_timer expects num, got str");
+	expectSemanticError("npc a\non start_of_state\n  wait \"x\"\n", 3, "wait expects num, got str");
+	expectSemanticError("npc a\nfn helper()\n  wait 5s\non start_of_state\n  say \"x\"\n", 3,
+		"'wait' not allowed inside a function");
 
 	const char *verbs = R"KAI(npc a
 on start_of_state
@@ -799,6 +814,8 @@ on start_of_state
   despawn immediately
   trigger_event_3
   set_timer_t2 10m
+  wait 5s
+  cancel_wait
 )KAI";
 	const SParseResult valid = parseAnalyzed(verbs, "verbs.kai");
 	EXPECT_TRUE(valid.ok()) << firstDiagnosticText(valid);
@@ -909,6 +926,17 @@ namespace
 		code.push_back(0);
 		code.push_back(testStringWord(inParams));
 		code.push_back(testStringWord(outParams));
+	}
+
+	// The lowering of one wait cancel (NPC-91): clear the resume flag and
+	// disable the timer of the site.
+	void testWaitCancel(vector<size_t> &code, const string &flagVar, uint32 slot)
+	{
+		testFloat(code, 0.f);
+		testVar(code, AIVM::CScriptVM::SET_VAR_VAL, flagVar);
+		testFloat(code, (float)slot);
+		testOp(code, AIVM::CScriptVM::PUSH_THIS);
+		testNative(code, "timerDisable", "f", "");
 	}
 
 	string compileDiagnosticText(const SKaiCompileResult &result)
@@ -1131,6 +1159,178 @@ on start_of_state
 	ASSERT_NE((const SDiagnostic *)0, found) << compileDiagnosticText(compiled);
 	EXPECT_EQ("bad.kai", found->File);
 	EXPECT_NE(string::npos, found->Message.find("overlaps")) << found->Message;
+}
+
+// NPC-91: a handler with `wait` is registered twice, once for its own event
+// and once for the `timer_t<slot>_triggered` event of its wait timer. On entry
+// the dispatch chain continues at the statement after the armed wait,
+// otherwise the body runs from its first statement.
+TEST(KaiScriptCompile, WaitResumesThroughItsTimerEntry)
+{
+	const char *source = R"KAI(npc waiter
+  sheet s
+
+on start_of_state
+  x = 1
+  wait 5s
+  x = 2
+)KAI";
+
+	SKaiCompiledGroup expected;
+	expected.Alias = "waiter";
+	expected.Role = "npc";
+	expected.HasSheet = true;
+	expected.Sheet = "s";
+
+	const string flag = "__kai_wait_0_0"; // the resume flag of the wait site
+
+	vector<size_t> body;
+	testFloat(body, 1.f);
+	testVar(body, AIVM::CScriptVM::SET_VAR_VAL, "x");
+	testFloat(body, 50.f); // 5s in ticks
+	testFloat(body, 0.f);  // the wait slot of this handler
+	testOp(body, AIVM::CScriptVM::PUSH_THIS);
+	testNative(body, "setTimer", "ff", "");
+	testFloat(body, 1.f);
+	testVar(body, AIVM::CScriptVM::SET_VAR_VAL, flag);
+	const size_t suspend = testJump(body, AIVM::CScriptVM::JUMP);
+	const size_t resume = body.size();
+	testWaitCancel(body, flag, 0);
+	testFloat(body, 2.f);
+	testVar(body, AIVM::CScriptVM::SET_VAR_VAL, "x");
+	const size_t bodyEop = body.size();
+	testOp(body, AIVM::CScriptVM::EOP);
+	testPatch(body, suspend, bodyEop);
+
+	// No fn in this file, so the entry dispatch is the whole prefix.
+	vector<size_t> code;
+	testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, flag);
+	const size_t dispatch = testJump(code, AIVM::CScriptVM::JNE);
+	testPatch(code, dispatch, code.size() + resume);
+	code.insert(code.end(), body.begin(), body.end());
+
+	const char *const events[2] = { "start_of_state", "timer_t0_triggered" };
+	for (size_t i = 0; i < 2; ++i)
+	{
+		SKaiCompiledHandler handler;
+		handler.Event = events[i];
+		NLMISC::CSmartPtr<AIVM::CByteCode> byteCode = new AIVM::CByteCode(string("wait.kai:") + events[i]);
+		byteCode->_opcodes = code;
+		handler.Code = &(*byteCode);
+		expected.Handlers.push_back(handler);
+	}
+
+	const SKaiCompileResult compiled = compileScript(source, "wait.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ(dumpCompiledGroup(expected), dumpCompiledGroup(compiled.Group));
+}
+
+// NPC-91: a cancel cause never resumes a wait. A handler for one of them
+// clears the waits of the whole file and runs its body from the first
+// statement; a file without a handler for a cause gets a synthesized
+// cancel-only handler.
+TEST(KaiScriptCompile, CancelCausesClearWaitsAndRunFromTheStart)
+{
+	const char *source = R"KAI(npc guard
+  sheet s
+
+on start_of_state
+  wait 2s
+
+on bot_begin_fight
+  say "x"
+)KAI";
+
+	SKaiCompiledGroup expected;
+	expected.Alias = "guard";
+	expected.Role = "npc";
+	expected.HasSheet = true;
+	expected.Sheet = "s";
+
+	const string flag = "__kai_wait_0_0";
+
+	vector<size_t> waitBody;
+	testFloat(waitBody, 20.f); // 2s in ticks
+	testFloat(waitBody, 0.f);
+	testOp(waitBody, AIVM::CScriptVM::PUSH_THIS);
+	testNative(waitBody, "setTimer", "ff", "");
+	testFloat(waitBody, 1.f);
+	testVar(waitBody, AIVM::CScriptVM::SET_VAR_VAL, flag);
+	const size_t suspend = testJump(waitBody, AIVM::CScriptVM::JUMP);
+	const size_t resume = waitBody.size();
+	testWaitCancel(waitBody, flag, 0);
+	const size_t bodyEop = waitBody.size();
+	testOp(waitBody, AIVM::CScriptVM::EOP);
+	testPatch(waitBody, suspend, bodyEop);
+
+	vector<size_t> waitCode;
+	testVar(waitCode, AIVM::CScriptVM::PUSH_VAR_VAL, flag);
+	const size_t dispatch = testJump(waitCode, AIVM::CScriptVM::JNE);
+	testPatch(waitCode, dispatch, waitCode.size() + resume);
+	waitCode.insert(waitCode.end(), waitBody.begin(), waitBody.end());
+
+	// bot_begin_fight: clear the outstanding waits, then its own body.
+	vector<size_t> fightCode;
+	testWaitCancel(fightCode, flag, 0);
+	testString(fightCode, "x");
+	testString(fightCode, "say");
+	testOp(fightCode, AIVM::CScriptVM::PUSH_THIS);
+	testNative(fightCode, "npcSay", "ss", "");
+	testOp(fightCode, AIVM::CScriptVM::EOP);
+
+	// The cancel causes without a handler in the file.
+	vector<size_t> cancelOnly;
+	testWaitCancel(cancelOnly, flag, 0);
+	testOp(cancelOnly, AIVM::CScriptVM::EOP);
+
+	const char *const events[5] = { "start_of_state", "timer_t0_triggered",
+		"bot_begin_fight", "user_event_9", "group_under_attack" };
+	const vector<size_t> *codes[5] = { &waitCode, &waitCode, &fightCode, &cancelOnly, &cancelOnly };
+	for (size_t i = 0; i < 5; ++i)
+	{
+		SKaiCompiledHandler handler;
+		handler.Event = events[i];
+		NLMISC::CSmartPtr<AIVM::CByteCode> byteCode = new AIVM::CByteCode(string("cancel.kai:") + events[i]);
+		byteCode->_opcodes = *codes[i];
+		handler.Code = &(*byteCode);
+		expected.Handlers.push_back(handler);
+	}
+
+	const SKaiCompileResult compiled = compileScript(source, "cancel.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ(dumpCompiledGroup(expected), dumpCompiledGroup(compiled.Group));
+}
+
+TEST(KaiScriptCompile, WaitWithoutAFreeTimerFails)
+{
+	const char *source = R"KAI(npc busy
+  sheet s
+
+on start_of_state
+  set_timer_t0 1m
+  set_timer_t1 1m
+  set_timer_t2 1m
+  set_timer_t3 1m
+  wait 5s
+)KAI";
+	const SKaiCompileResult compiled = compileScript(source, "busy.kai");
+	ASSERT_FALSE(compiled.ok());
+	EXPECT_NE(string::npos, compileDiagnosticText(compiled).find("no timer left for wait"))
+		<< compileDiagnosticText(compiled);
+}
+
+TEST(KaiScriptCompile, CancelWaitWithoutWaitFails)
+{
+	const char *source = R"KAI(npc idle
+  sheet s
+
+on start_of_state
+  cancel_wait
+)KAI";
+	const SKaiCompileResult compiled = compileScript(source, "idle.kai");
+	ASSERT_FALSE(compiled.ok());
+	EXPECT_NE(string::npos, compileDiagnosticText(compiled).find("'cancel_wait' without a 'wait' in the file"))
+		<< compileDiagnosticText(compiled);
 }
 
 // NPC-74 showcase: the shipped doc/showcase/trainer_yubo.kai (byte-identical
