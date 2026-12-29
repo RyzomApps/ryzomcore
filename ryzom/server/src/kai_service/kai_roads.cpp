@@ -51,6 +51,20 @@ namespace KAI_ROADS
 		}
 	}
 
+	EKaiRoadMoveDecision chooseRoadMove(bool enabled, bool haveZoneFrom, bool haveZoneTo,
+		bool sameZone, bool pathNonEmpty)
+	{
+		if (!enabled)
+			return KAI_ROAD_MOVE_WANDER_OFF;
+		if (!haveZoneFrom || !haveZoneTo)
+			return KAI_ROAD_MOVE_WANDER_NO_ZONE;
+		if (sameZone)
+			return KAI_ROAD_MOVE_WANDER_SAME_ZONE;
+		if (!pathNonEmpty)
+			return KAI_ROAD_MOVE_WANDER_NO_PATH;
+		return KAI_ROAD_MOVE_FOLLOW_PATH;
+	}
+
 	SReport analyze(const SGraph &graph, const std::vector<SWaypoint> &waypoints)
 	{
 		SReport report;

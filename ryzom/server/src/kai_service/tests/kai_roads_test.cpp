@@ -122,3 +122,20 @@ TEST(KaiRoads, FirstWaypointOutsideZoneHasNoReachability)
 	EXPECT_EQ(0u, report.WaypointsUnreachable);
 	EXPECT_EQ(0u, report.ReachableZonesFromFirst);
 }
+
+TEST(KaiRoads, RouteMoveDecision)
+{
+	// CVar off: present wander, regardless of zones and path.
+	EXPECT_EQ(KAI_ROAD_MOVE_WANDER_OFF, chooseRoadMove(false, true, true, false, true));
+	EXPECT_EQ(KAI_ROAD_MOVE_WANDER_OFF, chooseRoadMove(false, false, false, true, false));
+	// Unknown start or end zone: present wander, counted as no zone.
+	EXPECT_EQ(KAI_ROAD_MOVE_WANDER_NO_ZONE, chooseRoadMove(true, false, true, false, true));
+	EXPECT_EQ(KAI_ROAD_MOVE_WANDER_NO_ZONE, chooseRoadMove(true, true, false, false, true));
+	EXPECT_EQ(KAI_ROAD_MOVE_WANDER_NO_ZONE, chooseRoadMove(true, false, false, false, false));
+	// Same zone: present wander.
+	EXPECT_EQ(KAI_ROAD_MOVE_WANDER_SAME_ZONE, chooseRoadMove(true, true, true, true, true));
+	// Different zones and a non-empty path: follow the road path.
+	EXPECT_EQ(KAI_ROAD_MOVE_FOLLOW_PATH, chooseRoadMove(true, true, true, false, true));
+	// Different zones but no path: present wander, counted as no path.
+	EXPECT_EQ(KAI_ROAD_MOVE_WANDER_NO_PATH, chooseRoadMove(true, true, true, false, false));
+}

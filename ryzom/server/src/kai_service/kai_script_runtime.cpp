@@ -28,6 +28,7 @@
 #include "ai_profile_npc.h"
 #include "ai_script_data_manager.h"
 #include "continent.h"
+#include "group_profile.h"
 #include "kai_roads.h"
 #include "kai_stat.h"
 #include "kai_witness.h"
@@ -59,6 +60,12 @@ extern NLMISC::CRefPtr<CBotPlayer> TempPlayer;
 CVariable<string> KaiWaypointsFile("kai", "KaiWaypointsFile",
 	"Waypoint table for KAI routines (name;x;y[;zone]). Empty: no waypoints.",
 	"", 0, true);
+
+// Road routing (NPC-126): off by default, routine moves stay on the present
+// wander profile until the CVar is enabled and both waypoint zones are known.
+CVariable<bool> KaiRoadsEnable("kai", "KaiRoadsEnable",
+	"KAI: route moves between waypoint zones along the NPC road path (NPC-126).",
+	false, 0, true);
 
 // Patrol assignment table (NPC-60b): group;planFile;waypoint1,waypoint2,...
 // Empty (default): no patrol wired, behavior as before.
@@ -1119,6 +1126,7 @@ void CKaiScriptRuntime::clear()
 	_Waypoints.clear();
 	_WaypointOrder.clear();
 	_WaypointsLoaded = false;
+	_RoadCounters = SKaiRoadCounters();
 	_Budget.clearAll(); // drop any pending budget entries (NPC-58b)
 	_PatrolInstances.clear();
 	_PatrolAssignments.clear();
@@ -1254,6 +1262,50 @@ void CKaiScriptRuntime::updateGossip(CAIInstance &instance, uint64 nowRyzomTick)
 	}
 }
 
+namespace
+{
+	void wanderGroupTo(CSpawnGroupNpc *spawnGroup, const SWaypoint &spot, double radiusMetres)
+	{
+		if (!spawnGroup)
+			return;
+		CSmartPtr<CNpcZonePlaceNoPrim> destination = new CNpcZonePlaceNoPrim();
+		destination->setPosAndRadius(AITYPES::vp_auto, CAIPos(CAIVector(spot.X, spot.Y), 0, 0),
+			(uint32)(radiusMetres * 1000.0));
+		spawnGroup->movingProfile().setAIProfile(new CGrpProfileWanderNoPrim(spawnGroup, destination));
+	}
+
+	CNpcZone *zoneForWaypointId(CAIInstance *instance, NLMISC::TStringId zoneId)
+	{
+		if (instance == NULL || zoneId == NULL)
+			return NULL;
+		CAIInstance::TZoneList::const_iterator it = instance->zoneList.find(zoneId);
+		if (it == instance->zoneList.end() || !it->second)
+			return NULL;
+		return it->second;
+	}
+
+	CNpcZone *zoneAtGroupPosition(CAIInstance *instance, CSpawnGroupNpc *spawnGroup)
+	{
+		if (instance == NULL || spawnGroup == NULL)
+			return NULL;
+		CAIVector pos;
+		if (!spawnGroup->calcCenterPos(pos))
+			return NULL;
+		CContinent *continent = instance->locateContinentForPos(pos);
+		if (continent == NULL)
+			return NULL;
+		return continent->findNpcZone(pos);
+	}
+
+	bool pathExistsBetween(CNpcZone const *startZone, CNpcZone const *endZone)
+	{
+		std::vector<NLMISC::CSmartPtr<CRoad> > path;
+		if (!::pathFind(startZone, endZone, AITYPES::CPropertySet(), path, false))
+			::pathFind(startZone, endZone, AITYPES::CPropertySet(), path);
+		return !path.empty();
+	}
+}
+
 void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres)
 {
 	if (!group)
@@ -1262,10 +1314,44 @@ void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, dou
 	if (!spawnGroup)
 		return;
 
-	CSmartPtr<CNpcZonePlaceNoPrim> destination = new CNpcZonePlaceNoPrim();
-	destination->setPosAndRadius(AITYPES::vp_auto, CAIPos(CAIVector(spot.X, spot.Y), 0, 0),
-		(uint32)(radiusMetres * 1000.0));
-	spawnGroup->movingProfile().setAIProfile(new CGrpProfileWanderNoPrim(spawnGroup, destination));
+	CAIInstance *instance = group->getAIInstance();
+	SBinding *binding = instance != NULL ? findBinding(instance->getInstanceNumber(), group->getAlias()) : NULL;
+	if (binding != NULL)
+	{
+		binding->HasRoadContinuation = false;
+		binding->RoadContinuationActive = false;
+	}
+
+	CNpcZone *startZone = zoneAtGroupPosition(instance, spawnGroup);
+	if (startZone == NULL && binding != NULL && instance != NULL)
+		startZone = zoneForWaypointId(instance, binding->LastWaypointZone);
+	CNpcZone *endZone = zoneForWaypointId(instance, spot.ZoneId);
+	if (binding != NULL && spot.ZoneId != NULL)
+		binding->LastWaypointZone = spot.ZoneId;
+
+	bool pathNonEmpty = false;
+	if (KaiRoadsEnable.get() && startZone != NULL && endZone != NULL && startZone != endZone)
+		pathNonEmpty = pathExistsBetween(startZone, endZone);
+	const KAI_ROADS::EKaiRoadMoveDecision decision = KAI_ROADS::chooseRoadMove(
+		KaiRoadsEnable.get(), startZone != NULL, endZone != NULL,
+		startZone != NULL && startZone == endZone, pathNonEmpty);
+	if (decision == KAI_ROADS::KAI_ROAD_MOVE_FOLLOW_PATH && binding != NULL)
+	{
+		spawnGroup->movingProfile().setAIProfile(
+			new CGrpProfileDynFollowPath(spawnGroup, startZone, endZone, AITYPES::CPropertySet()));
+		binding->HasRoadContinuation = true;
+		binding->RoadContinuationActive = false;
+		binding->RoadTarget = spot;
+		binding->RoadRadius = radiusMetres;
+		++_RoadCounters.Routed;
+		return;
+	}
+	if (decision == KAI_ROADS::KAI_ROAD_MOVE_WANDER_NO_PATH)
+		++_RoadCounters.NoPath;
+	else if (decision == KAI_ROADS::KAI_ROAD_MOVE_WANDER_NO_ZONE)
+		++_RoadCounters.NoZone;
+
+	wanderGroupTo(spawnGroup, spot, radiusMetres);
 }
 
 bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, uint64 nowTick, bool breakAway)
@@ -1472,6 +1558,8 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 	binding.HasApplied = false;
 	binding.LastRow = 0;
 	binding.PendingSit = false;
+	binding.HasRoadContinuation = false;
+	binding.RoadContinuationActive = false;
 	binding.HasBreakPlan = false;
 	binding.BreakDay = 0xFFFFFFFFu;
 	const uint16 jitterMinutes = (uint16)std::min<uint32>((uint32)KAI_SCHEDULE::KAI_MAX_SLOT_JITTER, KaiRoutineJitterMinutes.get());
@@ -1668,6 +1756,32 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	}
 	const bool arrival = (eventName == "destination_reached" || eventName == "destination_reached_first"
 		|| eventName == "destination_reached_all");
+	if (arrival && binding.HasRoadContinuation)
+	{
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(group);
+		CSpawnGroupNpc *spawnGroup = npc != NULL ? npc->getSpawnObj() : NULL;
+		if (spawnGroup != NULL)
+		{
+			wanderGroupTo(spawnGroup, binding.RoadTarget, binding.RoadRadius);
+			binding.HasRoadContinuation = false;
+			binding.RoadContinuationActive = true;
+			binding.RoadContinuationCycle = CTimeInterface::gameCycle();
+			nlinfo("KAI roads: group '%s' (%u:%u) reached road end zone, continuing to exact spot %.1f,%.1f radius %.1f",
+				group->getName().c_str(), instance->getInstanceNumber(), group->getAlias(),
+				binding.RoadTarget.X, binding.RoadTarget.Y, binding.RoadRadius);
+			return;
+		}
+		binding.HasRoadContinuation = false;
+	}
+	if (arrival && binding.RoadContinuationActive)
+	{
+		// CGrpProfileDynFollowPath fires destination_reached_first and
+		// destination_reached_all in the same update; both belong to the
+		// intermediate road end, not to the exact spot wander.
+		if (CTimeInterface::gameCycle() == binding.RoadContinuationCycle)
+			return;
+		binding.RoadContinuationActive = false;
+	}
 	if (arrival && danger != NULL)
 		arriveDanger(*instance, binding, nowTick);
 	if (arrival && binding.PendingSit)

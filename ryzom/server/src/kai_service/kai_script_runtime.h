@@ -86,6 +86,8 @@ class CStateInstance;
  *
  * CVars (group "kai"):
  *   KaiWaypointsFile          waypoint table path (default empty = no file)
+ *   KaiRoadsEnable            route moves between waypoint zones along the
+ *                             NPC road path (default off, NPC-126)
  *   KaiMealLadleSheet         item sheet held while eating (default empty = off)
  *   KaiRoutineJitterMinutes   slot jitter in minutes (default 0 = off)
  *   KaiRoutineAntiRepeatPercent  anti-repeat percentage (default 0 = off)
@@ -364,6 +366,16 @@ namespace KAI_RUNTIME
 		}
 	}
 
+	/// Road routing counters (NPC-126/NPC-127).
+	struct SKaiRoadCounters
+	{
+		uint32 Routed;
+		uint32 NoPath;
+		uint32 NoZone;
+
+		SKaiRoadCounters() : Routed(0), NoPath(0), NoZone(0) {}
+	};
+
 	/// Result of one script load.
 	struct SLoadResult
 	{
@@ -447,6 +459,9 @@ namespace KAI_RUNTIME
 		/// together and repeated clicks stay quiet.
 		bool consumeInteractionSpeech(CStateInstance *stateInstance);
 
+		/// Road move counters for the routine log and bench (NPC-126).
+		const SKaiRoadCounters &roadCounters() const { return _RoadCounters; }
+
 		/// Routine controller of a bound group, for the read-only KAI
 		/// natives (nf_kai.cpp, NPC-93); NULL when the group has no binding.
 		const KAI_SCHEDULE::CKaiRoutineController *routineController(uint32 instanceNumber, uint32 groupAlias) const
@@ -521,6 +536,12 @@ namespace KAI_RUNTIME
 			bool PatrolRegistered;
 			uint32 SceneId; // NPC-68b: active scene id, 0 when not in a scene
 			uint32 DangerThreatAlias; // NPC-86b: fight source alias that made this NPC flee, 0 = none
+			NLMISC::TStringId LastWaypointZone; // NPC-126: zone of the waypoint last sent to
+			bool HasRoadContinuation; // NPC-126: road path reached end zone, exact spot wander pending
+			bool RoadContinuationActive; // NPC-126: exact spot wander in progress
+			uint32 RoadContinuationCycle; // NPC-126: game cycle the follow path reached its end zone
+			SWaypoint RoadTarget; // NPC-126: exact waypoint spot after the road path
+			double RoadRadius; // NPC-126: routine radius for the exact spot wander
 			KAI_PATROL::SKaiPatrolPlan PatrolPlan;
 			std::vector<SWaypoint> PatrolRoute;
 			KAI_GOSSIP::CKaiGossip Gossip; // NPC-67b: per-NPC digest persisted in the kai_gossip set
@@ -541,6 +562,11 @@ namespace KAI_RUNTIME
 				, PatrolRegistered(false)
 				, SceneId(0)
 				, DangerThreatAlias(0)
+				, LastWaypointZone(NULL)
+				, HasRoadContinuation(false)
+				, RoadContinuationActive(false)
+				, RoadContinuationCycle(0)
+				, RoadRadius(1.0)
 			{
 			}
 		};
@@ -551,6 +577,7 @@ namespace KAI_RUNTIME
 		std::map<uint32, std::vector<SBinding*> > _InstanceBindings;
 		std::map<std::string, SWaypoint> _Waypoints;
 		std::vector<std::string> _WaypointOrder; // file order, 1-based numeric id
+		SKaiRoadCounters _RoadCounters; // NPC-126
 		std::map<SInteractionKey, uint32> _InteractionSpeechTicks;
 		SInteractionKey _CurrentInteraction;
 		bool _InteractionSpeechActive;
