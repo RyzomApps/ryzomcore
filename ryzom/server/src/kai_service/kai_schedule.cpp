@@ -1664,15 +1664,20 @@ bool slotIndexOfPair(const SKaiSchedule &schedule, uint16 from, uint16 to, size_
 	return false;
 }
 
-sint16 kaiSlotJitter(uint32 alias, uint32 ryzomDay, uint16 slotIndex, uint16 jitterMinutes)
+sint16 kaiSlotJitterFor(uint32 hashKey, uint32 ryzomDay, uint16 slotIndex, uint16 jitterMinutes, uint16 stream)
 {
 	if (jitterMinutes == 0)
 		return 0;
 	if (jitterMinutes > KAI_MAX_SLOT_JITTER)
 		jitterMinutes = KAI_MAX_SLOT_JITTER;
-	const uint32 roll = kaiDayHash(alias, ryzomDay, slotIndex, KAI_HASH_STREAM_JITTER);
+	const uint32 roll = kaiDayHash(hashKey, ryzomDay, slotIndex, stream);
 	const uint32 span = 2u * (uint32)jitterMinutes + 1u; // roll uniform in [0, span)
 	return (sint16)((sint32)(roll % span) - (sint32)jitterMinutes);
+}
+
+sint16 kaiSlotJitter(uint32 alias, uint32 ryzomDay, uint16 slotIndex, uint16 jitterMinutes)
+{
+	return kaiSlotJitterFor(alias, ryzomDay, slotIndex, jitterMinutes, KAI_HASH_STREAM_JITTER);
 }
 
 bool slotJitterWindow(const SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay, uint16 from, uint16 to, uint16 jitterMinutes, uint16 &winFrom, uint16 &winTo)

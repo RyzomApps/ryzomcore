@@ -685,9 +685,17 @@ namespace KAI_SCHEDULE
 	/// row rolls count up from 1 and never reach these).
 	const uint16 KAI_HASH_STREAM_ANTI_REPEAT = 0xFFFF;
 	const uint16 KAI_HASH_STREAM_JITTER = 0xFFFE;
+	/// Shared guard relief jitter stream (NPC-120): hash key is the post id
+	/// instead of the NPC alias, so both guards of one post share a shift.
+	const uint16 KAI_HASH_STREAM_RELIEF = 0xFFFB;
 
 	/// Upper bound for the slot jitter (12 h); setSlotJitter clamps to it.
 	const uint16 KAI_MAX_SLOT_JITTER = 720;
+
+	/// Deterministic slot jitter with an explicit hash key and stream
+	/// (NPC-46/NPC-120): same formula as kaiSlotJitter, key is the NPC alias
+	/// or the post id for shared relief jitter.
+	sint16 kaiSlotJitterFor(uint32 hashKey, uint32 ryzomDay, uint16 slotIndex, uint16 jitterMinutes, uint16 stream);
 
 	/// Deterministic slot jitter in [-jitterMinutes, +jitterMinutes] from
 	/// stream KAI_HASH_STREAM_JITTER; 0 when jitterMinutes is 0.

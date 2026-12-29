@@ -23,6 +23,27 @@ using namespace std;
 namespace KAI_RELIEF
 {
 
+sint16 kaiReliefShift(uint32 postId, uint32 ryzomDay, uint16 slotIndex, uint16 jitterMinutes)
+{
+	return KAI_SCHEDULE::kaiSlotJitterFor(postId, ryzomDay, slotIndex, jitterMinutes, KAI_SCHEDULE::KAI_HASH_STREAM_RELIEF);
+}
+
+uint16 kaiReliefBoundaryMinute(uint16 baseMinute, uint32 postId, uint32 ryzomDay, uint16 slotIndex, uint16 jitterMinutes)
+{
+	sint32 minute = (sint32)baseMinute + (sint32)kaiReliefShift(postId, ryzomDay, slotIndex, jitterMinutes);
+	if (minute < 0)
+		minute = 0;
+	if (minute >= (sint32)KAI_SCHEDULE::KAI_MINUTES_PER_DAY)
+		minute = (sint32)KAI_SCHEDULE::KAI_MINUTES_PER_DAY - 1;
+	return (uint16)minute;
+}
+
+uint64 kaiReliefBoundaryTick(uint32 ryzomDay, uint16 baseMinute, uint32 postId, uint16 slotIndex, uint16 jitterMinutes)
+{
+	const uint16 minute = kaiReliefBoundaryMinute(baseMinute, postId, ryzomDay, slotIndex, jitterMinutes);
+	return (uint64)ryzomDay * (uint64)KAI_SCHEDULE::KAI_DAY_IN_TICKS + (uint64)minute * (uint64)KAI_SCHEDULE::KAI_TICKS_PER_MINUTE;
+}
+
 CKaiReliefPosts::CKaiReliefPosts()
 {
 }

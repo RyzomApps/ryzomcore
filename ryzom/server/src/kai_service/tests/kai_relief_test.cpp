@@ -24,6 +24,32 @@
 using namespace KAI_FREEPOINT;
 using namespace KAI_RELIEF;
 
+TEST(KaiRelief, SharedReliefShiftSamePostAndClamped)
+{
+	// NPC-120: both guards of a post use the relief stream keyed by post id,
+	// so they get the same shift/minute regardless of their own aliases.
+	const uint32 postId = 1;
+	const uint32 day = 7;
+	const uint16 jitter = 30;
+	EXPECT_EQ(kaiReliefShift(postId, day, 0, 0), (sint16)0);
+	EXPECT_EQ(kaiReliefShift(postId, day, 0, jitter), (sint16)-2);
+	EXPECT_EQ(kaiReliefShift(2, day, 0, jitter), (sint16)-9);
+	EXPECT_EQ(kaiReliefShift(postId, day + 1, 0, jitter), (sint16)28);
+	EXPECT_EQ(kaiReliefShift(postId, day, 1, jitter), (sint16)23);
+	// Not the per-alias jitter stream (alias 42, same day/slot/jitter -> -14).
+	EXPECT_EQ(kaiSlotJitter(42, day, 0, jitter), (sint16)-14);
+	EXPECT_NE(kaiReliefShift(postId, day, 0, jitter), kaiSlotJitter(42, day, 0, jitter));
+
+	// Both guards pass the same post/day/slot inputs: same boundary minute.
+	EXPECT_EQ(kaiReliefBoundaryMinute(360, postId, day, 0, jitter), (uint16)358);
+	EXPECT_EQ(kaiReliefBoundaryMinute(360, postId, day, 0, jitter), kaiReliefBoundaryMinute(360, postId, day, 0, jitter));
+	EXPECT_EQ(kaiReliefBoundaryTick(day, 360, postId, 0, 0), (uint64)day * KAI_DAY_IN_TICKS + (uint64)360 * KAI_TICKS_PER_MINUTE);
+	EXPECT_EQ(kaiReliefBoundaryTick(day, 360, postId, 0, jitter), (uint64)day * KAI_DAY_IN_TICKS + (uint64)358 * KAI_TICKS_PER_MINUTE);
+	// Clamp to the day edges.
+	EXPECT_EQ(kaiReliefBoundaryMinute(2, postId, day, 0, jitter), (uint16)0);
+	EXPECT_EQ(kaiReliefBoundaryMinute(1438, postId, day, 0, jitter), (uint16)1436);
+}
+
 TEST(KaiRelief, TransferNeverExposesFreeSpotAndRefusesNonOwner)
 {
 	CKaiFreepoints spots;

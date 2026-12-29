@@ -61,6 +61,21 @@ namespace KAI_RELIEF
 		KAI_RELIEF_UNCOVERED          // no active holder
 	};
 
+	/// Shared relief shift for one post on one Ryzom day and slot index
+	/// (NPC-120): both guards of a post pass the same postId, day and slotIndex
+	/// and get the same shift from KAI_HASH_STREAM_RELIEF, so per-alias jitter
+	/// cannot split their swap minute. Uniform in [-jitterMinutes,+jitterMinutes],
+	/// clamped to KAI_MAX_SLOT_JITTER; 0 when jitterMinutes is 0.
+	sint16 kaiReliefShift(uint32 postId, uint32 ryzomDay, uint16 slotIndex, uint16 jitterMinutes);
+
+	/// Shared relief boundary minute: baseMinute shifted by kaiReliefShift and
+	/// clamped to the day (0..1439). Returns baseMinute when jitterMinutes is 0.
+	uint16 kaiReliefBoundaryMinute(uint16 baseMinute, uint32 postId, uint32 ryzomDay, uint16 slotIndex, uint16 jitterMinutes);
+
+	/// Absolute Ryzom boundary tick of that minute on ryzomDay
+	/// (day * KAI_DAY_IN_TICKS + minute * KAI_TICKS_PER_MINUTE).
+	uint64 kaiReliefBoundaryTick(uint32 ryzomDay, uint16 baseMinute, uint32 postId, uint16 slotIndex, uint16 jitterMinutes);
+
 	enum EReliefEvent : uint8
 	{
 		KAI_RELIEF_NONE = 0,
