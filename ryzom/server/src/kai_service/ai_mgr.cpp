@@ -18,6 +18,8 @@
 #include "ai_mgr.h"
 #include "ai_mgr_fauna.h"
 #include "ai_mgr_npc.h"
+#include "ai_grp.h"
+#include "time_interface.h"
 
 using namespace MULTI_LINE_FORMATER;
 
