@@ -1,0 +1,86 @@
+# dyron_merchant.kai
+# Dyron showcase (dev-beta scene data): a bazaar merchant of Dyron. The
+# merchant role (NPC-48) is not anchored - only giver and trainer must stay at
+# the post - so the day keeps a stall in front of the shop, a short trip to the
+# goods and the tent for the meals. Waypoints and zones come from the real
+# Dyron table kai_waypoints_dyron.txt (leveldesign scan), so the trip rows use
+# the road router (NPC-126) where the districts differ.
+# Load it after the primitive holding the group has been spawned:
+#   kaiLoadScript <aiInstanceNumber> <groupName> dyron_merchant.kai
+
+npc dyron_merchant
+  role   merchant
+  post   wp_stall_jewel
+  sheet  botsheet_merchant
+  param  offer_line = "fine jewels on the stall today"
+
+routine
+  00:00-06:00  sleep   wp_tent_a          citizens        off=stay
+  06:00-07:00  eat     wp_tent_b          zone_merchants
+  07:00-12:00  work    wp_stall_jewel     zone_merchants  weight=4
+  07:00-12:00  work    wp_stall_larmor    zone_merchants  weight=1  day=festival
+  12:00-13:00  work    wp_goods_crates    zone_merchants  p=0.5
+  13:00-18:00  work    wp_stall_jewel     zone_merchants  weight=4
+  13:00-18:00  wander  wp_chariot         zone_merchants  weight=1
+  18:00-19:00  eat     wp_tent_b          zone_merchants
+  19:00-21:00  work    wp_stall_jewel     zone_merchants  weight=3
+  19:00-21:00  chat    wp_citizen_square  citizens        weight=1
+  21:00-22:00  wander  wp_tent_a          citizens
+  22:00-24:00  sleep   wp_tent_a          citizens        off=stay
+
+behaviour stall_work
+  on enter
+    stand_up
+    say offer_line
+  every 6m
+    emote "smile"
+  on leave
+    say "Stall closed for now."
+
+behaviour goods_run
+  on enter
+    say "Fetching goods from the crates."
+  every 4m
+    emote "smile"
+  on leave
+    say "Back at the stall."
+
+behaviour evening_chat
+  on enter
+    say "Trading news in the quarter."
+  every 3m
+    say offer_line
+  on leave
+    say "Closing time."
+
+behaviour meal_tent
+  on enter
+    sit_down
+  on leave
+    stand_up
+
+behaviour night_sleep
+  on enter
+    sit_down
+  on leave
+    stand_up
+
+fn pick_day_part()
+  local act = kaiActivity()
+  if act == "work":    go stall_work
+  if act == "chat":    go evening_chat
+  if act == "wander":  go goods_run
+  if act == "eat":     go meal_tent
+  if act == "sleep":   go night_sleep
+  return act
+
+on start_of_state
+  pick_day_part()
+
+on user_event_9
+  act = pick_day_part()
+  if act == "work" and kaiChance(0.25):
+    say "A quiet hour at the stall today."
+
+on player_target_npc
+  say offer_line

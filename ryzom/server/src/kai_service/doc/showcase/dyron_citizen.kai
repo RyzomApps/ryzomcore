@@ -1,0 +1,108 @@
+# dyron_citizen.kai
+# Dyron showcase (dev-beta scene data): a citizen of the Dunes of Exil town
+# with a full day richer than the keeper sample - work at the goods, eat, a
+# road wander between districts, an evening look at the graveyard and sleep in
+# the citizen quarter. Waypoints and zones come from the real Dyron table in
+# this folder (kai_waypoints_dyron.txt, read from the leveldesign primitives),
+# so the wander rows cross real districts and the road router (NPC-126) picks
+# `dyn_road` paths instead of the plain wander profile.
+# Load it after the primitive holding the group has been spawned:
+#   kaiLoadScript <aiInstanceNumber> <groupName> dyron_citizen.kai
+# The shop chatter is day-stable randomness (NPC-94): the same line all day, a
+# different one the next day, and a rare quiet afternoon through p=.
+# Only the emote "smile" is used: the animation-name catalog check (NPC-129)
+# is not in the tree yet, so any other name would be an unverified guess.
+
+npc dyron_citizen
+  role   npc
+  post   wp_citizen_square
+  sheet  botsheet_civil
+  param  shop_line  = "the bazaar is busy today"
+  param  quiet_p    = 0.3
+
+const talk_every = 3m
+
+routine
+  template quiet_p=0.35
+  00:00-06:00  sleep   wp_citizen_square  citizens        off=stay
+  06:00-07:00  eat     wp_tent_a          citizens
+  07:00-12:00  work    wp_goods_crates    zone_merchants  weight=3
+  07:00-12:00  work    wp_stall_rm        merchants       weight=1  day=festival
+  12:00-13:00  look    wp_chariot         zone_merchants  p=0.35
+  13:00-17:00  wander  wp_road_south_gate -               weight=2
+  13:00-17:00  wander  wp_wander_east     wander          weight=1  day=festival
+  13:00-17:00  chat    wp_citizen_square  citizens        weight=1
+  17:00-18:00  eat     wp_tent_a          citizens
+  18:00-22:00  wander  wp_road_west_end   -               weight=2
+  18:00-22:00  look    wp_graveyard       spot_graveyard  weight=1
+  22:00-24:00  sleep   wp_citizen_square  citizens        off=stay
+
+behaviour goods_work
+  on enter
+    stand_up
+    say "Carrying goods to the market."
+  every 8m
+    emote "smile"
+  on leave
+    say "Goods done for today."
+
+behaviour stall_chat
+  on enter
+    say shop_line
+  every talk_every
+    say shop_line
+  on leave
+    say "Time for a walk."
+
+behaviour road_walk
+  on enter
+    stand_up
+    say "Walking the road out of town."
+  every 5m
+    emote "smile"
+  on leave
+    say "Back toward the quarter."
+
+behaviour graveyard_look
+  on enter
+    say "A quiet moment at the tombs."
+  every 5m
+    emote "smile"
+  on leave
+    say "Time to go home."
+
+behaviour meal_tent
+  on enter
+    sit_down
+  on leave
+    stand_up
+
+behaviour night_sleep
+  on enter
+    sit_down
+  on leave
+    stand_up
+
+fn pick_day_part()
+  local act = kaiActivity()
+  if act == "work":    go goods_work
+  if act == "chat":    go stall_chat
+  if act == "wander":  go road_walk
+  if act == "look":    go graveyard_look
+  if act == "eat":     go meal_tent
+  if act == "sleep":   go night_sleep
+  return act
+
+on start_of_state
+  pick_day_part()
+
+on user_event_9
+  act = pick_day_part()
+  if kaiIsInGap() == 0 and kaiActivity() == "wander":
+    say "The road to the south gate is clear."
+
+on player_target_npc
+  if kaiChance(quiet_p):
+    say "Good day. The bazaar is on the other side of the quarter."
+  else:
+    say "The market stalls are busy today."

@@ -1,0 +1,74 @@
+# kai_waypoints_dyron.txt - Dyron (Dunes of Exil, fyros mainland) waypoint
+# table for the showcase scripts in this folder. Coordinates and zone names
+# are read from the leveldesign primitives of branch shard/classic-next-2
+# (primitives/fyros/dunesofexil/*) with projects/kai-service/tools/kai_poi_scan.py
+# --waypoints; world metres, same units as the primitive CPrimPoint points.
+# The zone column is the npc_zone the point sits in, which the road router
+# (NPC-126) needs; a primitive zone whose name contains a space cannot be a
+# KAI name (NPC-127 name rule) and is left empty so the loader resolves it
+# from the coords. Point the CVar kai.KaiWaypointsFile at this file before
+# kaiLoadScript.
+
+# market district (npc_zone zone_merchants and merchants, botobject_fyros_dunesofexil_dyron)
+wp_dyron_market;16670.7;-24690.0;zone_merchants
+wp_stall_jewel;16658.5;-24686.6;zone_merchants
+wp_stall_melee;16671.8;-24683.3;zone_merchants
+wp_stall_range;16676.2;-24683.2;zone_merchants
+wp_stall_tool;16660.9;-24686.6;zone_merchants
+wp_stall_larmor;16664.0;-24689.7;zone_merchants
+wp_stall_harmor;16671.1;-24698.0;citizens
+wp_stall_marmor;16652.4;-24695.2;citizens
+wp_stall_rm;16670.2;-24725.0;merchants
+wp_chariot;16670.7;-24686.7;zone_merchants
+wp_goods_crates;16677.2;-24682.5;zone_merchants
+wp_goods_barrels;16668.9;-24697.8;citizens
+wp_tent_a;16666.1;-24695.4;citizens
+wp_tent_b;16689.7;-24700.0;zone_merchants
+wp_merchant_north;16591.1;-24700.5;merchants
+wp_merchant_west;16579.2;-24689.7;merchants
+wp_stableboy;16572.7;-24722.4;wait_3
+
+# citizen quarter (npc_zone citizens, urban_fyros_dunesofexil)
+wp_citizen_square;16665.0;-24711.0;citizens
+wp_citizen_east;16669.4;-24704.5;citizens
+wp_citizen_south;16669.0;-24708.7;citizens
+wp_citizen_west;16655.4;-24708.0;citizens
+
+# city hall quarter: givers, trainers, guard chief (rite_givers, instructors, npc_zone_2)
+wp_dyron_sage;16577.7;-24605.7;rite_givers
+wp_dyron_intendant;16578.6;-24604.6;rite_givers
+wp_dyron_barman;16574.9;-24599.7;rite_givers
+wp_dyron_guard_chief;16568.8;-24604.2;npc_zone_2
+wp_trainer_f;16569.2;-24592.2;instructors
+wp_trainer_c;16578.6;-24597.9;instructors
+wp_trainer_h;16576.9;-24593.8;instructors
+wp_trainer_m;16565.7;-24598.7;instructors
+
+# task posts (task_fyros_dunesofexil, one own npc_zone per task NPC)
+wp_welcomer;16675.0;-24739.0;zone_dyron_welcomer_f1
+wp_captain;16687.6;-24698.6;zone_dyron_captain_1_f1
+wp_foreman;16661.5;-24703.4;zone_dyron_foreman_2_f1
+wp_supplier;16699.1;-24690.7;zone_dyron_supplier_1_f1
+wp_messenger;16580.3;-24593.6;zone_dyron_messenger_f1
+
+# kami quarter (botobject_fyros_dunesofexil, task_fyros_dunesofexil)
+wp_kami_altar;16681.1;-24627.7;spot_teleport_kami
+wp_kami_welcomer;16676.4;-24630.6;zone_kami_welcomer_f1
+
+# guard posts and wander districts (urban_fyros_dunesofexil)
+wp_guard_west;16564.5;-24782.4;fyros_guards_1
+wp_guard_south;16606.7;-24754.6;wander
+wp_wander_north;16679.4;-24767.5;wander
+wp_wander_east;16757.4;-24649.7;wander
+wp_wander_west;16557.4;-24734.3;wait_3
+
+# road waypoints (dyn_road of dynnpc_fyros_dunesofexil). No zone column: the
+# loader resolves the zone from the coords through the instance continents.
+wp_road_south_gate;16578.3;-24782.9
+wp_road_west_end;16500.0;-24744.8
+wp_road_east_cross;16781.1;-24721.1
+wp_road_kami_north;16783.1;-24709.3
+
+# landmarks for look rows and long wander rows
+wp_graveyard;16519.8;-24925.7;spot_graveyard
+wp_tomb;16524.9;-24929.7;spot_graveyard

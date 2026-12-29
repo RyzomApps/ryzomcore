@@ -1,0 +1,89 @@
+# dyron_guard.kai
+# Dyron showcase (dev-beta scene data): a town guard of Dyron walking the real
+# patrol lines between the west post and the districts. The guard role (NPC-48)
+# is not anchored, so watch rows sit at the post and patrol rows move through
+# the zones the leveldesign scan found (fyros_guards_1, wander, wait_3, the
+# road end at the south gate); a row whose district is backstage walks with
+# off=walk or keeps its loop with off=patrol (NPC-99).
+# Load it after the primitive holding the group has been spawned:
+#   kaiLoadScript <aiInstanceNumber> <groupName> dyron_guard.kai
+
+npc dyron_guard
+  role   guard
+  post   wp_guard_west
+  sheet  fyros_guard_f_f
+  param  patrol_line = "the road to the south gate is patrolled today"
+
+const patrol_every = 6m
+
+routine
+  00:00-06:00  work    wp_guard_west      fyros_guards_1  off=stay
+  06:00-09:00  wander  wp_guard_south     wander          weight=2
+  06:00-09:00  wander  wp_road_west_end   -               weight=1  day=festival
+  09:00-12:00  work    wp_guard_south     wander          off=patrol
+  12:00-13:00  eat     wp_citizen_square  citizens
+  13:00-17:00  wander  wp_wander_north    wander          weight=2
+  13:00-17:00  look    wp_wander_east     wander          weight=1
+  17:00-20:00  work    wp_wander_north    wander          off=patrol
+  20:00-22:00  wander  wp_road_south_gate -               weight=1
+  20:00-22:00  work    wp_guard_west      fyros_guards_1  weight=1  day=workday
+  22:00-24:00  work    wp_guard_west      fyros_guards_1  off=stay
+
+behaviour post_watch
+  on enter
+    stand_up
+    say "Watching the west post."
+  every patrol_every
+    emote "smile"
+  on leave
+    say "Leaving the post for the round."
+
+behaviour patrol_round
+  on enter
+    say patrol_line
+  every patrol_every
+    emote "smile"
+  on leave
+    say "Round done."
+
+behaviour watch_point
+  on enter
+    stand_up
+    say "Holding this point."
+  every patrol_every
+    emote "smile"
+  on leave
+    say "Moving on."
+
+behaviour look_out
+  on enter
+    say "Looking over the district."
+  every 5m
+    emote "smile"
+  on leave
+    say "Nothing to report."
+
+behaviour meal_square
+  on enter
+    sit_down
+  on leave
+    stand_up
+
+fn pick_day_part()
+  local act = kaiActivity()
+  if act == "work":    go post_watch
+  if act == "wander":  go patrol_round
+  if act == "look":    go look_out
+  if act == "eat":     go meal_square
+  return act
+
+on start_of_state
+  pick_day_part()
+
+on user_event_9
+  act = pick_day_part()
+  if act == "wander" and kaiIsInterrupted() == 1:
+    say "Round interrupted, returning to the post."
+
+on group_under_attack
+  say "Attack in the district - moving in."

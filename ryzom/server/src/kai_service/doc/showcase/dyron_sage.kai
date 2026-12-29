@@ -1,0 +1,46 @@
+# dyron_sage.kai
+# Dyron showcase (dev-beta scene data): the sage of Dyron as an anchored
+# giver (NPC-48). The giver role only allows `work` rows at the post, so the
+# whole day is work at wp_dyron_sage split into four slots, with festival
+# variants that change the greeting text but never the place. The rare short
+# break off the post is not in this file - the role break plan (NPC-48,
+# planBreak) derives it from the day hash and moves the NPC a few minutes to a
+# nearby waypoint on its own.
+# Load it after the primitive holding the group has been spawned:
+#   kaiLoadScript <aiInstanceNumber> <groupName> dyron_sage.kai
+
+npc dyron_sage
+  role   giver
+  post   wp_dyron_sage
+  sheet  botsheet_civil
+  param  rite_line = "the rites of the kami are open today"
+
+const greet_every = 4m
+
+routine
+  00:00-06:00  work    wp_dyron_sage  rite_givers
+  06:00-12:00  work    wp_dyron_sage  rite_givers
+  06:00-12:00  work    wp_dyron_sage  rite_givers  weight=2  day=festival
+  12:00-18:00  work    wp_dyron_sage  rite_givers
+  18:00-24:00  work    wp_dyron_sage  rite_givers
+  18:00-24:00  work    wp_dyron_sage  rite_givers  day=festival
+
+on start_of_state
+  stand_up
+
+behaviour rite_watch
+  on enter
+    stand_up
+    say rite_line
+  every greet_every
+    emote "smile"
+  on leave
+    say "Closing the rites for now."
+
+on user_event_9
+  go rite_watch
+  if kaiDayType() == "festival":
+    say "Festival day at the sage post."
+
+on player_target_npc
+  say rite_line
