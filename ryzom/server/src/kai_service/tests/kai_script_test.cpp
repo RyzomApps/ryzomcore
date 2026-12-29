@@ -2803,3 +2803,171 @@ TEST(KaiWaypoints, ExistingThreeFieldTableLoadsAsBefore)
 	EXPECT_TRUE(waypoints["wp_b"].ZoneId == NULL);
 	EXPECT_EQ((size_t)2, result.OutsideZoneNames.size());
 }
+
+// NPC-96 showcase: the shipped doc/showcase/keeper_day.kai (byte-identical
+// source below) compiles clean: the four-phase day table (sleep split over
+// midnight, wander and chat as weighted variants of one 13:00-22:00 slot),
+// the five behaviours entered by `go` from the slot-change handler, the
+// rare kaiChance break branch and the eat `wait` chain. The `npc` role is
+// not anchored, so the routine may hold free rows (NPC-48).
+namespace
+{
+	const char *const ShowcaseKeeperDayScript = R"KAI(# keeper_day.kai
+# NPC-96 showcase: one full NPC day in pure v1, no C++ help. The routine
+# table holds the four phases and each phase is a behaviour entered with
+# `go` from the slot-change handler (`on user_event_9`): work 06:00-12:00
+# at the post (stand, emote), eat 12:00-13:00 at the fire (sit_down plus a
+# `wait` chain in the slot-change handler - `wait` is not allowed inside a
+# behaviour, format spec 5.12), wander/chat 13:00-22:00 (`every` chatter),
+# sleep 22:00-06:00 on the own mat (crosses midnight as two rows).
+# `kaiChance(0.1)` gives the keeper a rare day-stable break (NPC-94): one
+# day in ten it sits one quiet hour at the post instead of working, the
+# same answer all day, another one the next day. Load it after the
+# primitive holding the group has been spawned:
+#   kaiLoadScript <aiInstanceNumber> <groupName> keeper_day.kai
+# The wp_* waypoints must exist in the KaiWaypointsFile table (the sample
+# table kai_waypoints_sample.txt in this folder shows the row shape).
+
+npc keeper_day
+  role   npc
+  post   wp_keeper
+  sheet  yubo_keeper
+
+routine
+  00:00-06:00   sleep   wp_mat       -
+  06:00-12:00   work    wp_keeper    matis
+  12:00-13:00   eat     wp_fire      matis
+  13:00-22:00   wander  wp_village   matis  weight=3
+  13:00-22:00   chat    wp_well      matis  weight=2
+  22:00-24:00   sleep   wp_mat       -
+
+behaviour work_post
+  on enter
+    stand_up
+    say "Morning work at the post."
+  every 10m
+    emote "smile"
+  on leave
+    say "Work is done for today."
+
+behaviour eat_fire
+  on enter
+    sit_down
+  on leave
+    stand_up
+
+behaviour village_chat
+  on enter
+    say "Time for a walk through the village."
+  every 3m
+    say "The well water is good today."
+  on leave
+    say "Off to the mat now."
+
+behaviour night_sleep
+  on enter
+    sit_down
+  on leave
+    stand_up
+
+behaviour rare_break
+  on enter
+    sit_down
+    say "One quiet hour at the post today."
+  on leave
+    stand_up
+
+fn pick_day_part()
+  local act = kaiActivity()
+  if act == "work":
+    if kaiChance(0.1):  go rare_break
+    else:               go work_post
+  if act == "eat":   go eat_fire
+  if act == "wander" or act == "chat":  go village_chat
+  if act == "sleep": go night_sleep
+  return act
+
+on start_of_state
+  pick_day_part()
+
+on user_event_9
+  act = pick_day_part()
+  if act == "eat":
+    say "The fire is ready for the midday meal."
+    wait 30s
+    say "Good stew today."
+    wait 1m
+    say "Back to the day."
+)KAI";
+}
+
+TEST(KaiScriptShowcase, KeeperDayFullDayCompilesClean)
+{
+	const SKaiCompileResult compiled = compileScript(ShowcaseKeeperDayScript, "keeper_day.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ("keeper_day", compiled.Group.Alias);
+	EXPECT_EQ("npc", compiled.Group.Role);
+	ASSERT_TRUE(compiled.Group.HasPost);
+	EXPECT_EQ("wp_keeper", compiled.Group.Post);
+	ASSERT_TRUE(compiled.Group.HasSheet);
+	EXPECT_EQ("yubo_keeper", compiled.Group.Sheet);
+
+	// Rows keep table order: sleep mat / work post / eat fire / the two
+	// 13:00-22:00 variants / sleep mat again (NPC-40 row order).
+	ASSERT_TRUE(compiled.Group.HasRoutine);
+	const std::vector<KAI_SCHEDULE::SKaiSlotRow> &rows = compiled.Group.Schedule.Rows;
+	ASSERT_EQ(6u, rows.size());
+	EXPECT_EQ(0u, (unsigned)rows[0].From);
+	EXPECT_EQ(360u, (unsigned)rows[0].To);
+	EXPECT_EQ((int)KAI_ACT_SLEEP, (int)rows[0].Activity);
+	EXPECT_EQ("wp_mat", compiled.Group.Schedule.waypointName(rows[0].Waypoint));
+	EXPECT_EQ(0, (int)rows[0].Zone);
+	EXPECT_EQ(360u, (unsigned)rows[1].From);
+	EXPECT_EQ(720u, (unsigned)rows[1].To);
+	EXPECT_EQ((int)KAI_ACT_WORK, (int)rows[1].Activity);
+	EXPECT_EQ("wp_keeper", compiled.Group.Schedule.waypointName(rows[1].Waypoint));
+	EXPECT_EQ(720u, (unsigned)rows[2].From);
+	EXPECT_EQ(780u, (unsigned)rows[2].To);
+	EXPECT_EQ((int)KAI_ACT_EAT, (int)rows[2].Activity);
+	EXPECT_EQ("wp_fire", compiled.Group.Schedule.waypointName(rows[2].Waypoint));
+	EXPECT_EQ(780u, (unsigned)rows[3].From);
+	EXPECT_EQ(1320u, (unsigned)rows[3].To);
+	EXPECT_EQ((int)KAI_ACT_WANDER, (int)rows[3].Activity);
+	EXPECT_EQ(0, (int)rows[3].Variant);
+	EXPECT_EQ(3, (int)rows[3].Weight);
+	EXPECT_EQ(1320u, (unsigned)rows[4].From);
+	EXPECT_EQ(1320u, (unsigned)rows[4].To);
+	EXPECT_EQ((int)KAI_ACT_CHAT, (int)rows[4].Activity);
+	EXPECT_EQ(1, (int)rows[4].Variant);
+	EXPECT_EQ(2, (int)rows[4].Weight);
+	EXPECT_EQ(1320u, (unsigned)rows[5].From);
+	EXPECT_EQ(1440u, (unsigned)rows[5].To);
+	EXPECT_EQ((int)KAI_ACT_SLEEP, (int)rows[5].Activity);
+
+	// The spawn entry and the slot-change handler are compiled with their
+	// bytecode; the behaviour and wait machinery rides inside their blocks
+	// (compiler preamble and synthesized timer dispatch, NPC-87/91).
+	bool haveSpawn = false;
+	bool haveSlot = false;
+	for (size_t i = 0; i < compiled.Group.Handlers.size(); ++i)
+	{
+		if (compiled.Group.Handlers[i].Event == "start_of_state")
+		{
+			haveSpawn = true;
+			ASSERT_FALSE(compiled.Group.Handlers[i].Code.isNull());
+		}
+		if (compiled.Group.Handlers[i].Event == "user_event_9")
+		{
+			haveSlot = true;
+			ASSERT_FALSE(compiled.Group.Handlers[i].Code.isNull());
+		}
+	}
+	EXPECT_TRUE(haveSpawn);
+	EXPECT_TRUE(haveSlot);
+
+	// Compiling the same file twice yields an identical dump (hot reload
+	// rebinds at the state boundary against this equality).
+	const SKaiCompileResult again = compileScript(ShowcaseKeeperDayScript, "keeper_day.kai");
+	ASSERT_TRUE(again.ok()) << compileDiagnosticText(again);
+	EXPECT_EQ(dumpCompiledGroup(compiled.Group), dumpCompiledGroup(again.Group));
+}

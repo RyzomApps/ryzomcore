@@ -1,0 +1,86 @@
+# keeper_day.kai
+# NPC-96 showcase: one full NPC day in pure v1, no C++ help. The routine
+# table holds the four phases and each phase is a behaviour entered with
+# `go` from the slot-change handler (`on user_event_9`): work 06:00-12:00
+# at the post (stand, emote), eat 12:00-13:00 at the fire (sit_down plus a
+# `wait` chain in the slot-change handler - `wait` is not allowed inside a
+# behaviour, format spec 5.12), wander/chat 13:00-22:00 (`every` chatter),
+# sleep 22:00-06:00 on the own mat (crosses midnight as two rows).
+# `kaiChance(0.1)` gives the keeper a rare day-stable break (NPC-94): one
+# day in ten it sits one quiet hour at the post instead of working, the
+# same answer all day, another one the next day. Load it after the
+# primitive holding the group has been spawned:
+#   kaiLoadScript <aiInstanceNumber> <groupName> keeper_day.kai
+# The wp_* waypoints must exist in the KaiWaypointsFile table (the sample
+# table kai_waypoints_sample.txt in this folder shows the row shape).
+
+npc keeper_day
+  role   npc
+  post   wp_keeper
+  sheet  yubo_keeper
+
+routine
+  00:00-06:00   sleep   wp_mat       -
+  06:00-12:00   work    wp_keeper    matis
+  12:00-13:00   eat     wp_fire      matis
+  13:00-22:00   wander  wp_village   matis  weight=3
+  13:00-22:00   chat    wp_well      matis  weight=2
+  22:00-24:00   sleep   wp_mat       -
+
+behaviour work_post
+  on enter
+    stand_up
+    say "Morning work at the post."
+  every 10m
+    emote "smile"
+  on leave
+    say "Work is done for today."
+
+behaviour eat_fire
+  on enter
+    sit_down
+  on leave
+    stand_up
+
+behaviour village_chat
+  on enter
+    say "Time for a walk through the village."
+  every 3m
+    say "The well water is good today."
+  on leave
+    say "Off to the mat now."
+
+behaviour night_sleep
+  on enter
+    sit_down
+  on leave
+    stand_up
+
+behaviour rare_break
+  on enter
+    sit_down
+    say "One quiet hour at the post today."
+  on leave
+    stand_up
+
+fn pick_day_part()
+  local act = kaiActivity()
+  if act == "work":
+    if kaiChance(0.1):  go rare_break
+    else:               go work_post
+  if act == "eat":   go eat_fire
+  if act == "wander" or act == "chat":  go village_chat
+  if act == "sleep": go night_sleep
+  return act
+
+on start_of_state
+  pick_day_part()
+
+on user_event_9
+  act = pick_day_part()
+  if act == "eat":
+    say "The fire is ready for the midday meal."
+    wait 30s
+    say "Good stew today."
+    wait 1m
+    say "Back to the day."
