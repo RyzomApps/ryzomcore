@@ -29,6 +29,7 @@ CVariable<uint32> StatKaiTickDurationTicks("kai_stat", "StatKaiTickDurationTicks
 CVariable<uint32> StatKaiInstanceUpdates("kai_stat", "StatKaiInstanceUpdates", "KAI: CAIInstance updates run in the last tick", 0, 0, false);
 CVariable<uint32> StatKaiRoutineSlotChecks("kai_stat", "StatKaiRoutineSlotChecks", "KAI: schedule runner wake-up compares run in the last tick", 0, 0, false);
 CVariable<uint32> StatKaiRoutineTransitions("kai_stat", "StatKaiRoutineTransitions", "KAI: routine slot transitions fired in the last tick", 0, 0, false);
+CVariable<uint32> StatKaiPlausibilityMisses("kai_stat", "StatKaiPlausibilityMisses", "KAI: routine slot plausibility misses in the last tick (NPC-103)", 0, 0, false);
 CVariable<uint32> StatKaiWorkUnitsPerTick("kai_stat", "StatKaiWorkUnitsPerTick", "KAI: total work units counted in the last tick", 0, 0, false);
 CVariable<float> StatKaiWorkUnitsPerInstance("kai_stat", "StatKaiWorkUnitsPerInstance", "KAI: work units per CAIInstance update in the last tick", 0.f, 0, false);
 CVariable<uint32> LogKaiStatsPeriod("kai_stat", "LogKaiStatsPeriod", "KAI: log the cost stats every N ticks. 0: off", 0, 0, true);
@@ -43,6 +44,7 @@ uint32 CKaiStat::_TickDurationMs = 0;
 uint32 CKaiStat::_InstanceUpdateCtr = 0;
 uint32 CKaiStat::_RoutineSlotCheckCtr = 0;
 uint32 CKaiStat::_RoutineTransitionCtr = 0;
+uint32 CKaiStat::_PlausibilityMissCtr = 0;
 uint32 CKaiStat::_WorkUnitsThisTick = 0;
 float CKaiStat::_WorkUnitsPerInstance = 0.f;
 uint32 CKaiStat::_TickCount = 0;
@@ -55,6 +57,7 @@ void CKaiStat::resetCounters()
 	_InstanceUpdateCtr = 0;
 	_RoutineSlotCheckCtr = 0;
 	_RoutineTransitionCtr = 0;
+	_PlausibilityMissCtr = 0;
 	_WorkUnitsThisTick = 0;
 	_WorkUnitsPerInstance = 0.f;
 	_TickCount = 0;
@@ -65,6 +68,7 @@ void CKaiStat::countersBegin()
 	_InstanceUpdateCtr = 0;
 	_RoutineSlotCheckCtr = 0;
 	_RoutineTransitionCtr = 0;
+	_PlausibilityMissCtr = 0;
 	_WorkUnitsThisTick = 0;
 	_WorkUnitsPerInstance = 0.f;
 	_TickStartTicks = CTime::getPerformanceTime();
@@ -86,6 +90,7 @@ void CKaiStat::countersEnd()
 	StatKaiInstanceUpdates = _InstanceUpdateCtr;
 	StatKaiRoutineSlotChecks = _RoutineSlotCheckCtr;
 	StatKaiRoutineTransitions = _RoutineTransitionCtr;
+	StatKaiPlausibilityMisses = _PlausibilityMissCtr;
 	StatKaiWorkUnitsPerTick = _WorkUnitsThisTick;
 	StatKaiWorkUnitsPerInstance = _WorkUnitsPerInstance;
 
@@ -94,9 +99,11 @@ void CKaiStat::countersEnd()
 	if (period != 0 && _TickCount % period == 0)
 	{
 		nlinfo("KAI cost stats: tick %u ms, work units %u (%.2f per instance), "
-			"instance updates %u, routine slot checks %u, routine transitions %u, group updates %u",
+			"instance updates %u, routine slot checks %u, routine transitions %u, "
+			"plausibility misses %u, group updates %u",
 			_TickDurationMs, _WorkUnitsThisTick, _WorkUnitsPerInstance,
-			_InstanceUpdateCtr, _RoutineSlotCheckCtr, _RoutineTransitionCtr, AISStat::GrpTotalUpdCtr);
+			_InstanceUpdateCtr, _RoutineSlotCheckCtr, _RoutineTransitionCtr,
+			_PlausibilityMissCtr, AISStat::GrpTotalUpdCtr);
 	}
 }
 

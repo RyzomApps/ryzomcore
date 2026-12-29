@@ -16,6 +16,8 @@
 
 #include "stdpch.h"
 #include "kai_schedule.h"
+#include "kai_roles.h"
+#include "kai_stat.h"
 
 #include <cstdio>
 
@@ -1808,12 +1810,12 @@ uint8 kaiDayTypeFromRyzomDay(uint32 ryzomDay, uint32 festivalWeekday)
 }
 
 SKaiRoutineSlot::SKaiRoutineSlot()
-: Active(false), RowIndex(0), From(0), To(0), Row(NULL)
+: Active(false), Fallback(false), RowIndex(0), From(0), To(0), Row(NULL)
 {
 }
 
 CKaiRoutineController::CKaiRoutineController()
-: _Schedule(NULL), _Alias(0), _Freepoints(NULL), _CellId(0), _HeldSpot(0), _LastTick(0), _RyzomDay(0), _SlotJitter(0), _AntiRepeatPercent(0), _Interrupted(false), _Active()
+: _Schedule(NULL), _Alias(0), _Freepoints(NULL), _CellId(0), _HeldSpot(0), _LastTick(0), _RyzomDay(0), _SlotJitter(0), _AntiRepeatPercent(0), _Role(0), _AllowFree(false), _Interrupted(false), _Active(), _Plausibility(NULL)
 {
 }
 
@@ -1853,6 +1855,125 @@ void CKaiRoutineController::setSlotJitter(uint16 jitterMinutes)
 void CKaiRoutineController::setAntiRepeatPercent(uint8 antiRepeatPercent)
 {
 	_AntiRepeatPercent = antiRepeatPercent;
+}
+
+void CKaiRoutineController::setRole(KAI_ROLES::EKaiRole role, bool allowFree)
+{
+	_Role = (uint8)role;
+	_AllowFree = allowFree;
+}
+
+bool CKaiRoutineController::roleAllows(const SKaiSlotRow &row) const
+{
+	// Anchored roles (giver/trainer) work at their post unless allowFree
+	// lifts the rule; the post itself was validated at script/table load.
+	if (!KAI_ROLES::isAnchoredRole((KAI_ROLES::EKaiRole)_Role) || _AllowFree)
+		return true;
+	return row.Activity == KAI_ACT_WORK;
+}
+
+bool CKaiRoutineController::rowPlausible(size_t rowIndex, uint16 slotFrom, uint16 slotTo, uint64 nowTick) const
+{
+	if (_Schedule == NULL || rowIndex >= _Schedule->Rows.size())
+		return false;
+	const SKaiSlotRow &row = _Schedule->Rows[rowIndex];
+	if (!roleAllows(row))
+		return false;
+	if (row.Waypoint != 0)
+	{
+		if (row.Waypoint >= _Schedule->Waypoints.size() || _Schedule->Waypoints[row.Waypoint].empty())
+			return false; // waypoint id has no name in this table
+		if (_Plausibility != NULL
+			&& !_Plausibility->waypointReachable(*_Schedule, _Alias, row, slotFrom, slotTo, nowTick))
+			return false; // route does not reach the waypoint in the slot time
+		if (_Freepoints != NULL && row.Waypoint != _HeldSpot)
+		{
+			if (!_Freepoints->hasSpot(_CellId, row.Waypoint))
+				return false; // unknown spot is not claimable
+			const uint32 owner = _Freepoints->ownerOf(_CellId, row.Waypoint, nowTick);
+			if (owner != KAI_FREEPOINT::KAI_FREEPOINT_FREE
+				&& !_Freepoints->isReservedBy(_CellId, row.Waypoint, _Alias, nowTick))
+				return false; // spot taken by another NPC
+		}
+	}
+	return true;
+}
+
+bool CKaiRoutineController::selectPlausibleRow(size_t pickedRow, uint16 slotFrom, uint16 slotTo, uint8 dayType, uint64 nowTick, size_t &rowIndex) const
+{
+	if (rowPlausible(pickedRow, slotFrom, slotTo, nowTick))
+	{
+		rowIndex = pickedRow;
+		return true;
+	}
+	KAI_STAT::CKaiStat::plausibilityMiss();
+	if (_Schedule == NULL)
+		return false;
+	size_t slotIndex = 0;
+	if (!slotIndexOfPair(*_Schedule, slotFrom, slotTo, slotIndex))
+		return false;
+	const SKaiCompiledSlot &slot = _Schedule->Slots[slotIndex];
+	const uint32 count = slot.RowCount;
+	if (count <= 1)
+		return false;
+	uint32 pickedOffset = 0;
+	bool foundPicked = false;
+	for (uint32 k = slot.RowStart; k < slot.RowStart + count; ++k)
+	{
+		if (_Schedule->SlotRows[k].RowIndex == (uint32)pickedRow)
+		{
+			pickedOffset = k - slot.RowStart;
+			foundPicked = true;
+			break;
+		}
+	}
+	// Next applicable variant rows of the slot in table order, wrapping.
+	const uint32 tries = foundPicked ? count - 1 : count;
+	for (uint32 step = 1; step <= tries; ++step)
+	{
+		const uint32 offset = foundPicked ? (pickedOffset + step) % count : step - 1;
+		const SKaiCompiledRow &compiled = _Schedule->SlotRows[slot.RowStart + offset];
+		if (compiled.RowIndex == (uint32)pickedRow)
+			continue;
+		if (!dayMaskMatches(compiled.DayMask, dayType))
+			continue;
+		if (compiled.RollStream != 0)
+		{
+			const uint32 roll = kaiDayHash(_Alias, _RyzomDay, (uint16)slotIndex, compiled.RollStream);
+			if ((uint64)roll >= (uint64)compiled.ProbLimit)
+				continue; // one-shot variant does not happen today
+		}
+		if (rowPlausible(compiled.RowIndex, slotFrom, slotTo, nowTick))
+		{
+			rowIndex = compiled.RowIndex;
+			return true;
+		}
+		KAI_STAT::CKaiStat::plausibilityMiss();
+	}
+	return false;
+}
+
+CKaiRoutineController::EEvent CKaiRoutineController::enterFallback(uint16 slotFrom, uint16 slotTo, uint64 nowTick, uint32 leaseTicks, bool resumed)
+{
+	_LastTick = nowTick;
+	if (_Active.Active && _Active.Fallback && _Active.From == slotFrom && _Active.To == slotTo)
+	{
+		renewLease(nowTick, leaseTicks);
+		return KAI_ROUTINE_NONE;
+	}
+	const bool hadSlot = _Active.Active;
+	_Active.Active = true;
+	_Active.Fallback = true;
+	_Active.RowIndex = (size_t)-1;
+	_Active.From = slotFrom;
+	_Active.To = slotTo;
+	_Active.Row = NULL;
+	// Fallback off=stay at the current position: keep a held spot and
+	// refresh its lease; no new spot is claimed.
+	renewLease(nowTick, leaseTicks);
+	if (resumed)
+		return KAI_ROUTINE_RESUMED;
+	return hadSlot ? KAI_ROUTINE_SWITCH_SLOT : KAI_ROUTINE_ENTER_SLOT;
 }
 
 bool CKaiRoutineController::resolveSlotRow(uint16 minuteOfDay, uint8 dayType, size_t &rowIndex) const
@@ -1928,8 +2049,15 @@ CKaiRoutineController::EEvent CKaiRoutineController::enterSlotAt(uint16 minuteOf
 		return KAI_ROUTINE_LEAVE_SLOT;
 	}
 
+	const uint16 slotFrom = _Schedule->Rows[rowIndex].From;
+	const uint16 slotTo = _Schedule->Rows[rowIndex].To;
+	size_t selectedIndex = rowIndex;
+	if (!selectPlausibleRow(rowIndex, slotFrom, slotTo, dayType, nowTick, selectedIndex))
+		return enterFallback(slotFrom, slotTo, nowTick, leaseTicks, resumed);
+	rowIndex = selectedIndex;
+
 	const SKaiSlotRow &row = _Schedule->Rows[rowIndex];
-	const bool sameSlot = _Active.Active && _Active.RowIndex == rowIndex;
+	const bool sameSlot = _Active.Active && !_Active.Fallback && _Active.RowIndex == rowIndex;
 	if (sameSlot)
 	{
 		// Same slot again: keep holding the spot, refresh the lease.
@@ -1940,6 +2068,7 @@ CKaiRoutineController::EEvent CKaiRoutineController::enterSlotAt(uint16 minuteOf
 	const bool hadSlot = _Active.Active;
 	const uint32 oldSpot = _HeldSpot;
 	_Active.Active = true;
+	_Active.Fallback = false;
 	_Active.RowIndex = rowIndex;
 	_Active.From = row.From;
 	_Active.To = row.To;

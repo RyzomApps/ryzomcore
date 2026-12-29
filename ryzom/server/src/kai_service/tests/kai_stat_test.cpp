@@ -43,10 +43,12 @@ TEST(KaiStat, ResetClearsCounters)
 	KAI_STAT::CKaiStat::instanceUpdated();
 	KAI_STAT::CKaiStat::routineSlotChecked();
 	KAI_STAT::CKaiStat::routineTransition();
+	KAI_STAT::CKaiStat::plausibilityMiss();
 	KAI_STAT::CKaiStat::resetCounters();
 	EXPECT_EQ(0u, KAI_STAT::CKaiStat::instanceUpdates());
 	EXPECT_EQ(0u, KAI_STAT::CKaiStat::routineSlotChecks());
 	EXPECT_EQ(0u, KAI_STAT::CKaiStat::routineTransitions());
+	EXPECT_EQ(0u, KAI_STAT::CKaiStat::plausibilityMisses());
 	EXPECT_EQ(0u, KAI_STAT::CKaiStat::workUnitsThisTick());
 }
 
@@ -82,6 +84,21 @@ TEST(KaiStat, WorkUnitsSumCountedPaths)
 	EXPECT_EQ(1u, StatKaiRoutineTransitions.get());
 	EXPECT_FLOAT_EQ(9.0f / 3.0f, StatKaiWorkUnitsPerInstance.get());
 	AISStat::GrpTotalUpdCtr = 0;
+}
+
+TEST(KaiStat, PlausibilityMissesCountedAndMirrored)
+{
+	// NPC-103: plausibility misses are counted separately (like slot checks,
+	// not part of the work-unit sum) and mirrored into the kai_stat CVar.
+	KAI_STAT::CKaiStat::countersBegin();
+	AISStat::GrpTotalUpdCtr = 0;
+	KAI_STAT::CKaiStat::instanceUpdated();
+	KAI_STAT::CKaiStat::plausibilityMiss();
+	KAI_STAT::CKaiStat::plausibilityMiss();
+	KAI_STAT::CKaiStat::countersEnd();
+	EXPECT_EQ(2u, KAI_STAT::CKaiStat::plausibilityMisses());
+	EXPECT_EQ(2u, StatKaiPlausibilityMisses.get());
+	EXPECT_EQ(1u, KAI_STAT::CKaiStat::workUnitsThisTick());
 }
 
 TEST(KaiStat, SlotChecksAreCountedButNotWorkUnits)

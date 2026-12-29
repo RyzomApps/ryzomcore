@@ -79,6 +79,8 @@ namespace KAI_FREEPOINT
 
 		/// Known spots of a cell (0 if the cell is unknown).
 		size_t spotCount(uint32 cellId) const;
+		/// True when the cell has a spot with this id (NPC-103 claimability check).
+		bool hasSpot(uint32 cellId, uint32 spotId) const;
 		/// Number of cells with at least one spot.
 		size_t cellCount() const { return _Cells.size(); }
 

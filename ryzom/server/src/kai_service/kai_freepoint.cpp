@@ -262,6 +262,12 @@ bool CKaiFreepoints::renew(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint
 	return true;
 }
 
+bool CKaiFreepoints::hasSpot(uint32 cellId, uint32 spotId) const
+{
+	const SCell *cell = findCell(cellId);
+	return cell != NULL && findSpot(*cell, spotId) != NULL;
+}
+
 uint32 CKaiFreepoints::ownerOf(uint32 cellId, uint32 spotId, uint64 nowTick) const
 {
 	const SCell *cell = findCell(cellId);

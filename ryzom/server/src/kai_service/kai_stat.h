@@ -43,6 +43,7 @@ extern NLMISC::CVariable<uint32> StatKaiTickDurationTicks;   // same, raw CTime 
 extern NLMISC::CVariable<uint32> StatKaiInstanceUpdates;     // CAIInstance::update() calls this tick
 extern NLMISC::CVariable<uint32> StatKaiRoutineSlotChecks;   // schedule runner wake-up compares
 extern NLMISC::CVariable<uint32> StatKaiRoutineTransitions;  // routine slot transitions fired
+extern NLMISC::CVariable<uint32> StatKaiPlausibilityMisses;   // routine slot plausibility misses (NPC-103)
 extern NLMISC::CVariable<uint32> StatKaiWorkUnitsPerTick;    // total work units this tick
 extern NLMISC::CVariable<float> StatKaiWorkUnitsPerInstance; // work units per CAIInstance update
 extern NLMISC::CVariable<uint32> LogKaiStatsPeriod;          // log the stats every N ticks, 0: off
@@ -60,12 +61,14 @@ namespace KAI_STAT
 		static void instanceUpdated() { ++_InstanceUpdateCtr; }
 		static void routineSlotChecked() { ++_RoutineSlotCheckCtr; }
 		static void routineTransition() { ++_RoutineTransitionCtr; }
+		static void plausibilityMiss() { ++_PlausibilityMissCtr; }
 
 		// Current-tick values, valid between countersBegin() and countersEnd();
 		// the mirrored tick duration and work units stay readable afterwards.
 		static uint32 instanceUpdates() { return _InstanceUpdateCtr; }
 		static uint32 routineSlotChecks() { return _RoutineSlotCheckCtr; }
 		static uint32 routineTransitions() { return _RoutineTransitionCtr; }
+		static uint32 plausibilityMisses() { return _PlausibilityMissCtr; }
 		static uint32 workUnitsThisTick() { return _WorkUnitsThisTick; }
 		static float workUnitsPerInstance() { return _WorkUnitsPerInstance; }
 		static uint32 lastTickDurationMs() { return _TickDurationMs; }
@@ -81,6 +84,7 @@ namespace KAI_STAT
 		static uint32 _InstanceUpdateCtr;
 		static uint32 _RoutineSlotCheckCtr;
 		static uint32 _RoutineTransitionCtr;
+		static uint32 _PlausibilityMissCtr;
 		static uint32 _WorkUnitsThisTick;
 		static float _WorkUnitsPerInstance;
 		static uint32 _TickCount; // for LogKaiStatsPeriod

@@ -97,6 +97,11 @@
  *     with gates needs a world state flag source (see IKaiWorldFlagSource)
  */
 
+namespace KAI_ROLES
+{
+	enum EKaiRole : uint8;
+}
+
 namespace KAI_SCHEDULE
 {
 
@@ -702,15 +707,32 @@ namespace KAI_SCHEDULE
 
 	/// The routine slot an NPC is in right now. `Row` points into the
 	/// SKaiSchedule it was resolved from and stays valid while the table lives.
+	/// A fallback slot (NPC-103) is the `off=stay` fallback at the current
+	/// position: Active is true, Fallback is true, Row is NULL and RowIndex is
+	/// (size_t)-1; it holds no new spot and keeps a spot held before.
 	struct SKaiRoutineSlot
 	{
 		bool Active;
+		bool Fallback;
 		size_t RowIndex;
 		uint16 From;
 		uint16 To;
 		const SKaiSlotRow *Row;
 
 		SKaiRoutineSlot();
+	};
+
+	/// Geometry check of the plausibility gate (NPC-103). The controller checks
+	/// role, waypoint existence and freepoint spot availability itself; the
+	/// integrator supplies route reachability (waypoint can be reached inside
+	/// the slot window [fromMinute, toMinute)). Called only for rows with a
+	/// waypoint after its id was validated.
+	class IKaiSlotPlausibility
+	{
+	public:
+		virtual ~IKaiSlotPlausibility() {}
+		virtual bool waypointReachable(const SKaiSchedule &schedule, uint32 alias,
+			const SKaiSlotRow &row, uint16 fromMinute, uint16 toMinute, uint64 nowTick) const = 0;
 	};
 
 	/// Per-NPC routine controller (low priority, interruption, resume).
@@ -753,6 +775,16 @@ namespace KAI_SCHEDULE
 		void setAntiRepeatPercent(uint8 antiRepeatPercent);
 		uint16 slotJitter() const { return _SlotJitter; }
 		uint8 antiRepeatPercent() const { return _AntiRepeatPercent; }
+		/// Role rules of the plausibility gate (NPC-103): an anchored role
+		/// (giver/trainer) without allowFree only accepts work rows; default
+		/// npc accepts every activity. KAI_ROLES::EKaiRole stored as uint8.
+		void setRole(KAI_ROLES::EKaiRole role, bool allowFree = false);
+		KAI_ROLES::EKaiRole role() const { return (KAI_ROLES::EKaiRole)_Role; }
+		bool allowFree() const { return _AllowFree; }
+		/// Route reachability of the waypoint inside the slot time (NPC-103);
+		/// NULL checks waypoint existence only.
+		void setPlausibility(const IKaiSlotPlausibility *plausibility) { _Plausibility = plausibility; }
+		const IKaiSlotPlausibility *plausibility() const { return _Plausibility; }
 
 		/// Spawn, restart or clock resync: derive the slot valid at
 		/// minuteOfDay for dayType from the clock (no stored routine state),
@@ -799,14 +831,25 @@ namespace KAI_SCHEDULE
 		uint32 _RyzomDay;
 		uint16 _SlotJitter;
 		uint8 _AntiRepeatPercent;
+		uint8 _Role;
+		bool _AllowFree;
 		bool _Interrupted;
 		SKaiRoutineSlot _Active;
+		const IKaiSlotPlausibility *_Plausibility;
 
 		void releaseSpot();
 		// Schedule row for the minute, with the day variation of NPC-45
 		// applied (variant pick by (alias, Ryzom day, slot)). False when the
 		// minute is a gap or the day's rolls left this NPC out of the slot.
 		bool resolveSlotRow(uint16 minuteOfDay, uint8 dayType, size_t &rowIndex) const;
+		// NPC-103 plausibility gate: role allows the activity, waypoint exists
+		// and is reachable in the slot time, freepoint spot is free or claimable.
+		bool roleAllows(const SKaiSlotRow &row) const;
+		bool rowPlausible(size_t rowIndex, uint16 slotFrom, uint16 slotTo, uint64 nowTick) const;
+		// Try the picked row, then the next applicable variant rows of its slot
+		// in table order (wrapping). False when no row is plausible.
+		bool selectPlausibleRow(size_t pickedRow, uint16 slotFrom, uint16 slotTo, uint8 dayType, uint64 nowTick, size_t &rowIndex) const;
+		EEvent enterFallback(uint16 slotFrom, uint16 slotTo, uint64 nowTick, uint32 leaseTicks, bool resumed);
 		EEvent enterSlotAt(uint16 minuteOfDay, uint8 dayType, uint64 nowTick, uint32 leaseTicks, bool resumed);
 	};
 

@@ -20,6 +20,7 @@
 #include "stdpch.h"
 #include "kai_schedule.h"
 #include "kai_roles.h"
+#include "kai_stat.h"
 #include "kai_world_state.h"
 #include "ai_script_data_manager.h"
 
@@ -71,6 +72,12 @@ const char *TableRunner =
 
 const char *TableRunnerEarly =
 	"07:00;08:00;eat;wp_fire;matis\n";
+
+// NPC-103: two variants on one slot plus a chat slot for role/reachability.
+const char *TablePlausibility =
+	"06:00;12:00;work;wp_alpha;z;variant=0\n"
+	"06:00;12:00;work;wp_beta;z;variant=1\n"
+	"12:00;14:00;chat;wp_gamma;z\n";
 
 // NPC-99: one offscreen mode per row in a backstage district.
 const char *TableOffscreen =
@@ -567,10 +574,16 @@ TEST(KaiRoutine, InterruptResumeReclaimsSpot)
 	EXPECT_EQ(npc.onBoundary(0, KAI_DAY_WORKDAY, 43200), CKaiRoutineController::KAI_ROUTINE_LEAVE_SLOT);
 	EXPECT_FALSE(npc.hasSlot());
 
-	// A spot held by another NPC at arrival is not stolen: slot active, no spot.
+	// A spot held by another NPC at arrival is not stolen (NPC-103): the
+	// work row is not plausible and has no other variant, so the controller
+	// falls back to off=stay at its current position without a spot.
 	EXPECT_EQ(spots.claim(100, 1, 77, 54000, 10000), KAI_FREEPOINT::KAI_CLAIM_OK);
 	EXPECT_EQ(npc.onBoundary(360, KAI_DAY_WORKDAY, 54000), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
-	EXPECT_EQ(npc.slot().Row->Activity, (uint8)KAI_ACT_WORK);
+	ASSERT_TRUE(npc.hasSlot());
+	EXPECT_TRUE(npc.slot().Fallback);
+	EXPECT_EQ(npc.slot().Row, (const SKaiSlotRow*)NULL);
+	EXPECT_EQ(npc.slot().From, (uint16)360);
+	EXPECT_EQ(npc.slot().To, (uint16)720);
 	EXPECT_EQ(npc.heldSpot(), (uint32)0);
 	EXPECT_EQ(spots.ownerOf(100, 1, 54000), (uint32)77);
 
@@ -585,6 +598,148 @@ TEST(KaiRoutine, InterruptResumeReclaimsSpot)
 	EXPECT_EQ(spots.ownerOf(100, 3, 55800), (uint32)42); // grace reservation
 	EXPECT_EQ(spots.ownerOf(100, 3, 56100), KAI_FREEPOINT::KAI_FREEPOINT_FREE);
 	EXPECT_EQ(npc.stop(56100), CKaiRoutineController::KAI_ROUTINE_NONE);
+}
+
+TEST(KaiRoutine, PlausibilityTakenSpotFallsToNextVariant)
+{
+	// NPC-103: the picked variant's spot is taken by another NPC, so the
+	// gate counts the miss and takes the next plausible variant row.
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TablePlausibility, "plausibility.sched", table, error)) << error;
+	const uint32 alias = 55;
+	const uint32 day = 5;
+	size_t picked = 0;
+	ASSERT_TRUE(pickSlotVariant(table, alias, day, 360, 720, KAI_DAY_WORKDAY, picked));
+	ASSERT_LT(picked, (size_t)2);
+	const size_t other = picked == 0 ? 1 : 0;
+	const uint16 pickedWp = table.Rows[picked].Waypoint;
+	const uint16 otherWp = table.Rows[other].Waypoint;
+
+	KAI_FREEPOINT::CKaiFreepoints spots;
+	ASSERT_TRUE(spots.addSpot(100, pickedWp));
+	ASSERT_TRUE(spots.addSpot(100, otherWp));
+	const uint64 tick = (uint64)day * KAI_DAY_IN_TICKS + 365 * KAI_TICKS_PER_MINUTE; // 06:05
+	ASSERT_EQ(spots.claim(100, pickedWp, 77, tick, 10000), KAI_FREEPOINT::KAI_CLAIM_OK);
+
+	KAI_STAT::CKaiStat::countersBegin();
+	CKaiRoutineController npc;
+	npc.setSchedule(&table, alias);
+	npc.setFreepoints(&spots, 100);
+	EXPECT_EQ(npc.deriveFromTick(tick, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	ASSERT_TRUE(npc.hasSlot());
+	EXPECT_FALSE(npc.slot().Fallback);
+	EXPECT_EQ(npc.slot().RowIndex, other);
+	EXPECT_EQ(npc.slot().Row->Waypoint, otherWp);
+	EXPECT_EQ(npc.heldSpot(), (uint32)otherWp);
+	EXPECT_EQ(spots.ownerOf(100, pickedWp, tick), (uint32)77);
+	EXPECT_EQ(spots.ownerOf(100, otherWp, tick), alias);
+	EXPECT_EQ(KAI_STAT::CKaiStat::plausibilityMisses(), 1u);
+	KAI_STAT::CKaiStat::countersEnd();
+	EXPECT_EQ(StatKaiPlausibilityMisses.get(), 1u);
+}
+
+TEST(KaiRoutine, PlausibilityMissingWaypointFallsToStay)
+{
+	// NPC-103: a row whose waypoint id has no name is implausible. With no
+	// other variant the controller enters the off=stay fallback at the
+	// current position and keeps (and renews) the spot it already held.
+	SKaiSchedule table;
+	table.Waypoints.push_back(std::string());
+	table.Waypoints.push_back("wp_good");
+	table.Zones.push_back(std::string());
+	SKaiSlotRow good = {};
+	good.From = 360; good.To = 480; good.Activity = KAI_ACT_WORK; good.Waypoint = 1;
+	good.Weight = 1; good.DayMask = KAI_DAY_ANY; good.OffMode = KAI_OFF_WALK; good.Probability = 1.f;
+	table.Rows.push_back(good);
+	SKaiSlotRow missing = {};
+	missing.From = 480; missing.To = 600; missing.Activity = KAI_ACT_WORK; missing.Waypoint = 99;
+	missing.Weight = 1; missing.DayMask = KAI_DAY_ANY; missing.OffMode = KAI_OFF_WALK; missing.Probability = 1.f;
+	table.Rows.push_back(missing);
+	std::string error;
+	ASSERT_TRUE(compileSlots(table, error)) << error;
+
+	KAI_FREEPOINT::CKaiFreepoints spots;
+	ASSERT_TRUE(spots.addSpot(100, 1));
+	const uint32 alias = 55;
+	const uint64 tick06 = 365 * KAI_TICKS_PER_MINUTE;      // 06:05
+	const uint64 tick08 = 480 * KAI_TICKS_PER_MINUTE;      // 08:00
+	KAI_STAT::CKaiStat::countersBegin();
+	CKaiRoutineController npc;
+	npc.setSchedule(&table, alias);
+	npc.setFreepoints(&spots, 100);
+	EXPECT_EQ(npc.deriveFromTick(tick06, KAI_DAY_WORKDAY, 100000), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	EXPECT_FALSE(npc.slot().Fallback);
+	EXPECT_EQ(npc.slot().RowIndex, (size_t)0);
+	EXPECT_EQ(npc.heldSpot(), (uint32)1);
+	EXPECT_EQ(KAI_STAT::CKaiStat::plausibilityMisses(), 0u);
+
+	EXPECT_EQ(npc.onBoundary(480, KAI_DAY_WORKDAY, tick08, 100000), CKaiRoutineController::KAI_ROUTINE_SWITCH_SLOT);
+	ASSERT_TRUE(npc.hasSlot());
+	EXPECT_TRUE(npc.slot().Fallback);
+	EXPECT_EQ(npc.slot().Row, (const SKaiSlotRow*)NULL);
+	EXPECT_EQ(npc.slot().RowIndex, (size_t)-1);
+	EXPECT_EQ(npc.slot().From, (uint16)480);
+	EXPECT_EQ(npc.slot().To, (uint16)600);
+	EXPECT_EQ(npc.heldSpot(), (uint32)1);
+	EXPECT_TRUE(spots.isHeldBy(100, 1, alias, tick08));
+	EXPECT_EQ(KAI_STAT::CKaiStat::plausibilityMisses(), 1u);
+}
+
+TEST(KaiRoutine, PlausibilityRoleAndReachability)
+{
+	// NPC-103: anchored roles only accept work rows unless allowFree is set;
+	// the plausibility provider can reject a waypoint as unreachable in time.
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TablePlausibility, "plausibility.sched", table, error)) << error;
+	const uint32 alias = 55;
+	const uint64 tick = 2 * KAI_DAY_IN_TICKS + 725 * KAI_TICKS_PER_MINUTE; // day 2, 12:05
+
+	KAI_STAT::CKaiStat::countersBegin();
+	CKaiRoutineController giver;
+	giver.setSchedule(&table, alias);
+	giver.setRole(KAI_ROLES::KAI_ROLE_GIVER, false);
+	EXPECT_EQ(giver.deriveFromTick(tick, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	EXPECT_TRUE(giver.hasSlot());
+	EXPECT_TRUE(giver.slot().Fallback);
+	EXPECT_EQ(KAI_STAT::CKaiStat::plausibilityMisses(), 1u);
+
+	KAI_STAT::CKaiStat::countersBegin();
+	CKaiRoutineController giverFree;
+	giverFree.setSchedule(&table, alias);
+	giverFree.setRole(KAI_ROLES::KAI_ROLE_GIVER, true);
+	EXPECT_EQ(giverFree.deriveFromTick(tick, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	EXPECT_FALSE(giverFree.slot().Fallback);
+	EXPECT_EQ(giverFree.slot().RowIndex, (size_t)2);
+	EXPECT_EQ(KAI_STAT::CKaiStat::plausibilityMisses(), 0u);
+
+	struct SReachGate : public IKaiSlotPlausibility
+	{
+		bool Allow;
+		SReachGate() : Allow(false) {}
+		bool waypointReachable(const SKaiSchedule &, uint32, const SKaiSlotRow &, uint16, uint16, uint64) const
+		{
+			return Allow;
+		}
+	} gate;
+	KAI_STAT::CKaiStat::countersBegin();
+	CKaiRoutineController blocked;
+	blocked.setSchedule(&table, alias);
+	blocked.setPlausibility(&gate);
+	EXPECT_EQ(blocked.deriveFromTick(tick, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	EXPECT_TRUE(blocked.slot().Fallback);
+	EXPECT_EQ(KAI_STAT::CKaiStat::plausibilityMisses(), 1u);
+
+	gate.Allow = true;
+	KAI_STAT::CKaiStat::countersBegin();
+	CKaiRoutineController open;
+	open.setSchedule(&table, alias);
+	open.setPlausibility(&gate);
+	EXPECT_EQ(open.deriveFromTick(tick, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	EXPECT_FALSE(open.slot().Fallback);
+	EXPECT_EQ(open.slot().RowIndex, (size_t)2);
+	EXPECT_EQ(KAI_STAT::CKaiStat::plausibilityMisses(), 0u);
 }
 
 TEST(KaiRoutine, RestartAtClockSlot)
