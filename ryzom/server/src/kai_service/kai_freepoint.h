@@ -89,6 +89,15 @@ namespace KAI_FREEPOINT
 		/// applied when the lease ends, whether it is released or runs out.
 		EKaiClaimResult claim(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint64 nowTick, uint32 leaseTicks = KAI_FREEPOINT_DEFAULT_LEASE_TICKS, uint32 graceTicks = KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
 
+		/// Move ownership of a held spot directly from one owner to another
+		/// without grace and without an unlocked moment (NPC-119): the spot
+		/// never has KAI_FREEPOINT_FREE between the two leases. Refused when
+		/// fromAlias does not hold an active lease at nowTick, when either
+		/// alias is KAI_FREEPOINT_FREE or both are equal, when leaseTicks is
+		/// 0, or when the cell or spot is unknown. The new owner holds until
+		/// nowTick + leaseTicks with grace 0.
+		bool transfer(uint32 cellId, uint32 spotId, uint32 fromAlias, uint32 toAlias, uint64 nowTick, uint32 leaseTicks);
+
 		/// Leave the spot held by ownerAlias at nowTick (leave, interrupt):
 		/// the lease ends and the spot stays reserved for ownerAlias until
 		/// nowTick + graceTicks (graceTicks 0 frees it at once). True if

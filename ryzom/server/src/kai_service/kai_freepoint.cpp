@@ -169,6 +169,28 @@ EKaiClaimResult CKaiFreepoints::claim(uint32 cellId, uint32 spotId, uint32 owner
 	return KAI_CLAIM_OK;
 }
 
+bool CKaiFreepoints::transfer(uint32 cellId, uint32 spotId, uint32 fromAlias, uint32 toAlias, uint64 nowTick, uint32 leaseTicks)
+{
+	if (fromAlias == KAI_FREEPOINT_FREE || toAlias == KAI_FREEPOINT_FREE || fromAlias == toAlias || leaseTicks == 0)
+		return false;
+
+	SCell *cell = findCell(cellId);
+	if (cell == NULL)
+		return false;
+	SSpot *spot = findSpot(*cell, spotId);
+	if (spot == NULL)
+		return false;
+	// The outgoing owner must hold an active lease, not grace or none.
+	if (spot->Owner != fromAlias || !leaseValid(*spot, nowTick))
+		return false;
+
+	// One owner assignment, no free in between, no grace for either side.
+	spot->Owner = toAlias;
+	spot->ExpiryTick = nowTick + (uint64)leaseTicks;
+	spot->GraceTicks = 0;
+	return true;
+}
+
 bool CKaiFreepoints::release(uint32 cellId, uint32 spotId, uint32 ownerAlias, uint64 nowTick, uint32 graceTicks)
 {
 	if (ownerAlias == KAI_FREEPOINT_FREE)

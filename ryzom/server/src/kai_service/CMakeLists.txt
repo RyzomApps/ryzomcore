@@ -95,6 +95,19 @@ IF (WITH_TESTING)
             NeL::misc
             NeL::net
             NeL::ligo)
+    add_test_executable(ryzom_kai_relief_test
+            tests/kai_relief_test.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_relief.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
+    target_include_directories(ryzom_kai_relief_test
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${RZ_SERVER_SRC_DIR}
+            ${CMAKE_SOURCE_DIR}/ryzom/common/src)
+    target_link_libraries(ryzom_kai_relief_test
+            PRIVATE
+            Ryzom::gameshare
+            NeL::misc)
     add_test_executable(ryzom_kai_script_test
             tests/kai_script_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_script.cpp
