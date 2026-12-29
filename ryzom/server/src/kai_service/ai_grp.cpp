@@ -395,7 +395,7 @@ void CSpawnGroup::checkRespawn()
 
 			if (botPt->isSpawned())
 			{
-				nlwarning("%s", ("CSpawnGroup::checkRespawn : trying to respawn a spawned bot").c_str());
+				nlwarning("CSpawnGroup::checkRespawn : trying to respawn a spawned bot");
 			}
 			if (botPt->isSpawned() || botPt->reSpawn(false))
 			{
