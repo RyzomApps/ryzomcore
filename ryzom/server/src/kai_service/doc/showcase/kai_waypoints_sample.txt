@@ -1,7 +1,15 @@
-# kai_waypoints_sample.txt - sample KaiWaypointsFile table for the
-# trainer_yubo.kai showcase (NPC-74). One waypoint per line: name;x;y
-# (world metres, same units as the primitive CPrimPoint points).
-# Replace the placeholder coords with the real post position of the shard
-# and point the CVar kai.KaiWaypointsFile at this file before loading the
-# script with kaiLoadScript.
+# kai_waypoints_sample.txt - sample KaiWaypointsFile table for the showcase
+# scripts. One waypoint per line: name;x;y (world metres, same units as the
+# primitive CPrimPoint points); the optional zone column of NPC-127
+# (name;x;y;zone) stays empty here, so the zone is resolved from the coords.
+# Replace the placeholder coords with the real positions of the shard and
+# point the CVar kai.KaiWaypointsFile at this file before loading a script
+# with kaiLoadScript.
+# trainer_yubo.kai (NPC-74):
 wp_post;1000.0;1000.0
+# keeper_day.kai (NPC-96): post, mat, fire, village stroll, well
+wp_keeper;1000.0;1000.0
+wp_mat;1008.0;1004.0
+wp_fire;1004.0;1010.0
+wp_village;1020.0;1012.0
+wp_well;1030.0;1020.0
