@@ -28,6 +28,7 @@
 #include "ai_profile_npc.h"
 #include "ai_script_data_manager.h"
 #include "continent.h"
+#include "continent_inline.h"
 #include "group_profile.h"
 #include "kai_roads.h"
 #include "kai_stat.h"
