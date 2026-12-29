@@ -28,6 +28,7 @@
 #include "kai_reaction.h"
 #include "kai_event_chain.h"
 #include "kai_guard_post.h"
+#include "kai_gossip.h"
 
 #include <map>
 #include <string>
@@ -114,6 +115,18 @@ class CStateInstance;
  * group_under_attack interrupt the post routine, group_attack_end resumes the
  * slot valid at the fight-end minute and re-claims the post spot, and
  * group_despawned stops the routine and releases the post.
+ *
+ * Gossip wiring (NPC-67b): with KaiGossipEnabled set, every binding owns one
+ * CKaiGossip digest loaded from the existing persistent variable set
+ * `kai_gossip` (CAIScriptDataManager) and saved after every score change.
+ * The reaction events player_target_npc and player_follow_npc add score when
+ * their reaction gate accepts, the NPC-61 greet line band is derived from the
+ * stored score, and two NPCs in a chat slot within KaiGossipExchangeRadius
+ * swap rumors (collectRumors/applyRumors) every
+ * KaiGossipExchangeIntervalSeconds. Guards use the NPC-87 guard decay.
+ * Gossip piggybacks on the reaction gates, so KaiReactionsEnabled must also
+ * be on for score updates; with KaiGossipEnabled 0 the runtime behaves as
+ * before the wiring.
  *
  * Viewer attractions (NPC-77) are driven by the pure manager in
  * kai_attraction.h; the command kaiAttract starts an event by hand.
@@ -321,6 +334,7 @@ namespace KAI_RUNTIME
 			bool PatrolRegistered;
 			KAI_PATROL::SKaiPatrolPlan PatrolPlan;
 			std::vector<SWaypoint> PatrolRoute;
+			KAI_GOSSIP::CKaiGossip Gossip; // NPC-67b: per-NPC digest persisted in the kai_gossip set
 
 			SBinding()
 				: InstanceNumber(0)
@@ -378,6 +392,13 @@ namespace KAI_RUNTIME
 		// Guard post wiring (NPC-64b): one guard table per instance.
 		std::map<uint32, KAI_GUARD_POST::CKaiGuardPosts> _GuardPosts;
 		KAI_GUARD_POST::CKaiGuardPosts &guardsFor(uint32 instanceNumber);
+
+		// Gossip wiring (NPC-67b): persistence, score updates, pair-chat rumors.
+		std::map<uint32, uint64> _LastGossipExchangeTick;
+		void loadGossip(SBinding &binding);
+		void saveGossip(const SBinding &binding) const;
+		void updateGossip(CAIInstance &instance, uint64 nowRyzomTick);
+		void exchangeGossip(SBinding &a, SBinding &b, uint64 nowTick);
 
 		// Event chain wiring (NPC-63b): one chain runner per instance.
 		struct SChainRuntime

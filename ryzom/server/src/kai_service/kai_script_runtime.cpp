@@ -29,6 +29,7 @@
 #include "continent.h"
 #include "kai_roads.h"
 #include "kai_stat.h"
+#include "kai_witness.h"
 #include "kai_world_state.h"
 #include "script_compiler.h"
 #include "state_instance.h"
@@ -36,9 +37,11 @@
 #include "game_share/visual_slot_manager.h"
 
 #include "nel/misc/command.h"
+#include "nel/misc/mem_stream.h"
 #include "nel/misc/path.h"
 #include "nel/misc/variable.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -71,6 +74,18 @@ CVariable<bool> KaiReactionsEnabled("kai", "KaiReactionsEnabled",
 CVariable<bool> KaiGuardPostsEnabled("kai", "KaiGuardPostsEnabled",
 	"KAI: guards leave the post on a fight and return after group_attack_end (NPC-64b).",
 	false, 0, true);
+
+// Gossip wiring (NPC-67b): off by default, so scripts and reactions behave
+// exactly as before the wiring.
+CVariable<bool> KaiGossipEnabled("kai", "KaiGossipEnabled",
+	"KAI: per-NPC gossip memory from reactions and pair chat (NPC-67b).",
+	false, 0, true);
+CVariable<uint32> KaiGossipExchangeIntervalSeconds("kai", "KaiGossipExchangeIntervalSeconds",
+	"KAI: seconds between pair-chat gossip exchanges (0 = off, NPC-67b).",
+	60, 0, true);
+CVariable<uint32> KaiGossipExchangeRadius("kai", "KaiGossipExchangeRadius",
+	"KAI: pair-chat gossip exchange radius in metres (NPC-67b).",
+	8, 0, true);
 
 // Item sheet held while a KAI NPC sits at a routine eat slot; weapons and hat
 // are hidden for the meal. Empty (default): meal outfit off.
@@ -153,6 +168,103 @@ static string trimField(const string &text)
 		return "";
 	const size_t end = text.find_last_not_of(" \t\r\n");
 	return text.substr(begin, end - begin + 1);
+}
+
+// Gossip wiring (NPC-67b).
+static const char *const KAI_GOSSIP_VAR_SET = "kai_gossip";
+static const sint32 KAI_GOSSIP_TARGET_DELTA = 10; // a greeting interaction
+static const sint32 KAI_GOSSIP_FOLLOW_DELTA = -10; // following an NPC is unwelcome
+static const size_t KAI_GOSSIP_MAX_HEX_LENGTH = 2u * 64u * 1024u;
+
+static string gossipKey(uint32 instanceNumber, uint32 alias)
+{
+	return string(KAI_GOSSIP_VAR_SET) + ":" + toString(instanceNumber) + ":" + toString(alias);
+}
+
+static KAI_GOSSIP::CKaiGossip gossipForRole(KAI_ROLES::EKaiRole role)
+{
+	const sint32 decay = (role == KAI_ROLES::KAI_ROLE_GUARD)
+		? KAI_GOSSIP::KAI_GOSSIP_GUARD_DECAY
+		: KAI_GOSSIP::KAI_GOSSIP_DECAY;
+	return KAI_GOSSIP::CKaiGossip(KAI_SCHEDULE::KAI_DAY_IN_TICKS,
+		KAI_GOSSIP::KAI_GOSSIP_DEFAULT_MAX_ENTRIES, decay);
+}
+
+static string encodeGossip(const KAI_GOSSIP::CKaiGossip &gossip)
+{
+	CMemStream stream;
+	gossip.serialize(stream);
+	static const char hex[] = "0123456789abcdef";
+	const uint32 length = stream.length();
+	const uint8 *data = stream.buffer();
+	string out;
+	if (data == NULL)
+		return out;
+	out.resize((size_t)length * 2);
+	for (uint32 i = 0; i < length; ++i)
+	{
+		out[(size_t)i * 2] = hex[(data[i] >> 4) & 15];
+		out[(size_t)i * 2 + 1] = hex[data[i] & 15];
+	}
+	return out;
+}
+
+static int hexNibble(char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	return -1;
+}
+
+static bool decodeGossip(KAI_GOSSIP::CKaiGossip &gossip, const string &hex)
+{
+	if (hex.empty() || (hex.size() & 1) != 0 || hex.size() > KAI_GOSSIP_MAX_HEX_LENGTH)
+		return false;
+	vector<uint8> bytes;
+	bytes.resize(hex.size() / 2);
+	for (size_t i = 0; i < bytes.size(); ++i)
+	{
+		const int high = hexNibble(hex[i * 2]);
+		const int low = hexNibble(hex[i * 2 + 1]);
+		if (high < 0 || low < 0)
+			return false;
+		bytes[i] = (uint8)((high << 4) | low);
+	}
+	try
+	{
+		CMemStream stream(true);
+		stream.fill(&bytes[0], (uint32)bytes.size());
+		return gossip.unserialize(stream);
+	}
+	catch (const NLMISC::Exception &)
+	{
+		return false;
+	}
+}
+
+// The gossip score picks the NPC-61 greet band; the witness module defines
+// the hostile and friendly impression thresholds used by the other layers.
+static sint32 gossipGreetFame(sint32 fame, sint32 score)
+{
+	const sint32 combined = KAI_WITNESS::combineFame(fame, score);
+	if (KAI_WITNESS::hostile(score))
+		return std::min(combined, (sint32)(KAI_REACTION::KAI_FAME_HOSTILE - 1));
+	if (KAI_WITNESS::friendly(score))
+		return std::max(combined, (sint32)KAI_REACTION::KAI_FAME_FRIENDLY);
+	return combined;
+}
+
+static const char *gossipToneName(sint32 score)
+{
+	if (KAI_WITNESS::hostile(score))
+		return "hostile";
+	if (KAI_WITNESS::friendly(score))
+		return "friendly";
+	return "neutral";
 }
 
 static string resolveFile(const string &path)
@@ -409,6 +521,124 @@ void CKaiScriptRuntime::clear()
 	_EventChains.clear();
 	_ChainDefs.clear();
 	_ChainsLoaded = false;
+	_LastGossipExchangeTick.clear();
+}
+
+void CKaiScriptRuntime::loadGossip(SBinding &binding)
+{
+	if (!KaiGossipEnabled.get())
+		return;
+	CAIScriptDataManager *data = CAIScriptDataManager::getInstance();
+	const string key = gossipKey(binding.InstanceNumber, binding.GroupAlias);
+	const string saved = data != NULL ? data->getVar_s(key) : string();
+	if (saved.empty())
+	{
+		nlinfo("KAI gossip: group '%s' (%u:%u) no saved digest, entries=0 (NPC-67b)",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias);
+		return;
+	}
+	if (decodeGossip(binding.Gossip, saved))
+	{
+		nlinfo("KAI gossip: group '%s' (%u:%u) loaded digest entries=%u (NPC-67b)",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
+			binding.Gossip.entryCount());
+		return;
+	}
+	binding.Gossip.clear();
+	nlwarning("KAI gossip: group '%s' (%u:%u) saved digest rejected, starting empty",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias);
+}
+
+void CKaiScriptRuntime::saveGossip(const SBinding &binding) const
+{
+	if (!KaiGossipEnabled.get())
+		return;
+	CAIScriptDataManager *data = CAIScriptDataManager::getInstance();
+	if (data == NULL)
+		return;
+	data->setVar(gossipKey(binding.InstanceNumber, binding.GroupAlias), encodeGossip(binding.Gossip));
+}
+
+void CKaiScriptRuntime::exchangeGossip(SBinding &a, SBinding &b, uint64 nowTick)
+{
+	const vector<KAI_GOSSIP::SGossipEntry> rumorsFromA = a.Gossip.collectRumors(nowTick);
+	const vector<KAI_GOSSIP::SGossipEntry> rumorsFromB = b.Gossip.collectRumors(nowTick);
+	const uint32 appliedToB = b.Gossip.applyRumors(rumorsFromA, nowTick);
+	const uint32 appliedToA = a.Gossip.applyRumors(rumorsFromB, nowTick);
+	if (appliedToB != 0)
+		saveGossip(b);
+	if (appliedToA != 0)
+		saveGossip(a);
+	if (rumorsFromA.empty() && rumorsFromB.empty() && appliedToA == 0 && appliedToB == 0)
+		return;
+	nlinfo("KAI gossip: pair chat group '%s' (%u:%u) <-> group '%s' (%u:%u) A->B rumors=%u heard=%u B->A rumors=%u heard=%u",
+		a.GroupName.c_str(), a.InstanceNumber, a.GroupAlias,
+		b.GroupName.c_str(), b.InstanceNumber, b.GroupAlias,
+		(uint32)rumorsFromA.size(), appliedToB, (uint32)rumorsFromB.size(), appliedToA);
+}
+
+void CKaiScriptRuntime::updateGossip(CAIInstance &instance, uint64 nowRyzomTick)
+{
+	if (!KaiGossipEnabled.get())
+		return;
+	const uint32 intervalSeconds = KaiGossipExchangeIntervalSeconds.get();
+	const uint32 radiusMetres = KaiGossipExchangeRadius.get();
+	if (intervalSeconds == 0 || radiusMetres == 0)
+		return;
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	const uint64 intervalTicks = (uint64)intervalSeconds * 10;
+	map<uint32, uint64>::iterator last = _LastGossipExchangeTick.find(instanceNumber);
+	if (last != _LastGossipExchangeTick.end() && nowRyzomTick < last->second + intervalTicks)
+		return;
+	_LastGossipExchangeTick[instanceNumber] = nowRyzomTick;
+
+	struct SChatNpc
+	{
+		SBinding *Binding;
+		double X;
+		double Y;
+		SChatNpc() : Binding(NULL), X(0.0), Y(0.0) {}
+	};
+	vector<SChatNpc> chatNpcs;
+	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+	{
+		SBinding &binding = it->second;
+		if (binding.InstanceNumber != instanceNumber)
+			continue;
+		if (binding.Watching || !binding.Controller.hasSlot() || binding.Controller.isInterrupted())
+			continue;
+		const KAI_SCHEDULE::SKaiSlotRow *row = binding.Controller.slot().Row;
+		if (row == NULL || row->Activity != KAI_SCHEDULE::KAI_ACT_CHAT)
+			continue;
+		CGroupNpc *group = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+		if (group == NULL)
+			continue;
+		CSpawnGroupNpc *spawnGroup = group->getSpawnObj();
+		if (spawnGroup == NULL)
+			continue;
+		CAIVector pos;
+		if (!spawnGroup->calcCenterPos(pos))
+			continue;
+		SChatNpc npc;
+		npc.Binding = &binding;
+		npc.X = pos.x().asDouble();
+		npc.Y = pos.y().asDouble();
+		chatNpcs.push_back(npc);
+	}
+
+	const double radius = (double)radiusMetres;
+	const double radiusSq = radius * radius;
+	for (size_t i = 0; i + 1 < chatNpcs.size(); ++i)
+	{
+		for (size_t j = i + 1; j < chatNpcs.size(); ++j)
+		{
+			const double dx = chatNpcs[i].X - chatNpcs[j].X;
+			const double dy = chatNpcs[i].Y - chatNpcs[j].Y;
+			if (dx * dx + dy * dy > radiusSq)
+				continue;
+			exchangeGossip(*chatNpcs[i].Binding, *chatNpcs[j].Binding, nowRyzomTick);
+		}
+	}
 }
 
 void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres)
@@ -600,6 +830,7 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	updateAttractions(instance, nowRyzomTick);
 	updatePatrol(instance, nowRyzomTick);
 	updateChains(instance, nowRyzomTick);
+	updateGossip(instance, nowRyzomTick);
 	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
 	{
 		if (it->second.InstanceNumber != instance.getInstanceNumber())
@@ -1489,17 +1720,35 @@ void CKaiScriptRuntime::handleReactionEvent(CAIInstance &instance, CGroup &group
 	if (!reactions.isRegistered(alias))
 		return;
 	const uint64 playerId = TempPlayer != NULL ? (uint64)TempPlayer->dataSetRow().getIndex() : 0;
+	SBinding *gossipBinding = findBinding(instance.getInstanceNumber(), alias);
+	const bool gossipOn = KaiGossipEnabled.get() && gossipBinding != NULL;
 	if (eventName == "player_target_npc" && playerId != 0)
 	{
 		// queryEgs results are asynchronous; where no result is available the
 		// neutral fame band (0) is used for the greet line choice.
 		const sint32 fame = 0;
 		const bool factionMatched = false;
-		const KAI_REACTION::SKaiReaction greet = reactions.greet(alias, playerId, fame, factionMatched, nowTick);
+		sint32 gossipScore = 0;
+		if (gossipOn)
+			gossipScore = gossipBinding->Gossip.scoreOf((uint32)playerId, nowTick);
+		const sint32 greetFame = gossipOn ? gossipGreetFame(fame, gossipScore) : fame;
+		KAI_REACTION::SKaiReaction greet = reactions.greet(alias, playerId, greetFame, factionMatched, nowTick);
 		if (greet.Kind != KAI_REACTION::KAI_REACT_NONE)
 		{
-			nlinfo("KAI reaction: group '%s' (%u:%u) kind=greet player=" NL64U " line=%u",
-				group.getName().c_str(), instance.getInstanceNumber(), alias, playerId, (uint32)greet.LineIndex);
+			if (gossipOn)
+			{
+				gossipScore = gossipBinding->Gossip.addScore((uint32)playerId, KAI_GOSSIP_TARGET_DELTA, nowTick);
+				saveGossip(*gossipBinding);
+				greet.LineIndex = KAI_REACTION::CKaiReactions::fameBand(gossipGreetFame(fame, gossipScore), factionMatched);
+				nlinfo("KAI reaction: group '%s' (%u:%u) kind=greet player=" NL64U " line=%u score=%d tone=%s",
+					group.getName().c_str(), instance.getInstanceNumber(), alias, playerId,
+					(uint32)greet.LineIndex, gossipScore, gossipToneName(gossipScore));
+			}
+			else
+			{
+				nlinfo("KAI reaction: group '%s' (%u:%u) kind=greet player=" NL64U " line=%u",
+					group.getName().c_str(), instance.getInstanceNumber(), alias, playerId, (uint32)greet.LineIndex);
+			}
 		}
 		const KAI_REACTION::SKaiReaction target = reactions.playerTarget(alias, playerId, nowTick);
 		if (target.Kind == KAI_REACTION::KAI_REACT_NONE)
@@ -1516,6 +1765,14 @@ void CKaiScriptRuntime::handleReactionEvent(CAIInstance &instance, CGroup &group
 		const KAI_REACTION::SKaiReaction follow = reactions.playerFollow(alias, playerId, nowTick);
 		if (follow.Kind == KAI_REACTION::KAI_REACT_NONE)
 			suppressHandlers = true;
+		else if (gossipOn)
+		{
+			const sint32 gossipScore = gossipBinding->Gossip.addScore((uint32)playerId, KAI_GOSSIP_FOLLOW_DELTA, nowTick);
+			saveGossip(*gossipBinding);
+			nlinfo("KAI reaction: group '%s' (%u:%u) kind=follow player=" NL64U " score=%d tone=%s",
+				group.getName().c_str(), instance.getInstanceNumber(), alias, playerId,
+				gossipScore, gossipToneName(gossipScore));
+		}
 		else
 		{
 			nlinfo("KAI reaction: group '%s' (%u:%u) kind=follow player=" NL64U,
@@ -1680,6 +1937,11 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	binding.GroupName = npcGroup->getName();
 	binding.FilePath = path;
 	binding.Group = compiled.Group;
+	if (KaiGossipEnabled.get())
+	{
+		binding.Gossip = gossipForRole(role);
+		loadGossip(binding);
+	}
 	reactionsFor(instanceNumber).registerNpc(alias);
 
 	if (compiled.Group.Alias != npcGroup->getName() && compiled.Group.Alias != toString(alias))
