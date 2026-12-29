@@ -687,7 +687,26 @@ void CKaiScriptRuntime::tryStartScenes(CAIInstance &instance, uint64 nowTick)
 		GSceneInstanceContext = 0;
 		GSceneTickContext = 0;
 		if (!started)
+		{
+			bool cooling = false;
+			for (size_t a = 0; a < def.Participants.size() && !cooling; ++a)
+			{
+				for (size_t b = a + 1; b < def.Participants.size(); ++b)
+				{
+					if (state.Scenes.pairCoolingDown(def.Participants[a], def.Participants[b], nowTick))
+					{
+						cooling = true;
+						break;
+					}
+				}
+			}
+			if (cooling)
+				nlinfo("KAI scene: instance %u scene '%s' (%u) blocked by pair cooldown at %02u:%02u tick %llu",
+					instanceNumber, def.Name.c_str(), sceneId,
+					KAI_SCHEDULE::ryzomMinuteOfTick(nowTick) / 60, KAI_SCHEDULE::ryzomMinuteOfTick(nowTick) % 60,
+					(unsigned long long)nowTick);
 			continue;
+		}
 
 		for (size_t p = 0; p < def.Participants.size(); ++p)
 		{
