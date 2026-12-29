@@ -18,7 +18,9 @@
 
 #include "kai_roles.h"
 
+#include <cstdio>
 #include <sstream>
+#include <utility>
 
 using namespace KAI_SCHEDULE;
 
@@ -112,6 +114,148 @@ namespace KAI_ROLES
 					+ "' must work at post '" + post + "', found waypoint '"
 					+ (waypoint.empty() ? std::string("-") : waypoint) + "'";
 				return false;
+			}
+		}
+		return true;
+	}
+
+	namespace
+	{
+		std::string coverageClockText(uint16 minutes)
+		{
+			char buffer[8];
+			const uint32 hours = (uint32)minutes / 60;
+			const uint32 mins = (uint32)minutes % 60;
+			snprintf(buffer, sizeof(buffer), "%02u:%02u", hours, mins);
+			return std::string(buffer);
+		}
+
+		void addPostCoverage(const KAI_SCHEDULE::SKaiSchedule &schedule, const std::string &waypoint,
+			uint8 dayType, std::vector<uint16> &counts)
+		{
+			std::vector<uint8> covered(KAI_MINUTES_PER_DAY, 0);
+			for (size_t r = 0; r < schedule.Rows.size(); ++r)
+			{
+				const SKaiSlotRow &row = schedule.Rows[r];
+				if (row.Activity != KAI_ACT_WORK)
+					continue;
+				if (schedule.waypointName(row.Waypoint) != waypoint)
+					continue;
+				if (!dayMaskMatches(row.DayMask, dayType))
+					continue;
+				const uint32 to = row.To > KAI_MINUTES_PER_DAY ? (uint32)KAI_MINUTES_PER_DAY : (uint32)row.To;
+				for (uint32 m = row.From; m < to; ++m)
+					covered[m] = 1;
+			}
+			for (uint32 m = 0; m < KAI_MINUTES_PER_DAY; ++m)
+				counts[m] += covered[m];
+		}
+
+		void collectCoverageRanges(const std::vector<uint16> &counts, bool doubleCover,
+			std::vector<std::pair<uint16, uint16> > &ranges)
+		{
+			bool active = false;
+			uint16 start = 0;
+			for (uint32 m = 0; m <= KAI_MINUTES_PER_DAY; ++m)
+			{
+				bool hit = false;
+				if (m < KAI_MINUTES_PER_DAY)
+					hit = doubleCover ? (counts[m] >= 2) : (counts[m] == 0);
+				if (hit && !active)
+				{
+					active = true;
+					start = (uint16)m;
+				}
+				else if (!hit && active)
+				{
+					active = false;
+					ranges.push_back(std::make_pair(start, (uint16)m));
+				}
+			}
+		}
+
+		std::string coverageRangesText(const std::vector<std::pair<uint16, uint16> > &ranges)
+		{
+			std::string text;
+			for (size_t i = 0; i < ranges.size(); ++i)
+			{
+				if (i != 0)
+					text += ", ";
+				text += coverageClockText(ranges[i].first);
+				text += "-";
+				text += coverageClockText(ranges[i].second);
+			}
+			return text;
+		}
+
+		bool checkPostDayCoverage(const std::string &postName, const std::string &dayLabel,
+			const std::vector<uint16> &counts, std::string &error, std::vector<std::string> *warnings)
+		{
+			std::vector<std::pair<uint16, uint16> > overlap;
+			collectCoverageRanges(counts, true, overlap);
+			if (!overlap.empty())
+			{
+				error = "post '" + postName + "'" + dayLabel + ": double cover " + coverageRangesText(overlap);
+				return false;
+			}
+			if (warnings != NULL)
+			{
+				std::vector<std::pair<uint16, uint16> > uncovered;
+				collectCoverageRanges(counts, false, uncovered);
+				if (!uncovered.empty())
+					warnings->push_back("post '" + postName + "'" + dayLabel + ": uncovered " + coverageRangesText(uncovered));
+			}
+			return true;
+		}
+	}
+
+	bool validatePostCoverage(const KAI_SCHEDULE::SKaiPostTable &posts,
+		const std::vector<SKaiPostGuard> &guards,
+		std::string &error, std::vector<std::string> *warnings)
+	{
+		error.clear();
+		if (warnings != NULL)
+			warnings->clear();
+
+		for (size_t i = 0; i < guards.size(); ++i)
+		{
+			if (posts.findPost(guards[i].Post) == 0)
+			{
+				error = "unknown post '" + guards[i].Post + "'";
+				return false;
+			}
+			if (guards[i].Schedule == NULL)
+			{
+				error = "post '" + guards[i].Post + "': guard has no schedule";
+				return false;
+			}
+		}
+
+		for (size_t p = 1; p <= posts.postCount(); ++p)
+		{
+			const uint16 postId = (uint16)p;
+			const std::string &postName = posts.postName(postId);
+			const std::string &waypoint = posts.postWaypoint(postId);
+			std::vector<uint16> workday(KAI_MINUTES_PER_DAY, 0);
+			std::vector<uint16> festival(KAI_MINUTES_PER_DAY, 0);
+			for (size_t i = 0; i < guards.size(); ++i)
+			{
+				if (guards[i].Post != postName)
+					continue;
+				addPostCoverage(*guards[i].Schedule, waypoint, KAI_DAY_WORKDAY, workday);
+				addPostCoverage(*guards[i].Schedule, waypoint, KAI_DAY_FESTIVAL, festival);
+			}
+			if (workday == festival)
+			{
+				if (!checkPostDayCoverage(postName, "", workday, error, warnings))
+					return false;
+			}
+			else
+			{
+				if (!checkPostDayCoverage(postName, " (workday)", workday, error, warnings))
+					return false;
+				if (!checkPostDayCoverage(postName, " (festival)", festival, error, warnings))
+					return false;
 			}
 		}
 		return true;

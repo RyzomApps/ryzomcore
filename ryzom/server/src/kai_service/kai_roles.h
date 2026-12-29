@@ -22,6 +22,7 @@
 #include "kai_schedule.h"
 
 #include <string>
+#include <vector>
 
 /*
  * KAI roles (NPC-48)
@@ -95,6 +96,39 @@ namespace KAI_ROLES
 	/// `error` is a short message naming the row (1-based) and the violation.
 	bool validateSchedule(EKaiRole role, const std::string &post, const KAI_SCHEDULE::SKaiSchedule &schedule,
 		const SRoleRules &rules, std::string &error, size_t *badRow = NULL);
+
+	/// One guard schedule assigned to a post (the template's `post` field).
+	struct SKaiPostGuard
+	{
+		std::string Post;
+		const KAI_SCHEDULE::SKaiSchedule *Schedule;
+
+		SKaiPostGuard()
+			: Schedule(NULL)
+		{
+		}
+
+		SKaiPostGuard(const std::string &post, const KAI_SCHEDULE::SKaiSchedule *schedule)
+			: Post(post)
+			, Schedule(schedule)
+		{
+		}
+	};
+
+	/// Validate the guard coverage of every post in `posts` (NPC-118).
+	///
+	/// A guard whose `Post` names an unknown post is rejected. For every
+	/// post, each Ryzom day type is checked minute by minute: a minute
+	/// covered by two guard schedules at the post is a double cover and
+	/// rejects the table with the post name and minute range in `error`;
+	/// minutes covered by no guard are appended to `warnings` as ranges
+	/// (one warning per post and day type, without a day label when both day
+	/// types have the same coverage). A guard only counts for work rows at
+	/// the waypoint of its post; other activities and waypoints do not cover
+	/// the post. Empty post table and guards list return true.
+	bool validatePostCoverage(const KAI_SCHEDULE::SKaiPostTable &posts,
+		const std::vector<SKaiPostGuard> &guards,
+		std::string &error, std::vector<std::string> *warnings = NULL);
 
 	/// Hash streams used by the role layer; the routine streams live in
 	/// kai_schedule.h (anti-repeat 0xFFFF, jitter 0xFFFE).

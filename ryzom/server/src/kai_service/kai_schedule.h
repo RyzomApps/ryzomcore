@@ -229,6 +229,79 @@ namespace KAI_SCHEDULE
 	bool loadTableFile(const std::string &path, SKaiSchedule &out, std::string &error, const IKaiWorldFlagSource *flags = NULL);
 
 	// ------------------------------------------------------------------
+	// Guard post table (NPC-118)
+	// ------------------------------------------------------------------
+	//
+	// Post table file (cfg key KaiPostFile, empty = off). Lines are read
+	// like the schedule table: '#' starts a comment, fields are trimmed of
+	// spaces and tabs, blank lines are skipped. One line per post:
+	//
+	//   post;<name>;<waypoint>;<cell>;<spot>;<reliefLeadTicks>;<maxWaitTicks>
+	//
+	//   name            post name as used by the template `post` field
+	//   waypoint        schedule waypoint alias of the post
+	//   cell, spot      freepoint location (cell id and spot id, non-zero)
+	//   reliefLeadTicks incoming guard starts walking this many ticks early
+	//   maxWaitTicks    outgoing guard keeps the post at most this long
+	//
+	// Whole file rejected on any error ("<source>:line <n>: <message>");
+	// an empty table (no rows) is valid and means guard relief is off.
+	// Posts are interned once into flat arrays (ids 1..postCount, 0 = unknown).
+
+	/// One compiled post of the guard relief table.
+	struct SKaiPost
+	{
+		uint16 Name;              // index into SKaiPostTable::Names (1..n)
+		uint16 Waypoint;          // index into SKaiPostTable::Waypoints (1..n)
+		uint32 Cell;              // freepoint cell id
+		uint32 Spot;              // freepoint spot id
+		uint32 ReliefLeadTicks;   // incoming guard lead time
+		uint32 MaxWaitTicks;      // outgoing guard maximum wait
+
+		SKaiPost()
+			: Name(0)
+			, Waypoint(0)
+			, Cell(0)
+			, Spot(0)
+			, ReliefLeadTicks(0)
+			, MaxWaitTicks(0)
+		{
+		}
+	};
+
+	/// A loaded and validated guard post table. Names and waypoints are
+	/// interned once; Posts[1..postCount] are the flat compiled entries.
+	struct SKaiPostTable
+	{
+		std::vector<SKaiPost> Posts;            // 0 = unused, 1.. = posts
+		std::vector<std::string> Names;         // 0 = "", then names in intern order
+		std::vector<std::string> Waypoints;     // 0 = "", then names in intern order
+
+		size_t postCount() const { return Posts.empty() ? (size_t)0 : Posts.size() - 1; }
+		bool empty() const { return postCount() == 0; }
+		/// Post id of a post name (1..postCount), 0 when unknown.
+		uint16 findPost(const std::string &name) const;
+		/// Entry of a post id (1..postCount); zeroed entry for 0/unknown.
+		const SKaiPost &post(uint16 postId) const;
+		/// Post name of an id (1..postCount), empty for 0/unknown.
+		const std::string &postName(uint16 postId) const;
+		/// Waypoint name of an id (1..postCount), empty for 0/unknown.
+		const std::string &postWaypoint(uint16 postId) const;
+	};
+
+	/// Parse and validate a post table from text. On failure `error` holds
+	/// "<source>:line <line>: <message>" (or "line <line>: <message>" without
+	/// source). An empty table is valid (guard relief off).
+	bool parsePostTable(const char *data, size_t size, const std::string &sourceName, SKaiPostTable &out, std::string &error);
+	bool parsePostTable(const std::string &text, const std::string &sourceName, SKaiPostTable &out, std::string &error);
+	/// Load and validate a post table file.
+	bool loadPostTableFile(const std::string &path, SKaiPostTable &out, std::string &error);
+
+	/// Load the post table from cfg key KaiPostFile once (empty = off,
+	/// parse errors log a warning and leave the table empty).
+	const SKaiPostTable &sharedPostTable();
+
+	// ------------------------------------------------------------------
 	// Schedule runner (NPC-41)
 	// ------------------------------------------------------------------
 	//

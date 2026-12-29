@@ -20,6 +20,12 @@
 #include <cstdio>
 
 using namespace std;
+using namespace NLMISC;
+
+// Guard post table file (NPC-118). Empty (default): off.
+CVariable<string> KaiPostFile("kai", "KaiPostFile",
+	"Guard post table file (post;<name>;<waypoint>;<cell>;<spot>;<reliefLeadTicks>;<maxWaitTicks>). Empty: no guard relief posts.",
+	"", 0, true);
 
 namespace KAI_SCHEDULE
 {
@@ -705,6 +711,228 @@ bool loadTableFile(const string &path, SKaiSchedule &out, string &error, const I
 		return false;
 	}
 	return parseTable(data, path, out, error, flags);
+}
+
+// ----------------------------------------------------------------------
+// Guard post table (NPC-118)
+// ----------------------------------------------------------------------
+
+uint16 SKaiPostTable::findPost(const string &name) const
+{
+	for (size_t i = 1; i < Posts.size(); ++i)
+	{
+		if (Posts[i].Name < Names.size() && Names[Posts[i].Name] == name)
+			return (uint16)i;
+	}
+	return 0;
+}
+
+const SKaiPost &SKaiPostTable::post(uint16 postId) const
+{
+	static const SKaiPost emptyPost = SKaiPost();
+	if (postId == 0 || postId >= Posts.size())
+		return emptyPost;
+	return Posts[postId];
+}
+
+const string &SKaiPostTable::postName(uint16 postId) const
+{
+	static const string empty;
+	if (postId == 0 || postId >= Posts.size())
+		return empty;
+	const SKaiPost &entry = Posts[postId];
+	return entry.Name < Names.size() ? Names[entry.Name] : empty;
+}
+
+const string &SKaiPostTable::postWaypoint(uint16 postId) const
+{
+	static const string empty;
+	if (postId == 0 || postId >= Posts.size())
+		return empty;
+	const SKaiPost &entry = Posts[postId];
+	return entry.Waypoint < Waypoints.size() ? Waypoints[entry.Waypoint] : empty;
+}
+
+bool parsePostTable(const char *data, size_t size, const string &sourceName, SKaiPostTable &out, string &error)
+{
+	out = SKaiPostTable();
+	out.Posts.push_back(SKaiPost());
+	out.Names.push_back(string());
+	out.Waypoints.push_back(string());
+	vector<uint32> postLines;
+	postLines.push_back(0);
+
+	size_t pos = 0;
+	uint32 lineNo = 0;
+	while (pos <= size)
+	{
+		size_t end = pos;
+		while (end < size && data[end] != '\n')
+			++end;
+		++lineNo;
+		string line(data + pos, end - pos);
+		if (end < size)
+			pos = end + 1;
+		else
+			pos = size + 1;
+
+		const size_t hash = line.find('#');
+		if (hash != string::npos)
+			line.erase(hash);
+		line = trimField(line);
+		if (line.empty())
+			continue;
+
+		vector<string> fields;
+		size_t start = 0;
+		for (;;)
+		{
+			const size_t semi = line.find(';', start);
+			string field = (semi == string::npos) ? line.substr(start) : line.substr(start, semi - start);
+			fields.push_back(trimField(field));
+			if (semi == string::npos)
+				break;
+			start = semi + 1;
+		}
+
+		if (fields.size() != 7)
+		{
+			error = formatError(sourceName, lineNo, "post row needs 7 fields: post;name;waypoint;cell;spot;reliefLeadTicks;maxWaitTicks");
+			return false;
+		}
+		if (fields[0] != "post")
+		{
+			error = formatError(sourceName, lineNo, "expected 'post;<name>;<waypoint>;<cell>;<spot>;<reliefLeadTicks>;<maxWaitTicks>'");
+			return false;
+		}
+		if (fields[1].empty() || fields[1] == "-" || !validScheduleName(fields[1]))
+		{
+			error = formatError(sourceName, lineNo, "invalid post name '" + fields[1] + "'");
+			return false;
+		}
+		if (fields[2].empty() || fields[2] == "-" || !validScheduleName(fields[2]))
+		{
+			error = formatError(sourceName, lineNo, "invalid waypoint name '" + fields[2] + "'");
+			return false;
+		}
+
+		uint16 nameId = 0;
+		if (!internName(out.Names, fields[1], nameId))
+		{
+			error = formatError(sourceName, lineNo, "too many different post names in table");
+			return false;
+		}
+		uint16 waypointId = 0;
+		if (!internName(out.Waypoints, fields[2], waypointId))
+		{
+			error = formatError(sourceName, lineNo, "too many different waypoints in post table");
+			return false;
+		}
+		for (size_t i = 1; i < out.Posts.size(); ++i)
+		{
+			if (out.Posts[i].Name == nameId)
+			{
+				error = formatError(sourceName, lineNo, "duplicate post '" + fields[1] + "' (first on line " + to_string(postLines[i]) + ")");
+				return false;
+			}
+		}
+		if (out.Posts.size() >= 0x10000u)
+		{
+			error = formatError(sourceName, lineNo, "too many posts in table");
+			return false;
+		}
+
+		uint32 cell = 0;
+		if (!parseUInt(fields[3], 1, 0xFFFFFFFFu, cell))
+		{
+			error = formatError(sourceName, lineNo, "cell must be an integer in 1..4294967295");
+			return false;
+		}
+		uint32 spot = 0;
+		if (!parseUInt(fields[4], 1, 0xFFFFFFFFu, spot))
+		{
+			error = formatError(sourceName, lineNo, "spot must be an integer in 1..4294967295");
+			return false;
+		}
+		uint32 reliefLeadTicks = 0;
+		if (!parseUInt(fields[5], 0, 0xFFFFFFFFu, reliefLeadTicks))
+		{
+			error = formatError(sourceName, lineNo, "reliefLeadTicks must be an integer in 0..4294967295");
+			return false;
+		}
+		uint32 maxWaitTicks = 0;
+		if (!parseUInt(fields[6], 0, 0xFFFFFFFFu, maxWaitTicks))
+		{
+			error = formatError(sourceName, lineNo, "maxWaitTicks must be an integer in 0..4294967295");
+			return false;
+		}
+
+		SKaiPost post;
+		post.Name = nameId;
+		post.Waypoint = waypointId;
+		post.Cell = cell;
+		post.Spot = spot;
+		post.ReliefLeadTicks = reliefLeadTicks;
+		post.MaxWaitTicks = maxWaitTicks;
+		out.Posts.push_back(post);
+		postLines.push_back(lineNo);
+	}
+
+	error.clear();
+	return true;
+}
+
+bool parsePostTable(const string &text, const string &sourceName, SKaiPostTable &out, string &error)
+{
+	return parsePostTable(text.data(), text.size(), sourceName, out, error);
+}
+
+bool loadPostTableFile(const string &path, SKaiPostTable &out, string &error)
+{
+	FILE *fp = fopen(path.c_str(), "rb");
+	if (fp == NULL)
+	{
+		error = "cannot open post table '" + path + "'";
+		return false;
+	}
+	string data;
+	char buffer[4096];
+	for (;;)
+	{
+		const size_t count = fread(buffer, 1, sizeof(buffer), fp);
+		if (count > 0)
+			data.append(buffer, count);
+		if (count < sizeof(buffer))
+			break;
+	}
+	const bool readError = ferror(fp) != 0;
+	fclose(fp);
+	if (readError)
+	{
+		error = "read error on post table '" + path + "'";
+		return false;
+	}
+	return parsePostTable(data, path, out, error);
+}
+
+const SKaiPostTable &sharedPostTable()
+{
+	static SKaiPostTable table;
+	static bool loaded = false;
+	if (!loaded)
+	{
+		loaded = true;
+		const string file = KaiPostFile.get();
+		if (!file.empty())
+		{
+			string error;
+			if (loadPostTableFile(file, table, error))
+				nlinfo("KAI post table: '%s' loaded, %u posts", file.c_str(), (uint32)table.postCount());
+			else
+				nlwarning("KAI post table: not loaded - %s", error.c_str());
+		}
+	}
+	return table;
 }
 
 // ----------------------------------------------------------------------

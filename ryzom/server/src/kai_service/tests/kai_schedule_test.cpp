@@ -1676,6 +1676,143 @@ TEST(KaiRoles, BreakPathReturnsToPost)
 }
 
 // ----------------------------------------------------------------------
+// NPC-118: guard post table and post coverage validation.
+// ----------------------------------------------------------------------
+
+TEST(KaiPostTable, ParseCompilesPosts)
+{
+	KAI_SCHEDULE::SKaiPostTable posts;
+	std::string error;
+	const char *table =
+		"# guard posts\r\n"
+		"  post ; dyron_gate ; wp_gate ; 100 ; 7 ; 300 ; 600  # gate\r\n"
+		"\r\n"
+		"post;dyron_market;wp_market;100;8;0;0\n";
+	ASSERT_TRUE(parsePostTable(table, "posts.txt", posts, error)) << error;
+	ASSERT_EQ(posts.postCount(), (size_t)2);
+	EXPECT_FALSE(posts.empty());
+
+	const uint16 gate = posts.findPost("dyron_gate");
+	ASSERT_NE(gate, (uint16)0);
+	EXPECT_EQ(gate, (uint16)1);
+	EXPECT_EQ(posts.findPost("dyron_market"), (uint16)2);
+	EXPECT_EQ(posts.findPost("missing"), (uint16)0);
+	const SKaiPost &post = posts.post(gate);
+	EXPECT_EQ(post.Cell, 100u);
+	EXPECT_EQ(post.Spot, 7u);
+	EXPECT_EQ(post.ReliefLeadTicks, 300u);
+	EXPECT_EQ(post.MaxWaitTicks, 600u);
+	EXPECT_EQ(posts.postName(gate), "dyron_gate");
+	EXPECT_EQ(posts.postWaypoint(gate), "wp_gate");
+	EXPECT_EQ(posts.postName(0), "");
+	EXPECT_EQ(posts.postWaypoint(99), "");
+	EXPECT_EQ(posts.post(0).Cell, 0u);
+
+	// Empty table is valid and means guard relief is off.
+	KAI_SCHEDULE::SKaiPostTable empty;
+	ASSERT_TRUE(parsePostTable("# no posts yet\n\n", "empty_posts.txt", empty, error)) << error;
+	EXPECT_TRUE(empty.empty());
+	EXPECT_EQ(empty.postCount(), (size_t)0);
+}
+
+TEST(KaiPostTable, RejectsBadLines)
+{
+	struct SBadPost
+	{
+		const char *Text;
+		const char *Needle;
+	};
+	const SBadPost bad[] =
+	{
+		{ "post;too;few;fields\n", "needs 7 fields" },
+		{ "event;name;wp;100;1;300;600\n", "expected 'post;" },
+		{ "post;bad name;wp;100;1;300;600\n", "invalid post name" },
+		{ "post;name;-;100;1;300;600\n", "invalid waypoint name" },
+		{ "post;name;wp;0;1;300;600\n", "cell must be" },
+		{ "post;name;wp;100;0;300;600\n", "spot must be" },
+		{ "post;name;wp;100;1;x;600\n", "reliefLeadTicks must be" },
+		{ "post;name;wp;100;1;300;-4\n", "maxWaitTicks must be" }
+	};
+	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
+	{
+		KAI_SCHEDULE::SKaiPostTable posts;
+		std::string error;
+		EXPECT_FALSE(parsePostTable(bad[i].Text, "posts.txt", posts, error)) << i;
+		EXPECT_NE(error.find("posts.txt:line 1:"), std::string::npos) << error;
+		EXPECT_NE(error.find(bad[i].Needle), std::string::npos) << error;
+	}
+
+	// Duplicate post name is rejected with the line of the first one.
+	KAI_SCHEDULE::SKaiPostTable dup;
+	std::string error;
+	EXPECT_FALSE(parsePostTable("# first\npost;dup;wp;100;1;300;600\npost;dup;wp2;100;2;300;600\n", "dup.txt", dup, error));
+	EXPECT_NE(error.find("dup.txt:line 3:"), std::string::npos) << error;
+	EXPECT_NE(error.find("duplicate post 'dup'"), std::string::npos) << error;
+	EXPECT_NE(error.find("first on line 2"), std::string::npos) << error;
+}
+
+TEST(KaiPostTable, CoverageAcceptsTwoGuardShift)
+{
+	KAI_SCHEDULE::SKaiPostTable posts;
+	std::string error;
+	ASSERT_TRUE(parsePostTable("post;dyron_gate;wp_gate;100;1;300;600\n", "posts.txt", posts, error)) << error;
+
+	SKaiSchedule dayGuard;
+	ASSERT_TRUE(parseTable("06:00;18:00;work;wp_gate;matis\n", "day_guard.sched", dayGuard, error)) << error;
+	SKaiSchedule nightGuard;
+	ASSERT_TRUE(parseTable("00:00;06:00;work;wp_gate;matis\n18:00;24:00;work;wp_gate;matis\n", "night_guard.sched", nightGuard, error)) << error;
+
+	std::vector<KAI_ROLES::SKaiPostGuard> guards;
+	guards.push_back(KAI_ROLES::SKaiPostGuard("dyron_gate", &dayGuard));
+	guards.push_back(KAI_ROLES::SKaiPostGuard("dyron_gate", &nightGuard));
+	std::vector<std::string> warnings;
+	EXPECT_TRUE(KAI_ROLES::validatePostCoverage(posts, guards, error, &warnings)) << error;
+	EXPECT_TRUE(warnings.empty());
+}
+
+TEST(KaiPostTable, CoverageReportsOverlapAndUncoveredMinutes)
+{
+	KAI_SCHEDULE::SKaiPostTable posts;
+	std::string error;
+	ASSERT_TRUE(parsePostTable("post;dyron_gate;wp_gate;100;1;300;600\n", "posts.txt", posts, error)) << error;
+
+	SKaiSchedule guardA;
+	ASSERT_TRUE(parseTable("06:00;18:00;work;wp_gate;matis\n", "guard_a.sched", guardA, error)) << error;
+	SKaiSchedule guardB;
+	ASSERT_TRUE(parseTable("12:00;24:00;work;wp_gate;matis\n", "guard_b.sched", guardB, error)) << error;
+
+	std::vector<KAI_ROLES::SKaiPostGuard> overlapping;
+	overlapping.push_back(KAI_ROLES::SKaiPostGuard("dyron_gate", &guardA));
+	overlapping.push_back(KAI_ROLES::SKaiPostGuard("dyron_gate", &guardB));
+	std::vector<std::string> warnings;
+	EXPECT_FALSE(KAI_ROLES::validatePostCoverage(posts, overlapping, error, &warnings));
+	EXPECT_NE(error.find("post 'dyron_gate'"), std::string::npos) << error;
+	EXPECT_NE(error.find("double cover 12:00-18:00"), std::string::npos) << error;
+
+	// One guard leaves the rest of the day uncovered, listed as minute ranges.
+	std::vector<KAI_ROLES::SKaiPostGuard> single;
+	single.push_back(KAI_ROLES::SKaiPostGuard("dyron_gate", &guardA));
+	warnings.clear();
+	EXPECT_TRUE(KAI_ROLES::validatePostCoverage(posts, single, error, &warnings)) << error;
+	ASSERT_EQ(warnings.size(), (size_t)1);
+	EXPECT_NE(warnings[0].find("post 'dyron_gate'"), std::string::npos) << warnings[0];
+	EXPECT_NE(warnings[0].find("uncovered 00:00-06:00, 18:00-24:00"), std::string::npos) << warnings[0];
+
+	// No guard at all lists the full day.
+	std::vector<KAI_ROLES::SKaiPostGuard> none;
+	warnings.clear();
+	EXPECT_TRUE(KAI_ROLES::validatePostCoverage(posts, none, error, &warnings)) << error;
+	ASSERT_EQ(warnings.size(), (size_t)1);
+	EXPECT_NE(warnings[0].find("uncovered 00:00-24:00"), std::string::npos) << warnings[0];
+
+	// A schedule that names an unknown post is rejected.
+	std::vector<KAI_ROLES::SKaiPostGuard> unknown;
+	unknown.push_back(KAI_ROLES::SKaiPostGuard("ghost_gate", &guardA));
+	EXPECT_FALSE(KAI_ROLES::validatePostCoverage(posts, unknown, error, &warnings));
+	EXPECT_NE(error.find("unknown post 'ghost_gate'"), std::string::npos) << error;
+}
+
+// ----------------------------------------------------------------------
 // NPC-69: scheduling districts, backstage behaviour and slot occupancy.
 // ----------------------------------------------------------------------
 
