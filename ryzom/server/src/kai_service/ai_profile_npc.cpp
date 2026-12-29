@@ -2777,6 +2777,11 @@ void CGrpProfileWander::updateProfile(uint ticksSinceLastUpdate)
 			continue;
 		}
 		
+		// A seated NPC keeps its seat: do not start a wander step while sitting,
+		// resting or eating (the routine sit/eat/sleep slots use these modes).
+		if (sbot->getMode() == MBEHAV::SIT || sbot->getMode() == MBEHAV::REST || sbot->getMode() == MBEHAV::EAT)
+			continue;
+
 		if	(profile->getAIProfileType()==_BotStandProfileType)
 		{
 			const CBotProfileWanderBase*const wbs = static_cast<CBotProfileStandAtPos *>(sbot->getAIProfile());
@@ -3115,6 +3120,11 @@ void CGrpProfileWanderNoPrim::updateProfile(uint ticksSinceLastUpdate)
 			continue;
 		}
 		
+		// A seated NPC keeps its seat: do not start a wander step while sitting,
+		// resting or eating (the routine sit/eat/sleep slots use these modes).
+		if (sbot->getMode() == MBEHAV::SIT || sbot->getMode() == MBEHAV::REST || sbot->getMode() == MBEHAV::EAT)
+			continue;
+
 		if	(profile->getAIProfileType()==_BotStandProfileType)
 		{
 			const CBotProfileWanderBase*const wbs = static_cast<CBotProfileStandAtPos *>(sbot->getAIProfile());
