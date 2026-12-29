@@ -1101,6 +1101,7 @@ void CKaiScriptRuntime::clear()
 	_SceneInstances.clear();
 	_SceneDefs.clear();
 	_ScenesLoaded = false;
+	_InstanceBindings.clear();
 	_Bindings.clear();
 	_Waypoints.clear();
 	_WaypointOrder.clear();
@@ -1434,17 +1435,20 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	updateChains(instance, nowRyzomTick);
 	updateGossip(instance, nowRyzomTick);
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
-	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+	map<uint32, vector<SBinding*> >::const_iterator indexIt = _InstanceBindings.find(instance.getInstanceNumber());
+	if (indexIt == _InstanceBindings.end())
+		return;
+	const vector<SBinding*> &bindings = indexIt->second;
+	for (size_t i = 0; i < bindings.size(); ++i)
 	{
-		if (it->second.InstanceNumber != instance.getInstanceNumber())
-			continue;
-		if (it->second.Watching)
+		SBinding &binding = *bindings[i];
+		if (binding.Watching)
 			continue; // the routine is suspended while the NPC watches
-		if (it->second.SceneId != 0)
+		if (binding.SceneId != 0)
 			continue; // the routine is suspended while the NPC is in a scene
-		if (danger != NULL && danger->inDanger(it->second.GroupAlias))
+		if (danger != NULL && danger->inDanger(binding.GroupAlias))
 			continue; // the routine is suspended while the civilian flees or cowers
-		applyBreakWindow(it->second, instance, nowRyzomTick);
+		applyBreakWindow(binding, instance, nowRyzomTick);
 	}
 }
 
@@ -1760,6 +1764,39 @@ CKaiScriptRuntime::SBinding *CKaiScriptRuntime::findBinding(uint32 instanceNumbe
 	return &it->second;
 }
 
+void CKaiScriptRuntime::indexBinding(const SKey &key, SBinding *binding)
+{
+	if (binding == NULL)
+		return;
+	vector<SBinding*> &bindings = _InstanceBindings[key.InstanceNumber];
+	for (size_t i = 0; i < bindings.size(); ++i)
+	{
+		if (bindings[i]->GroupAlias == key.GroupAlias)
+			return;
+	}
+	size_t pos = 0;
+	while (pos < bindings.size() && bindings[pos]->GroupAlias < key.GroupAlias)
+		++pos;
+	bindings.insert(bindings.begin() + pos, binding);
+}
+
+void CKaiScriptRuntime::unindexBinding(uint32 instanceNumber, uint32 alias)
+{
+	map<uint32, vector<SBinding*> >::iterator it = _InstanceBindings.find(instanceNumber);
+	if (it == _InstanceBindings.end())
+		return;
+	vector<SBinding*> &bindings = it->second;
+	for (size_t i = 0; i < bindings.size(); ++i)
+	{
+		if (bindings[i]->GroupAlias != alias)
+			continue;
+		bindings.erase(bindings.begin() + i);
+		break;
+	}
+	if (bindings.empty())
+		_InstanceBindings.erase(it);
+}
+
 void CKaiScriptRuntime::updateAttractions(CAIInstance &instance, uint64 nowRyzomTick)
 {
 	if (KaiBudgetWiring > 0)
@@ -1857,11 +1894,13 @@ void CKaiScriptRuntime::collectAttractionCandidates(CAIInstance &instance, vecto
 {
 	const uint32 instanceNumber = instance.getInstanceNumber();
 	KAI_ATTRACTION::CKaiAttractionManager &attractions = instance.kaiAttractions();
-	for (map<SKey, SBinding>::const_iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+	map<uint32, vector<SBinding*> >::const_iterator indexIt = _InstanceBindings.find(instanceNumber);
+	if (indexIt == _InstanceBindings.end())
+		return;
+	const vector<SBinding*> &bindings = indexIt->second;
+	for (size_t i = 0; i < bindings.size(); ++i)
 	{
-		const SBinding &binding = it->second;
-		if (binding.InstanceNumber != instanceNumber)
-			continue;
+		const SBinding &binding = *bindings[i];
 		if (binding.Watching || binding.SceneId != 0)
 			continue;
 		if (!binding.Controller.hasSlot() || binding.Controller.isInterrupted())
@@ -2643,12 +2682,14 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		instance.kaiScheduleRunner().unregisterNpc(alias);
 		vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
 		instance.kaiAttractions().removeNpc(alias, currentRyzomTick(), dropped);
+		unindexBinding(instanceNumber, alias);
 		_Bindings.erase(key);
 	}
 
 	SBinding &binding = _Bindings[key];
 	binding.InstanceNumber = instanceNumber;
 	binding.GroupAlias = alias;
+	indexBinding(key, &binding);
 	binding.GroupName = npcGroup->getName();
 	binding.FilePath = path;
 	binding.Group = compiled.Group;

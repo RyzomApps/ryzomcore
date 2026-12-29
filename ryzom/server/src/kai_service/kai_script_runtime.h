@@ -414,6 +414,9 @@ namespace KAI_RUNTIME
 		};
 
 		std::map<SKey, SBinding> _Bindings;
+		// NPC-113: per-instance binding index next to the map, in alias order
+		// (the map walk order); pointers stay valid because std::map nodes do.
+		std::map<uint32, std::vector<SBinding*> > _InstanceBindings;
 		std::map<std::string, SWaypoint> _Waypoints;
 		std::vector<std::string> _WaypointOrder; // file order, 1-based numeric id
 		std::map<SInteractionKey, uint32> _InteractionSpeechTicks;
@@ -552,6 +555,9 @@ namespace KAI_RUNTIME
 		void moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres);
 		void refreshBreakPlan(SBinding &binding, uint32 ryzomDay);
 		void applyBreakWindow(SBinding &binding, CAIInstance &instance, uint64 nowTick);
+
+		void indexBinding(const SKey &key, SBinding *binding);
+		void unindexBinding(uint32 instanceNumber, uint32 alias);
 
 		// NPC-77 viewer attraction points.
 		SBinding *findBinding(uint32 instanceNumber, uint32 alias);
