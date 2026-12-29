@@ -87,7 +87,7 @@ CAIS &CAIS::instance()
 
 
 CAIS::CAIS()
-	_FaunaBotCounter(TotalMaxFauna),
+	: _FaunaBotCounter(TotalMaxFauna),
 	_NpcBotCounter(TotalMaxNpc)
 {
 //	_initialised=false;

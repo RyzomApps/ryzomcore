@@ -51,7 +51,6 @@ public:
 	
 	virtual void processEvent(CCombatInterface::CEvent const& event) NL_OVERRIDE;
 	
-	CAIEntityPhysical& getPhysical() NL_OVERRIDE { return *this; }
 	
 	/// @name Chat parameter management 
 	//@{

@@ -88,7 +88,6 @@ public:
 	float walkSpeed() const;
 	float runSpeed() const;
 	
-	CAIEntityPhysical& getPhysical() NL_OVERRIDE { return *this; }
 	
 	virtual RYZOMID::TTypeId getRyzomType() const NL_OVERRIDE { return RYZOMID::player; }
 	

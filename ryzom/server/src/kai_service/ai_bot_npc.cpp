@@ -134,7 +134,7 @@ void CSpawnBotNpc::processEvent(CCombatInterface::CEvent const& event)
 		CGroupNpc& persGrp = spawnGrp().getPersistent();
 		if (persGrp.haveHpTriggers())
 		{
-			float newHpPercentage = getPhysical().hpPercentage();
+			float newHpPercentage = hpPercentage();
 			if (_OldHpPercentage>=0.f && newHpPercentage!=_OldHpPercentage)
 			{
 				persGrp.hpTriggerCb(_OldHpPercentage, newHpPercentage);
@@ -145,7 +145,7 @@ void CSpawnBotNpc::processEvent(CCombatInterface::CEvent const& event)
 		}
 		else
 		{
-			_OldHpPercentage = getPhysical().hpPercentage();
+			_OldHpPercentage = hpPercentage();
 		}
 	}
 	
