@@ -558,6 +558,13 @@ namespace KAI_SCHEDULE
 		/// future hotzone wiring); 0 for a foreground district.
 		size_t districtOccupancy(uint32 districtId, size_t slotIndex) const { return _Backstage.occupancy(districtId, slotIndex); }
 		size_t districtTotalOccupancy(uint32 districtId) const { return _Backstage.totalOccupancy(districtId); }
+		/// Scheduling district a registered NPC belongs to (NPC-93 read-only
+		/// helper for the KAI natives); 0 when unregistered or district-less.
+		uint32 districtOf(uint32 alias) const
+		{
+			std::map<uint32, SKaiRegistration>::const_iterator it = _Registrations.find(alias);
+			return it == _Registrations.end() ? 0u : it->second.DistrictId;
+		}
 
 		/// Route estimate for offscreen `off=walk` rows (NPC-99); NULL
 		/// means no estimate and counts walk rows at the boundary.

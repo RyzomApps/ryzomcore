@@ -45,6 +45,7 @@ extern TNativeFuncContainer nfGetStaticNativeFunctions();
 extern TNativeFuncContainer nfGetStateInstanceNativeFunctions();
 extern TNativeFuncContainer nfGetGroupNativeFunctions();
 extern TNativeFuncContainer nfGetNpcGroupNativeFunctions();
+extern TNativeFuncContainer nfGetKaiNativeFunctions();
 
 //////////////////////////////////////////////////////////////////////////////
 //	Register List
@@ -66,6 +67,10 @@ void AICOMP::CCompiler::registerNativeFunc()
 		addNativeFunc(itFunction->first, itFunction->second);
 	
 	functions = nfGetNpcGroupNativeFunctions();
+	FOREACHC(itFunction, TNativeFuncContainer, functions)
+		addNativeFunc(itFunction->first, itFunction->second);
+	
+	functions = nfGetKaiNativeFunctions();
 	FOREACHC(itFunction, TNativeFuncContainer, functions)
 		addNativeFunc(itFunction->first, itFunction->second);
 	

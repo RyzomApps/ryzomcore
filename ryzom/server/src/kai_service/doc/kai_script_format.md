@@ -672,16 +672,17 @@ player_left_trigger_zone
 `user_event_9` is fired by the KAI schedule runner at slot boundaries
 (section 5.4). Handler names are case sensitive.
 
-### 6.5 Native functions (228 signatures, 182 names)
+### 6.5 Native functions (225 signatures, 179 names)
 
-Registered by `REGISTER_NATIVE_FUNC` in four files:
+Registered by `REGISTER_NATIVE_FUNC` in five files (line of the function):
 
 | file | registrations | function |
 |---|---|---|
-| `nf_static.cpp:1339` | 50 | `nfGetStaticNativeFunctions()` |
-| `nf_state_instance.cpp:803` | 22 | `nfGetStateInstanceNativeFunctions()` |
-| `nf_grp.cpp:4795` | 101 | `nfGetGroupNativeFunctions()` |
-| `nf_grp_npc.cpp:2788` | 55 | `nfGetNpcGroupNativeFunctions()` |
+| `nf_static.cpp:1320` | 50 | `nfGetStaticNativeFunctions()` |
+| `nf_state_instance.cpp:749` | 21 | `nfGetStateInstanceNativeFunctions()` |
+| `nf_grp.cpp:4679` | 98 | `nfGetGroupNativeFunctions()` |
+| `nf_grp_npc.cpp:2544` | 48 | `nfGetNpcGroupNativeFunctions()` |
+| `nf_kai.cpp:238` | 8 | `nfGetKaiNativeFunctions()` |
 
 Signature names are `name_in_out`: `in` and `out` are one character per
 value (`f` = num/float, `s` = str, `c` = ctx); either part may be empty.
@@ -692,6 +693,20 @@ takes `str, str, str, num` and returns a context. The table is consulted by
 34 names have more than one signature (e.g. `emote` with `s`, `ss`, `css`;
 `facing` with `f`, `cscs`; `dataGetVar` with `s->s`, `s->f`;
 `getEventParam` with `f->f`, `f->s`); section 5.9 resolves the overload.
+
+KAI's own table (`nf_kai.cpp`, NPC-93) reads the routine layer of the bound
+group; a group without KAI binding gets empty values:
+
+| native | result | meaning |
+|---|---|---|
+| `kaiActivity` | str | activity of the current routine slot (`work`, `eat`, `chat`, `wander`, `look`, `sleep`); empty in a gap, while interrupted and on a `off=stay` fallback |
+| `kaiSlotRemaining` | num | ticks to the end of the slot, schedule ticks (30 per Ryzom minute, section 5.4); 0 outside a slot |
+| `kaiIsInGap` | num | 1 when the NPC is neither in a slot nor interrupted |
+| `kaiIsInterrupted` | num | 1 while combat or dialogue holds the NPC (section 5.5) |
+| `kaiDayType` | str | `workday` / `festival` (festival weekday of the Ryzom week, section 5.3) |
+| `kaiSeason` | num | 1 spring, 2 summer, 3 autumn, 4 winter (KAI 90-day seasons counted from the Ryzom day number, same basis as `kaiDayType`) |
+| `kaiRole` | str | routine role of the group (`npc`, `merchant`, `guard`, `giver`, `trainer`) |
+| `kaiIsBackstage` | num | 1 while the NPC's scheduling district is backstage (NPC-69; 0 while no hotzone district is wired) |
 
 ### 6.6 Legacy `.ai` parser tokens (reference only)
 
@@ -1017,12 +1032,14 @@ The name lists in section 6 are extracted from the code tables:
 grep -o 'addEvent("[a-z0-9_]*"' ryzom/server/src/kai_service/event_reaction_container.h | sed 's/addEvent("//;s/"//'
 # action verbs (44)
 grep -o 'BUILD( *"[a-z0-9_]*"' ryzom/server/src/kai_service/generic_logic_action.cpp | sed 's/.*"\([a-z0-9_]*\)"/\1/'
-# native signatures (228)
-grep -h -o 'REGISTER_NATIVE_FUNC(functions, [A-Za-z0-9_]*' ryzom/server/src/kai_service/nf_static.cpp ryzom/server/src/kai_service/nf_state_instance.cpp ryzom/server/src/kai_service/nf_grp.cpp ryzom/server/src/kai_service/nf_grp_npc.cpp | sed 's/.*functions, //'
+# native signatures (225)
+grep -h -E '^[[:space:]]*REGISTER_NATIVE_FUNC\(functions, [A-Za-z0-9_]+\)' ryzom/server/src/kai_service/nf_static.cpp ryzom/server/src/kai_service/nf_state_instance.cpp ryzom/server/src/kai_service/nf_grp.cpp ryzom/server/src/kai_service/nf_grp_npc.cpp ryzom/server/src/kai_service/nf_kai.cpp | sed 's/.*functions, //;s/).*//'
 ```
 
-Counts at the time of NPC-70: 36 events, 44 action names, 228 native
-signatures under 182 names.
+Native counts measured at NPC-93: 225 signatures under 179 names, 34 names
+with more than one signature (the commented-out registrations of
+`nf_grp_npc.cpp` are not counted, so the pattern is anchored at the line
+start).
 
 ## 10. Open points for the next packages
 

@@ -279,6 +279,16 @@ namespace KAI_RUNTIME
 		/// together and repeated clicks stay quiet.
 		bool consumeInteractionSpeech(CStateInstance *stateInstance);
 
+		/// Routine controller of a bound group, for the read-only KAI
+		/// natives (nf_kai.cpp, NPC-93); NULL when the group has no binding.
+		const KAI_SCHEDULE::CKaiRoutineController *routineController(uint32 instanceNumber, uint32 groupAlias) const
+		{
+			std::map<SKey, SBinding>::const_iterator it = _Bindings.find(SKey(instanceNumber, groupAlias));
+			if (it == _Bindings.end())
+				return NULL;
+			return &it->second.Controller;
+		}
+
 	private:
 		struct SKey
 		{

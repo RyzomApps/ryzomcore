@@ -42,11 +42,11 @@ namespace
 	// Native signature table
 	// ----------------------------------------------------------------------
 	// Copy of the REGISTER_NATIVE_FUNC lines of nf_static.cpp,
-	// nf_state_instance.cpp, nf_grp.cpp and nf_grp_npc.cpp (228 signatures,
-	// 182 names, doc section 6.5). Regenerate with the command in doc
-	// section 9 when a native is added or removed.
+	// nf_state_instance.cpp, nf_grp.cpp, nf_grp_npc.cpp and nf_kai.cpp
+	// (225 signatures, 179 names, doc section 6.5). Regenerate with the
+	// command in doc section 9 when a native is added or removed.
 	// Generated from the REGISTER_NATIVE_FUNC lines in nf_static.cpp,
-	// nf_state_instance.cpp, nf_grp.cpp and nf_grp_npc.cpp.
+	// nf_state_instance.cpp, nf_grp.cpp, nf_grp_npc.cpp and nf_kai.cpp.
 	static const char *const KaiNativeSignatureNames[] = {
 		"abs_f_f",
 		"acos_f_f",
@@ -152,6 +152,14 @@ namespace
 		"isBotAlived_f_f",
 		"isGroupAlived__f",
 		"isPlayerAlived_s_f",
+		"kaiActivity__s",
+		"kaiDayType__s",
+		"kaiIsBackstage__f",
+		"kaiIsInGap__f",
+		"kaiIsInterrupted__f",
+		"kaiRole__s",
+		"kaiSeason__f",
+		"kaiSlotRemaining__f",
 		"loadFile_s_",
 		"maxHitRange_f_",
 		"max_ff_f",
