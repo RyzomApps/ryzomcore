@@ -411,6 +411,18 @@ namespace KAI_SCHEDULE
 	/// (CGroupNpc::setEvent, 0..9; 9 is kept free for KAI schedule slots).
 	const uint8 KAI_USER_EVENT_SLOT = 9;
 
+	/// Roll streams reserved for the day decisions (the per-slot optional
+	/// row rolls count up from 1 and never reach these).
+	const uint16 KAI_HASH_STREAM_ANTI_REPEAT = 0xFFFF;
+	const uint16 KAI_HASH_STREAM_JITTER = 0xFFFE;
+	/// Shared guard relief jitter stream (NPC-120): hash key is the post id
+	/// instead of the NPC alias, so both guards of one post share a shift.
+	const uint16 KAI_HASH_STREAM_RELIEF = 0xFFFB;
+	/// Script randomness stream (NPC-94): the `kaiChance`, `kaiRandom` and
+	/// `kaiRoll` natives of nf_kai.cpp roll on it with the script salt as slot
+	/// index, so a script decision never collides with a table decision.
+	const uint16 KAI_HASH_STREAM_SCRIPT = 0xFFF9;
+
 	/// Day minute of a slot boundary with 1440 rolled to 0 (next midnight).
 	inline uint16 normalizeDayMinute(uint16 minute)
 	{
@@ -777,18 +789,6 @@ namespace KAI_SCHEDULE
 	// boundaries of the NPC so the switch fires at the NPC's own boundary
 	// minute, not at the raw table boundary. Both features are off by
 	// default (percent 0, jitter 0).
-
-	/// Roll streams reserved for the day decisions (the per-slot optional
-	/// row rolls count up from 1 and never reach these).
-	const uint16 KAI_HASH_STREAM_ANTI_REPEAT = 0xFFFF;
-	const uint16 KAI_HASH_STREAM_JITTER = 0xFFFE;
-	/// Shared guard relief jitter stream (NPC-120): hash key is the post id
-	/// instead of the NPC alias, so both guards of one post share a shift.
-	const uint16 KAI_HASH_STREAM_RELIEF = 0xFFFB;
-	/// Script randomness stream (NPC-94): the `kaiChance`, `kaiRandom` and
-	/// `kaiRoll` natives of nf_kai.cpp roll on it with the script salt as slot
-	/// index, so a script decision never collides with a table decision.
-	const uint16 KAI_HASH_STREAM_SCRIPT = 0xFFF9;
 
 	/// Upper bound for the slot jitter (12 h); setSlotJitter clamps to it.
 	const uint16 KAI_MAX_SLOT_JITTER = 720;
