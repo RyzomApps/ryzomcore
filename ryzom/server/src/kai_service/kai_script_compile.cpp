@@ -96,6 +96,18 @@ namespace
 		return out;
 	}
 
+	// Value of one script template option as the text the schedule table
+	// template line carries (NPC-108). Strings are quoted with the escapes
+	// the table parser understands.
+	string formatTemplateValue(const SExpr &value)
+	{
+		if (value.Kind == EExprKind::String)
+			return "\"" + escapeText(value.Text) + "\"";
+		if (value.Kind == EExprKind::Boolean)
+			return value.Number != 0.0 ? "true" : "false";
+		return formatFloat((float)value.Number);
+	}
+
 	string clockText(uint16 minute)
 	{
 		const uint32 hours = (uint32)minute / 60;
@@ -127,6 +139,12 @@ namespace
 		{
 			_Group = &group;
 			group = SKaiCompiledGroup();
+			_ParamValues.clear();
+			if (_File.HasNpc)
+			{
+				for (size_t i = 0; i < _File.Npc.Params.size(); ++i)
+					_ParamValues[_File.Npc.Params[i].Name] = _File.Npc.Params[i].Value;
+			}
 			compileNpc();
 			if (_Failed)
 				return false;
@@ -162,6 +180,9 @@ namespace
 		const SFunction *_Function;
 		bool _Failed;
 		vector<size_t> _Code;
+		// Script parameters (NPC-108): effective literal value per param name,
+		// defaults from the npc block then template overrides of the routine.
+		map<string, SExpr> _ParamValues;
 		vector<vector<size_t> > _BreakJumps;
 		vector<size_t> _ReturnJumps;
 		vector<map<string, vector<SExpr> > > _ListScopes;
@@ -232,6 +253,20 @@ namespace
 			if (!_File.HasRoutine)
 				return;
 			string table;
+			// Script position of every emitted table line (1-based line n is
+			// tablePositions[n - 1]): the template line first, then the rows.
+			vector<SPosition> tablePositions;
+			if (_File.Routine.HasTemplate)
+			{
+				string line = "template";
+				for (size_t i = 0; i < _File.Routine.TemplateOptions.size(); ++i)
+				{
+					const STemplateOption &option = _File.Routine.TemplateOptions[i];
+					line += " ; " + option.Name + "=" + formatTemplateValue(option.Value);
+				}
+				table += line + "\n";
+				tablePositions.push_back(_File.Routine.TemplatePos);
+			}
 			map<pair<uint16, uint16>, uint32> slotCounts;
 			for (size_t i = 0; i < _File.Routine.Rows.size(); ++i)
 			{
@@ -257,6 +292,7 @@ namespace
 				if (!row.UnlessFlag.empty())
 					line += ";unless=" + row.UnlessFlag;
 				table += line + "\n";
+				tablePositions.push_back(row.Pos);
 			}
 
 			KAI_SCHEDULE::SKaiSchedule schedule;
@@ -265,7 +301,7 @@ namespace
 			{
 				// The schedule loader formats errors as "line <n>: <message>"
 				// for a nameless source. Map the table line back to the script
-				// routine row that produced it.
+				// line that produced it (template line or routine row).
 				uint32 tableLine = 0;
 				string message = errorText;
 				if (errorText.compare(0, 5, "line ") == 0)
@@ -281,13 +317,71 @@ namespace
 						message = errorText.substr(colon + 2);
 				}
 				SPosition pos = _File.Routine.Pos;
-				if (tableLine >= 1 && tableLine <= _File.Routine.Rows.size())
-					pos = _File.Routine.Rows[tableLine - 1].Pos;
+				if (tableLine >= 1 && tableLine <= tablePositions.size())
+					pos = tablePositions[tableLine - 1];
 				error(pos, message);
 				return;
 			}
+			applyTemplateOptions(schedule);
+			if (_Failed)
+				return;
 			_Group->HasRoutine = true;
 			_Group->Schedule = schedule;
+		}
+
+		// Script parameters (NPC-108): check the template options of the
+		// routine against the `param` lines of the npc block and replace the
+		// effective literal of every overridden parameter. Diagnostics name
+		// the table line and point at the script template line.
+		void applyTemplateOptions(const KAI_SCHEDULE::SKaiSchedule &schedule)
+		{
+			for (size_t i = 0; i < schedule.TemplateOptions.size(); ++i)
+			{
+				const KAI_SCHEDULE::SKaiTemplateOption &option = schedule.TemplateOptions[i];
+				const SNpcParam *param = NULL;
+				if (_File.HasNpc)
+				{
+					for (size_t p = 0; p < _File.Npc.Params.size(); ++p)
+					{
+						if (_File.Npc.Params[p].Name == option.Name)
+						{
+							param = &_File.Npc.Params[p];
+							break;
+						}
+					}
+				}
+				SPosition pos = _File.Routine.HasTemplate ? _File.Routine.TemplatePos : _File.Routine.Pos;
+				const STemplateOption *scriptOption = NULL;
+				for (size_t o = 0; o < _File.Routine.TemplateOptions.size(); ++o)
+				{
+					if (_File.Routine.TemplateOptions[o].Name == option.Name)
+					{
+						scriptOption = &_File.Routine.TemplateOptions[o];
+						pos = scriptOption->NamePos;
+						break;
+					}
+				}
+				const string lineText = "table line " + to_string(option.TableLine) + ": ";
+				if (param == NULL)
+				{
+					error(pos, lineText + "unknown script parameter '" + option.Name + "'");
+					continue;
+				}
+				if (scriptOption == NULL)
+				{
+					error(pos, lineText + "unknown template option '" + option.Name + "'");
+					continue;
+				}
+				if (param->Value.Type != scriptOption->Value.Type)
+				{
+					error(pos, lineText + "template value for script parameter '" + option.Name
+						+ "' has the wrong type (expected "
+						+ (param->Value.Type == EValueType::Str ? "string" : "number") + ", got "
+						+ (scriptOption->Value.Type == EValueType::Str ? "string" : "number") + ")");
+					continue;
+				}
+				_ParamValues[option.Name] = scriptOption->Value;
+			}
 		}
 
 		void validateNpcRole()
@@ -567,6 +661,12 @@ namespace
 				if (const SConstDecl *constant = findConst(expr.Text))
 				{
 					compileExpr(constant->Value);
+					return;
+				}
+				map<string, SExpr>::const_iterator parameter = _ParamValues.find(expr.Text);
+				if (parameter != _ParamValues.end())
+				{
+					compileExpr(parameter->second);
 					return;
 				}
 				if (expr.Text == "this")

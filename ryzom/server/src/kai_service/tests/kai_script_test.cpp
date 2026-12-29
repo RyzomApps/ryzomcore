@@ -614,6 +614,27 @@ on player_target_npc
     wait HOLD
   else:
     emote "smile"
+)KAI" },
+		{ "7.10 parameters", R"KAI(# shrine_param.kai
+# One script for many tuned NPCs: parameters with defaults, overridden on
+# the routine template line.
+npc shrine_param
+  role   giver
+  post   wp_shrine
+  sheet  yubo_keeper
+  param  GREETING = "The shrine is closed."
+  param  HOLD = 5s
+  param  LOW_HP = 25
+
+routine
+  template GREETING="Welcome to the shrine." LOW_HP=40
+  06:00-22:00 work wp_shrine matis
+
+on player_target_npc
+  eid = getCurrentPlayerEid()
+  if getPlayerStat(eid, "Hp") < LOW_HP:
+    say GREETING
+    wait HOLD
 )KAI" }
 	};
 }
@@ -627,6 +648,68 @@ TEST(KaiScript, ParsesSpecExamples)
 		EXPECT_TRUE(result.ok()) << firstDiagnosticText(result);
 		EXPECT_TRUE(result.File.HasNpc);
 	}
+}
+
+TEST(KaiScript, ParsesParametersAndTemplate)
+{
+	const char *source = R"KAI(npc tuned
+  role   giver
+  post   wp_post
+  sheet  s
+  param  SPEED = 3
+  param  HOLD = 10m
+  param  GREETING = "hello"
+  param  STRICT = true
+
+routine
+  template SPEED=7 GREETING="bye" STRICT=false
+  06:00-12:00 work wp_post matis
+)KAI";
+	const SParseResult result = parseScript(source, "params.kai");
+	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
+	const SNpcSection &npc = result.File.Npc;
+	ASSERT_EQ(4u, npc.Params.size());
+	EXPECT_EQ("SPEED", npc.Params[0].Name);
+	EXPECT_EQ(EExprKind::Number, npc.Params[0].Value.Kind);
+	EXPECT_DOUBLE_EQ(3.0, npc.Params[0].Value.Number);
+	EXPECT_EQ("HOLD", npc.Params[1].Name);
+	EXPECT_EQ(EExprKind::Duration, npc.Params[1].Value.Kind);
+	EXPECT_DOUBLE_EQ(6000.0, npc.Params[1].Value.Number);
+	EXPECT_EQ("GREETING", npc.Params[2].Name);
+	EXPECT_EQ(EExprKind::String, npc.Params[2].Value.Kind);
+	EXPECT_EQ("hello", npc.Params[2].Value.Text);
+	EXPECT_EQ("STRICT", npc.Params[3].Name);
+	EXPECT_EQ(EExprKind::Boolean, npc.Params[3].Value.Kind);
+	EXPECT_TRUE(result.File.HasRoutine);
+	ASSERT_TRUE(result.File.Routine.HasTemplate);
+	EXPECT_EQ(11u, result.File.Routine.TemplatePos.Line);
+	ASSERT_EQ(3u, result.File.Routine.TemplateOptions.size());
+	EXPECT_EQ("SPEED", result.File.Routine.TemplateOptions[0].Name);
+	EXPECT_DOUBLE_EQ(7.0, result.File.Routine.TemplateOptions[0].Value.Number);
+	EXPECT_EQ("GREETING", result.File.Routine.TemplateOptions[1].Name);
+	EXPECT_EQ("bye", result.File.Routine.TemplateOptions[1].Value.Text);
+	EXPECT_EQ("STRICT", result.File.Routine.TemplateOptions[2].Name);
+	EXPECT_EQ(EExprKind::Boolean, result.File.Routine.TemplateOptions[2].Value.Kind);
+	EXPECT_DOUBLE_EQ(0.0, result.File.Routine.TemplateOptions[2].Value.Number);
+
+	// Parameter and template line syntax errors.
+	expectErrorOnLine("npc a\n  param SPEED\n", 2, "expected '=' after param name 'SPEED'");
+	expectErrorOnLine("npc a\n  param = 1\n", 2, "expected param name after 'param'");
+	expectErrorOnLine("npc a\n  param SPEED = SPEED\n", 2,
+		"param value must be a number, duration, string or boolean literal");
+	expectErrorOnLine("npc a\n  param SPEED = 1\n  param SPEED = 2\n", 3, "duplicate param name 'SPEED'");
+	expectErrorOnLine("npc a\nroutine\n  template SPEED\n  06:00-12:00 work wp_a matis\n", 3,
+		"expected '=' after template option 'SPEED'");
+	expectErrorOnLine("npc a\nroutine\n  template SPEED=x\n  06:00-12:00 work wp_a matis\n", 3,
+		"must be a number, duration, string or boolean literal");
+	expectErrorOnLine("npc a\nroutine\n  template SPEED=1 SPEED=2\n  06:00-12:00 work wp_a matis\n", 3,
+		"duplicate template option 'SPEED'");
+	expectErrorOnLine("npc a\nroutine\n  06:00-12:00 work wp_a matis\n  template SPEED=1\n", 4,
+		"template line must come before the first routine row");
+	expectErrorOnLine("npc a\nroutine\n  template SPEED=1\n  template SPEED=2\n  06:00-12:00 work wp_a matis\n", 4,
+		"duplicate template line");
+	expectErrorOnLine("npc a\nroutine\n  template\n  06:00-12:00 work wp_a matis\n", 3,
+		"expected template option 'name=value' after 'template'");
 }
 
 TEST(KaiScript, AcceptsCrlfTabsAndMissingFinalNewline)
@@ -1044,6 +1127,59 @@ on start_of_state
 	// A const in a constant while condition is still caught as an endless loop.
 	expectSemanticError("const FOREVER = 1\nnpc a\non start_of_state\n  while FOREVER: say \"x\"\n", 4,
 		"while with a constant non-zero condition has no 'break'");
+}
+
+TEST(KaiScriptSemantic, ChecksParameters)
+{
+	const char *valid = R"KAI(npc tuned
+  sheet s
+  param LIMIT = 25
+  param GREETING = "hello"
+  param WAIT = 10m
+  param STRICT = true
+
+on start_of_state
+  if LIMIT > 1: say GREETING
+  say GREETING + "!"
+  set_timer_t0 WAIT
+  if STRICT: say "strict"
+)KAI";
+	const SParseResult ok = parseAnalyzed(valid, "params.kai");
+	ASSERT_TRUE(ok.ok()) << firstDiagnosticText(ok);
+	EXPECT_EQ(EValueType::Num, variableType(ok.File, "LIMIT"));
+	EXPECT_EQ(EValueType::Str, variableType(ok.File, "GREETING"));
+	EXPECT_EQ(EValueType::Num, variableType(ok.File, "WAIT"));
+	EXPECT_EQ(EValueType::Num, variableType(ok.File, "STRICT"));
+
+	// A parameter cannot be assigned; the read-before-assignment error stays
+	// for a misspelled name.
+	expectSemanticError("npc a\n  param LIMIT = 25\non start_of_state\n  LIMIT = 3\n", 4,
+		"cannot assign to param 'LIMIT'");
+	expectSemanticError("npc a\n  param LIMIT = 25\non start_of_state\n  LIMIT += 1\n", 4,
+		"cannot assign to param 'LIMIT'");
+	expectSemanticError("npc a\n  param LIMIT = 25\non start_of_state\n  for LIMIT in [1, 2]: say \"x\"\n", 4,
+		"cannot assign to param 'LIMIT'");
+	// Name conflicts with constants, natives, predeclared names, functions,
+	// function parameters, locals and list bindings.
+	expectSemanticError("const LIMIT = 25\nnpc a\n  param LIMIT = 1\n", 3,
+		"param name 'LIMIT' conflicts with const 'LIMIT'");
+	expectSemanticError("npc a\n  param info = 1\n", 2,
+		"param name 'info' conflicts with native 'info'");
+	expectSemanticError("npc a\n  param this = 1\n", 2,
+		"param name 'this' conflicts with predeclared identifier 'this'");
+	expectSemanticError("npc a\n  param LIMIT = 25\nfn LIMIT()\n  return 1\non start_of_state\n  x = LIMIT()\n", 3,
+		"function 'LIMIT' conflicts with param 'LIMIT'");
+	expectSemanticError("npc a\n  param LIMIT = 25\nfn f(LIMIT)\n  return LIMIT\non start_of_state\n  x = f(1)\n", 3,
+		"parameter 'LIMIT' conflicts with param 'LIMIT'");
+	expectSemanticError("npc a\n  param LIMIT = 25\non start_of_state\n  local LIMIT = 1\n  say \"x\"\n", 4,
+		"local name 'LIMIT' conflicts with param 'LIMIT'");
+	expectSemanticError("npc a\n  param LIMIT = 25\non start_of_state\n  LIMIT = [1, 2]\n  say \"x\"\n", 4,
+		"list name 'LIMIT' conflicts with param 'LIMIT'");
+	expectSemanticError("npc a\n  param LIMIT = 25\non start_of_state\n  say LIMITT\n", 4,
+		"variable 'LIMITT' is read before its first assignment");
+	// The declared type is enforced like any other value.
+	expectSemanticError("npc a\n  param NAME = \"x\"\non start_of_state\n  wait NAME\n", 4,
+		"wait expects num, got str");
 }
 
 TEST(KaiScriptSemantic, ChecksLocals)
@@ -1547,6 +1683,135 @@ on start_of_state
 	// The dump covers the bytecode: equality with the literal version proves
 	// each const read lowered to the literal and no const variable was created.
 	EXPECT_EQ(dumpCompiledGroup(literalResult.Group), dumpCompiledGroup(constResult.Group));
+}
+
+TEST(KaiScriptCompile, ParametersLowerToLiteralsAndTemplateOverrides)
+{
+	const char *withParams = R"KAI(npc tuned
+  sheet s
+  param LIMIT = 25
+  param GREETING = "hello"
+
+on start_of_state
+  if LIMIT > 1: say GREETING
+  set_timer_t0 LIMIT
+)KAI";
+	const char *withLiterals = R"KAI(npc tuned
+  sheet s
+
+on start_of_state
+  if 25 > 1: say "hello"
+  set_timer_t0 25
+)KAI";
+	const SKaiCompileResult defaultResult = compileScript(withParams, "params.kai");
+	ASSERT_TRUE(defaultResult.ok()) << compileDiagnosticText(defaultResult);
+	const SKaiCompileResult literalResult = compileScript(withLiterals, "params.kai");
+	ASSERT_TRUE(literalResult.ok()) << compileDiagnosticText(literalResult);
+	EXPECT_EQ(dumpCompiledGroup(literalResult.Group), dumpCompiledGroup(defaultResult.Group));
+	EXPECT_EQ(0u, defaultResult.Group.Schedule.TemplateLine);
+	EXPECT_TRUE(defaultResult.Group.Schedule.TemplateOptions.empty());
+
+	const char *withOverride = R"KAI(npc tuned
+  sheet s
+  param LIMIT = 25
+  param GREETING = "hello"
+
+routine
+  template LIMIT=7 GREETING="bye;now"
+  06:00-12:00 work wp_post matis
+
+on start_of_state
+  if LIMIT > 1: say GREETING
+  set_timer_t0 LIMIT
+)KAI";
+	const char *literalOverride = R"KAI(npc tuned
+  sheet s
+
+routine
+  06:00-12:00 work wp_post matis
+
+on start_of_state
+  if 7 > 1: say "bye;now"
+  set_timer_t0 7
+)KAI";
+	const SKaiCompileResult overrideResult = compileScript(withOverride, "override.kai");
+	ASSERT_TRUE(overrideResult.ok()) << compileDiagnosticText(overrideResult);
+	const SKaiCompileResult literalOverrideResult = compileScript(literalOverride, "override.kai");
+	ASSERT_TRUE(literalOverrideResult.ok()) << compileDiagnosticText(literalOverrideResult);
+	EXPECT_EQ(dumpCompiledGroup(literalOverrideResult.Group), dumpCompiledGroup(overrideResult.Group));
+	EXPECT_EQ(1u, overrideResult.Group.Schedule.TemplateLine);
+	ASSERT_EQ(2u, overrideResult.Group.Schedule.TemplateOptions.size());
+	EXPECT_EQ("LIMIT", overrideResult.Group.Schedule.TemplateOptions[0].Name);
+	EXPECT_EQ("7", overrideResult.Group.Schedule.TemplateOptions[0].Value);
+	EXPECT_EQ("GREETING", overrideResult.Group.Schedule.TemplateOptions[1].Name);
+	EXPECT_EQ("bye;now", overrideResult.Group.Schedule.TemplateOptions[1].Value);
+
+	// A wrong value type fails naming the table line, at the script line.
+	{
+		const char *source = R"KAI(npc tuned
+  sheet s
+  param SPEED = 5
+
+routine
+  template SPEED="fast"
+  06:00-12:00 work wp_post matis
+
+on start_of_state
+  set_timer_t0 SPEED
+)KAI";
+		const SKaiCompileResult bad = compileScript(source, "badtype.kai");
+		ASSERT_FALSE(bad.ok());
+		ASSERT_EQ(1u, bad.Diagnostics.size()) << compileDiagnosticText(bad);
+		EXPECT_EQ(6u, bad.Diagnostics[0].Line);
+		EXPECT_NE(string::npos, bad.Diagnostics[0].Message.find("table line 1")) << bad.Diagnostics[0].Message;
+		EXPECT_NE(string::npos, bad.Diagnostics[0].Message.find("wrong type")) << bad.Diagnostics[0].Message;
+	}
+	// An unknown parameter name fails the same way.
+	{
+		const char *source = R"KAI(npc tuned
+  sheet s
+  param SPEED = 5
+
+routine
+  template SPEED=7 UNKNOWN=1
+  06:00-12:00 work wp_post matis
+
+on start_of_state
+  set_timer_t0 SPEED
+)KAI";
+		const SKaiCompileResult bad = compileScript(source, "badname.kai");
+		ASSERT_FALSE(bad.ok());
+		ASSERT_EQ(1u, bad.Diagnostics.size()) << compileDiagnosticText(bad);
+		EXPECT_EQ(6u, bad.Diagnostics[0].Line);
+		EXPECT_NE(string::npos, bad.Diagnostics[0].Message.find("table line 1")) << bad.Diagnostics[0].Message;
+		EXPECT_NE(string::npos, bad.Diagnostics[0].Message.find("unknown script parameter 'UNKNOWN'"))
+			<< bad.Diagnostics[0].Message;
+	}
+}
+
+TEST(KaiSchedule, ParsesTemplateHeaderLine)
+{
+	SKaiSchedule schedule;
+	string error;
+	ASSERT_TRUE(parseTable("template ; speed=3 ; greeting=\"a;b#c\\n\"\n"
+		"06:00;12:00;work;wp_a;matis\n", "t.sched", schedule, error)) << error;
+	EXPECT_EQ(1u, schedule.TemplateLine);
+	ASSERT_EQ(2u, schedule.TemplateOptions.size());
+	EXPECT_EQ("speed", schedule.TemplateOptions[0].Name);
+	EXPECT_EQ("3", schedule.TemplateOptions[0].Value);
+	EXPECT_EQ("greeting", schedule.TemplateOptions[1].Name);
+	EXPECT_EQ("a;b#c\n", schedule.TemplateOptions[1].Value);
+
+	EXPECT_FALSE(parseTable("template ; a=1 ; a=2\n06:00;12:00;work;wp_a;matis\n", "t.sched", schedule, error));
+	EXPECT_NE(string::npos, error.find("duplicate template option 'a'")) << error;
+	EXPECT_FALSE(parseTable("template ; a=1\ntemplate ; b=2\n06:00;12:00;work;wp_a;matis\n", "t.sched", schedule, error));
+	EXPECT_NE(string::npos, error.find("duplicate template line")) << error;
+	EXPECT_FALSE(parseTable("06:00;12:00;work;wp_a;matis\ntemplate ; a=1\n", "t.sched", schedule, error));
+	EXPECT_NE(string::npos, error.find("template line must come before the first row")) << error;
+	EXPECT_FALSE(parseTable("template ; a\n06:00;12:00;work;wp_a;matis\n", "t.sched", schedule, error));
+	EXPECT_NE(string::npos, error.find("must be 'name=value'")) << error;
+	EXPECT_FALSE(parseTable("template\n06:00;12:00;work;wp_a;matis\n", "t.sched", schedule, error));
+	EXPECT_NE(string::npos, error.find("at least one name=value option")) << error;
 }
 
 TEST(KaiScriptCompile, LocalsUsePrivateStorage)

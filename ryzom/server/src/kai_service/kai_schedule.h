@@ -79,6 +79,19 @@
  *     response (NPC-86), energy the wander pause and chatter interval
  *     (NPC-53/88), sociability the scene and gathering starts (NPC-68/85).
  *
+ *   - an optional `template` header line before the rows (NPC-108) overrides
+ *     script parameters of the same file, one `name=value` per ';' field:
+ *
+ *         template ; speed=3 ; greeting="hello"
+ *
+ *     a value is raw text up to the next ';' or comment, or a double-quoted
+ *     string with the escapes `\"`, `\\`, `\n`, `\r`, `\t`. One template
+ *     line per table, at most one option per name; a duplicate line,
+ *     duplicate option, malformed option or a template line after the first
+ *     row is a load error. The schedule layer stores the raw options; the
+ *     script compiler checks the names and types against the `param` lines of
+ *     the npc block (kai_script_compile.cpp).
+ *
  *   - fields are trimmed of spaces and tabs around their value
  *
  * Example
@@ -205,6 +218,17 @@ namespace KAI_SCHEDULE
 		uint8 Weight;      // 1..255
 	};
 
+	/// One `name=value` option of the `template` header line (NPC-108).
+	/// Value holds the parsed text (unescaped for a quoted string).
+	struct SKaiTemplateOption
+	{
+		std::string Name;
+		std::string Value;
+		uint32 TableLine; // 1-based line of the template header in the table
+
+		SKaiTemplateOption() : TableLine(0) {}
+	};
+
 	/// A loaded and validated day table. The Slots/SlotRows flat view is
 	/// compiled once per table (NPC-47): unique (From, To) pairs in
 	/// first-appearance order, the rows of each slot grouped in one integer
@@ -226,10 +250,16 @@ namespace KAI_SCHEDULE
 		uint8 Energy;
 		uint8 Sociability;
 
+		// Template parameter overrides from the optional header line
+		// (NPC-108), in line order; TemplateLine is 0 when there is none.
+		std::vector<SKaiTemplateOption> TemplateOptions;
+		uint32 TemplateLine;
+
 		SKaiSchedule()
 			: Confidence(KAI_TRAIT_DEFAULT)
 			, Energy(KAI_TRAIT_DEFAULT)
 			, Sociability(KAI_TRAIT_DEFAULT)
+			, TemplateLine(0)
 		{
 		}
 

@@ -52,7 +52,7 @@ namespace
 		return isIdentifierStart(c) || isDigitChar(c);
 	}
 
-	/// The 31 reserved words of spec section 6.1.
+	/// The 32 reserved words of spec section 6.1.
 	ETokenKind keywordKind(const string &text)
 	{
 		if (text == "npc") return ETokenKind::KwNpc;
@@ -86,6 +86,7 @@ namespace
 		if (text == "cancel_wait") return ETokenKind::KwCancelWait;
 		if (text == "go") return ETokenKind::KwGo;
 		if (text == "const") return ETokenKind::KwConst;
+		if (text == "param") return ETokenKind::KwParam;
 		return ETokenKind::Identifier;
 	}
 
@@ -868,7 +869,10 @@ namespace
 				}
 				try
 				{
-					parseNpcProperty(npc);
+					if (peek().Kind == ETokenKind::KwParam)
+						parseNpcParam(npc);
+					else
+						parseNpcProperty(npc);
 				}
 				catch (const SParseError &)
 				{
@@ -912,10 +916,68 @@ namespace
 			}
 			else
 			{
-				fail(name, "expected npc property 'role', 'post' or 'sheet'");
+				fail(name, "expected npc property 'role', 'post' or 'sheet', or a 'param' line");
 			}
 			expectEndOfLine();
 			npc.Properties.push_back(prop);
+		}
+
+		// One `param name = <literal>` line of the npc block (NPC-108).
+		void parseNpcParam(SNpcSection &npc)
+		{
+			SNpcParam param;
+			param.Pos = posOf(peek());
+			advance(); // param
+			const SToken &name = peek();
+			if (name.Kind != ETokenKind::Identifier)
+				fail(name, "expected param name after 'param'");
+			param.Name = name.Text;
+			param.NamePos = posOf(name);
+			advance();
+			if (peek().Kind != ETokenKind::Assign)
+				fail(peek(), "expected '=' after param name '" + param.Name + "'");
+			advance();
+			const SToken &value = peek();
+			SExpr expr;
+			if (value.Kind == ETokenKind::Number)
+			{
+				expr.Kind = EExprKind::Number;
+				expr.Number = value.Number;
+				expr.Type = EValueType::Num;
+			}
+			else if (value.Kind == ETokenKind::Duration)
+			{
+				expr.Kind = EExprKind::Duration;
+				expr.Number = value.Number;
+				expr.Type = EValueType::Num;
+			}
+			else if (value.Kind == ETokenKind::String)
+			{
+				expr.Kind = EExprKind::String;
+				expr.Text = value.Text;
+				expr.Type = EValueType::Str;
+			}
+			else if (value.Kind == ETokenKind::KwTrue || value.Kind == ETokenKind::KwFalse)
+			{
+				expr.Kind = EExprKind::Boolean;
+				expr.Number = value.Kind == ETokenKind::KwTrue ? 1 : 0;
+				expr.Type = EValueType::Num;
+			}
+			else
+			{
+				fail(value, "param value must be a number, duration, string or boolean literal");
+			}
+			expr.Pos = posOf(value);
+			param.ValuePos = posOf(value);
+			advance();
+			expectEndOfLine();
+			for (size_t i = 0; i < npc.Params.size(); ++i)
+			{
+				if (npc.Params[i].Name == param.Name)
+					fail(name, "duplicate param name '" + param.Name + "'");
+			}
+			param.Value = std::move(expr);
+			npc.Params.push_back(std::move(param));
 		}
 
 		void parseRoutine(SScriptFile &file)
@@ -948,15 +1010,95 @@ namespace
 				}
 				try
 				{
-					SRoutineRow row;
-					parseRoutineRow(row);
-					file.Routine.Rows.push_back(row);
+					if (peek().Kind == ETokenKind::Identifier && peek().Text == "template")
+					{
+						parseRoutineTemplate(file.Routine);
+					}
+					else
+					{
+						SRoutineRow row;
+						parseRoutineRow(row);
+						file.Routine.Rows.push_back(row);
+					}
 				}
 				catch (const SParseError &)
 				{
 					recover(blockIndent);
 				}
 			}
+		}
+
+		// `template name=value ...` line of the routine block (NPC-108). The
+		// script compiler passes it to the table loader and checks the names
+		// and types against the `param` lines of the npc block.
+		void parseRoutineTemplate(SRoutineSection &routine)
+		{
+			const SPosition templatePos = posOf(peek());
+			if (!routine.Rows.empty())
+				fail(peek(), "template line must come before the first routine row");
+			if (routine.HasTemplate)
+				fail(peek(), "duplicate template line");
+			advance(); // template
+			routine.HasTemplate = true;
+			routine.TemplatePos = templatePos;
+			if (atLineEnd())
+				fail(peek(), "expected template option 'name=value' after 'template'");
+			while (!atLineEnd())
+			{
+				const SToken &name = peek();
+				if (name.Kind != ETokenKind::Identifier)
+					fail(name, "expected template option name");
+				STemplateOption option;
+				option.Name = name.Text;
+				option.Pos = posOf(name);
+				option.NamePos = posOf(name);
+				advance();
+				if (peek().Kind != ETokenKind::Assign)
+					fail(peek(), "expected '=' after template option '" + option.Name + "'");
+				advance();
+				const SToken &value = peek();
+				SExpr expr;
+				if (value.Kind == ETokenKind::Number)
+				{
+					expr.Kind = EExprKind::Number;
+					expr.Number = value.Number;
+					expr.Type = EValueType::Num;
+				}
+				else if (value.Kind == ETokenKind::Duration)
+				{
+					expr.Kind = EExprKind::Duration;
+					expr.Number = value.Number;
+					expr.Type = EValueType::Num;
+				}
+				else if (value.Kind == ETokenKind::String)
+				{
+					expr.Kind = EExprKind::String;
+					expr.Text = value.Text;
+					expr.Type = EValueType::Str;
+				}
+				else if (value.Kind == ETokenKind::KwTrue || value.Kind == ETokenKind::KwFalse)
+				{
+					expr.Kind = EExprKind::Boolean;
+					expr.Number = value.Kind == ETokenKind::KwTrue ? 1 : 0;
+					expr.Type = EValueType::Num;
+				}
+				else
+				{
+					fail(value, "template option '" + option.Name
+						+ "' must be a number, duration, string or boolean literal");
+				}
+				expr.Pos = posOf(value);
+				option.ValuePos = posOf(value);
+				option.Value = std::move(expr);
+				advance();
+				for (size_t i = 0; i < routine.TemplateOptions.size(); ++i)
+				{
+					if (routine.TemplateOptions[i].Name == option.Name)
+						fail(name, "duplicate template option '" + option.Name + "'");
+				}
+				routine.TemplateOptions.push_back(std::move(option));
+			}
+			expectEndOfLine();
 		}
 
 		string parseGateFlagName()

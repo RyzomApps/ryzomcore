@@ -463,6 +463,7 @@ namespace
 		bool run()
 		{
 			collectConsts();
+			collectParams();
 			collectFunctions();
 			checkNpc();
 			checkRoutine();
@@ -498,6 +499,7 @@ namespace
 		size_t _LocalCount;
 		map<string, EValueType> _Variables;
 		map<string, EValueType> _Consts;
+		map<string, EValueType> _ParamTypes;
 		map<string, double> _ConstNumbers;
 		vector<SFnInfo> _Functions;
 		map<string, size_t> _FunctionIndex;
@@ -548,6 +550,29 @@ namespace
 			}
 		}
 
+		// Script parameters (NPC-108): `param name = <literal>` in the npc
+		// block. They are read like group variables of a fixed type and
+		// cannot be assigned; the parser guarantees unique names and literal
+		// values.
+		void collectParams()
+		{
+			if (!_File.HasNpc)
+				return;
+			const SNativeTable &table = nativeTable();
+			for (size_t i = 0; i < _File.Npc.Params.size(); ++i)
+			{
+				const SNpcParam &param = _File.Npc.Params[i];
+				if (isPredeclaredName(param.Name))
+					error(param.NamePos, "param name '" + param.Name + "' conflicts with predeclared identifier '" + param.Name + "'");
+				else if (table.ByName.find(param.Name) != table.ByName.end())
+					error(param.NamePos, "param name '" + param.Name + "' conflicts with native '" + param.Name + "'");
+				else if (_Consts.find(param.Name) != _Consts.end())
+					error(param.NamePos, "param name '" + param.Name + "' conflicts with const '" + param.Name + "'");
+				_ParamTypes[param.Name] = param.Value.Type;
+				_Variables[param.Name] = param.Value.Type;
+			}
+		}
+
 		void collectFunctions()
 		{
 			for (size_t i = 0; i < _File.Functions.size(); ++i)
@@ -578,6 +603,8 @@ namespace
 					error(fn.Fn->NamePos, "function '" + fn.Name + "' conflicts with predeclared identifier '" + fn.Name + "'");
 				if (_Consts.find(fn.Name) != _Consts.end())
 					error(fn.Fn->NamePos, "function '" + fn.Name + "' conflicts with const '" + fn.Name + "'");
+				if (_ParamTypes.find(fn.Name) != _ParamTypes.end())
+					error(fn.Fn->NamePos, "function '" + fn.Name + "' conflicts with param '" + fn.Name + "'");
 
 				set<string> seenParams;
 				for (size_t p = 0; p < fn.Fn->Params.size(); ++p)
@@ -590,6 +617,8 @@ namespace
 						error(param.Pos, "parameter '" + param.Name + "' conflicts with predeclared identifier '" + param.Name + "'");
 					if (_Consts.find(param.Name) != _Consts.end())
 						error(param.Pos, "parameter '" + param.Name + "' conflicts with const '" + param.Name + "'");
+					if (_ParamTypes.find(param.Name) != _ParamTypes.end())
+						error(param.Pos, "parameter '" + param.Name + "' conflicts with param '" + param.Name + "'");
 				}
 			}
 
@@ -1399,6 +1428,11 @@ namespace
 				error(pos, "cannot assign to const '" + name + "'");
 				return string();
 			}
+			if (_ParamTypes.find(name) != _ParamTypes.end())
+			{
+				error(pos, "cannot assign to param '" + name + "'");
+				return string();
+			}
 			if (findList(ctx, name))
 			{
 				error(pos, "variable '" + name + "' conflicts with list '" + name + "'");
@@ -1470,6 +1504,11 @@ namespace
 				error(pos, "list name '" + name + "' conflicts with const '" + name + "'");
 				conflict = true;
 			}
+			else if (_ParamTypes.find(name) != _ParamTypes.end())
+			{
+				error(pos, "list name '" + name + "' conflicts with param '" + name + "'");
+				conflict = true;
+			}
 			else if (nativeTable().ByName.find(name) != nativeTable().ByName.end())
 			{
 				error(pos, "list name '" + name + "' conflicts with native '" + name + "'");
@@ -1526,6 +1565,11 @@ namespace
 			else if (_Consts.find(name) != _Consts.end())
 			{
 				error(pos, "local name '" + name + "' conflicts with const '" + name + "'");
+				conflict = true;
+			}
+			else if (_ParamTypes.find(name) != _ParamTypes.end())
+			{
+				error(pos, "local name '" + name + "' conflicts with param '" + name + "'");
 				conflict = true;
 			}
 			else if (nativeTable().ByName.find(name) != nativeTable().ByName.end())
@@ -1594,6 +1638,8 @@ namespace
 				error(pos, "cannot assign to '" + name + "'");
 			else if (_Consts.find(name) != _Consts.end())
 				error(pos, "cannot assign to const '" + name + "'");
+			else if (_ParamTypes.find(name) != _ParamTypes.end())
+				error(pos, "cannot assign to param '" + name + "'");
 			else if (findList(ctx, name))
 				error(pos, "variable '" + name + "' conflicts with list '" + name + "'");
 			else
@@ -1758,6 +1804,8 @@ namespace
 					error(pos, "cannot assign to '" + name + "'");
 				else if (_Consts.find(name) != _Consts.end())
 					error(pos, "cannot assign to const '" + name + "'");
+				else if (_ParamTypes.find(name) != _ParamTypes.end())
+					error(pos, "cannot assign to param '" + name + "'");
 				else if (findList(ctx, name))
 					error(pos, "variable '" + name + "' conflicts with list '" + name + "'");
 				else

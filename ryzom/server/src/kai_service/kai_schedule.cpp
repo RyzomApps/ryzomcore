@@ -165,6 +165,171 @@ bool traitFieldFromName(const string &name, uint8 &slot)
 	return true;
 }
 
+// NPC-108: option names of a `template` header line follow the script
+// identifier rule (no keywords here; the script compiler checks the name).
+static bool validTemplateOptionName(const string &name)
+{
+	if (name.empty())
+		return false;
+	for (size_t i = 0; i < name.size(); ++i)
+	{
+		const char c = name[i];
+		const bool first = i == 0;
+		const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+			|| (!first && c >= '0' && c <= '9');
+		if (!ok)
+			return false;
+	}
+	return true;
+}
+
+// Value of one template option: raw trimmed text, or a double-quoted string
+// with the escapes the script compiler emits (escapeText).
+static bool parseTemplateOptionValue(const string &text, string &value)
+{
+	if (text.empty())
+		return false;
+	if (text[0] != '"')
+	{
+		value = text;
+		return true;
+	}
+	string result;
+	size_t i = 1;
+	bool closed = false;
+	while (i < text.size())
+	{
+		const char c = text[i++];
+		if (c == '"')
+		{
+			closed = true;
+			break;
+		}
+		if (c == '\\')
+		{
+			if (i >= text.size())
+				return false;
+			const char esc = text[i++];
+			if (esc == '\\') result += '\\';
+			else if (esc == '"') result += '"';
+			else if (esc == 'n') result += '\n';
+			else if (esc == 'r') result += '\r';
+			else if (esc == 't') result += '\t';
+			else return false;
+		}
+		else
+			result += c;
+	}
+	if (!closed || i != text.size())
+		return false;
+	value = result;
+	return true;
+}
+
+// `template ; name=value ; ...` header line (NPC-108). Fields are split on
+// ';' outside quotes; '#' outside quotes starts a comment.
+static bool parseTemplateLine(const string &line, const string &sourceName, uint32 lineNo,
+	bool seenRow, SKaiSchedule &out, string &error)
+{
+	if (out.TemplateLine != 0)
+	{
+		error = formatError(sourceName, lineNo, "duplicate template line");
+		return false;
+	}
+	if (seenRow)
+	{
+		error = formatError(sourceName, lineNo, "template line must come before the first row");
+		return false;
+	}
+	vector<string> fields;
+	string current;
+	bool inQuotes = false;
+	bool escaped = false;
+	for (size_t i = 0; i < line.size(); ++i)
+	{
+		const char c = line[i];
+		if (inQuotes)
+		{
+			current += c;
+			if (escaped)
+				escaped = false;
+			else if (c == '\\')
+				escaped = true;
+			else if (c == '"')
+				inQuotes = false;
+			continue;
+		}
+		if (c == '"')
+		{
+			inQuotes = true;
+			current += c;
+		}
+		else if (c == '#')
+			break;
+		else if (c == ';')
+		{
+			fields.push_back(trimField(current));
+			current.clear();
+		}
+		else
+			current += c;
+	}
+	if (inQuotes)
+	{
+		error = formatError(sourceName, lineNo, "unterminated string in template line");
+		return false;
+	}
+	fields.push_back(trimField(current));
+	if (fields.size() < 2)
+	{
+		error = formatError(sourceName, lineNo, "template line needs at least one name=value option");
+		return false;
+	}
+	out.TemplateLine = lineNo;
+	for (size_t i = 1; i < fields.size(); ++i)
+	{
+		const string &field = fields[i];
+		if (field.empty())
+		{
+			error = formatError(sourceName, lineNo, "empty template option");
+			return false;
+		}
+		const size_t equal = field.find('=');
+		if (equal == string::npos)
+		{
+			error = formatError(sourceName, lineNo, "template option '" + field + "' must be 'name=value'");
+			return false;
+		}
+		const string name = trimField(field.substr(0, equal));
+		if (!validTemplateOptionName(name))
+		{
+			error = formatError(sourceName, lineNo, "invalid template option name '" + name + "'");
+			return false;
+		}
+		const string rawValue = trimField(field.substr(equal + 1));
+		string value;
+		if (!parseTemplateOptionValue(rawValue, value))
+		{
+			error = formatError(sourceName, lineNo, "invalid template value for '" + name + "'");
+			return false;
+		}
+		for (size_t j = 0; j < out.TemplateOptions.size(); ++j)
+		{
+			if (out.TemplateOptions[j].Name == name)
+			{
+				error = formatError(sourceName, lineNo, "duplicate template option '" + name + "'");
+				return false;
+			}
+		}
+		SKaiTemplateOption option;
+		option.Name = name;
+		option.Value = value;
+		option.TableLine = lineNo;
+		out.TemplateOptions.push_back(option);
+	}
+	return true;
+}
+
 static bool internName(vector<string> &names, const string &name, uint16 &id)
 {
 	for (size_t i = 1; i < names.size(); ++i)
@@ -403,6 +568,7 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 	vector<uint32> rowLines;
 	uint32 gatedOutRows = 0;
 	uint8 traitSeen = 0; // bit per trait header line written (NPC-100)
+	bool seenRow = false;
 
 	size_t pos = 0;
 	uint32 lineNo = 0;
@@ -417,6 +583,17 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 			pos = end + 1;
 		else
 			pos = size + 1;
+
+		// Template parameter header line (NPC-108): parsed with quote-aware
+		// field splitting before the generic comment and field handling.
+		const string trimmed = trimField(line);
+		if (trimmed.compare(0, 8, "template") == 0
+			&& (trimmed.size() == 8 || trimmed[8] == ' ' || trimmed[8] == '\t' || trimmed[8] == ';'))
+		{
+			if (!parseTemplateLine(trimmed, sourceName, lineNo, seenRow, out, error))
+				return false;
+			continue;
+		}
 
 		const size_t hash = line.find('#');
 		if (hash != string::npos)
@@ -473,6 +650,7 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 				out.Sociability = (uint8)parsed;
 			continue;
 		}
+		seenRow = true;
 
 		if (fields.size() < 5)
 		{

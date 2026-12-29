@@ -100,7 +100,7 @@ namespace KAI_SCRIPT
 		KwReturn, KwIf, KwElse, KwWhile, KwFor, KwLocal, KwIn, KwBreak,
 		KwAnd, KwOr, KwNot, KwTrue, KwFalse,
 		KwSay, KwEmote, KwSitDown, KwStandUp, KwSpawn, KwDespawn,
-		KwWait, KwCancelWait, KwGo, KwConst,
+		KwWait, KwCancelWait, KwGo, KwConst, KwParam,
 		// Reserved word patterns: trigger_event_0..8, set_timer_t0..3.
 		TriggerEvent, SetTimer
 	};
@@ -231,12 +231,27 @@ namespace KAI_SCRIPT
 		SNpcProperty() : Pos(), ValuePos() {}
 	};
 
+	/// One script parameter of the npc block (NPC-108): `param name = <literal>`.
+	/// The value is the literal itself (number, duration, string or boolean)
+	/// and may be overridden by the `template` line of the routine table.
+	struct SNpcParam
+	{
+		std::string Name;
+		SExpr Value;
+		SPosition Pos;
+		SPosition NamePos;
+		SPosition ValuePos;
+
+		SNpcParam() : Pos(), NamePos(), ValuePos() {}
+	};
+
 	struct SNpcSection
 	{
 		std::string Alias;
 		SPosition Pos;
 		SPosition AliasPos;
 		std::vector<SNpcProperty> Properties;
+		std::vector<SNpcParam> Params;
 
 		SNpcSection() : Pos(), AliasPos() {}
 	};
@@ -272,12 +287,29 @@ namespace KAI_SCRIPT
 			HasVariant(false), Variant(0), HasP(false), P(1) {}
 	};
 
+	/// One `name=value` option of the `template` line of the routine block
+	/// (NPC-108). The value is a literal; `template` is contextual, so the
+	/// line stays script syntax and is lowered to a table template line.
+	struct STemplateOption
+	{
+		std::string Name;
+		SExpr Value;
+		SPosition Pos;
+		SPosition NamePos;
+		SPosition ValuePos;
+
+		STemplateOption() : Pos(), NamePos(), ValuePos() {}
+	};
+
 	struct SRoutineSection
 	{
 		SPosition Pos;
+		bool HasTemplate;
+		SPosition TemplatePos;
+		std::vector<STemplateOption> TemplateOptions;
 		std::vector<SRoutineRow> Rows;
 
-		SRoutineSection() : Pos() {}
+		SRoutineSection() : Pos(), HasTemplate(false), TemplatePos() {}
 	};
 
 	struct SHandler

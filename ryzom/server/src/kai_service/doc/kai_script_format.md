@@ -33,8 +33,9 @@ Not in v1:
   without a behaviour still come from the state machine's own events
   (`start_of_state`, `end_of_state`, `state_timeout`, ...) and from the KAI
   routine layer (`user_event_9`, section 5.5);
-- declarations other than file-level `const` (section 5.7), user types,
-  closures, string interpolation, `print`/`log`
+- declarations other than file-level `const` (section 5.7) and `param`
+  lines in the `npc` block (section 5.2), user types, closures, string
+  interpolation, `print`/`log`
   (use the `info`, `warning`, `debug` natives), old sigils (`$`, `@`),
   `&&`/`||` (write `and`/`or`), `++`/`--` (write `+= 1`);
 - runtime lists: a list literal is a compile-time constant (section 5.8);
@@ -73,7 +74,7 @@ Not in v1:
 - Keywords (reserved words): see section 6.1.
 - Contextual words, special only in their grammar slot and usable as
   identifiers elsewhere: activity names, role names, day types, routine
-  option keys and `immediately` (section 6.2).
+  option keys, `template` and `immediately` (section 6.2).
 - Predeclared identifiers: `this`, `parent`, `caller` (section 5.7).
 
 ## 4. Grammar
@@ -95,10 +96,14 @@ npc_header      = "npc" IDENT NEWLINE npc_block ;
 npc_block       = INDENT npc_property NEWLINE { npc_property NEWLINE } ;
 npc_property    = "role" role_name
                 | "post" IDENT
-                | "sheet" IDENT ;
+                | "sheet" IDENT
+                | "param" IDENT "=" const_value ;
 
 routine_section = "routine" NEWLINE routine_block ;
-routine_block   = INDENT slot_row NEWLINE { slot_row NEWLINE } ;
+routine_block   = INDENT [ template_line NEWLINE ] slot_row NEWLINE
+                  { slot_row NEWLINE } ;
+template_line   = "template" template_option { template_option } ;
+template_option = IDENT "=" const_value ;
 slot_row        = CLOCK "-" CLOCK ACTIVITY waypoint [ zone ]
                   { slot_option } ;
 waypoint        = IDENT | "-" ;
@@ -182,6 +187,9 @@ const_item      = [ "-" ] ( NUMBER | DURATION )
   `INT` (`variant`, `weight`, `postfix` index).
 - A `const_decl` is a file-level line at column 0; it is not a section
   (section 5.1) and may appear before `npc` or between any sections.
+- A `param` line is one `npc` block line; a `template_line` is the optional
+  first line of the `routine` block (sections 5.2 and 5.3). Both take the
+  same literal values as `const_value`.
 - A `comparison` does not chain: `a < b < c` is a syntax error, parenthesise.
 - `and`, `or`, `not` return and take `num` values (1 true, 0 false) and do
   not short-circuit; both operands are evaluated (VM `AND`/`OR`/`NOT`,
@@ -213,7 +221,7 @@ may appear before `npc` or between any sections. A const line is not a
 section: the first section must still be `npc`, and a file without a `npc`
 header is a load error.
 
-### 5.2 NPC properties
+### 5.2 NPC properties and parameters
 
 `npc` block lines are properties, at most one of each:
 
@@ -222,9 +230,20 @@ header is a load error.
 - `post <waypoint>`: the waypoint alias of the post. Required for `giver`
   and `trainer` (the role rules of NPC-48 apply); optional otherwise.
 - `sheet <sheet>`: creature sheet name of the group's bots.
+- `param <name> = <literal>`: a script parameter (NPC-108), one per name.
+  The literal is a number, duration, string or `true`/`false`; the type
+  (`num` or `str`) is fixed by that literal. A parameter is read like a
+  group variable of that type in every expression of every section and is
+  resolved at compile time; assigning to it (a plain or compound assignment,
+  a `for` target) is a load error (`cannot assign to param '<name>'`). A
+  parameter name must not appear twice in the `npc` block and must not
+  collide with a `const`, a `fn`, a native, a function parameter, a local, a
+  list or a predeclared identifier. A misspelled name stays the
+  read-before-assignment load error.
 
 An unknown property name, a duplicate property or an unknown role name is a
-load error.
+load error. Parameters may be overridden per script by the `template` line
+of the routine block (section 5.3).
 
 ### 5.3 Routine section
 
@@ -271,6 +290,25 @@ table format"), in script syntax:
   flag source (the persistent `kai` variable set at service start); a failed
   gate drops the row, and a gated row without a flag source is a load error.
   Flag names follow `[A-Za-z0-9_.-]`, max 64 chars, no `:`.
+- An optional `template name=value ...` line as the first line of the
+  routine block (NPC-108) overrides script parameters declared in the `npc`
+  block of the same file. Each option is `name=value` with a literal value
+  (number, duration, string or boolean); the name must be a `param` of the
+  file and the value type must match the parameter type. The options are
+  whitespace separated on one line, at most one per name. A duplicate
+  template line, a template line after the first routine row, a duplicate
+  option, an unknown parameter name and a wrong value type are load errors;
+  an unknown name or wrong type names the table line
+  (`table line <n>: ...`) and is reported at the script template line. A
+  parameter without an option keeps its default from the `npc` block.
+  The compiler passes the template line as the first line of the table text
+  to `KAI_SCHEDULE::parseTable`:
+  `template ; name=value ; ...` (strings double-quoted with the usual
+  escapes). In a standalone schedule table the same header line is optional,
+  one per table and before the first row; values are raw text up to the next
+  `;` or `#`, or a double-quoted string with `\"`, `\\`, `\n`, `\r`, `\t`.
+  The raw options are stored in `SKaiSchedule::TemplateOptions` and
+  `SKaiSchedule::TemplateLine`.
 
 ### 5.4 Handlers
 
@@ -323,9 +361,9 @@ restart) with the existing persistence natives `dataSetVar`, `dataGetVar`,
 
 - `fn name(a, b)` declares a user function at file level. `name` must be
   unique in the file, must not be a keyword, a native name, a predeclared
-  identifier or a `const` name. A parameter name must not appear twice or
-  match a `const` name. A parameter shadows a variable of the same name
-  inside the function body.
+  identifier, a `const` name or a script `param` name. A parameter name
+  must not appear twice or match a `const` or script `param` name. A
+  parameter shadows a variable of the same name inside the function body.
 - Parameters are passed by value. A parameter has no declared type: its
   type (`num`, `str`, `ctx`) is the type of the argument at every call site
   in the file. All call sites of one parameter must agree; a parameter with
@@ -363,10 +401,16 @@ A file-level constant is declared on its own line at column 0 with
 (booleans are `num` 1/0; a duration counts as `num`). Const names are unique
 in the file, visible in every expression of every section and resolved at
 compile time: each read is replaced by the literal. A const name must not
-collide with a variable, a local, a parameter, a list, a `fn`, a native or
-a predeclared identifier. Assigning to a const name (a plain or compound
-assignment, a `for` target) is a load error, and a misspelled name is the
-existing read-before-assignment load error.
+collide with a variable, a local, a parameter, a script `param`, a list, a
+`fn`, a native or a predeclared identifier. Assigning to a const name (a
+plain or compound assignment, a `for` target) is a load error, and a
+misspelled name is the existing read-before-assignment load error.
+
+A script parameter (`param` line of the `npc` block, section 5.2) is read
+in expressions like a group variable of its declared type, but has no
+runtime storage and cannot be assigned. Each read compiles to the effective
+literal: the default from the `npc` block, or the value of the `template`
+line of the routine block when the parameter is overridden there.
 
 A local variable is declared with `local name = <expr>` in a block (a
 handler, function or behaviour body, or any nested indented block). It is
@@ -379,7 +423,7 @@ parameter or a file-level variable of the same name; inside the local's
 scope reads and assignments use the local, and the parameter or group
 variable is visible again after the block ends. It must not shadow another
 local in the same or an enclosing block, a visible list, a keyword, a
-native, a `fn`, a `const` or a predeclared identifier. Locals lower to
+native, a `fn`, a `const`, a script `param` or a predeclared identifier. Locals lower to
 compiler-reserved slots (`__kai_l_<n>`); reads and assignments inside their scope use
 the slot instead of the group variable of that name, and the local is not
 saved across restarts.
@@ -401,8 +445,8 @@ context variable: the player of a `player_target_npc` event is read with
 A list literal is a compile-time constant, not a runtime value:
 
 - A list binding is the statement `name = [ ... ]` with one target name;
-  `name` must not collide with a keyword, a native, a `fn`, a variable or a
-  `const`.
+  `name` must not collide with a keyword, a native, a `fn`, a variable, a
+  `const` or a script `param`.
   The list is visible to the statements after it in the same block and in
   nested blocks.
 - Elements are literals: `NUMBER` (with optional unary `-`), `DURATION`,
@@ -611,7 +655,7 @@ Section 6.6 shows the commands that extract the lists.
 
 ### 6.1 Keywords (reserved words)
 
-31 words, from the grammar in section 4:
+32 words, from the grammar in section 4:
 
 ```
 npc      role     post     sheet
@@ -620,7 +664,7 @@ on       fn
 return   if       else     while    for      local    in       break
 and      or       not      true     false
 say      emote    sit_down stand_up spawn    despawn
-wait     cancel_wait go     const
+wait     cancel_wait go     const    param
 ```
 
 Reserved word patterns, also keywords (13 words): `trigger_event_0` ..
@@ -639,6 +683,7 @@ activities  work eat chat wander look sleep
 roles       giver trainer merchant guard npc
 day types   any workday festival
 routine keys weight variant day p off
+routine line template
 behaviour   enter leave every
 verb word   immediately
 ```
@@ -1017,6 +1062,36 @@ Shows: file-level `const` lines before `npc` (number, string, duration,
 boolean), the names used in an `if` comparison, in `say` and as a `wait`
 duration; each read is the literal at compile time.
 
+### 7.10 Parameters
+
+```kai
+# shrine_param.kai
+# One script for many tuned NPCs: parameters with defaults, overridden on
+# the routine template line.
+npc shrine_param
+  role   giver
+  post   wp_shrine
+  sheet  yubo_keeper
+  param  GREETING = "The shrine is closed."
+  param  HOLD = 5s
+  param  LOW_HP = 25
+
+routine
+  template GREETING="Welcome to the shrine." LOW_HP=40
+  06:00-22:00 work wp_shrine matis
+
+on player_target_npc
+  eid = getCurrentPlayerEid()
+  if getPlayerStat(eid, "Hp") < LOW_HP:
+    say GREETING
+    wait HOLD
+```
+
+Shows: `param` lines in the `npc` block (string, duration, number), the
+`template` line of the routine block overriding `GREETING` and `LOW_HP`,
+and `HOLD` keeping its default; each parameter read compiles to the
+effective literal.
+
 ## 8. Compile target
 
 What the v1 compiler produces from each section, in the existing structures:
@@ -1028,6 +1103,7 @@ What the v1 compiler produces from each section, in the existing structures:
 | `fn` | script callback for the name (`FUNCTION` / `CALL` opcodes) | `script_vm.cpp:883-916`, `state_instance.cpp:96-117` |
 | expression / statement | bytecode of the existing VM opcodes (`JE`, `JUMP`, `SET_VAR_VAL`, `NATIVE_CALL`, ...) | `script_vm.h:239-302`, `script_vm.cpp` |
 | `routine` | `SKaiSchedule` (same rows and validation as the NPC-40 table) | `kai_schedule.h`, `kai_schedule.cpp` (`parseTable`) |
+| `param` / `template` | no runtime storage; parameter reads lower to the effective literal, the template line is the first table line of the routine (`SKaiSchedule::TemplateOptions`, `TemplateLine`) | `kai_script_compile.cpp` (`compileRoutine`, `applyTemplateOptions`), `kai_schedule.cpp` (`parseTemplateLine`) |
 | `npc` properties | KAI template fields: role/post/sheet (NPC-48 `kai_roles.*`) | `06 Routine Design.md` |
 | `behaviour` | group variable `__kai_behaviour_current`, enter/leave callback fragments in the handler preamble, one synthesized `timer_t<slot>_triggered` handler for `every` (section 5.12) | `kai_script_compile.cpp` (`compileBehaviourFragments`, `compileGo`, `compileBehaviourTimerHandler`) |
 
@@ -1075,6 +1151,13 @@ Lowering notes for NPC-73:
   is enough.
 - `const` (NPC-107) has no runtime storage: a read of a const name compiles
   to the literal value at the point of use.
+- `param` (NPC-108) has no runtime storage either: the default from the
+  `npc` block (or the value of the routine `template` line when overridden)
+  is substituted for every read at compile time. The compiler emits the
+  template line as `template ; name=value ; ...` as the first line of the
+  routine table and checks each option name and type against the `param`
+  lines; failures name the table line and are reported at the script
+  template line.
 - No new opcode, no VM change, no native change.
 
 ## 9. Regeneration
