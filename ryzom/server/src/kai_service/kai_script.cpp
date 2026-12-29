@@ -895,8 +895,10 @@ namespace
 				string role;
 				if (value.Kind == ETokenKind::KwNpc)
 					role = "npc";
+				else if (value.Kind == ETokenKind::KwGuard)
+					role = "guard";
 				else if (value.Kind == ETokenKind::Identifier
-					&& (value.Text == "giver" || value.Text == "trainer" || value.Text == "merchant" || value.Text == "guard"))
+					&& (value.Text == "giver" || value.Text == "trainer" || value.Text == "merchant"))
 					role = value.Text;
 				else
 					fail(value, "unknown role " + describeToken(value) + ", expected giver, trainer, merchant, guard or npc");
