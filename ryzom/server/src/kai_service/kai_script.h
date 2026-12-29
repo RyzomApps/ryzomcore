@@ -18,6 +18,7 @@
 #define KAI_SCRIPT_H
 
 #include "nel/misc/types_nl.h"
+#include "nel/misc/variable.h"
 
 #include <map>
 #include <string>
@@ -52,6 +53,10 @@ namespace KAI_SCRIPT
 	const uint32 KAI_SCRIPT_TICKS_PER_SECOND = 10;
 	const uint32 KAI_SCRIPT_TICKS_PER_MINUTE = 600;
 	const uint32 KAI_SCRIPT_TICKS_PER_HOUR = 36000;
+
+	/// NPC-109: how many `saved` variables one script may declare for its NPC.
+	/// The semantic pass rejects the declaration above it (kai_script.cpp).
+	extern NLMISC::CVariable<uint32> KaiMaxSavedVars;
 
 	/// 1-based source position (column counted in characters).
 	struct SPosition
@@ -108,7 +113,7 @@ namespace KAI_SCRIPT
 		KwReturn, KwIf, KwElse, KwWhile, KwFor, KwLocal, KwIn, KwBreak,
 		KwAnd, KwOr, KwNot, KwTrue, KwFalse,
 		KwSay, KwEmote, KwSitDown, KwStandUp, KwSpawn, KwDespawn,
-		KwWait, KwCancelWait, KwGo, KwConst, KwParam, KwGuard,
+		KwWait, KwCancelWait, KwGo, KwConst, KwSaved, KwParam, KwGuard,
 		// Reserved word patterns: trigger_event_0..8, set_timer_t0..3.
 		TriggerEvent, SetTimer
 	};
@@ -394,6 +399,63 @@ namespace KAI_SCRIPT
 		SConstDecl() : Pos() {}
 	};
 
+	/// One file-level saved variable (NPC-109): `saved name = <expr>`. The name
+	/// is an ordinary group variable (the handlers read and write it like any
+	/// other variable); the runtime additionally keeps its value in the
+	/// persistent stream of the group (savedVarKey below) and reloads it when
+	/// the group is bound again. The initializer only runs when the stream
+	/// holds no value of the right type yet.
+	struct SSavedDecl
+	{
+		SPosition Pos;
+		std::string Name;
+		SExpr Value;
+
+		// Filled by analyzeScript (NPC-109): the constant seed value the
+		// runtime writes when the stream holds no value of this type yet.
+		// Only a literal (number, duration, string, boolean, signed literal)
+		// or the name of a const is accepted as initializer, so an analyzed
+		// declaration always holds a seed.
+		EValueType Type;
+		double Number;
+		std::string Text;
+
+		SSavedDecl() : Pos(), Type(EValueType::Unknown), Number(0) {}
+	};
+
+	/// One saved variable as the compiler records it for the runtime
+	/// (NPC-109): the declared name, its type (Num or Str) and the constant
+	/// seed of the declaration.
+	struct SKaiSavedVar
+	{
+		std::string Name;
+		EValueType Type;
+		double Num;
+		std::string Str;
+
+		SKaiSavedVar() : Type(EValueType::Unknown), Num(0) {}
+	};
+
+	/// NPC-109: saved variables live in the persistent variable store of
+	/// CAIScriptDataManager, in their own named set, next to the gossip digest
+	/// of NPC-67b and the world state flags of NPC-62. The store splits the
+	/// key at the first colon: "<set>:<variable>".
+	const char *const KAI_SAVED_VAR_SET = "kai_saved";
+
+	/// Key of one saved variable of one NPC in that store: the variable name is
+	/// "<instance number>:<group alias>:<script name>", so every value stays
+	/// bound to the group that declared it.
+	std::string savedVarKey(uint32 instanceNumber, uint32 groupAlias, const std::string &name);
+
+	/// Variable name of savedVarKey without the set name, for scanning the set.
+	std::string savedVarScopePrefix(uint32 instanceNumber, uint32 groupAlias);
+
+	/// Typed stream value: "n<num>" for a num variable, "s<text>" for a str
+	/// variable. Decoding fails when the stored tag does not match the declared
+	/// type, so a redeclared variable re-runs its initializer.
+	std::string encodeSavedVarValue(EValueType type, double number, const std::string &text);
+	bool decodeSavedVarValue(const std::string &stored, EValueType type, double &number, std::string &text);
+
 	/// Parsed file. Handlers, functions and behaviours keep source order.
 	/// analyzeScript fills the annotations, File.VariableTypes and
 	/// File.SourceName.
@@ -407,6 +469,7 @@ namespace KAI_SCRIPT
 		std::vector<SFunction> Functions;
 		std::vector<SBehaviour> Behaviours;
 		std::vector<SConstDecl> Consts;
+		std::vector<SSavedDecl> Saveds;
 		std::string SourceName;
 		std::map<std::string, EValueType> VariableTypes;
 

@@ -1314,6 +1314,117 @@ namespace
 	}
 }
 
+// Saved script variables (NPC-109). The live copy is the group logic variable
+// the handler bytecode reads and writes on the state instance; the persistent
+// copy lives in the variable set KAI_SCRIPT::KAI_SAVED_VAR_SET of the
+// CAIScriptDataManager, under the key KAI_SCRIPT::savedVarKey.
+
+void CKaiScriptRuntime::initSavedVars(SBinding &binding, CStateInstance *stateInstance)
+{
+	binding.SavedVarStates.clear();
+	if (binding.Group.SavedVars.empty())
+	{
+		// A script edit can drop every declaration; the store must not keep the
+		// values of the old script version.
+		dropSavedVars(binding);
+		return;
+	}
+	CAIScriptDataManager *data = CAIScriptDataManager::getInstance();
+	if (data == NULL || stateInstance == NULL)
+		return;
+	uint32 reloaded = 0;
+	for (size_t i = 0; i < binding.Group.SavedVars.size(); ++i)
+	{
+		const KAI_SCRIPT::SKaiSavedVar &decl = binding.Group.SavedVars[i];
+		const bool isText = (decl.Type == KAI_SCRIPT::EValueType::Str);
+		const string key = KAI_SCRIPT::savedVarKey(binding.InstanceNumber, binding.GroupAlias, decl.Name);
+		double number = 0;
+		string text;
+		const string stored = data->getVar_s(key);
+		if (KAI_SCRIPT::decodeSavedVarValue(stored, decl.Type, number, text))
+			++reloaded; // the group ran this script before: keep the stored value
+		else
+		{
+			number = decl.Num;
+			text = decl.Str;
+		}
+		SBinding::SSavedVarState state;
+		state.Id = CStringMapper::map(decl.Name);
+		state.Key = key;
+		state.Stored = KAI_SCRIPT::encodeSavedVarValue(decl.Type, number, text);
+		if (isText)
+			stateInstance->setStrLogicVar(state.Id, text);
+		else
+			stateInstance->setLogicVar(state.Id, (float)number);
+		if (state.Stored != stored)
+			data->setVar(key, state.Stored);
+		binding.SavedVarStates.push_back(state);
+	}
+	dropSavedVars(binding);
+	nlinfo("KAI saved vars: group '%s' (%u:%u) seeded %u saved variables, %u from the store (NPC-109)",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
+		(uint32)binding.SavedVarStates.size(), reloaded);
+}
+
+void CKaiScriptRuntime::syncSavedVars(SBinding &binding, CStateInstance *stateInstance)
+{
+	if (binding.SavedVarStates.empty() || stateInstance == NULL)
+		return;
+	CAIScriptDataManager *data = CAIScriptDataManager::getInstance();
+	if (data == NULL)
+		return;
+	for (size_t i = 0; i < binding.SavedVarStates.size(); ++i)
+	{
+		SBinding::SSavedVarState &state = binding.SavedVarStates[i];
+		const KAI_SCRIPT::SKaiSavedVar &decl = binding.Group.SavedVars[i];
+		string encoded;
+		if (decl.Type == KAI_SCRIPT::EValueType::Str)
+			encoded = KAI_SCRIPT::encodeSavedVarValue(decl.Type, 0, stateInstance->getStrLogicVar(state.Id));
+		else
+			encoded = KAI_SCRIPT::encodeSavedVarValue(decl.Type, (double)stateInstance->getLogicVar(state.Id), string());
+		if (encoded == state.Stored)
+			continue; // no handler wrote this variable since the last sync
+		state.Stored = encoded;
+		data->setVar(state.Key, encoded);
+	}
+}
+
+void CKaiScriptRuntime::dropSavedVars(const SBinding &binding)
+{
+	CAIScriptDataManager *data = CAIScriptDataManager::getInstance();
+	if (data == NULL)
+		return;
+	const TVariableSets &sets = data->getPersistentVariables().getVariableSet();
+	TVariableSets::const_iterator itSet = sets.find(string(KAI_SCRIPT::KAI_SAVED_VAR_SET));
+	if (itSet == sets.end())
+		return;
+	const string prefix = KAI_SCRIPT::savedVarScopePrefix(binding.InstanceNumber, binding.GroupAlias);
+	vector<string> stale;
+	for (TVariables::const_iterator it = itSet->second.Variables.begin(); it != itSet->second.Variables.end(); ++it)
+	{
+		if (it->first.size() <= prefix.size() || it->first.compare(0, prefix.size(), prefix) != 0)
+			continue;
+		bool declared = false;
+		for (size_t i = 0; i < binding.Group.SavedVars.size(); ++i)
+		{
+			if (it->first == prefix + binding.Group.SavedVars[i].Name)
+			{
+				declared = true;
+				break;
+			}
+		}
+		if (!declared)
+			stale.push_back(it->first);
+	}
+	// collected first: deleteVar changes the set being scanned
+	for (size_t i = 0; i < stale.size(); ++i)
+	{
+		data->deleteVar(string(KAI_SCRIPT::KAI_SAVED_VAR_SET) + ":" + stale[i]);
+		nlinfo("KAI saved vars: group '%s' (%u:%u) dropped '%s' the script no longer declares (NPC-109)",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, stale[i].c_str());
+	}
+}
+
 void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres)
 {
 	if (!group)
@@ -1585,6 +1696,10 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 	binding.RoadContinuationActive = false;
 	binding.HasBreakPlan = false;
 	binding.BreakDay = 0xFFFFFFFFu;
+	// NPC-109: the saved variables of the new script version (keep the stored
+	// values, seed the new declarations, drop the removed ones).
+	CGroupNpc *reloadedNpc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+	initSavedVars(binding, reloadedNpc != NULL ? reloadedNpc->getPersistentStateInstance() : NULL);
 	const uint16 jitterMinutes = (uint16)std::min<uint32>((uint32)KAI_SCHEDULE::KAI_MAX_SLOT_JITTER, KaiRoutineJitterMinutes.get());
 	const uint8 antiRepeat = (uint8)std::min<uint32>(100u, KaiRoutineAntiRepeatPercent.get());
 
@@ -1877,6 +1992,9 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 			stateInstance->interpretCode(NULL, handler.Code);
 		}
 	}
+	// NPC-109: capture what the handler bytecode wrote. Outside the handler
+	// gate, so the group_despawned handlers are captured too.
+	syncSavedVars(binding, stateInstance);
 
 	if (interactionEvent)
 	{
@@ -2902,6 +3020,9 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		binding.Gossip = gossipForRole(role);
 		loadGossip(binding);
 	}
+	// NPC-109: seed the saved variables of the script or reload their values
+	// from the persistent store.
+	initSavedVars(binding, stateInstance);
 	reactionsFor(instanceNumber).registerNpc(alias);
 	if (role == KAI_ROLES::KAI_ROLE_NPC || role == KAI_ROLES::KAI_ROLE_MERCHANT)
 		dangerFor(instanceNumber).registerNpc(alias, &binding.Controller, role);

@@ -18,6 +18,8 @@
 #include "kai_script.h"
 #include "script_vm.h"
 
+#include <cstdlib>
+
 using namespace std;
 using namespace NLMISC;
 
@@ -99,6 +101,7 @@ namespace
 		if (text == "cancel_wait") return ETokenKind::KwCancelWait;
 		if (text == "go") return ETokenKind::KwGo;
 		if (text == "const") return ETokenKind::KwConst;
+		if (text == "saved") return ETokenKind::KwSaved;
 		if (text == "param") return ETokenKind::KwParam;
 		if (text == "guard") return ETokenKind::KwGuard;
 		return ETokenKind::Identifier;
@@ -535,8 +538,8 @@ namespace
 					|| kind == ETokenKind::KwBehaviour || kind == ETokenKind::KwOn || kind == ETokenKind::KwFn;
 				if (firstSection && knownSection && kind != ETokenKind::KwNpc)
 					addDiagnostic(start, "the first section must be npc <alias>");
-				// A const line is not a section: it does not clear firstSection.
-				if (kind != ETokenKind::KwConst)
+				// A const or saved line is not a section: it does not clear firstSection.
+				if (kind != ETokenKind::KwConst && kind != ETokenKind::KwSaved)
 					firstSection = false;
 				if (kind == ETokenKind::KwNpc)
 				{
@@ -614,6 +617,18 @@ namespace
 					try
 					{
 						parseConst(file);
+					}
+					catch (const SParseError &)
+					{
+						recover(0);
+					}
+				}
+				else if (kind == ETokenKind::KwSaved)
+				{
+					// A saved line is not a section either (NPC-109).
+					try
+					{
+						parseSaved(file);
 					}
 					catch (const SParseError &)
 					{
@@ -841,6 +856,35 @@ namespace
 			}
 			decl.Value = std::move(expr);
 			file.Consts.push_back(std::move(decl));
+		}
+
+		// One `saved name = <expr>` line (NPC-109): the name is an ordinary group
+		// variable and the runtime keeps its value in the persistent stream of
+		// the group (KAI_SCRIPT::savedVarKey). The initializer is a normal
+		// expression; it only runs when the stream holds no value of the
+		// declared type yet.
+		void parseSaved(SScriptFile &file)
+		{
+			SSavedDecl decl;
+			decl.Pos = posOf(peek());
+			advance(); // saved
+			const SToken &name = peek();
+			if (name.Kind != ETokenKind::Identifier)
+				fail(name, "expected saved name after 'saved'");
+			decl.Name = name.Text;
+			advance();
+			if (peek().Kind != ETokenKind::Assign)
+				fail(peek(), "expected '=' after saved name '" + decl.Name + "'");
+			advance();
+			SExpr expr = parseExpression();
+			expectEndOfLine();
+			for (size_t i = 0; i < file.Saveds.size(); ++i)
+			{
+				if (file.Saveds[i].Name == decl.Name)
+					fail(name, "duplicate saved name '" + decl.Name + "'");
+			}
+			decl.Value = std::move(expr);
+			file.Saveds.push_back(std::move(decl));
 		}
 
 		void parseNpc(SScriptFile &file)
@@ -2227,5 +2271,51 @@ namespace KAI_SCRIPT
 		result.File = parser.parseFile();
 		result.File.SourceName = fileName;
 		return result;
+	}
+
+	// saved variables per NPC (NPC-109): the semantic pass reports a further
+	// declaration as a load error, so the cap is checked at script load.
+	CVariable<uint32> KaiMaxSavedVars("kai", "KaiMaxSavedVars",
+		"KAI: how many saved variables one script may declare for its NPC (NPC-109).",
+		8, 0, true);
+
+	string savedVarKey(uint32 instanceNumber, uint32 groupAlias, const string &name)
+	{
+		return string(KAI_SAVED_VAR_SET) + ":" + savedVarScopePrefix(instanceNumber, groupAlias) + name;
+	}
+
+	string savedVarScopePrefix(uint32 instanceNumber, uint32 groupAlias)
+	{
+		return toString(instanceNumber) + ":" + toString(groupAlias) + ":";
+	}
+
+	string encodeSavedVarValue(EValueType type, double number, const string &text)
+	{
+		if (type == EValueType::Str)
+			return string("s") + text;
+		return string("n") + toString("%.9g", number);
+	}
+
+	bool decodeSavedVarValue(const string &stored, EValueType type, double &number, string &text)
+	{
+		if (stored.empty())
+			return false;
+		if (type == EValueType::Str)
+		{
+			if (stored[0] != 's')
+				return false;
+			text = stored.substr(1);
+			return true;
+		}
+		if (stored[0] != 'n')
+			return false;
+		// strict number: the same rule as the world state flag values
+		const char *begin = stored.c_str() + 1;
+		char *end = NULL;
+		const double parsed = strtod(begin, &end);
+		if (end == begin || *end != '\0')
+			return false;
+		number = parsed;
+		return true;
 	}
 }

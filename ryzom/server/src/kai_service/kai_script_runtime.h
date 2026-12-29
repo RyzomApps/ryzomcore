@@ -116,6 +116,9 @@ class CStateInstance;
  *                           (default 25, NPC-86b)
  *   KaiDangerRefugeFile     refuge table path (empty = cower in place,
  *                           NPC-86b)
+ *   KaiMaxSavedVars         saved script variables one script may declare
+ *                           (default 8; 0 rejects any `saved` declaration,
+ *                           NPC-109)
  *
  * World state wiring (NPC-62b): the existing persistent variable set `kai`
  * (`kai:<flag>`) is read through CKaiWorldState at startup before the first
@@ -188,6 +191,18 @@ class CStateInstance;
  * group_attack_end releases every civilian tied to that fight source and
  * resumes the slot valid at release. Attraction viewers stay put via
  * setAttractionViewer. Guards, givers and trainers are not registered.
+ *
+ * Saved variable wiring (NPC-109): a file-level `saved name = <constant>`
+ * declaration is an ordinary group variable the handlers read and write like
+ * any other variable. At bind time (and at a hot reload swap) the runtime
+ * seeds it from the constant of the declaration, or reloads the value stored
+ * in the persistent variable set `kai_saved` of the CAIScriptDataManager
+ * (variable name "<instance>:<alias>:<name>", typed "n<num>" / "s<text>"),
+ * and drops store entries the script no longer declares. After every handler
+ * run of dispatchStateEvent the runtime writes back the values that changed,
+ * so the group keeps its values across a shard restart. No extra timer and no
+ * per-NPC state instance field: the store write reuses the existing
+ * persistent variable file.
  */
 
 namespace KAI_RUNTIME
@@ -574,6 +589,20 @@ namespace KAI_RUNTIME
 			std::vector<SWaypoint> PatrolRoute;
 			KAI_GOSSIP::CKaiGossip Gossip; // NPC-67b: per-NPC digest persisted in the kai_gossip set
 
+			// NPC-109: one cache entry per saved variable of the compiled group,
+			// in group.SavedVars order. Id is the mapped variable name the handler
+			// bytecode uses, Key the store key, Stored the encoded value last
+			// written, so a sync writes only the changed values.
+			struct SSavedVarState
+			{
+				NLMISC::TStringId Id;
+				std::string Key;
+				std::string Stored;
+
+				SSavedVarState() : Id(NULL) {}
+			};
+			std::vector<SSavedVarState> SavedVarStates;
+
 			explicit SBinding(SStableBinding &stable)
 				: Group(stable.Group)
 				, Controller(stable.Controller)
@@ -707,6 +736,12 @@ namespace KAI_RUNTIME
 		void saveGossip(const SBinding &binding) const;
 		void updateGossip(CAIInstance &instance, uint64 nowRyzomTick);
 		void exchangeGossip(SBinding &a, SBinding &b, uint64 nowTick);
+
+		// Saved variable wiring (NPC-109): seed or load at bind time and at a
+		// hot reload swap, write back what the handlers changed.
+		void initSavedVars(SBinding &binding, CStateInstance *stateInstance);
+		void syncSavedVars(SBinding &binding, CStateInstance *stateInstance);
+		void dropSavedVars(const SBinding &binding);
 
 		// Event chain wiring (NPC-63b): one chain runner per instance.
 		struct SChainRuntime

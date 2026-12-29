@@ -70,6 +70,10 @@ namespace KAI_SCRIPT
 		KAI_SCHEDULE::SKaiSchedule Schedule;
 		std::vector<SKaiCompiledHandler> Handlers;
 
+		/// File-level `saved` variables (NPC-109), in declaration order: the
+		/// runtime seeds and persists them (see KAI_SCRIPT::savedVarKey).
+		std::vector<SKaiSavedVar> SavedVars;
+
 		SKaiCompiledGroup() : HasPost(false), HasSheet(false), HasRoutine(false) {}
 	};
 

@@ -129,6 +129,28 @@ IF (WITH_TESTING)
             NeL::misc
             NeL::net
             NeL::ligo)
+    add_test_executable(ryzom_kai_saved_vars_test
+            tests/kai_saved_vars_test.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_script.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_script_semantic.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_script_compile.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_script_data_manager.cpp)
+    target_include_directories(ryzom_kai_saved_vars_test
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${RZ_SERVER_SRC_DIR}
+            ${CMAKE_SOURCE_DIR}/ryzom/common/src)
+    target_link_libraries(ryzom_kai_saved_vars_test
+            PRIVATE
+            Ryzom::aishare
+            Ryzom::gameshare
+            NeL::misc
+            NeL::net
+            NeL::ligo)
     add_test_executable(ryzom_kai_stat_test
             tests/kai_stat_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp

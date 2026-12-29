@@ -84,10 +84,12 @@ EBNF. `NEWLINE` ends a line; `INDENT` is the deeper indentation of a block
 `list` are explained below the grammar.
 
 ```
-file            = { const_decl | section } EOF ;
+file            = { const_decl | saved_decl | section } EOF ;
 
 const_decl      = "const" IDENT "=" const_value ;
 const_value     = NUMBER | DURATION | STRING | "true" | "false" ;
+saved_decl      = "saved" IDENT "=" saved_value ;
+saved_value     = const_value | [ "+" | "-" ] NUMBER | IDENT ;
 
 section         = npc_header | routine_section | behaviour_section
                 | handler | function ;
@@ -403,7 +405,8 @@ Runtime values have one of three types, the types of the existing VM (`f`,
 
 A variable is an identifier assigned in a statement. Variables belong to the
 group (`CStateInstance` logic variable maps, `state_instance.h:151-160`),
-live as long as the group instance and are not saved across restarts. A
+live as long as the group instance and are not saved across restarts (a
+`saved` declaration, section 5.15, is the exception). A
 variable gets its type at its first assignment in file order; a read before
 that assignment, or an assignment of another type later, is a load error.
 A variable name may be used in handlers and functions alike (one group, one
@@ -702,6 +705,7 @@ reports:
 | `parameter '<name>' of function '<name>' is never used` | parameter name | the body never reads the parameter (assigning to it alone does not count) |
 | `param '<name>' is never used` | npc parameter name | a script parameter no handler or function reads |
 | `const '<name>' is never used` | `const` declaration | a constant no expression reads |
+| `saved variable '<name>' is never used` | `saved` declaration | a saved variable no expression reads; its value still occupies an entry of the persistent store |
 | `statement after 'return' is never reached` | the first statement after the return | an unconditional `return` ends the block |
 
 A `guard` is not treated as ending the block: it leaves only when its condition
@@ -713,6 +717,55 @@ keeper.kai:4:4: warning: function 'greet' is never called
 keeper.kai:7:3: warning: statement after 'return' is never reached
 ```
 
+### 5.15 Saved variables
+
+A `saved name = <constant>` line at column 0, anywhere among the `const`
+lines and the sections, declares a group variable that the runtime also keeps
+in the persistent variable store: its value survives a rebind of the group, a
+despawn and a shard restart.
+
+- Handlers read and write it like any other group variable: one flat
+  namespace, one type (`num` or `str`), and the later type rules of section
+  5.7 apply.
+- The initializer must be a constant the runtime can write without running
+  code: a number, duration, string or `true`/`false` literal, a signed
+  numeric literal, or the name of a `const` (using a `const` as a seed counts
+  as using it). A call, a variable read or arithmetic in the initializer is
+  a load error.
+- The initializer is a seed: it runs only when the store holds no value of
+  the declared type for this group yet. Otherwise the stored value is loaded,
+  so a reload keeps what the handlers left behind. A stored value of the
+  other type (the name was declared the other type in an older script
+  version) counts as unset and the seed runs again.
+- Storage is one entry per variable in the persistent variable set
+  `kai_saved` of the `CAIScriptDataManager` (the same store as the gossip
+  digests of NPC-67b and the world state flags of NPC-62), named
+  `<instance number>:<group alias>:<name>` with the typed value `n<num>` or
+  `s<text>`. The runtime seeds at bind time and at a hot reload swap, writes
+  back the values the handlers changed after every handler run
+  (`dispatchStateEvent`), and drops store entries the script no longer
+  declares. There is no extra timer and no new per-NPC state.
+- `KaiMaxSavedVars` (CVar, group `kai`, default 8) caps the saved variables
+  one script may declare; the first declaration past the cap is a load error.
+  The feature is opt-in per script: a script without a `saved` line stores
+  nothing.
+- A saved name must not collide with a predeclared identifier, a native, a
+  `const`, a script `param` or a `fn`, and a duplicate `saved` name in one
+  file is a load error.
+
+```
+saved greetings = 0        # num, seed 0
+saved last_words = ""      # str
+
+on player_target_npc:
+    if greetings < 3:
+        say "first time, traveler"
+    greetings += 1
+```
+
+After the NPC has greeted a player twice, a restart loads `greetings` as 2:
+the seed does not run again.
+
 ## 6. Keyword and name tables
 
 The lists in this section are copies of the code tables named under each
@@ -721,7 +774,7 @@ Section 6.6 shows the commands that extract the lists.
 
 ### 6.1 Keywords (reserved words)
 
-33 words, from the grammar in section 4:
+34 words, from the grammar in section 4:
 
 ```
 npc      role     post     sheet
@@ -730,7 +783,7 @@ on       fn
 return   if       else     while    for      local    in       break
 guard    and      or       not      true     false
 say      emote    sit_down stand_up spawn    despawn
-wait     cancel_wait go     const    param
+wait     cancel_wait go     const    saved    param
 ```
 
 Reserved word patterns, also keywords (13 words): `trigger_event_0` ..

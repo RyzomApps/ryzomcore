@@ -476,6 +476,7 @@ namespace
 		bool run()
 		{
 			collectConsts();
+			collectSaveds();
 			collectParams();
 			collectFunctions();
 			checkNpc();
@@ -514,6 +515,7 @@ namespace
 		size_t _LocalCount;
 		map<string, EValueType> _Variables;
 		map<string, EValueType> _Consts;
+		map<string, EValueType> _SavedTypes;
 		map<string, EValueType> _ParamTypes;
 		map<string, double> _ConstNumbers;
 		vector<SFnInfo> _Functions;
@@ -549,6 +551,17 @@ namespace
 				if (_ReadNames.find(decl.Name) == _ReadNames.end())
 					warning(decl.Pos, "const '" + decl.Name + "' is never used");
 			}
+			// NPC-109: a saved variable no handler reads only occupies a slot of
+			// the persistent stream of the group: nothing ever asks for its value
+			// back, not even after a restart.
+			for (size_t i = 0; i < _File.Saveds.size(); ++i)
+			{
+				const SSavedDecl &decl = _File.Saveds[i];
+				if (_SavedTypes.find(decl.Name) == _SavedTypes.end())
+					continue; // rejected by an error above
+				if (_ReadNames.find(decl.Name) == _ReadNames.end())
+					warning(decl.Pos, "saved variable '" + decl.Name + "' is never used");
+			}
 			if (_File.HasNpc)
 			{
 				for (size_t i = 0; i < _File.Npc.Params.size(); ++i)
@@ -574,6 +587,10 @@ namespace
 			}
 			for (map<string, SPosition>::const_iterator it = _VarFirstWrite.begin(); it != _VarFirstWrite.end(); ++it)
 			{
+				// NPC-109: saved variables get the more specific warning above;
+				// one name must not warn twice.
+				if (_SavedTypes.find(it->first) != _SavedTypes.end())
+					continue;
 				if (_ReadNames.find(it->first) == _ReadNames.end())
 					warning(it->second, "variable '" + it->first + "' is assigned but never read");
 			}
@@ -622,6 +639,118 @@ namespace
 			}
 		}
 
+		// File-level saved variables (NPC-109): `saved name = <constant>`. The
+		// name becomes an ordinary group variable (the handlers read and write
+		// it like any other variable, typed by the declaration); the runtime
+		// keeps its value in the persistent stream of the group
+		// (KAI_SCRIPT::savedVarKey) and loads it again when the group is bound.
+		// KaiMaxSavedVars caps how many one script may declare.
+		void collectSaveds()
+		{
+			const SNativeTable &table = nativeTable();
+			const size_t cap = (size_t)KaiMaxSavedVars.get();
+			for (size_t i = 0; i < _File.Saveds.size(); ++i)
+			{
+				SSavedDecl &decl = _File.Saveds[i];
+				if (isPredeclaredName(decl.Name))
+				{
+					error(decl.Pos, "saved name '" + decl.Name + "' conflicts with predeclared identifier '" + decl.Name + "'");
+					continue;
+				}
+				if (table.ByName.find(decl.Name) != table.ByName.end())
+				{
+					error(decl.Pos, "saved name '" + decl.Name + "' conflicts with native '" + decl.Name + "'");
+					continue;
+				}
+				if (_Consts.find(decl.Name) != _Consts.end())
+				{
+					error(decl.Pos, "saved name '" + decl.Name + "' conflicts with const '" + decl.Name + "'");
+					continue;
+				}
+				if (_SavedTypes.size() >= cap)
+				{
+					error(decl.Pos, "saved variable '" + decl.Name + "' exceeds the cap of " + numberText(cap)
+						+ " saved variables per NPC (KaiMaxSavedVars)");
+					continue;
+				}
+				EValueType type = EValueType::Unknown;
+				double number = 0;
+				string text;
+				if (!savedSeedValue(decl.Value, type, number, text))
+				{
+					error(decl.Pos, "saved variable '" + decl.Name + "' needs a constant initializer: a number, "
+						"duration, string, boolean or a const name");
+					continue;
+				}
+				decl.Type = type;
+				decl.Number = number;
+				decl.Text = text;
+				_SavedTypes[decl.Name] = type;
+				_Variables[decl.Name] = type;
+				// A const whose value seeds a saved variable is used (NPC-109):
+				// its declaration must not draw the "never used" warning.
+				if (decl.Value.Kind == EExprKind::Identifier)
+					_ReadNames.insert(decl.Value.Text);
+			}
+		}
+
+		// Seed value of one saved variable (NPC-109): a constant the runtime can
+		// write without running code, so a number, duration, boolean or string
+		// literal, a signed literal, or the name of a const (whose value the
+		// parser already guarantees to be a literal, NPC-107). Anything else,
+		// including a call or a list, is rejected.
+		bool savedSeedValue(const SExpr &expr, EValueType &type, double &number, string &text) const
+		{
+			switch (expr.Kind)
+			{
+			case EExprKind::Number:
+			case EExprKind::Duration:
+			case EExprKind::Boolean:
+				type = EValueType::Num;
+				number = expr.Number;
+				return true;
+			case EExprKind::String:
+				type = EValueType::Str;
+				text = expr.Text;
+				return true;
+			case EExprKind::Unary:
+			{
+				if (expr.Text != "-" && expr.Text != "+")
+					return false;
+				double inner = 0;
+				string unused;
+				EValueType innerType = EValueType::Unknown;
+				if (expr.Operands.empty() || !savedSeedValue(expr.Operands[0], innerType, inner, unused)
+					|| innerType != EValueType::Num)
+					return false;
+				type = EValueType::Num;
+				number = expr.Text == "-" ? -inner : inner;
+				return true;
+			}
+			case EExprKind::Identifier:
+				for (size_t c = 0; c < _File.Consts.size(); ++c)
+				{
+					const SExpr &value = _File.Consts[c].Value;
+					if (_File.Consts[c].Name != expr.Text)
+						continue;
+					if (value.Kind == EExprKind::String)
+					{
+						type = EValueType::Str;
+						text = value.Text;
+					}
+					else
+					{
+						type = EValueType::Num;
+						number = value.Number;
+					}
+					return true;
+				}
+				return false;
+			default:
+				return false;
+			}
+		}
+
 		// Script parameters (NPC-108): `param name = <literal>` in the npc
 		// block. They are read like group variables of a fixed type and
 		// cannot be assigned; the parser guarantees unique names and literal
@@ -640,6 +769,8 @@ namespace
 					error(param.NamePos, "param name '" + param.Name + "' conflicts with native '" + param.Name + "'");
 				else if (_Consts.find(param.Name) != _Consts.end())
 					error(param.NamePos, "param name '" + param.Name + "' conflicts with const '" + param.Name + "'");
+				else if (_SavedTypes.find(param.Name) != _SavedTypes.end())
+					error(param.NamePos, "param name '" + param.Name + "' conflicts with saved variable '" + param.Name + "'");
 				_ParamTypes[param.Name] = param.Value.Type;
 				_Variables[param.Name] = param.Value.Type;
 			}
@@ -678,6 +809,8 @@ namespace
 					error(fn.Fn->NamePos, "function '" + fn.Name + "' conflicts with const '" + fn.Name + "'");
 				if (_ParamTypes.find(fn.Name) != _ParamTypes.end())
 					error(fn.Fn->NamePos, "function '" + fn.Name + "' conflicts with param '" + fn.Name + "'");
+				if (_SavedTypes.find(fn.Name) != _SavedTypes.end())
+					error(fn.Fn->NamePos, "function '" + fn.Name + "' conflicts with saved variable '" + fn.Name + "'");
 
 				set<string> seenParams;
 				for (size_t p = 0; p < fn.Fn->Params.size(); ++p)

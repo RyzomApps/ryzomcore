@@ -145,6 +145,18 @@ namespace
 				for (size_t i = 0; i < _File.Npc.Params.size(); ++i)
 					_ParamValues[_File.Npc.Params[i].Name] = _File.Npc.Params[i].Value;
 			}
+			// NPC-109: record the file-level saved variables (name, type and the
+			// constant seed the semantic pass resolved) for the runtime.
+			for (size_t i = 0; i < _File.Saveds.size(); ++i)
+			{
+				const SSavedDecl &decl = _File.Saveds[i];
+				SKaiSavedVar var;
+				var.Name = decl.Name;
+				var.Type = decl.Type;
+				var.Num = decl.Number;
+				var.Str = decl.Text;
+				group.SavedVars.push_back(var);
+			}
 			compileNpc();
 			if (_Failed)
 				return false;
@@ -2123,6 +2135,19 @@ namespace KAI_SCRIPT
 				out += " weight=" + to_string((unsigned long long)row.Weight);
 				out += "\n";
 			}
+		}
+		for (size_t i = 0; i < group.SavedVars.size(); ++i)
+		{
+			// NPC-109: the seed of every saved variable, in declaration order.
+			// A hot reload compares these lines, so an edited seed shows up as
+			// a dump difference and re-seeds the bound group.
+			const SKaiSavedVar &var = group.SavedVars[i];
+			out += "saved " + var.Name;
+			if (var.Type == EValueType::Str)
+				out += " str=\"" + var.Str + "\"";
+			else
+				out += " num=" + formatFloat(var.Num);
+			out += "\n";
 		}
 		for (size_t i = 0; i < group.Handlers.size(); ++i)
 		{
