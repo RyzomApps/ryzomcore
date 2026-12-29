@@ -32,6 +32,7 @@
 #include "continent_inline.h"
 #include "group_profile.h"
 #include "kai_emote.h"
+#include "kai_emote_events.h"
 #include "kai_emote_runtime.h"
 #include "kai_roads.h"
 #include "kai_stat.h"
@@ -173,6 +174,18 @@ CVariable<uint32> KaiAttractionCooldownSeconds("kai", "KaiAttractionCooldownSeco
 CVariable<uint32> KaiAttractionStandRadius("kai", "KaiAttractionStandRadius",
 	"KAI: radius of the ring of viewing spots in metres (0 = default 3).",
 	3, 0, true);
+
+// Event emotions (NPC-133): attraction watchers react with catalog animations
+// and fight groups play victory/grief animations at group_attack_end.
+CVariable<bool> KaiAttractionEmotes("kai", "KaiAttractionEmotes",
+	"KAI: attraction watchers point/fear at the event with catalog animations (default off, NPC-133).",
+	false, 0, true);
+CVariable<uint32> KaiAttractionEmoteIntervalSeconds("kai", "KaiAttractionEmoteIntervalSeconds",
+	"KAI: seconds between viewer reactions while watching (default 15; 0 = arrival only, NPC-133).",
+	15, 0, true);
+CVariable<bool> KaiFightEmotes("kai", "KaiFightEmotes",
+	"KAI: victory and grief catalog animations at group_attack_end (default off, NPC-133).",
+	false, 0, true);
 
 // Budget wiring (NPC-58b): route the ambient chatter update and the
 // attraction candidate scan / claim search through the global KAI budget
@@ -1221,6 +1234,82 @@ void CKaiScriptRuntime::sendDangerEmote(SBinding &binding, CGroup *group, bool f
 			(unsigned long long)nowTick);
 }
 
+void CKaiScriptRuntime::sendAttractionViewerEmote(CAIInstance &instance, SBinding &binding, bool arrival, uint64 nowTick)
+{
+	const uint32 interval = KaiAttractionEmoteIntervalSeconds.get();
+	if (arrival)
+	{
+		binding.WatchingArrived = true;
+		binding.ViewerEmoteCount = 0;
+		binding.NextViewerEmoteTick = (KaiAttractionEmotes.get() && interval > 0) ? nowTick + (uint64)interval * 10 : 0;
+	}
+	else
+	{
+		binding.NextViewerEmoteTick = interval > 0 ? nowTick + (uint64)interval * 10 : 0;
+	}
+	if (!KaiAttractionEmotes.get())
+		return;
+	CGroup *group = instance.findGroup(binding.GroupAlias);
+	if (group == NULL || countLivingBots(group) == 0 || groupInFight(group))
+		return;
+	KAI_EMOTE::EKaiEmoteSituation situation = KAI_EMOTE::POINT;
+	const char *kind = "point";
+	if (!arrival)
+	{
+		const KAI_EMOTE_EVENTS::EKaiViewerReaction reaction =
+			KAI_EMOTE_EVENTS::viewerReaction(binding.GroupAlias, binding.WatchingEventId, binding.ViewerEmoteCount);
+		if (reaction == KAI_EMOTE_EVENTS::VIEWER_FEAR)
+		{
+			situation = KAI_EMOTE::FEAR;
+			kind = "fear";
+		}
+	}
+	const uint32 hash = KAI_EMOTE_EVENTS::viewerHash(binding.GroupAlias, binding.WatchingEventId, binding.ViewerEmoteCount);
+	const string *emote = KAI_EMOTE::pickEmote(situation, hash, NULL);
+	if (emote == NULL)
+		return;
+	if (!KAI_RUNTIME::sendGroupAnimationEmote(group, *emote, "attraction"))
+		return;
+	if (arrival)
+		nlinfo("KAI emote: group '%s' (%u:%u) attraction point '%s' event=%u",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, emote->c_str(), binding.WatchingEventId);
+	else
+		nlinfo("KAI emote: group '%s' (%u:%u) attraction %s '%s' event=%u",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, kind, emote->c_str(), binding.WatchingEventId);
+	++binding.ViewerEmoteCount;
+}
+
+void CKaiScriptRuntime::handleFightEmote(SBinding &binding, CGroup &group, uint64 nowTick)
+{
+	const uint32 alive = countLivingBots(&group);
+	const KAI_EMOTE_EVENTS::SFightEmoteDecision decision =
+		KAI_EMOTE_EVENTS::decideFightEmotes(binding.FightKilled, binding.FightStartAlive, alive);
+	const uint32 lost = binding.FightStartAlive > alive ? binding.FightStartAlive - alive : 0;
+	const uint32 kills = binding.FightKills;
+	if (KaiFightEmotes.get())
+	{
+		if (decision.Victory)
+		{
+			const uint32 hash = ((uint32)binding.GroupAlias * 2654435761u ^ 0x9E3779B9u) ^ (uint32)(nowTick & 0xFFFFFFFFu);
+			const string *emote = KAI_EMOTE::pickEmote(KAI_EMOTE::WIN, hash, NULL);
+			if (emote != NULL && KAI_RUNTIME::sendGroupAnimationEmote(&group, *emote, "victory"))
+				nlinfo("KAI emote: group '%s' (%u:%u) victory '%s' kills=%u",
+					binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, emote->c_str(), kills);
+		}
+		if (decision.Grief)
+		{
+			const uint32 hash = (uint32)binding.GroupAlias * 2654435761u ^ (uint32)(nowTick & 0xFFFFFFFFu);
+			const string *emote = KAI_EMOTE::pickEmote(KAI_EMOTE::GRIEF, hash, NULL);
+			if (emote != NULL && KAI_RUNTIME::sendGroupAnimationEmote(&group, *emote, "grief"))
+				nlinfo("KAI emote: group '%s' (%u:%u) grief '%s' lost=%u alive=%u",
+					binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, emote->c_str(), lost, alive);
+		}
+	}
+	binding.FightKilled = false;
+	binding.FightKills = 0;
+	binding.FightStartAlive = 0;
+}
+
 void CKaiScriptRuntime::ensureWaypoints()
 {
 	if (_WaypointsLoaded)
@@ -1805,7 +1894,14 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	{
 		SBinding &binding = _Bindings[(*bindings)[i]];
 		if (binding.Watching)
+		{
+			// NPC-133: viewer reaction repeats while the NPC stays at the spot.
+			if (KaiAttractionEmotes.get()
+				&& KAI_EMOTE_EVENTS::viewerRepeatDue(binding.Watching, binding.WatchingArrived,
+					binding.NextViewerEmoteTick, nowRyzomTick, KaiAttractionEmoteIntervalSeconds.get()))
+				sendAttractionViewerEmote(instance, binding, false, nowRyzomTick);
 			continue; // the routine is suspended while the NPC watches
+		}
 		if (binding.SceneId != 0)
 			continue; // the routine is suspended while the NPC is in a scene
 		if (danger != NULL && danger->inDanger(binding.GroupAlias))
@@ -2013,15 +2109,33 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	if (eventName == "player_target_npc")
 		handleHostileEmote(*instance, *group, binding, guards, nowTick);
 	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
+	{
+		binding.FightKilled = false;
+		binding.FightKills = 0;
+		if (binding.FightStartAlive == 0)
+			binding.FightStartAlive = countLivingBots(group);
+	}
+	if (eventName == "bot_target_killed")
+	{
+		binding.FightKilled = true;
+		++binding.FightKills;
+	}
+	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
 		handleWitnessEvent(*instance, *group, binding, eventName, nowTick);
 	if (eventName == "group_attack_end")
+	{
 		releaseDangerForThreat(*instance, group->getAlias(), nowTick);
+		handleFightEmote(binding, *group, nowTick);
+	}
 	if (eventName == "group_despawned")
 	{
 		if (danger != NULL && danger->inDanger(group->getAlias()))
 			danger->despawn(group->getAlias(), nowTick);
 		binding.DangerThreatAlias = 0;
 		binding.NextDangerEmoteTick = 0;
+		binding.FightKilled = false;
+		binding.FightKills = 0;
+		binding.FightStartAlive = 0;
 		releaseDangerForThreat(*instance, group->getAlias(), nowTick);
 	}
 	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
@@ -2049,6 +2163,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	}
 	const bool arrival = (eventName == "destination_reached" || eventName == "destination_reached_first"
 		|| eventName == "destination_reached_all");
+	if (arrival && KAI_EMOTE_EVENTS::viewerArrivalDue(binding.Watching, binding.WatchingArrived))
+		sendAttractionViewerEmote(*instance, binding, true, nowTick);
 	if (arrival && binding.HasRoadContinuation)
 	{
 		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(group);
@@ -2450,6 +2566,9 @@ void CKaiScriptRuntime::processAttractionAssignments(CAIInstance &instance, uint
 		binding->Controller.interrupt(nowTick);
 		binding->Watching = true;
 		binding->WatchingEventId = assignment.EventId;
+		binding->WatchingArrived = false;
+		binding->NextViewerEmoteTick = 0;
+		binding->ViewerEmoteCount = 0;
 		{
 			KAI_DANGER::CKaiDangerResponses *danger = findDanger(binding->InstanceNumber);
 			if (danger != NULL)
@@ -2479,6 +2598,9 @@ void CKaiScriptRuntime::processAttractionReleases(CAIInstance &instance, uint64 
 
 		binding->Watching = false;
 		binding->WatchingEventId = 0;
+		binding->WatchingArrived = false;
+		binding->NextViewerEmoteTick = 0;
+		binding->ViewerEmoteCount = 0;
 		{
 			KAI_DANGER::CKaiDangerResponses *danger = findDanger(binding->InstanceNumber);
 			if (danger != NULL)
@@ -2523,6 +2645,9 @@ void CKaiScriptRuntime::handleAttractionEvent(CAIInstance &instance, CGroup &gro
 			attractions.removeNpc(group.getAlias(), nowTick, dropped);
 			binding->Watching = false;
 			binding->WatchingEventId = 0;
+			binding->WatchingArrived = false;
+			binding->NextViewerEmoteTick = 0;
+			binding->ViewerEmoteCount = 0;
 			{
 				KAI_DANGER::CKaiDangerResponses *danger = findDanger(binding->InstanceNumber);
 				if (danger != NULL)

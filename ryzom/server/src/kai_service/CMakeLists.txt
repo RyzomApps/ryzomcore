@@ -415,6 +415,16 @@ IF (WITH_TESTING)
     target_link_libraries(ryzom_kai_emote_test
             PRIVATE
             NeL::misc)
+    add_test_executable(ryzom_kai_emote_events_test
+            tests/kai_emote_events_test.cpp)
+    target_include_directories(ryzom_kai_emote_events_test
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${RZ_SERVER_SRC_DIR}
+            ${CMAKE_SOURCE_DIR}/ryzom/common/src)
+    target_link_libraries(ryzom_kai_emote_events_test
+            PRIVATE
+            NeL::misc)
     add_test_executable(ryzom_kai_social_test
             tests/kai_social_test.cpp)
     target_include_directories(ryzom_kai_social_test

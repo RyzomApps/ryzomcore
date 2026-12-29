@@ -140,3 +140,23 @@ cowering civilian (NPC-86b danger response) plays a `KAI_EMOTE::FEAR` name on
 trigger/arrival and repeats it at the interval while cowering; when the fight
 source ends it plays one `KAI_EMOTE::RELIEF` name before the routine resumes.
 Logs `KAI emote: group '...' ... danger fear/relief '...'`.
+
+## 8. Event reactions (NPC-133)
+
+Attraction viewers, CVars default off: `KaiAttractionEmotes` (master switch)
+and `KaiAttractionEmoteIntervalSeconds` (15, 0 = arrival only). When a watching
+NPC reaches its spot (`destination_reached*`) it plays one `KAI_EMOTE::POINT`
+name via `sendGroupAnimationEmote(..., "attraction")` and logs `KAI emote:
+group '...' ... attraction point '<name>' event=<id>`. While it stays at the
+spot it repeats every interval, alternating deterministically between
+`KAI_EMOTE::POINT` and `KAI_EMOTE::FEAR` (hash of alias/event id); nothing is
+played while walking to the spot or after the event ends.
+
+Fight outcome, CVar `KaiFightEmotes` (default off): on `group_attack_end` a
+group that killed a target (`bot_target_killed`) and still has a living bot
+plays a `KAI_EMOTE::WIN` name and logs `... victory '<name>' kills=<n>`; a group
+that started the fight with living bots and lost at least one but still has a
+survivor plays a `KAI_EMOTE::GRIEF` name and logs `... grief '<name>' lost=<n>
+alive=<n>`. If both apply, both are sent in the same tick (grief last). A wiped
+group and a dead single-bot group have no survivor to animate; player-kill
+heroic stays outside KAI because EGS does not report it to KAI.

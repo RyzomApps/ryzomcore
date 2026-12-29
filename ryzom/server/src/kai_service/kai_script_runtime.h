@@ -102,6 +102,12 @@ class CStateInstance;
  *   KaiAttractionFight        start viewer events on NPC fights (default off)
  *   KaiAttractionRadius / Capacity / DurationSeconds / WatchSeconds /
  *   CooldownSeconds / StandRadius   viewer attraction tuning (NPC-77)
+ *   KaiAttractionEmotes     watchers point/fear at the event with catalog
+ *                           animations (default off, NPC-133)
+ *   KaiAttractionEmoteIntervalSeconds  seconds between viewer reactions
+ *                           (default 15; 0 = arrival only, NPC-133)
+ *   KaiFightEmotes          victory and grief catalog animations at
+ *                           group_attack_end (default off, NPC-133)
  *   KaiBudgetWiring         route chatter and attraction work through the
  *                           budget queue (default 0 = off, NPC-58b)
  *   KaiPatrolFile           patrol assignment table path (empty = off,
@@ -616,11 +622,17 @@ namespace KAI_RUNTIME
 			bool HasBreakPlan;
 			bool Watching;
 			uint32 WatchingEventId;
+			bool WatchingArrived; // NPC-133: viewer reached the watching spot
+			uint64 NextViewerEmoteTick; // NPC-133: next viewer reaction tick, 0 = none
+			uint32 ViewerEmoteCount; // NPC-133: viewer reaction step
 			bool HasPatrol;
 			bool PatrolRegistered;
 			uint32 SceneId; // NPC-68b: active scene id, 0 when not in a scene
 			uint32 DangerThreatAlias; // NPC-86b: fight source alias that made this NPC flee, 0 = none
 			uint64 NextDangerEmoteTick; // NPC-132: next cower fear animation tick, 0 = none
+			bool FightKilled; // NPC-133: the group killed a target in this fight
+			uint32 FightKills; // NPC-133: kills counted in this fight
+			uint32 FightStartAlive; // NPC-133: living bots at fight start, 0 = no snapshot
 			NLMISC::TStringId LastWaypointZone; // NPC-126: zone of the waypoint last sent to
 			bool HasRoadContinuation; // NPC-126: road path reached end zone, exact spot wander pending
 			bool RoadContinuationActive; // NPC-126: exact spot wander in progress
@@ -663,11 +675,17 @@ namespace KAI_RUNTIME
 				, HasBreakPlan(false)
 				, Watching(false)
 				, WatchingEventId(0)
+				, WatchingArrived(false)
+				, NextViewerEmoteTick(0)
+				, ViewerEmoteCount(0)
 				, HasPatrol(false)
 				, PatrolRegistered(false)
 				, SceneId(0)
 				, DangerThreatAlias(0)
 				, NextDangerEmoteTick(0)
+				, FightKilled(false)
+				, FightKills(0)
+				, FightStartAlive(0)
 				, LastWaypointZone(NULL)
 				, HasRoadContinuation(false)
 				, RoadContinuationActive(false)
@@ -832,6 +850,8 @@ namespace KAI_RUNTIME
 		bool witnessActive();
 		void handleWitnessEvent(CAIInstance &instance, CGroup &group, SBinding &binding, const std::string &eventName, uint64 nowTick);
 		void handleHostileEmote(CAIInstance &instance, CGroup &group, SBinding &binding, const KAI_GUARD_POST::CKaiGuardPosts *guards, uint64 nowTick);
+		void handleFightEmote(SBinding &binding, CGroup &group, uint64 nowTick);
+		void sendAttractionViewerEmote(CAIInstance &instance, SBinding &binding, bool arrival, uint64 nowTick);
 
 		CKaiScriptRuntime();
 
