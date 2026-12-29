@@ -2124,6 +2124,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		handleWitnessEvent(*instance, *group, binding, eventName, nowTick);
 	if (eventName == "group_attack_end")
 	{
+		binding.WitnessEpisodeActive = false;
 		releaseDangerForThreat(*instance, group->getAlias(), nowTick);
 		handleFightEmote(binding, *group, nowTick);
 	}
@@ -2136,6 +2137,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		binding.FightKilled = false;
 		binding.FightKills = 0;
 		binding.FightStartAlive = 0;
+		binding.WitnessEpisodeActive = false;
 		releaseDangerForThreat(*instance, group->getAlias(), nowTick);
 	}
 	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
@@ -3107,6 +3109,10 @@ void CKaiScriptRuntime::handleWitnessEvent(CAIInstance &instance, CGroup &group,
 		return;
 	if (eventName != "bot_begin_fight" && eventName != "group_under_attack")
 		return;
+	// bot_begin_fight fires per bot and group_under_attack once per group
+	// transition: one witness pass per fight episode per group.
+	if (binding.WitnessEpisodeActive)
+		return;
 	uint32 playerId = 0;
 	const char *source = eventName.c_str();
 	if (TempPlayer != NULL)
@@ -3128,15 +3134,19 @@ void CKaiScriptRuntime::handleWitnessEvent(CAIInstance &instance, CGroup &group,
 		return;
 	}
 
+	CGroupNpc *sourceNpc = dynamic_cast<CGroupNpc*>(&group);
+	if (sourceNpc == NULL || !sourceNpc->isSpawned() || countLivingBots(sourceNpc) == 0)
+		return;
+	CSpawnGroupNpc *sourceSpawn = sourceNpc->getSpawnObj();
+	if (sourceSpawn == NULL)
+		return;
+
 	const sint32 ownScore = KAI_WITNESS::storeWitness(binding.Gossip, KAI_WITNESS::Attack, playerId, nowTick);
 	saveGossip(binding);
+	binding.WitnessEpisodeActive = true;
 	nlinfo("KAI witness: group '%s' (%u:%u) stored Attack for player=%u score=%d (source=%s)",
 		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, playerId, ownScore, source);
 
-	CGroupNpc *sourceNpc = dynamic_cast<CGroupNpc*>(&group);
-	CSpawnGroupNpc *sourceSpawn = sourceNpc != NULL ? sourceNpc->getSpawnObj() : NULL;
-	if (sourceSpawn == NULL)
-		return;
 	CAIVector sourcePos;
 	if (!sourceSpawn->calcCenterPos(sourcePos))
 		return;

@@ -646,6 +646,7 @@ namespace KAI_RUNTIME
 			KAI_GOSSIP::CKaiGossip Gossip; // NPC-67b: per-NPC digest persisted in the kai_gossip set
 			uint32 LastTargetPlayerId; // NPC-131: last player that clicked/followed this NPC
 			uint64 LastTargetTick; // NPC-131: tick of that click/follow
+			bool WitnessEpisodeActive; // NPC-131: witness pass already ran for this fight episode
 
 			// NPC-109: one cache entry per saved variable of the compiled group,
 			// in group.SavedVars order. Id is the mapped variable name the handler
@@ -696,6 +697,7 @@ namespace KAI_RUNTIME
 				, RoadRadius(1.0)
 				, LastTargetPlayerId(0)
 				, LastTargetTick(0)
+				, WitnessEpisodeActive(false)
 			{
 			}
 		};
