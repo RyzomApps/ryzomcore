@@ -421,7 +421,8 @@ static KAI_ATTRACTION::SKaiAttractionParams makeAttractionParams(uint32 radius, 
 }
 
 CKaiScriptRuntime::CKaiScriptRuntime()
-: _InteractionSpeechActive(false)
+: _StableBindingCount(0)
+, _InteractionSpeechActive(false)
 , _InteractionSpeechAllowed(false)
 , _WaypointsLoaded(false)
 , _BudgetReady(false)
@@ -979,11 +980,12 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 	const double radiusSq = radius * radius;
 	ensureWaypoints();
 
-	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+	const vector<uint32> *bindingIndices = instanceBindingIndices(instance.getInstanceNumber());
+	if (bindingIndices == NULL)
+		return;
+	for (size_t bi = 0; bi < bindingIndices->size(); ++bi)
 	{
-		SBinding &binding = it->second;
-		if (binding.InstanceNumber != instance.getInstanceNumber())
-			continue;
+		SBinding &binding = _Bindings[(*bindingIndices)[bi]];
 		if (!danger->isRegistered(binding.GroupAlias))
 			continue;
 		if (danger->inDanger(binding.GroupAlias))
@@ -1062,11 +1064,12 @@ void CKaiScriptRuntime::releaseDangerForThreat(CAIInstance &instance, uint32 thr
 	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
 	const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
 	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
-	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+	const vector<uint32> *bindingIndices = instanceBindingIndices(instance.getInstanceNumber());
+	if (bindingIndices == NULL)
+		return;
+	for (size_t bi = 0; bi < bindingIndices->size(); ++bi)
 	{
-		SBinding &binding = it->second;
-		if (binding.InstanceNumber != instance.getInstanceNumber())
-			continue;
+		SBinding &binding = _Bindings[(*bindingIndices)[bi]];
 		if (binding.DangerThreatAlias != threatAlias)
 			continue;
 		if (!danger->inDanger(binding.GroupAlias))
@@ -1122,7 +1125,9 @@ void CKaiScriptRuntime::clear()
 	_SceneDefs.clear();
 	_ScenesLoaded = false;
 	_InstanceBindings.clear();
+	_BindingIndex.clear();
 	_Bindings.clear();
+	clearStableBindings();
 	_Waypoints.clear();
 	_WaypointOrder.clear();
 	_WaypointsLoaded = false;
@@ -1215,17 +1220,19 @@ void CKaiScriptRuntime::updateGossip(CAIInstance &instance, uint64 nowRyzomTick)
 
 	struct SChatNpc
 	{
-		SBinding *Binding;
+		uint32 BindingIndex;
 		double X;
 		double Y;
-		SChatNpc() : Binding(NULL), X(0.0), Y(0.0) {}
+		SChatNpc() : BindingIndex(0), X(0.0), Y(0.0) {}
 	};
 	vector<SChatNpc> chatNpcs;
-	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+	const vector<uint32> *bindingIndices = instanceBindingIndices(instanceNumber);
+	if (bindingIndices == NULL)
+		return;
+	for (size_t bi = 0; bi < bindingIndices->size(); ++bi)
 	{
-		SBinding &binding = it->second;
-		if (binding.InstanceNumber != instanceNumber)
-			continue;
+		const uint32 bindingIndex = (*bindingIndices)[bi];
+		SBinding &binding = _Bindings[bindingIndex];
 		if (binding.Watching || binding.SceneId != 0 || !binding.Controller.hasSlot() || binding.Controller.isInterrupted())
 			continue;
 		const KAI_SCHEDULE::SKaiSlotRow *row = binding.Controller.slot().Row;
@@ -1241,7 +1248,7 @@ void CKaiScriptRuntime::updateGossip(CAIInstance &instance, uint64 nowRyzomTick)
 		if (!spawnGroup->calcCenterPos(pos))
 			continue;
 		SChatNpc npc;
-		npc.Binding = &binding;
+		npc.BindingIndex = bindingIndex;
 		npc.X = pos.x().asDouble();
 		npc.Y = pos.y().asDouble();
 		chatNpcs.push_back(npc);
@@ -1257,7 +1264,7 @@ void CKaiScriptRuntime::updateGossip(CAIInstance &instance, uint64 nowRyzomTick)
 			const double dy = chatNpcs[i].Y - chatNpcs[j].Y;
 			if (dx * dx + dy * dy > radiusSq)
 				continue;
-			exchangeGossip(*chatNpcs[i].Binding, *chatNpcs[j].Binding, nowRyzomTick);
+			exchangeGossip(_Bindings[chatNpcs[i].BindingIndex], _Bindings[chatNpcs[j].BindingIndex], nowRyzomTick);
 		}
 	}
 }
@@ -1542,13 +1549,12 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	updateChains(instance, nowRyzomTick);
 	updateGossip(instance, nowRyzomTick);
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
-	map<uint32, vector<SBinding*> >::const_iterator indexIt = _InstanceBindings.find(instance.getInstanceNumber());
-	if (indexIt == _InstanceBindings.end())
+	const vector<uint32> *bindings = instanceBindingIndices(instance.getInstanceNumber());
+	if (bindings == NULL)
 		return;
-	const vector<SBinding*> &bindings = indexIt->second;
-	for (size_t i = 0; i < bindings.size(); ++i)
+	for (size_t i = 0; i < bindings->size(); ++i)
 	{
-		SBinding &binding = *bindings[i];
+		SBinding &binding = _Bindings[(*bindings)[i]];
 		if (binding.Watching)
 			continue; // the routine is suspended while the NPC watches
 		if (binding.SceneId != 0)
@@ -1607,10 +1613,7 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 
 void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAlias, uint16 minuteOfDay, uint64 boundaryTick)
 {
-	SBinding *binding = NULL;
-	map<SKey, SBinding>::iterator it = _Bindings.find(SKey(instance.getInstanceNumber(), groupAlias));
-	if (it != _Bindings.end())
-		binding = &it->second;
+	SBinding *binding = findBinding(instance.getInstanceNumber(), groupAlias);
 	if (!binding)
 		return;
 	const uint64 nowTick = currentRyzomTick();
@@ -1669,7 +1672,7 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 
 void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const string &eventName)
 {
-	if (!stateInstance || _Bindings.empty())
+	if (!stateInstance || _BindingIndex.empty())
 		return;
 	CGroup *group = stateInstance->getGroup();
 	if (!group)
@@ -1677,11 +1680,11 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	CAIInstance *instance = group->getAIInstance();
 	if (!instance)
 		return;
-	map<SKey, SBinding>::iterator it = _Bindings.find(SKey(instance->getInstanceNumber(), group->getAlias()));
-	if (it == _Bindings.end())
+	SBinding *bindingPtr = findBinding(instance->getInstanceNumber(), group->getAlias());
+	if (bindingPtr == NULL)
 		return;
 
-	SBinding &binding = it->second;
+	SBinding &binding = *bindingPtr;
 	const uint64 nowTick = currentRyzomTick();
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance->getInstanceNumber());
 	if (binding.SceneId != 0)
@@ -1876,8 +1879,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 
 bool CKaiScriptRuntime::isGroupWatching(uint32 instanceNumber, uint32 groupAlias) const
 {
-	std::map<SKey, SBinding>::const_iterator it = _Bindings.find(SKey(instanceNumber, groupAlias));
-	return it != _Bindings.end() && it->second.Watching;
+	const SBinding *binding = findBinding(instanceNumber, groupAlias);
+	return binding != NULL && binding->Watching;
 }
 
 bool CKaiScriptRuntime::consumeInteractionSpeech(CStateInstance *stateInstance)
@@ -1898,43 +1901,83 @@ bool CKaiScriptRuntime::consumeInteractionSpeech(CStateInstance *stateInstance)
 
 CKaiScriptRuntime::SBinding *CKaiScriptRuntime::findBinding(uint32 instanceNumber, uint32 alias)
 {
-	map<SKey, SBinding>::iterator it = _Bindings.find(SKey(instanceNumber, alias));
-	if (it == _Bindings.end())
+	unordered_map<SKey, uint32, SKeyHash>::iterator it = _BindingIndex.find(SKey(instanceNumber, alias));
+	if (it == _BindingIndex.end())
+		return NULL;
+	return &_Bindings[it->second];
+}
+
+const CKaiScriptRuntime::SBinding *CKaiScriptRuntime::findBinding(uint32 instanceNumber, uint32 alias) const
+{
+	unordered_map<SKey, uint32, SKeyHash>::const_iterator it = _BindingIndex.find(SKey(instanceNumber, alias));
+	if (it == _BindingIndex.end())
+		return NULL;
+	return &_Bindings[it->second];
+}
+
+const vector<uint32> *CKaiScriptRuntime::instanceBindingIndices(uint32 instanceNumber) const
+{
+	map<uint32, vector<uint32> >::const_iterator it = _InstanceBindings.find(instanceNumber);
+	if (it == _InstanceBindings.end())
 		return NULL;
 	return &it->second;
 }
 
-void CKaiScriptRuntime::indexBinding(const SKey &key, SBinding *binding)
+void CKaiScriptRuntime::indexBinding(const SKey &key, uint32 bindingIndex)
 {
-	if (binding == NULL)
-		return;
-	vector<SBinding*> &bindings = _InstanceBindings[key.InstanceNumber];
-	for (size_t i = 0; i < bindings.size(); ++i)
-	{
-		if (bindings[i]->GroupAlias == key.GroupAlias)
-			return;
-	}
+	vector<uint32> &bindings = _InstanceBindings[key.InstanceNumber];
 	size_t pos = 0;
-	while (pos < bindings.size() && bindings[pos]->GroupAlias < key.GroupAlias)
+	while (pos < bindings.size() && _Bindings[bindings[pos]].GroupAlias < key.GroupAlias)
 		++pos;
-	bindings.insert(bindings.begin() + pos, binding);
+	if (pos < bindings.size() && _Bindings[bindings[pos]].GroupAlias == key.GroupAlias)
+		bindings[pos] = bindingIndex;
+	else
+		bindings.insert(bindings.begin() + pos, bindingIndex);
 }
 
 void CKaiScriptRuntime::unindexBinding(uint32 instanceNumber, uint32 alias)
 {
-	map<uint32, vector<SBinding*> >::iterator it = _InstanceBindings.find(instanceNumber);
+	map<uint32, vector<uint32> >::iterator it = _InstanceBindings.find(instanceNumber);
 	if (it == _InstanceBindings.end())
 		return;
-	vector<SBinding*> &bindings = it->second;
+	vector<uint32> &bindings = it->second;
 	for (size_t i = 0; i < bindings.size(); ++i)
 	{
-		if (bindings[i]->GroupAlias != alias)
+		if (_Bindings[bindings[i]].GroupAlias != alias)
 			continue;
 		bindings.erase(bindings.begin() + i);
 		break;
 	}
 	if (bindings.empty())
 		_InstanceBindings.erase(it);
+}
+
+CKaiScriptRuntime::SStableBinding *CKaiScriptRuntime::allocateStableBinding()
+{
+	if (_StableBindingCount % KAI_STABLE_BINDING_BLOCK_SIZE == 0)
+		_StableBindingBlocks.push_back(std::unique_ptr<SStableBinding[]>(new SStableBinding[KAI_STABLE_BINDING_BLOCK_SIZE]));
+	const size_t block = _StableBindingCount / KAI_STABLE_BINDING_BLOCK_SIZE;
+	const size_t slot = _StableBindingCount % KAI_STABLE_BINDING_BLOCK_SIZE;
+	++_StableBindingCount;
+	return &_StableBindingBlocks[block][slot];
+}
+
+void CKaiScriptRuntime::clearStableBindings()
+{
+	_StableBindingBlocks.clear();
+	_StableBindingCount = 0;
+}
+
+void CKaiScriptRuntime::eraseBindingAt(uint32 bindingIndex)
+{
+	if (bindingIndex >= _Bindings.size())
+		return;
+	const SBinding &binding = _Bindings[bindingIndex];
+	const SKey key(binding.InstanceNumber, binding.GroupAlias);
+	unindexBinding(key.InstanceNumber, key.GroupAlias);
+	_BindingIndex.erase(key);
+	// Entries keep their index: external registrations hold pointers into the
+	// stable blocks and a vector erase would move the binding references.
 }
 
 void CKaiScriptRuntime::updateAttractions(CAIInstance &instance, uint64 nowRyzomTick)
@@ -2034,13 +2077,12 @@ void CKaiScriptRuntime::collectAttractionCandidates(CAIInstance &instance, vecto
 {
 	const uint32 instanceNumber = instance.getInstanceNumber();
 	KAI_ATTRACTION::CKaiAttractionManager &attractions = instance.kaiAttractions();
-	map<uint32, vector<SBinding*> >::const_iterator indexIt = _InstanceBindings.find(instanceNumber);
-	if (indexIt == _InstanceBindings.end())
+	const vector<uint32> *bindings = instanceBindingIndices(instanceNumber);
+	if (bindings == NULL)
 		return;
-	const vector<SBinding*> &bindings = indexIt->second;
-	for (size_t i = 0; i < bindings.size(); ++i)
+	for (size_t i = 0; i < bindings->size(); ++i)
 	{
-		const SBinding &binding = *bindings[i];
+		const SBinding &binding = _Bindings[(*bindings)[i]];
 		if (binding.Watching || binding.SceneId != 0)
 			continue;
 		if (!binding.Controller.hasSlot() || binding.Controller.isInterrupted())
@@ -2421,13 +2463,15 @@ void CKaiScriptRuntime::handleChainTransition(SInstanceChains &state, uint32 cha
 	}
 	else
 	{
-		for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+		const vector<uint32> *bindings = instanceBindingIndices(state.InstanceNumber);
+		if (bindings != NULL)
 		{
-			if (it->second.InstanceNumber != state.InstanceNumber)
-				continue;
-			CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance->findGroup(it->second.GroupAlias));
-			if (npc != NULL)
-				targets.push_back(npc);
+			for (size_t i = 0; i < bindings->size(); ++i)
+			{
+				CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance->findGroup(_Bindings[(*bindings)[i]].GroupAlias));
+				if (npc != NULL)
+					targets.push_back(npc);
+			}
 		}
 	}
 	for (size_t i = 0; i < targets.size(); ++i)
@@ -2680,11 +2724,16 @@ void CKaiScriptRuntime::handleReactionEvent(CAIInstance &instance, CGroup &group
 	if (eventName == "bot_begin_fight")
 	{
 		vector<uint32> neighbours;
-		for (map<SKey, SBinding>::const_iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+		const vector<uint32> *bindings = instanceBindingIndices(instance.getInstanceNumber());
+		if (bindings != NULL)
 		{
-			if (it->second.InstanceNumber != instance.getInstanceNumber() || it->second.GroupAlias == alias)
-				continue;
-			neighbours.push_back(it->second.GroupAlias);
+			for (size_t i = 0; i < bindings->size(); ++i)
+			{
+				const uint32 neighbourAlias = _Bindings[(*bindings)[i]].GroupAlias;
+				if (neighbourAlias == alias)
+					continue;
+				neighbours.push_back(neighbourAlias);
+			}
 		}
 		vector<uint32> out;
 		if (reactions.callForHelp(alias, neighbours, out, nowTick))
@@ -2805,10 +2854,12 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	const uint32 instanceNumber = instance.getInstanceNumber();
 	const uint32 alias = npcGroup->getAlias();
 	const SKey key(instanceNumber, alias);
-	if (_Bindings.find(key) != _Bindings.end())
+	unordered_map<SKey, uint32, SKeyHash>::iterator existing = _BindingIndex.find(key);
+	if (existing != _BindingIndex.end())
 	{
-		if (_Bindings[key].SceneId != 0)
-			abortScene(instance, _Bindings[key].SceneId, currentRyzomTick(), true, "rebind");
+		const uint32 oldIndex = existing->second;
+		if (_Bindings[oldIndex].SceneId != 0)
+			abortScene(instance, _Bindings[oldIndex].SceneId, currentRyzomTick(), true, "rebind");
 		reactionsFor(instanceNumber).unregisterNpc(alias);
 		{
 			KAI_DANGER::CKaiDangerResponses *oldDanger = findDanger(instanceNumber);
@@ -2818,18 +2869,21 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
 		if (guardIt != _GuardPosts.end())
 			guardIt->second.unregisterGuard(alias);
-		stopPatrol(instance, _Bindings[key], currentRyzomTick());
+		stopPatrol(instance, _Bindings[oldIndex], currentRyzomTick());
 		instance.kaiScheduleRunner().unregisterNpc(alias);
 		vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
 		instance.kaiAttractions().removeNpc(alias, currentRyzomTick(), dropped);
-		unindexBinding(instanceNumber, alias);
-		_Bindings.erase(key);
+		eraseBindingAt(oldIndex);
 	}
 
-	SBinding &binding = _Bindings[key];
+	SStableBinding *stable = allocateStableBinding();
+	_Bindings.emplace_back(*stable);
+	const uint32 bindingIndex = (uint32)_Bindings.size() - 1;
+	SBinding &binding = _Bindings.back();
 	binding.InstanceNumber = instanceNumber;
 	binding.GroupAlias = alias;
-	indexBinding(key, &binding);
+	_BindingIndex[key] = bindingIndex;
+	indexBinding(key, bindingIndex);
 	binding.GroupName = npcGroup->getName();
 	binding.FilePath = path;
 	binding.Group = compiled.Group;

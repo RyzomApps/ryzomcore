@@ -37,7 +37,9 @@
 #include "kai_danger.h"
 
 #include <map>
+#include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class CAIInstance;
@@ -414,7 +416,7 @@ namespace KAI_RUNTIME
 		void clear();
 
 		/// True when at least one group is bound to this script runtime.
-		size_t bindingCount() const { return _Bindings.size(); }
+		size_t bindingCount() const { return _BindingIndex.size(); }
 
 		/// Loaded waypoint table (loads from KaiWaypointsFile on first use).
 		const std::map<std::string, SWaypoint> &waypoints()
@@ -473,10 +475,8 @@ namespace KAI_RUNTIME
 		/// natives (nf_kai.cpp, NPC-93); NULL when the group has no binding.
 		const KAI_SCHEDULE::CKaiRoutineController *routineController(uint32 instanceNumber, uint32 groupAlias) const
 		{
-			std::map<SKey, SBinding>::const_iterator it = _Bindings.find(SKey(instanceNumber, groupAlias));
-			if (it == _Bindings.end())
-				return NULL;
-			return &it->second.Controller;
+			const SBinding *binding = findBinding(instanceNumber, groupAlias);
+			return binding != NULL ? &binding->Controller : NULL;
 		}
 
 	private:
@@ -491,11 +491,17 @@ namespace KAI_RUNTIME
 			{
 			}
 
-			bool operator<(const SKey &other) const
+			bool operator==(const SKey &other) const
 			{
-				if (InstanceNumber != other.InstanceNumber)
-					return InstanceNumber < other.InstanceNumber;
-				return GroupAlias < other.GroupAlias;
+				return InstanceNumber == other.InstanceNumber && GroupAlias == other.GroupAlias;
+			}
+		};
+
+		struct SKeyHash
+		{
+			size_t operator()(const SKey &key) const
+			{
+				return (size_t)key.InstanceNumber * 2654435761u ^ ((size_t)key.GroupAlias * 2246822519u);
 			}
 		};
 
@@ -521,14 +527,26 @@ namespace KAI_RUNTIME
 			}
 		};
 
-		struct SBinding
+		// NPC-114: the parts that the schedule runner, guard posts, danger
+		// responses and the patrol runner keep pointers to live in stable
+		// blocks, so a vector growth never invalidates those pointers. The
+		// binding itself keeps references to its stable block.
+		struct SStableBinding
 		{
-		uint32 InstanceNumber;
-		uint32 GroupAlias;
-		std::string GroupName;
-			std::string FilePath;
 			KAI_SCRIPT::SKaiCompiledGroup Group;
 			KAI_SCHEDULE::CKaiRoutineController Controller;
+			KAI_PATROL::SKaiPatrolPlan PatrolPlan;
+		};
+
+		struct SBinding
+		{
+			KAI_SCRIPT::SKaiCompiledGroup &Group;
+			KAI_SCHEDULE::CKaiRoutineController &Controller;
+			KAI_PATROL::SKaiPatrolPlan &PatrolPlan;
+			uint32 InstanceNumber;
+			uint32 GroupAlias;
+			std::string GroupName;
+			std::string FilePath;
 			bool HasApplied;
 			size_t LastRow;
 			bool PendingSit;
@@ -549,12 +567,14 @@ namespace KAI_RUNTIME
 			uint32 RoadContinuationCycle; // NPC-126: game cycle the follow path reached its end zone
 			SWaypoint RoadTarget; // NPC-126: exact waypoint spot after the road path
 			double RoadRadius; // NPC-126: routine radius for the exact spot wander
-			KAI_PATROL::SKaiPatrolPlan PatrolPlan;
 			std::vector<SWaypoint> PatrolRoute;
 			KAI_GOSSIP::CKaiGossip Gossip; // NPC-67b: per-NPC digest persisted in the kai_gossip set
 
-			SBinding()
-				: InstanceNumber(0)
+			explicit SBinding(SStableBinding &stable)
+				: Group(stable.Group)
+				, Controller(stable.Controller)
+				, PatrolPlan(stable.PatrolPlan)
+				, InstanceNumber(0)
 				, GroupAlias(0)
 				, HasApplied(false)
 				, LastRow(0)
@@ -578,10 +598,19 @@ namespace KAI_RUNTIME
 			}
 		};
 
-		std::map<SKey, SBinding> _Bindings;
-		// NPC-113: per-instance binding index next to the map, in alias order
-		// (the map walk order); pointers stay valid because std::map nodes do.
-		std::map<uint32, std::vector<SBinding*> > _InstanceBindings;
+		// NPC-114: flat binding storage; lookup goes through the key index and
+		// per-instance lists hold binding indices, not pointers. The stable
+		// blocks are freed in clear(); entries are never moved.
+		static const size_t KAI_STABLE_BINDING_BLOCK_SIZE = 64;
+		std::vector<std::unique_ptr<SStableBinding[]> > _StableBindingBlocks;
+		size_t _StableBindingCount;
+		SStableBinding *allocateStableBinding();
+		void clearStableBindings();
+		std::vector<SBinding> _Bindings;
+		std::unordered_map<SKey, uint32, SKeyHash> _BindingIndex;
+		// NPC-113: per-instance binding index in alias order (the old map
+		// walk order).
+		std::map<uint32, std::vector<uint32> > _InstanceBindings;
 		std::map<std::string, SWaypoint> _Waypoints;
 		std::vector<std::string> _WaypointOrder; // file order, 1-based numeric id
 		SKaiRoadCounters _RoadCounters; // NPC-126
@@ -722,11 +751,14 @@ namespace KAI_RUNTIME
 		void refreshBreakPlan(SBinding &binding, uint32 ryzomDay);
 		void applyBreakWindow(SBinding &binding, CAIInstance &instance, uint64 nowTick);
 
-		void indexBinding(const SKey &key, SBinding *binding);
+		void indexBinding(const SKey &key, uint32 bindingIndex);
 		void unindexBinding(uint32 instanceNumber, uint32 alias);
+		void eraseBindingAt(uint32 bindingIndex);
+		const std::vector<uint32> *instanceBindingIndices(uint32 instanceNumber) const;
 
 		// NPC-77 viewer attraction points.
 		SBinding *findBinding(uint32 instanceNumber, uint32 alias);
+		const SBinding *findBinding(uint32 instanceNumber, uint32 alias) const;
 		void updateAttractions(CAIInstance &instance, uint64 nowRyzomTick);
 		void runAttractions(CAIInstance &instance, uint64 nowRyzomTick); // body, direct or from a drained entry
 		void handleAttractionEvent(CAIInstance &instance, CGroup &group, const std::string &eventName, uint64 nowTick);
