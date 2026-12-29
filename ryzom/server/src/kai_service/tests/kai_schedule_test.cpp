@@ -72,6 +72,14 @@ const char *TableRunner =
 const char *TableRunnerEarly =
 	"07:00;08:00;eat;wp_fire;matis\n";
 
+// NPC-99: one offscreen mode per row in a backstage district.
+const char *TableOffscreen =
+	"06:00;08:00;work;wp_a;z;off=stay\n"
+	"08:00;12:00;work;wp_b;z;off=walk\n"
+	"12:00;14:00;chat;wp_c;z;off=none\n"
+	"14:00;16:00;wander;wp_d;z;off=patrol\n"
+	"16:00;18:00;look;wp_e;z;off=stay\n";
+
 // Table 6 (NPC-45): day variation. Five variant slots (three variants each,
 // weights differ), one optional one-shot variant (p=0.5), plain single-row
 // slots and a sleep row.
@@ -2042,6 +2050,114 @@ TEST(KaiBackstage, ResyncReplacesBackstageMembers)
 	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
 	EXPECT_TRUE(log.Events.empty());
 	EXPECT_EQ(runner.districtTotalOccupancy(7), (size_t)0);
+}
+
+TEST(KaiBackstage, OffscreenModesPerRow)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableOffscreen, "offscreen.sched", table, error)) << error;
+	ASSERT_EQ(table.rowCount(), (size_t)5);
+	EXPECT_EQ(table.Rows[0].OffMode, (uint8)KAI_OFF_STAY);
+	EXPECT_EQ(table.Rows[1].OffMode, (uint8)KAI_OFF_WALK);
+	EXPECT_EQ(table.Rows[2].OffMode, (uint8)KAI_OFF_NONE);
+	EXPECT_EQ(table.Rows[3].OffMode, (uint8)KAI_OFF_PATROL);
+	EXPECT_EQ(table.Rows[4].OffMode, (uint8)KAI_OFF_STAY);
+
+	struct SStubRoute : public IKaiOffscreenRoute
+	{
+		uint32 Ticks;
+		SStubRoute(uint32 ticks) : Ticks(ticks) {}
+		virtual uint32 travelTicks(const SKaiSchedule &, uint16, uint16) const { return Ticks; }
+	};
+	SStubRoute route(600); // 20 min estimate at 30 ticks per minute
+	CKaiScheduleRunner runner;
+	runner.setOffscreenRoute(&route);
+
+	const uint64 dayStart = 4 * KAI_DAY_IN_TICKS;
+	const uint64 t06 = dayStart + 360 * KAI_TICKS_PER_MINUTE;
+	runner.registerNpc(50, &table, t06, 0, 0, 7);
+	ASSERT_TRUE(runner.setDistrictPresence(7, false, t06));
+
+	// stay: counted at the waypoint at the boundary, no walk.
+	EXPECT_EQ(runner.offscreenMode(50), (uint8)KAI_OFF_STAY);
+	EXPECT_EQ(runner.districtOccupancy(7, 0), (size_t)1);
+	EXPECT_EQ(runner.pendingOffscreenArrival(50), (uint64)0);
+
+	// walk: the 08:00 boundary starts a 20 minute walk, counted on arrival.
+	STransitionLog log;
+	log.NowTick = dayStart + 480 * KAI_TICKS_PER_MINUTE;
+	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_TRUE(log.Events.empty());
+	EXPECT_EQ(runner.offscreenMode(50), (uint8)KAI_OFF_WALK);
+	EXPECT_EQ(runner.districtTotalOccupancy(7), (size_t)0);
+	const uint64 arrival = dayStart + 500 * KAI_TICKS_PER_MINUTE; // 08:20
+	EXPECT_EQ(runner.pendingOffscreenArrival(50), arrival);
+	log.NowTick = arrival - 1;
+	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_EQ(runner.districtTotalOccupancy(7), (size_t)0);
+	log.NowTick = arrival;
+	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_EQ(runner.districtOccupancy(7, 1), (size_t)1);
+	EXPECT_EQ(runner.pendingOffscreenArrival(50), (uint64)0);
+
+	// none: unplaced at the 12:00 boundary.
+	log.NowTick = dayStart + 720 * KAI_TICKS_PER_MINUTE;
+	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_EQ(runner.offscreenMode(50), (uint8)KAI_OFF_NONE);
+	EXPECT_EQ(runner.districtOccupancy(7, 2), (size_t)0);
+	EXPECT_EQ(runner.districtTotalOccupancy(7), (size_t)0);
+
+	// patrol: not placed by the schedule, the patrol loop owns the NPC.
+	log.NowTick = dayStart + 840 * KAI_TICKS_PER_MINUTE;
+	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_EQ(runner.offscreenMode(50), (uint8)KAI_OFF_PATROL);
+	EXPECT_EQ(runner.districtTotalOccupancy(7), (size_t)0);
+
+	// stay: counted at once again at 16:00.
+	log.NowTick = dayStart + 960 * KAI_TICKS_PER_MINUTE;
+	EXPECT_FALSE(runner.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_EQ(runner.offscreenMode(50), (uint8)KAI_OFF_STAY);
+	EXPECT_EQ(runner.districtOccupancy(7, 4), (size_t)1);
+
+	// A walk row without a route estimate counts at the boundary.
+	CKaiScheduleRunner noRoute;
+	noRoute.registerNpc(51, &table, t06, 0, 0, 8);
+	ASSERT_TRUE(noRoute.setDistrictPresence(8, false, t06));
+	log.NowTick = dayStart + 480 * KAI_TICKS_PER_MINUTE;
+	EXPECT_FALSE(noRoute.update(log.NowTick, &STransitionLog::callback, &log));
+	EXPECT_EQ(noRoute.offscreenMode(51), (uint8)KAI_OFF_WALK);
+	EXPECT_EQ(noRoute.districtOccupancy(8, 1), (size_t)1);
+}
+
+TEST(KaiBackstage, OffscreenWalkArrivalDeterministicAndBounded)
+{
+	const uint64 dayStart = 2 * KAI_DAY_IN_TICKS;
+	const uint64 boundary = dayStart + 480 * KAI_TICKS_PER_MINUTE; // 08:00
+
+	// No estimate: at the boundary.
+	EXPECT_EQ(kaiOffscreenWalkArrivalTick(boundary, 0, 720), boundary);
+	// An estimate inside the slot is used as is and repeated identically.
+	EXPECT_EQ(kaiOffscreenWalkArrivalTick(boundary, 300, 720), boundary + 300);
+	EXPECT_EQ(kaiOffscreenWalkArrivalTick(boundary, 300, 720), kaiOffscreenWalkArrivalTick(boundary, 300, 720));
+	// Huge route lengths are capped to the maximum bound.
+	const uint64 maxArrival = kaiOffscreenWalkArrivalTick(boundary, 999999, 720);
+	EXPECT_EQ(maxArrival, boundary + KAI_OFF_WALK_MAX_TICKS);
+	// The arrival never leaves the slot: a 2 minute slot ends at 08:02.
+	const uint16 shortTo = 482;
+	const uint64 slotEnd = dayStart + 482 * KAI_TICKS_PER_MINUTE;
+	EXPECT_EQ(kaiOffscreenWalkArrivalTick(boundary, 600, shortTo), slotEnd - 1);
+	EXPECT_EQ(kaiOffscreenWalkArrivalTick(boundary, 999999, shortTo), slotEnd - 1);
+
+	// The default row mode is walk and an unknown off mode is rejected.
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable("06:00;07:00;work;wp;z\n", "off.sched", table, error)) << error;
+	EXPECT_EQ(table.Rows[0].OffMode, (uint8)KAI_OFF_WALK);
+	EXPECT_FALSE(parseTable("06:00;07:00;work;wp;z;off=fly\n", "off.sched", table, error));
+	EXPECT_NE(error.find("off.sched:1: invalid off mode 'fly'"), std::string::npos) << error;
+	EXPECT_FALSE(parseTable("06:00;07:00;work;wp;z;off=stay;off=walk\n", "off.sched", table, error));
+	EXPECT_NE(error.find("duplicate option 'off'"), std::string::npos) << error;
 }
 
 TEST(KaiBackstage, Bench500NpcsSevenDays)

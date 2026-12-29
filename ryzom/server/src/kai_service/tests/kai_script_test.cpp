@@ -1091,7 +1091,7 @@ TEST(KaiScriptCompile, RoutineAutoVariantAndOptions)
 {
 	const char *source = R"KAI(npc variants
 routine
-  06:00-12:00 work wp_a matis weight=2
+  06:00-12:00 work wp_a matis weight=2 off=stay
   06:00-12:00 chat wp_b matis p=0.5
 )KAI";
 	const SKaiCompileResult compiled = compileScript(source, "variants.kai");
@@ -1101,6 +1101,8 @@ routine
 	EXPECT_EQ(0u, (unsigned)compiled.Group.Schedule.Rows[0].Variant);
 	EXPECT_EQ(1u, (unsigned)compiled.Group.Schedule.Rows[1].Variant);
 	EXPECT_EQ(2u, (unsigned)compiled.Group.Schedule.Rows[0].Weight);
+	EXPECT_EQ((unsigned)KAI_OFF_STAY, (unsigned)compiled.Group.Schedule.Rows[0].OffMode);
+	EXPECT_EQ((unsigned)KAI_OFF_WALK, (unsigned)compiled.Group.Schedule.Rows[1].OffMode);
 	EXPECT_FLOAT_EQ(0.5f, compiled.Group.Schedule.Rows[1].Probability);
 	EXPECT_EQ("wp_a", compiled.Group.Schedule.waypointName(compiled.Group.Schedule.Rows[0].Waypoint));
 	EXPECT_EQ("wp_b", compiled.Group.Schedule.waypointName(compiled.Group.Schedule.Rows[1].Waypoint));
@@ -1436,4 +1438,19 @@ TEST(KaiSleepPose, WakeupClearsBothPostures)
 	EXPECT_EQ(KAI_POSTURE_NORMAL, kaiPostureAfterWakeup(KAI_POSTURE_SIT));
 	EXPECT_EQ(KAI_POSTURE_NORMAL, kaiPostureAfterWakeup(KAI_POSTURE_REST));
 	EXPECT_EQ(KAI_POSTURE_NORMAL, kaiPostureAfterWakeup(KAI_POSTURE_NORMAL));
+}
+
+TEST(KaiScript, RoutineOffModeOption)
+{
+	const char *source = "npc off_modes\nroutine\n  06:00-08:00 work wp_a matis off=stay\n  08:00-12:00 work wp_b matis off=walk\n  12:00-14:00 chat wp_c matis off=patrol\n  14:00-16:00 look wp_d matis off=none\n";
+	const SParseResult result = parseScript(source, "off.kai");
+	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
+	ASSERT_EQ(result.File.Routine.Rows.size(), (size_t)4);
+	EXPECT_EQ(result.File.Routine.Rows[0].Off, "stay");
+	EXPECT_EQ(result.File.Routine.Rows[1].Off, "walk");
+	EXPECT_EQ(result.File.Routine.Rows[2].Off, "patrol");
+	EXPECT_EQ(result.File.Routine.Rows[3].Off, "none");
+
+	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a matis off=fly\n", 3, "expected off mode");
+	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a matis off\n", 3, "expected '=' after slot option 'off'");
 }

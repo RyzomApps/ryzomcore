@@ -234,6 +234,31 @@ bool activityFromName(const string &name, uint8 &activity)
 	return false;
 }
 
+const char *offModeName(uint8 mode)
+{
+	switch (mode)
+	{
+	case KAI_OFF_WALK: return "walk";
+	case KAI_OFF_STAY: return "stay";
+	case KAI_OFF_PATROL: return "patrol";
+	case KAI_OFF_NONE: return "none";
+	default: return "?";
+	}
+}
+
+bool offModeFromName(const string &name, uint8 &mode)
+{
+	for (uint8 i = 0; i < KAI_OFF_COUNT; ++i)
+	{
+		if (name == offModeName(i))
+		{
+			mode = i;
+			return true;
+		}
+	}
+	return false;
+}
+
 bool parseClock(const string &text, uint16 &minutes, bool allowEndOfDay)
 {
 	if (text.size() != 5 || text[2] != ':')
@@ -458,10 +483,12 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 		uint8 variant = 0;
 		uint8 weight = 1;
 		uint8 dayMask = KAI_DAY_ANY;
+		uint8 offMode = KAI_OFF_WALK;
 		float probability = 1.0f;
 		bool seenVariant = false;
 		bool seenWeight = false;
 		bool seenDay = false;
+		bool seenOff = false;
 		bool seenProbability = false;
 		string ifFlag, unlessFlag;
 		bool seenIf = false;
@@ -544,6 +571,20 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 					return false;
 				}
 			}
+			else if (key == "off")
+			{
+				if (seenOff)
+				{
+					error = formatError(sourceName, lineNo, "duplicate option 'off'");
+					return false;
+				}
+				seenOff = true;
+				if (!offModeFromName(value, offMode))
+				{
+					error = formatError(sourceName, lineNo, "invalid off mode '" + value + "' (walk, stay, patrol, none)");
+					return false;
+				}
+			}
 			else if (key == "if" || key == "unless")
 			{
 				bool &seen = (key == "if") ? seenIf : seenUnless;
@@ -594,6 +635,7 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 		row.Variant = variant;
 		row.Weight = weight;
 		row.DayMask = dayMask;
+		row.OffMode = offMode;
 		row.Probability = probability;
 		out.Rows.push_back(row);
 		rowLines.push_back(lineNo);
@@ -943,7 +985,31 @@ bool CKaiScheduleRunner::SWakeLater::operator()(const SKaiWakeEntry &a, const SK
 {
 	if (a.WakeTick != b.WakeTick)
 		return a.WakeTick > b.WakeTick;
-	return a.Alias > b.Alias;
+	if (a.Alias != b.Alias)
+		return a.Alias > b.Alias;
+	return a.OffArrival > b.OffArrival; // boundary before arrival on the same tick
+}
+
+uint64 kaiOffscreenWalkArrivalTick(uint64 boundaryTick, uint32 routeTicks, uint16 slotToMinute)
+{
+	if (routeTicks == 0)
+		return boundaryTick; // no estimate: count at the boundary
+	if (routeTicks > KAI_OFF_WALK_MAX_TICKS)
+		routeTicks = KAI_OFF_WALK_MAX_TICKS;
+	const uint64 dayStart = (boundaryTick / KAI_DAY_IN_TICKS) * KAI_DAY_IN_TICKS;
+	uint64 slotEnd;
+	if (slotToMinute >= KAI_MINUTES_PER_DAY)
+		slotEnd = dayStart + KAI_DAY_IN_TICKS;
+	else
+		slotEnd = dayStart + (uint64)slotToMinute * KAI_TICKS_PER_MINUTE;
+	if (slotEnd <= boundaryTick + 1)
+		return boundaryTick; // empty slot remainder: no room to walk
+	uint64 arrival = boundaryTick + (uint64)routeTicks;
+	if (arrival >= slotEnd)
+		arrival = slotEnd - 1;
+	if (arrival <= boundaryTick)
+		return boundaryTick;
+	return arrival;
 }
 
 uint16 kaiBatchStaggerMask(uint16 requestedTicks)
@@ -1150,7 +1216,7 @@ void CKaiBackstage::clearOccupancy(uint32 districtId)
 }
 
 CKaiScheduleRunner::CKaiScheduleRunner()
-: _NextGeneration(0)
+: _NextGeneration(0), _OffscreenRoute(NULL)
 {
 }
 
@@ -1211,6 +1277,8 @@ void CKaiScheduleRunner::pushWake(uint32 alias, SKaiRegistration &reg, uint64 bo
 	entry.BoundaryTick = boundaryTick;
 	entry.Alias = alias;
 	entry.Generation = reg.Generation;
+	entry.OffGeneration = 0;
+	entry.OffArrival = false;
 	_Heap.push_back(entry);
 	push_heap(_Heap.begin(), _Heap.end(), SWakeLater());
 }
@@ -1225,6 +1293,19 @@ void CKaiScheduleRunner::arm(uint32 alias, SKaiRegistration &reg, uint64 fromTic
 		return;
 	}
 	pushWake(alias, reg, wake);
+}
+
+void CKaiScheduleRunner::pushOffArrival(uint64 arrivalTick, uint32 alias, SKaiRegistration &reg)
+{
+	SKaiWakeEntry entry;
+	entry.WakeTick = arrivalTick;
+	entry.BoundaryTick = arrivalTick;
+	entry.Alias = alias;
+	entry.Generation = reg.Generation;
+	entry.OffGeneration = reg.OffGeneration;
+	entry.OffArrival = true;
+	_Heap.push_back(entry);
+	push_heap(_Heap.begin(), _Heap.end(), SWakeLater());
 }
 
 void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes, uint16 staggerTicks, uint32 districtId)
@@ -1247,6 +1328,12 @@ void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule,
 	reg.BoundariesValid = false;
 	reg.DistrictId = districtId;
 	reg.CurrentSlot = KAI_NO_SLOT;
+	reg.CurrentWaypoint = 0;
+	reg.CurrentOffMode = KAI_OFF_WALK;
+	reg.OffTargetSlot = KAI_NO_SLOT;
+	reg.OffTargetWaypoint = 0;
+	reg.OffArrivalTick = 0;
+	reg.OffGeneration = 0;
 	++_NextGeneration;
 	if (_NextGeneration == 0)
 		_NextGeneration = 1; // 0 is reserved for "none"
@@ -1320,8 +1407,28 @@ bool CKaiScheduleRunner::update(uint64 nowRyzomTick, TTransitionCallback callbac
 		if (it == _Registrations.end())
 			continue;
 		SKaiRegistration &reg = it->second;
-		if (reg.Generation != entry.Generation || reg.WakeTick != entry.WakeTick)
+		if (reg.Generation != entry.Generation)
 			continue; // stale entry of a replaced or removed registration
+		if (entry.OffArrival)
+		{
+			// NPC-99: an offscreen walk arrived at its waypoint.
+			if (reg.OffGeneration != entry.OffGeneration || reg.DistrictId == 0 || !_Backstage.isBackstage(reg.DistrictId))
+				continue;
+			if (reg.OffTargetSlot != KAI_NO_SLOT)
+			{
+				if (reg.CurrentSlot != KAI_NO_SLOT)
+					_Backstage.decOccupancy(reg.DistrictId, (size_t)reg.CurrentSlot);
+				reg.CurrentSlot = reg.OffTargetSlot;
+				_Backstage.incOccupancy(reg.DistrictId, (size_t)reg.CurrentSlot);
+				reg.CurrentWaypoint = reg.OffTargetWaypoint;
+				reg.OffTargetSlot = KAI_NO_SLOT;
+				reg.OffTargetWaypoint = 0;
+				reg.OffArrivalTick = 0;
+			}
+			continue;
+		}
+		if (reg.WakeTick != entry.WakeTick)
+			continue; // stale boundary entry
 
 		// A boundary more than a day behind is a clock jump (scripts bound
 		// before the Ryzom clock was synced, or the service stalled). Do not
@@ -1377,21 +1484,85 @@ bool CKaiScheduleRunner::update(uint64 nowRyzomTick, TTransitionCallback callbac
 // NPC-69: move one registration in its district's occupancy counts.
 // seedBackstage counts it in the slot valid at the given tick (in a gap
 // minute it stays unplaced), dropBackstage removes the current count.
+// NPC-99: the selected row's off mode decides the placement: stay counts at
+// once, walk counts on the bounded arrival tick (or at once without a route
+// estimate), patrol leaves the patrol loop running and none stays unplaced.
 void CKaiScheduleRunner::seedBackstage(uint32 alias, SKaiRegistration &reg, uint64 atTick)
 {
 	size_t slotIndex = 0;
 	if (!kaiSlotIndexAtTick(*reg.Schedule, alias, reg.Jitter, atTick, slotIndex))
+	{
+		reg.CurrentOffMode = KAI_OFF_NONE;
 		return;
-	reg.CurrentSlot = (sint32)slotIndex;
-	_Backstage.incOccupancy(reg.DistrictId, slotIndex);
+	}
+	const SKaiCompiledSlot &slot = reg.Schedule->Slots[slotIndex];
+	const uint32 ryzomDay = ryzomDayOfTick(atTick);
+	const uint8 dayType = kaiDayTypeFromRyzomDay(ryzomDay);
+	size_t rowIndex = 0;
+	uint8 offMode = KAI_OFF_WALK;
+	uint16 waypoint = 0;
+	if (pickSlotVariant(*reg.Schedule, alias, ryzomDay, slot.From, slot.To, dayType, rowIndex))
+	{
+		const SKaiSlotRow &row = reg.Schedule->Rows[rowIndex];
+		offMode = row.OffMode;
+		waypoint = row.Waypoint;
+	}
+	reg.CurrentOffMode = offMode;
+	if (offMode == KAI_OFF_NONE || offMode == KAI_OFF_PATROL)
+	{
+		reg.CurrentSlot = KAI_NO_SLOT;
+		reg.OffArrivalTick = 0;
+		return;
+	}
+	uint64 arrivalTick = atTick;
+	if (offMode == KAI_OFF_WALK && waypoint != 0 && waypoint != reg.CurrentWaypoint)
+	{
+		uint32 routeTicks = 0;
+		if (_OffscreenRoute != NULL)
+			routeTicks = _OffscreenRoute->travelTicks(*reg.Schedule, reg.CurrentWaypoint, waypoint);
+		arrivalTick = kaiOffscreenWalkArrivalTick(atTick, routeTicks, slot.To);
+	}
+	if (arrivalTick <= atTick)
+	{
+		reg.CurrentSlot = (sint32)slotIndex;
+		reg.CurrentWaypoint = waypoint;
+		reg.OffArrivalTick = 0;
+		_Backstage.incOccupancy(reg.DistrictId, slotIndex);
+		return;
+	}
+	reg.OffTargetSlot = (sint32)slotIndex;
+	reg.OffTargetWaypoint = waypoint;
+	reg.OffArrivalTick = arrivalTick;
+	++reg.OffGeneration;
+	pushOffArrival(arrivalTick, alias, reg);
 }
 
 void CKaiScheduleRunner::dropBackstage(SKaiRegistration &reg)
 {
+	++reg.OffGeneration;
+	reg.OffTargetSlot = KAI_NO_SLOT;
+	reg.OffTargetWaypoint = 0;
+	reg.OffArrivalTick = 0;
 	if (reg.CurrentSlot == KAI_NO_SLOT)
 		return;
 	_Backstage.decOccupancy(reg.DistrictId, (size_t)reg.CurrentSlot);
 	reg.CurrentSlot = KAI_NO_SLOT;
+}
+
+uint8 CKaiScheduleRunner::offscreenMode(uint32 alias) const
+{
+	map<uint32, SKaiRegistration>::const_iterator it = _Registrations.find(alias);
+	if (it == _Registrations.end())
+		return KAI_OFF_WALK;
+	return it->second.CurrentOffMode;
+}
+
+uint64 CKaiScheduleRunner::pendingOffscreenArrival(uint32 alias) const
+{
+	map<uint32, SKaiRegistration>::const_iterator it = _Registrations.find(alias);
+	if (it == _Registrations.end())
+		return 0;
+	return it->second.OffArrivalTick;
 }
 
 bool CKaiScheduleRunner::setDistrictPresence(uint32 districtId, bool playersPresent, uint64 nowRyzomTick)

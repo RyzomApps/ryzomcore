@@ -209,6 +209,8 @@ namespace
 					line += ";day=" + row.Day;
 				if (row.HasP)
 					line += ";p=" + formatProbability(row.P);
+				if (!row.Off.empty())
+					line += ";off=" + row.Off;
 				table += line + "\n";
 			}
 
@@ -1179,6 +1181,7 @@ namespace KAI_SCRIPT
 				out += " variant=" + to_string((unsigned long long)row.Variant);
 				out += " weight=" + to_string((unsigned long long)row.Weight);
 				out += " day=" + to_string((unsigned long long)row.DayMask);
+				out += " off=" + string(KAI_SCHEDULE::offModeName(row.OffMode));
 				out += " p=" + formatFloat(row.Probability);
 				out += "\n";
 			}

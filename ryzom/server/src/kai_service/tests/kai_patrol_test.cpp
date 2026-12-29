@@ -18,6 +18,7 @@
 
 #include "stdpch.h"
 #include "kai_patrol.h"
+#include "kai_schedule.h"
 
 #include <gtest/gtest.h>
 
@@ -234,6 +235,35 @@ TEST(KaiPatrolUnregister, ReleasesHeldSpotAndDropsPendingWork)
 	ASSERT_FALSE(runner.isRegistered(1));
 	ASSERT_TRUE(spots.isReservedBy(10, 1, 1, T + 11)); // grace after despawn
 	ASSERT_FALSE(runner.update(T + 300, &spots)); // stale dwell entry drops
+}
+
+TEST(KaiPatrolOffscreen, PatrolKeepsRunningWhileDistrictBackstage)
+{
+	// NPC-99: an off=patrol row leaves the patrol loop running while the
+	// schedule district is backstage and does not place the NPC itself.
+	KAI_SCHEDULE::SKaiSchedule schedule;
+	std::string error;
+	ASSERT_TRUE(KAI_SCHEDULE::parseTable("06:00;12:00;work;wp_a;z;off=patrol\n", "off.sched", schedule, error)) << error;
+	const uint64 dayStart = 2 * KAI_SCHEDULE::KAI_DAY_IN_TICKS;
+	const uint64 t06 = dayStart + 360 * KAI_SCHEDULE::KAI_TICKS_PER_MINUTE;
+	KAI_SCHEDULE::CKaiScheduleRunner scheduleRunner;
+	scheduleRunner.registerNpc(1, &schedule, t06, 0, 0, 7);
+	ASSERT_TRUE(scheduleRunner.setDistrictPresence(7, false, t06));
+	EXPECT_EQ(scheduleRunner.offscreenMode(1), (uint8)KAI_SCHEDULE::KAI_OFF_PATROL);
+	EXPECT_EQ(scheduleRunner.districtTotalOccupancy(7), (size_t)0);
+
+	SKaiPatrolPlan plan;
+	ASSERT_TRUE(parsePlan("0;0;100\n0;0;200\n", "plan.patrol", plan, error)) << error;
+	CKaiPatrolRunner patrol;
+	std::vector<SRecord> fired;
+	patrol.setCallback(record, &fired);
+	CKaiFreepoints spots;
+	patrol.registerNpc(1, &plan, T);
+	patrol.arrive(1, T, &spots);
+	EXPECT_TRUE(patrol.update(T + 100, &spots));
+	EXPECT_EQ(patrol.phaseOf(1), (uint8)KAI_PATROL_TRAVEL);
+	EXPECT_EQ(patrol.pointOf(1), 1u);
+	EXPECT_TRUE(scheduleRunner.isDistrictBackstage(7));
 }
 
 TEST(KaiPatrolReplace, StaleEntriesFromOldRegistrationDrop)

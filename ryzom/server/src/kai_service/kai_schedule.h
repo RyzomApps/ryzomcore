@@ -61,6 +61,9 @@
  *                          a gated-off row is dropped from the compiled
  *                          table and takes part in no duplicate, overlap
  *                          or variant check
+ *         off=<mode>       offscreen behaviour in a backstage district
+ *                          (NPC-99): walk | stay | patrol | none, default
+ *                          walk
  *
  *   - fields are trimmed of spaces and tabs around their value
  *
@@ -119,7 +122,20 @@ namespace KAI_SCHEDULE
 
 	const uint16 KAI_MINUTES_PER_DAY = 24 * 60;
 
-	/// One compiled slot row, 16 bytes (4 x uint16 + 4 x uint8 + float).
+	/// Offscreen behaviour of a slot row in a backstage district (NPC-99).
+	enum EKaiOffMode : uint8
+	{
+		KAI_OFF_WALK = 0,   // walk to the waypoint at an estimated arrival tick
+		KAI_OFF_STAY,       // place at the waypoint at the boundary, no walk
+		KAI_OFF_PATROL,     // keep the NPC's patrol loop running
+		KAI_OFF_NONE,       // leave the NPC unplaced
+		KAI_OFF_COUNT
+	};
+
+	const char *offModeName(uint8 mode);
+	bool offModeFromName(const std::string &name, uint8 &mode);
+
+	/// One compiled slot row, 20 bytes (4 x uint16 + 5 x uint8 + float).
 	struct SKaiSlotRow
 	{
 		uint16 From;        // minutes since midnight, 0..1439
@@ -130,6 +146,7 @@ namespace KAI_SCHEDULE
 		uint8 Variant;      // variant index inside the (From, To) slot
 		uint8 Weight;       // 1..255
 		uint8 DayMask;      // EKaiDayMask bits
+		uint8 OffMode;      // EKaiOffMode, default KAI_OFF_WALK
 		float Probability;  // 0..1, 1 = always
 	};
 
@@ -372,10 +389,46 @@ namespace KAI_SCHEDULE
 	// present the district is foreground again: every member gets one
 	// wake-up at now, so the normal callback path derives its state from the
 	// clock. District 0 means "no district" and is always foreground.
+	//
+	// NPC-99 offscreen row option `off=walk|stay|patrol|none` (default walk):
+	// while a district is backstage the selected row of the slot decides
+	// what happens to an NPC at its boundary.
+	//   - stay   counts the NPC at the row waypoint at once, no walk.
+	//   - none   leaves the NPC unplaced (no occupancy count).
+	//   - patrol keeps the NPC's patrol loop running and leaves its place
+	//            to that loop (no routine occupancy count).
+	//   - walk   moves the NPC to the row waypoint at the tick returned by
+	//            kaiOffscreenWalkArrivalTick (route estimate from
+	//            IKaiOffscreenRoute, bounded to KAI_OFF_WALK_MAX_TICKS and
+	//            the slot end) instead of simulating the walk; no estimate
+	//            counts at the boundary.
 
 	/// SKaiRegistration::CurrentSlot sentinel: the NPC is currently not
 	/// counted in any slot of its backstage district.
 	const sint32 KAI_NO_SLOT = -1;
+
+	/// Bounds of an offscreen walk estimate (NPC-99): no route estimate (0)
+	/// counts at the boundary, any estimate is capped to the maximum and to
+	/// the remaining slot time.
+	const uint32 KAI_OFF_WALK_DEFAULT_TICKS = 0;
+	const uint32 KAI_OFF_WALK_MAX_TICKS = 1800; // 3 min at 0.1 s per tick
+
+	/// Deterministic, bounded arrival tick of an offscreen walk (NPC-99):
+	/// boundaryTick plus the route estimate, capped to KAI_OFF_WALK_MAX_TICKS
+	/// and to the last tick inside the slot ending at slotToMinute. Returns
+	/// boundaryTick when no walk is needed (estimate 0 or empty slot).
+	uint64 kaiOffscreenWalkArrivalTick(uint64 boundaryTick, uint32 routeTicks, uint16 slotToMinute);
+
+	/// Route estimate for offscreen `off=walk` rows (NPC-99): ticks to walk
+	/// from one schedule waypoint to another, 0 = no estimate. The pure
+	/// schedule layer has no world geometry; the integrator supplies route
+	/// lengths (kais_roads / pathfinder).
+	class IKaiOffscreenRoute
+	{
+	public:
+		virtual ~IKaiOffscreenRoute() {}
+		virtual uint32 travelTicks(const SKaiSchedule &schedule, uint16 fromWaypoint, uint16 toWaypoint) const = 0;
+	};
 
 	/// Per-district backstage bookkeeping of the runner.
 	class CKaiBackstage
@@ -453,6 +506,15 @@ namespace KAI_SCHEDULE
 		size_t districtOccupancy(uint32 districtId, size_t slotIndex) const { return _Backstage.occupancy(districtId, slotIndex); }
 		size_t districtTotalOccupancy(uint32 districtId) const { return _Backstage.totalOccupancy(districtId); }
 
+		/// Route estimate for offscreen `off=walk` rows (NPC-99); NULL
+		/// means no estimate and counts walk rows at the boundary.
+		void setOffscreenRoute(const IKaiOffscreenRoute *route) { _OffscreenRoute = route; }
+		/// Offscreen mode of the current backstage slot row of an alias
+		/// (KAI_OFF_WALK when not registered or foreground).
+		uint8 offscreenMode(uint32 alias) const;
+		/// Pending arrival tick of an offscreen walk, 0 when none.
+		uint64 pendingOffscreenArrival(uint32 alias) const;
+
 		/// Advance to nowRyzomTick. Fires the callback for every boundary due
 		/// (wake tick <= nowRyzomTick, in tick order) and re-arms. Returns true
 		/// if at least one transition fired.
@@ -468,6 +530,8 @@ namespace KAI_SCHEDULE
 			uint64 BoundaryTick; // raw slot boundary it woke for (NPC-52)
 			uint32 Alias;
 			uint32 Generation;
+			uint32 OffGeneration; // NPC-99 arrival entry generation, 0 = boundary
+			bool OffArrival;      // true: offscreen walk arrival, not a boundary
 		};
 		struct SWakeLater
 		{
@@ -492,11 +556,20 @@ namespace KAI_SCHEDULE
 			// backstage (KAI_NO_SLOT when unplaced).
 			uint32 DistrictId;
 			sint32 CurrentSlot;
+			// NPC-99 offscreen row state: mode of the current row, last
+			// placed waypoint, pending walk target and its generation.
+			uint16 CurrentWaypoint;
+			uint8 CurrentOffMode;
+			sint32 OffTargetSlot;
+			uint16 OffTargetWaypoint;
+			uint64 OffArrivalTick;
+			uint32 OffGeneration;
 		};
 		std::map<uint32, SKaiRegistration> _Registrations;
 		std::vector<SKaiWakeEntry> _Heap;
 		uint32 _NextGeneration;
 		CKaiBackstage _Backstage;
+		const IKaiOffscreenRoute *_OffscreenRoute;
 
 		void arm(uint32 alias, SKaiRegistration &reg, uint64 fromTick);
 		// Next wake of one registration, using its cached wake set.
@@ -505,8 +578,10 @@ namespace KAI_SCHEDULE
 		void pushWake(uint32 alias, SKaiRegistration &reg, uint64 boundaryTick);
 		// NPC-69: count one registration in the slot valid at a tick of its
 		// backstage district (dropBackstage removes it from the old slot).
+		// NPC-99: the slot row's off mode decides the placement.
 		void seedBackstage(uint32 alias, SKaiRegistration &reg, uint64 atTick);
 		void dropBackstage(SKaiRegistration &reg);
+		void pushOffArrival(uint64 arrivalTick, uint32 alias, SKaiRegistration &reg);
 	};
 
 	// ------------------------------------------------------------------

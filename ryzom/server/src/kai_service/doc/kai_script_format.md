@@ -218,6 +218,7 @@ table format"), in script syntax:
 | `variant=INT` | `variant` | 0..255, default auto, see below |
 | `day=any\|workday\|festival` | `day` | default `any` |
 | `p=NUMBER` | `p` | 0..1, default 1 |
+| `off=walk\|stay\|patrol\|none` | `off` | offscreen mode in a backstage district (NPC-99), default `walk` |
 
 - Duplicate `(from, to, variant)` on day masks that share a day type is a
   load error, as in the table loader. `variant` without `variant=` is the
@@ -234,6 +235,12 @@ table format"), in script syntax:
   reported with the script position (`file:line:col`), not as a table line.
 - A file without a `routine` section has no schedule from the script; the
   group may still be bound to a table file from NPC-40.
+- `off=` is the offscreen behaviour of the row while its scheduling district
+  is backstage (NPC-69/NPC-99): `stay` counts the NPC at the waypoint at
+  once, `none` leaves it unplaced, `patrol` keeps its patrol loop running,
+  and `walk` moves it to the waypoint at an estimated arrival tick derived
+  from the route length (bounded to the slot). An unknown value is rejected
+  at the option's script position.
 
 ### 5.4 Handlers
 
@@ -504,7 +511,7 @@ Special only in their grammar slot, usable as identifiers elsewhere:
 activities  work eat chat wander look sleep
 roles       giver trainer merchant guard npc
 day types   any workday festival
-routine keys weight variant day p
+routine keys weight variant day p off
 verb word   immediately
 ```
 

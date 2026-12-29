@@ -88,6 +88,11 @@ namespace
 		return text == "work" || text == "eat" || text == "chat" || text == "wander" || text == "look" || text == "sleep";
 	}
 
+	bool isOffModeName(const string &text)
+	{
+		return text == "walk" || text == "stay" || text == "patrol" || text == "none";
+	}
+
 	string charText(char c)
 	{
 		const unsigned char value = (unsigned char)c;
@@ -961,6 +966,14 @@ namespace
 					row.HasP = true;
 					row.P = peek().Number;
 					row.PPos = posOf(peek());
+					advance();
+				}
+				else if (key == "off")
+				{
+					const SToken &value = peek();
+					if (value.Kind != ETokenKind::Identifier || !isOffModeName(value.Text))
+						fail(value, "expected off mode 'walk', 'stay', 'patrol' or 'none'");
+					row.Off = value.Text;
 					advance();
 				}
 				else

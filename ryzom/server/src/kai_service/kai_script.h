@@ -251,6 +251,7 @@ namespace KAI_SCRIPT
 		double Variant;
 		SPosition VariantPos;
 		std::string Day;        // empty when the option was not written
+		std::string Off;        // offscreen mode (walk, stay, patrol, none), empty when not written
 		bool HasP;
 		double P;
 		SPosition PPos;
