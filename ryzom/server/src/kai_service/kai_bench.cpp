@@ -17,6 +17,7 @@
 #include "stdpch.h"
 #include "kai_budget.h"
 #include "kai_freepoint.h"
+#include "kai_lod.h"
 #include "kai_schedule.h"
 
 #include "nel/misc/time_nl.h"
@@ -46,6 +47,15 @@ using namespace NLMISC;
  *   build/ryzom/ryzom/Server/Release/ryzom_kai_bench.exe
  *
  *   ctest --test-dir build/ryzom -C Release -R ryzom_kai_bench --output-on-failure
+ *
+ * NPC-105 adds the LOD scene: the same 1000 groups split 200 Close / 400
+ * Middle / 400 Far (in vision, district occupied but out of vision, district
+ * empty). The tier classification pass is timed per tier, and the report
+ * prints ms/tick and state bytes per tier. A vision-edge flap run toggles
+ * groups between visible and not visible every tick: the hysteresis of
+ * `kai_lod` must hold them at their tier (zero tier changes, zero switch
+ * entries), and a consistent drop after the flap must switch each exactly
+ * once - the switch cost is paid once, not per edge oscillation.
  *
  * The scene is fixed and every input of it is a pure function of (alias, Ryzom
  * day), so the work counters of a run are exactly reproducible and the gtest
@@ -77,6 +87,10 @@ namespace KAI_BENCH
 	// accounted-bytes fallback.
 	const uint64 KAI_BENCH_SPOT_BYTES = 16ull;
 
+	// Estimated size of one `CKaiLod` state entry (alias key, tier, candidate,
+	// stamp) plus map node overhead, for the per-tier memory report.
+	const uint64 KAI_BENCH_LOD_STATE_BYTES = 52ull;
+
 	// The fixed benchmark scene. Groups are spread evenly over the tables and
 	// all tables have the same slot times (only their waypoint and zone names
 	// differ): that is the worst case for a stagger window, because every group
@@ -90,11 +104,31 @@ namespace KAI_BENCH
 		uint16 StaggerTicks;  // NPC-52 stagger span in ticks, 0 = off
 		uint32 SpotsPerCell;  // freepoint spots in a table cell
 
+		// NPC-105 LOD split, 0 = LOD off (the legacy scene). Close groups are
+		// reported visible every tick, Middle groups out of vision in an
+		// occupied district, Far groups out of vision in an empty district.
+		// Their sum must be Groups.
+		uint32 LodClose;
+		uint32 LodMiddle;
+		uint32 LodFar;
+
 		SKaiBenchScene()
-		: Groups(1000), Tables(10), SlotsPerTable(6), JitterMinutes(0), StaggerTicks(32), SpotsPerCell(100)
+		: Groups(1000), Tables(10), SlotsPerTable(6), JitterMinutes(0), StaggerTicks(32), SpotsPerCell(100),
+			LodClose(0), LodMiddle(0), LodFar(0)
 		{
 		}
 	};
+
+	// The NPC-105 scene: the fixed 1000-group day split 200 Close / 400 Middle
+	// / 400 Far.
+	SKaiBenchScene lodScene()
+	{
+		SKaiBenchScene scene;
+		scene.LodClose = 200;
+		scene.LodMiddle = 400;
+		scene.LodFar = 400;
+		return scene;
+	}
 
 	// Numbers of one measured run: counters exact, timings wall clock.
 	struct SKaiBenchReport
@@ -135,6 +169,16 @@ namespace KAI_BENCH
 		double TicksPerSecond;
 		double PeakTickUs;
 		double UsPerTransition;
+
+		// LOD (NPC-105): 0 groups = the scene ran without the LOD pass.
+		uint32 LodGroups;
+		uint32 LodSplit[3];       // scene split: close, middle, far
+		uint64 LodUpdates;        // tier classifications this run
+		uint64 LodTierChanges;    // tier switches actually done
+		uint64 LodSwitchEntries;  // budget entries KAI_LOD_TASK_CHANGE drained
+		double LodMsPerTick[3];   // classification pass per tier
+		uint32 LodTierCount[3];   // final groups per tier
+		uint64 LodStateBytes[3];  // accounted state bytes per tier
 
 		// memory
 		uint64 ProcessRssBytes;  // 0 when the platform does not report it
@@ -201,8 +245,10 @@ namespace KAI_BENCH
 	{
 	public:
 		CKaiBench()
-		: _Tick(0), _TickTransitions(0)
+		: _Tick(0), _TickTransitions(0), _LodUpdates(0), _LodSwitchEntries(0)
 		{
+			for (uint32 i = 0; i < 3; ++i)
+				_LodMs[i] = 0.0;
 		}
 
 		// Tables, freepoint cells and registrations, all at Ryzom tick 0.
@@ -226,6 +272,11 @@ namespace KAI_BENCH
 			if (perTable == 0)
 			{
 				error = "bench scene: every table needs at least one group";
+				return false;
+			}
+			if (scene.LodClose + scene.LodMiddle + scene.LodFar != scene.Groups)
+			{
+				error = "bench scene: LodClose + LodMiddle + LodFar must be Groups";
 				return false;
 			}
 
@@ -252,6 +303,10 @@ namespace KAI_BENCH
 			if (pool < 1024)
 				pool = 1024;
 			_Budget.init(pool);
+
+			// LOD (NPC-105): every group is classified once per tick; tier
+			// transitions land in the same budget queue as slot transitions.
+			_Lod.attachQueue(&_Budget);
 
 			// registrations
 			_GroupTable.resize(scene.Groups + 1);
@@ -291,6 +346,10 @@ namespace KAI_BENCH
 			Report.BudgetPoolBytes = (uint64)pool * sizeof(TKaiBudgetEntry);
 			Report.SceneBytes = Report.ScheduleBytes + Report.BudgetPoolBytes
 				+ (uint64)Report.Spots * KAI_BENCH_SPOT_BYTES;
+			Report.LodGroups = scene.LodClose + scene.LodMiddle + scene.LodFar;
+			Report.LodSplit[0] = scene.LodClose;
+			Report.LodSplit[1] = scene.LodMiddle;
+			Report.LodSplit[2] = scene.LodFar;
 			return true;
 		}
 
@@ -303,6 +362,11 @@ namespace KAI_BENCH
 			_Spots = KAI_FREEPOINT::CKaiFreepoints();
 			_Budget.init(1024);
 			_Budget.clearAll();
+			_Lod.clearAll();
+			_Lod.attachQueue(&_Budget);
+			for (uint32 i = 0; i < 3; ++i)
+				_LodMs[i] = 0.0;
+			_LodUpdates = 0;
 			Report = SKaiBenchReport();
 			_Scene = SKaiBenchScene();
 			_Scene.Groups = 0;
@@ -328,6 +392,11 @@ namespace KAI_BENCH
 			Report.ClaimFailures = 0;
 			Report.PeakBudgetPending = 0;
 			Report.PeakTickUs = 0.0;
+			_Lod.clearAll(); // fresh spawn classifications each run
+			_LodSwitchEntries = 0;
+			_LodUpdates = 0;
+			for (uint32 i = 0; i < 3; ++i)
+				_LodMs[i] = 0.0;
 
 			const sint64 begin = CTime::getPerformanceTime();
 			for (uint32 i = 1; i <= ticks; ++i)
@@ -337,6 +406,8 @@ namespace KAI_BENCH
 				const sint64 tickBegin = CTime::getPerformanceTime();
 				_Runner.update(_Tick, &CKaiBench::onTransition, this);
 				_Budget.runBudget(0, *this); // 0 = KaiBudgetMicroseconds
+				if (_Scene.LodGroups != 0)
+					updateLod(_Tick);
 				const double tickUs = CTime::ticksToSecond(CTime::getPerformanceTime() - tickBegin) * 1000000.0;
 				if (_TickTransitions > 0)
 					++Report.ActiveTicks;
@@ -358,13 +429,87 @@ namespace KAI_BENCH
 			Report.BudgetProcessed = _Budget.processed();
 			Report.BudgetDropped = _Budget.dropped();
 			Report.ProcessRssBytes = kaiProcessMemoryBytes();
+			if (_Scene.LodGroups != 0)
+				fillLodReport(ticks);
 			return true;
 		}
 
 		// IKaiBudgetHandler: the bench tick drains its own entries and does no
 		// work in them, so the tick time stays the cost of the mechanics.
-		virtual bool processEntry(const TKaiBudgetEntry &)
+		// NPC-105: LOD tier changes are counted, they are the switch cost.
+		virtual bool processEntry(const TKaiBudgetEntry &entry)
 		{
+			if (entry.Task == KAI_LOD::KAI_LOD_TASK_CHANGE)
+				++_LodSwitchEntries;
+			return true;
+		}
+
+		// NPC-105 vision-edge run: the first `edgeGroups` aliases are toggled or
+		// held at the vision edge every tick (the rest follow the scene split),
+		// no schedule update: the tick time is pure LOD classification plus the
+		// switch entries the hysteresis lets through.
+		enum EEdgeMode
+		{
+			EdgeToggle,   // visible on odd ticks, out of vision on even ticks
+			EdgeHoldFar,  // consistently out of vision (occupied district)
+			EdgeHoldVisible, // consistently visible
+		};
+
+		bool runEdgeTicks(uint32 ticks, uint32 edgeGroups, EEdgeMode mode)
+		{
+			if (_Scene.LodGroups == 0 || ticks == 0 || edgeGroups > _Scene.LodClose)
+				return false;
+
+			_LodSwitchEntries = 0;
+			_LodUpdates = 0;
+			for (uint32 i = 0; i < 3; ++i)
+				_LodMs[i] = 0.0;
+			Report.Transitions = 0;
+			Report.ActiveTicks = 0;
+
+			const uint32 close = _Scene.LodClose;
+			const uint32 middle = _Scene.LodMiddle;
+			const uint32 far = _Scene.LodFar;
+			const uint64 start = _Tick;
+			const sint64 begin = CTime::getPerformanceTime();
+			for (uint32 i = 1; i <= ticks; ++i)
+			{
+				_Tick = start + i;
+
+				const sint64 t0 = CTime::getPerformanceTime();
+				for (uint32 alias = 1; alias <= edgeGroups; ++alias)
+				{
+					CKaiUpdateClass::EClass cls = CKaiUpdateClass::Visible;
+					if (mode == EdgeHoldFar)
+						cls = CKaiUpdateClass::Far;
+					else if (mode == EdgeToggle)
+						cls = (i % 2 == 1) ? CKaiUpdateClass::Visible : CKaiUpdateClass::Far;
+					_Lod.update(alias, cls, true, _Tick);
+				}
+				for (uint32 alias = edgeGroups + 1; alias <= close; ++alias)
+					_Lod.update(alias, CKaiUpdateClass::Visible, true, _Tick);
+				const sint64 t1 = CTime::getPerformanceTime();
+				for (uint32 alias = close + 1; alias <= close + middle; ++alias)
+					_Lod.update(alias, CKaiUpdateClass::Far, true, _Tick);
+				const sint64 t2 = CTime::getPerformanceTime();
+				for (uint32 alias = close + middle + 1; alias <= close + middle + far; ++alias)
+					_Lod.update(alias, CKaiUpdateClass::Far, false, _Tick);
+				const sint64 t3 = CTime::getPerformanceTime();
+				_LodMs[0] += CTime::ticksToSecond(t1 - t0) * 1000.0;
+				_LodMs[1] += CTime::ticksToSecond(t2 - t1) * 1000.0;
+				_LodMs[2] += CTime::ticksToSecond(t3 - t2) * 1000.0;
+				_LodUpdates += close + middle + far;
+
+				_Budget.runBudget(0, *this);
+			}
+			const double runMs = CTime::ticksToSecond(CTime::getPerformanceTime() - begin) * 1000.0;
+			Report.RunMs = runMs;
+			Report.MsPerTick = runMs / (double)ticks;
+			Report.TicksPerSecond = (double)ticks * 1000.0 / runMs;
+			Report.Ticks = ticks;
+			if (Report.ProcessRssBytes == 0)
+				Report.ProcessRssBytes = kaiProcessMemoryBytes();
+			fillLodReport(ticks);
 			return true;
 		}
 
@@ -389,6 +534,22 @@ namespace KAI_BENCH
 				(unsigned long long)Report.BudgetEnqueued, (unsigned long long)Report.BudgetDrained,
 				(unsigned long long)Report.BudgetProcessed, (unsigned long long)Report.BudgetDropped,
 				(unsigned long long)Report.PeakBudgetPending);
+			if (Report.LodGroups != 0)
+			{
+				fprintf(out, "lod: groups=%u split close=%u middle=%u far=%u updates=%llu tierChanges=%llu switchEntries=%llu\n",
+					Report.LodGroups, Report.LodSplit[0], Report.LodSplit[1], Report.LodSplit[2],
+					(unsigned long long)Report.LodUpdates, (unsigned long long)Report.LodTierChanges,
+					(unsigned long long)Report.LodSwitchEntries);
+				fprintf(out, "lod tick: msPerTick close=%.4f middle=%.4f far=%.4f\n",
+					Report.LodMsPerTick[0], Report.LodMsPerTick[1], Report.LodMsPerTick[2]);
+				fprintf(out, "lod memory: stateKBPerTier close=%llu middle=%llu far=%llu "
+					"(per tier accounted; rss is the process value below)\n",
+					(unsigned long long)(Report.LodStateBytes[0] / 1024ull),
+					(unsigned long long)(Report.LodStateBytes[1] / 1024ull),
+					(unsigned long long)(Report.LodStateBytes[2] / 1024ull));
+				fprintf(out, "lod final: close=%u middle=%u far=%u\n",
+					Report.LodTierCount[0], Report.LodTierCount[1], Report.LodTierCount[2]);
+			}
 			if (Report.ProcessRssBytes != 0)
 				fprintf(out, "memory: rss=%llu KB accounted=%llu KB (schedule=%llu budgetPool=%llu)\n",
 					(unsigned long long)(Report.ProcessRssBytes / 1024ull),
@@ -499,6 +660,46 @@ namespace KAI_BENCH
 			return bytes;
 		}
 
+		// NPC-105: the tier classification pass of one tick, timed per tier.
+		// Close groups report visible, Middle out of vision in an occupied
+		// district, Far out of vision in an empty district.
+		void updateLod(uint64 tick)
+		{
+			const uint32 close = _Scene.LodClose;
+			const uint32 middle = _Scene.LodMiddle;
+			const uint32 far = _Scene.LodFar;
+
+			const sint64 t0 = CTime::getPerformanceTime();
+			for (uint32 alias = 1; alias <= close; ++alias)
+				_Lod.update(alias, CKaiUpdateClass::Visible, true, tick);
+			const sint64 t1 = CTime::getPerformanceTime();
+			for (uint32 alias = close + 1; alias <= close + middle; ++alias)
+				_Lod.update(alias, CKaiUpdateClass::Far, true, tick);
+			const sint64 t2 = CTime::getPerformanceTime();
+			for (uint32 alias = close + middle + 1; alias <= close + middle + far; ++alias)
+				_Lod.update(alias, CKaiUpdateClass::Far, false, tick);
+			const sint64 t3 = CTime::getPerformanceTime();
+
+			_LodMs[0] += CTime::ticksToSecond(t1 - t0) * 1000.0;
+			_LodMs[1] += CTime::ticksToSecond(t2 - t1) * 1000.0;
+			_LodMs[2] += CTime::ticksToSecond(t3 - t2) * 1000.0;
+			_LodUpdates += close + middle + far;
+		}
+
+		// NPC-105: per-tier numbers of the classification pass that just ran.
+		void fillLodReport(uint32 ticks)
+		{
+			Report.LodUpdates = _LodUpdates;
+			Report.LodTierChanges = _Lod.tierChanges();
+			Report.LodSwitchEntries = _LodSwitchEntries;
+			for (uint32 i = 0; i < 3; ++i)
+			{
+				Report.LodMsPerTick[i] = _LodMs[i] / (double)ticks;
+				Report.LodTierCount[i] = _Lod.tierCount((CKaiLod::ETier)i);
+				Report.LodStateBytes[i] = (uint64)Report.LodTierCount[i] * KAI_BENCH_LOD_STATE_BYTES;
+			}
+		}
+
 		SKaiBenchScene _Scene;
 		vector<KAI_SCHEDULE::SKaiSchedule> _Tables; // alive while registered
 		KAI_SCHEDULE::CKaiScheduleRunner _Runner;
@@ -508,6 +709,10 @@ namespace KAI_BENCH
 		vector<uint32> _GroupSpot;  // alias -> spot id inside its cell
 		uint64 _Tick;
 		uint32 _TickTransitions;
+		CKaiLod _Lod;
+		double _LodMs[3];   // classification time per tier, current run
+		uint64 _LodUpdates;
+		uint64 _LodSwitchEntries;
 	};
 
 } // namespace KAI_BENCH
@@ -625,4 +830,80 @@ TEST(KaiBench, BudgetBurstStaysInsideBudget)
 	EXPECT_GT(drained, 0u);
 	EXPECT_LT(drained, total);            // the budget, not the queue, ends the pass
 	EXPECT_GT(queue.pending(), total - drained - 1u);
+}
+
+// NPC-105: the LOD scene - 1000 groups split Close/Middle/Far over a full day.
+// Stable tiers cost nothing beyond the classification pass: zero tier changes,
+// zero switch entries in the budget queue; the schedule counters stay the
+// fixed scene's. The per-tier ms/tick lines are the acceptance numbers.
+TEST(KaiBench, LodTierSplitScene)
+{
+	KaiLodEnabled.setValue(true);
+	KaiLodDropSeconds.setValue(8);
+	KaiLodWakeSeconds.setValue(3);
+
+	CKaiBench bench;
+	string error;
+	ASSERT_TRUE(bench.buildScene(lodScene(), error));
+	ASSERT_TRUE(bench.runTicks(KAI_BENCH_DAY_IN_TICKS));
+	bench.printReport(stdout);
+
+	const SKaiBenchReport &r = bench.Report;
+	EXPECT_EQ(1000u, r.LodGroups);
+	EXPECT_EQ(43200ull * 1000ull, r.LodUpdates);
+	EXPECT_EQ(0ull, r.LodTierChanges);   // stable split: no group switches all day
+	EXPECT_EQ(0ull, r.LodSwitchEntries);
+	EXPECT_EQ(200u, r.LodTierCount[0]);
+	EXPECT_EQ(400u, r.LodTierCount[1]);
+	EXPECT_EQ(400u, r.LodTierCount[2]);
+
+	// the schedule mechanics are untouched by the LOD pass
+	EXPECT_EQ(5031ull, r.Transitions);
+	EXPECT_EQ(5031ull, r.BudgetEnqueued); // only the slot transitions queued
+
+	// classification stays cheap; the tick stays far from a millisecond
+	for (uint32 i = 0; i < 3; ++i)
+		EXPECT_LT(r.LodMsPerTick[i], 1.0) << "tier " << i;
+	EXPECT_LT(r.MsPerTick, 1.5);
+}
+
+// NPC-105: the vision edge. Toggling groups between visible and not visible
+// every tick must never switch (hysteresis holds the switch cost at zero); a
+// consistent drop switches every group exactly once after the drop window, and
+// a consistent return once after the wake window. Switch entries equal the
+// switches, so the budget queue sees no oscillation burst.
+TEST(KaiBench, LodVisionEdgeHysteresis)
+{
+	KaiLodEnabled.setValue(true);
+	KaiLodDropSeconds.setValue(8); // 80 ticks
+	KaiLodWakeSeconds.setValue(3); // 30 ticks
+
+	CKaiBench bench;
+	string error;
+	ASSERT_TRUE(bench.buildScene(lodScene(), error));
+
+	// 100 ticks of edge flapping on all 200 Close groups: no switch.
+	ASSERT_TRUE(bench.runEdgeTicks(100, 200, CKaiBench::EdgeToggle));
+	const double flapMsPerTick = bench.Report.MsPerTick;
+	printf("vision edge flap: ticks=100 msPerTick=%.4f tierChanges=%llu switchEntries=%llu\n",
+		flapMsPerTick, (unsigned long long)bench.Report.LodTierChanges,
+		(unsigned long long)bench.Report.LodSwitchEntries);
+	EXPECT_EQ(0ull, bench.Report.LodTierChanges);
+	EXPECT_EQ(0ull, bench.Report.LodSwitchEntries);
+	EXPECT_EQ(200u, bench.Report.LodTierCount[0]);
+	EXPECT_LT(flapMsPerTick, 0.5);
+
+	// Consistent drop out of vision: one switch per group at tick 181 (the
+	// window restarts at tick 101, 80 ticks later).
+	ASSERT_TRUE(bench.runEdgeTicks(81, 200, CKaiBench::EdgeHoldFar));
+	EXPECT_EQ(200ull, bench.Report.LodTierChanges);
+	EXPECT_EQ(200ull, bench.Report.LodSwitchEntries);
+	EXPECT_EQ(0u, bench.Report.LodTierCount[0]);
+	EXPECT_EQ(200u, bench.Report.LodTierCount[1]);
+
+	// Consistent return: one switch back per group at tick 212 (wake window 30).
+	ASSERT_TRUE(bench.runEdgeTicks(31, 200, CKaiBench::EdgeHoldVisible));
+	EXPECT_EQ(400ull, bench.Report.LodTierChanges);
+	EXPECT_EQ(200u, bench.Report.LodTierCount[0]);
+	EXPECT_EQ(0u, bench.Report.LodTierCount[1]);
 }
