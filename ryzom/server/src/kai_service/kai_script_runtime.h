@@ -23,6 +23,7 @@
 #include "kai_schedule.h"
 #include "kai_roles.h"
 #include "kai_attraction.h"
+#include "kai_budget.h"
 
 #include <map>
 #include <string>
@@ -53,6 +54,15 @@ class CStateInstance;
  * `#` starts a comment, blank lines are ignored, coordinates use the same
  * world units as the primitive CPrimPoint points (metres).
  *
+ * Budget wiring (NPC-58b): with the cvar KaiBudgetWiring > 0 the ambient
+ * chatter updates and the attraction candidate scan / claim search run
+ * through the global CKaiBudgetQueue (kai_budget.h) with a per-tick
+ * microsecond budget (KaiBudgetMicroseconds). The queue drains inside
+ * CAIInstance::update() right after the schedule runner call (no reserved
+ * user event or user timer slot is used). With KaiBudgetWiring 0 (default)
+ * all calls stay direct, exactly as before the wiring. Task ids are
+ * documented at KAI_BUDGET_TASK_ below.
+ *
  * At a slot boundary the instance's CKaiScheduleRunner fires the user event
  * user_event_9 on the group (ai_instance.cpp). The runtime moves the group to
  * the row's waypoint with the existing moving profiles (wander for `wander`,
@@ -69,6 +79,8 @@ class CStateInstance;
  *   KaiAttractionFight        start viewer events on NPC fights (default off)
  *   KaiAttractionRadius / Capacity / DurationSeconds / WatchSeconds /
  *   CooldownSeconds / StandRadius   viewer attraction tuning (NPC-77)
+ *   KaiBudgetWiring         route chatter and attraction work through the
+ *                           budget queue (default 0 = off, NPC-58b)
  *
  * Viewer attractions (NPC-77) are driven by the pure manager in
  * kai_attraction.h; the command kaiAttract starts an event by hand.
@@ -139,8 +151,14 @@ namespace KAI_RUNTIME
 		SLoadResult() : Ok(false) {}
 	};
 
+	/// Budget task ids used by the wiring (NPC-58b); kai_budget.h leaves
+	/// the id space to the enqueuing code.
+	static const TKaiBudgetTask KAI_BUDGET_TASK_AMBIENT = 1;    // chatter update of the instance
+	static const TKaiBudgetTask KAI_BUDGET_TASK_ATTRACTION = 2; // attraction candidate scan and claim search
+
 	/// The service-wide KAI script runtime (one instance per process).
-	class CKaiScriptRuntime
+	/// Implements the budget queue drain handler (NPC-58b).
+	class CKaiScriptRuntime : public IKaiBudgetHandler
 	{
 	public:
 		static CKaiScriptRuntime &instance();
@@ -180,6 +198,19 @@ namespace KAI_RUNTIME
 
 		/// Per-tick instance hook for anchored role break windows.
 		void updateInstance(CAIInstance &instance, uint64 nowRyzomTick);
+
+		/// Per-tick ambient chatter hook from CAIInstance::update() (NPC-58b).
+		/// KaiBudgetWiring 0 (default): direct CKaiAmbient::update call, the
+		/// behavior from before the wiring. >0: enqueue the instance chatter
+		/// task and drain the budget queue with KaiBudgetMicroseconds.
+		void tickAmbient(CAIInstance &instance, uint64 nowRyzomTick);
+
+		/// Budget queue counters for the bench and the cost log (NPC-58b).
+		const CKaiBudgetQueue &budgetQueue() const { return _Budget; }
+
+		/// Drain handler (NPC-58b): runs the task of one drained entry,
+		/// false when the entry was dropped (unknown task, gone instance).
+		virtual bool processEntry(const TKaiBudgetEntry &entry);
 
 		/// True while the group is away from its routine watching an
 		/// attraction event (NPC-77): ambient gaze leaves it alone.
@@ -278,6 +309,14 @@ namespace KAI_RUNTIME
 		bool _InteractionSpeechAllowed;
 		bool _WaypointsLoaded;
 
+		// Budget wiring (NPC-58b): one global queue, pool allocated once on
+		// the first enqueue, drained per tick inside CAIInstance::update().
+		CKaiBudgetQueue _Budget;
+		bool _BudgetReady;
+		bool _BudgetFirstTask;
+		void enqueueBudgetTask(uint32 instanceNumber, TKaiBudgetTask task);
+		void drainBudget();
+
 		CKaiScriptRuntime();
 
 		void ensureWaypoints();
@@ -292,6 +331,7 @@ namespace KAI_RUNTIME
 		// NPC-77 viewer attraction points.
 		SBinding *findBinding(uint32 instanceNumber, uint32 alias);
 		void updateAttractions(CAIInstance &instance, uint64 nowRyzomTick);
+		void runAttractions(CAIInstance &instance, uint64 nowRyzomTick); // body, direct or from a drained entry
 		void handleAttractionEvent(CAIInstance &instance, CGroup &group, const std::string &eventName, uint64 nowTick);
 		void collectAttractionCandidates(CAIInstance &instance, std::vector<KAI_ATTRACTION::SKaiAttractionCandidate> &out);
 		void processAttractionAssignments(CAIInstance &instance, uint64 nowTick, const std::vector<KAI_ATTRACTION::SKaiAttractionAssignment> &assignments);

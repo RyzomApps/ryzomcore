@@ -104,6 +104,14 @@ CVariable<uint32> KaiAttractionStandRadius("kai", "KaiAttractionStandRadius",
 	"KAI: radius of the ring of viewing spots in metres (0 = default 3).",
 	3, 0, true);
 
+// Budget wiring (NPC-58b): route the ambient chatter update and the
+// attraction candidate scan / claim search through the global KAI budget
+// queue (kai_budget.h), drained per tick with KaiBudgetMicroseconds.
+// 0 (default): all calls stay direct, behavior as before the wiring.
+CVariable<uint32> KaiBudgetWiring("kai", "KaiBudgetWiring",
+	"KAI: route chatter and attraction work through the budget queue (0 = off).",
+	0, 0, true);
+
 namespace KAI_RUNTIME
 {
 
@@ -241,6 +249,8 @@ CKaiScriptRuntime::CKaiScriptRuntime()
 : _InteractionSpeechActive(false)
 , _InteractionSpeechAllowed(false)
 , _WaypointsLoaded(false)
+, _BudgetReady(false)
+, _BudgetFirstTask(false)
 {
 }
 
@@ -355,6 +365,7 @@ void CKaiScriptRuntime::clear()
 	_Bindings.clear();
 	_Waypoints.clear();
 	_WaypointsLoaded = false;
+	_Budget.clearAll(); // drop any pending budget entries (NPC-58b)
 }
 
 void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres)
@@ -710,6 +721,22 @@ CKaiScriptRuntime::SBinding *CKaiScriptRuntime::findBinding(uint32 instanceNumbe
 
 void CKaiScriptRuntime::updateAttractions(CAIInstance &instance, uint64 nowRyzomTick)
 {
+	if (KaiBudgetWiring > 0)
+	{
+		// Wiring on (NPC-58b): the claim search work goes through the budget
+		// queue. Only instances with an active attraction enqueue, so an
+		// idle service does not pump entries.
+		KAI_ATTRACTION::CKaiAttractionManager &attractions = instance.kaiAttractions();
+		if (attractions.activeEventCount() == 0 && attractions.viewerCount() == 0)
+			return;
+		enqueueBudgetTask(instance.getInstanceNumber(), KAI_BUDGET_TASK_ATTRACTION);
+		return;
+	}
+	runAttractions(instance, nowRyzomTick);
+}
+
+void CKaiScriptRuntime::runAttractions(CAIInstance &instance, uint64 nowRyzomTick)
+{
 	KAI_ATTRACTION::CKaiAttractionManager &attractions = instance.kaiAttractions();
 	if (attractions.activeEventCount() == 0 && attractions.viewerCount() == 0)
 		return;
@@ -726,6 +753,63 @@ void CKaiScriptRuntime::updateAttractions(CAIInstance &instance, uint64 nowRyzom
 	vector<KAI_ATTRACTION::SKaiAttractionAssignment> assigned;
 	attractions.assignViewers(nowRyzomTick, candidates, assigned);
 	processAttractionAssignments(instance, nowRyzomTick, assigned);
+}
+
+// Budget wiring (NPC-58b). With KaiBudgetWiring 0 the ambient and attraction
+// hooks below call directly, byte-identical to the behavior before the
+// wiring; the queue stays empty and untouched.
+void CKaiScriptRuntime::tickAmbient(CAIInstance &instance, uint64 nowRyzomTick)
+{
+	if (KaiBudgetWiring == 0)
+	{
+		instance.kaiAmbient().update(instance, nowRyzomTick);
+		return;
+	}
+	enqueueBudgetTask(instance.getInstanceNumber(), KAI_BUDGET_TASK_AMBIENT);
+	drainBudget();
+}
+
+void CKaiScriptRuntime::enqueueBudgetTask(uint32 instanceNumber, TKaiBudgetTask task)
+{
+	if (!_BudgetReady)
+	{
+		_Budget.init(0); // pool allocated once, size KaiBudgetQueueSize
+		_BudgetReady = true;
+		log.displayNL("KAI budget wiring on: chatter and attraction work queue with %u us budget per tick",
+			(uint32)KaiBudgetMicroseconds);
+	}
+	_Budget.enqueue(instanceNumber, task);
+}
+
+void CKaiScriptRuntime::drainBudget()
+{
+	if (!_BudgetReady || _Budget.empty())
+		return;
+	const uint32 drained = _Budget.runBudget(0, *this);
+	if (drained != 0 && _BudgetFirstTask)
+	{
+		_BudgetFirstTask = false;
+		log.displayNL("KAI budget wiring first drain: drained " NL64U " dropped " NL64U " pending %u",
+			_Budget.drained(), _Budget.dropped(), _Budget.pending());
+	}
+}
+
+bool CKaiScriptRuntime::processEntry(const TKaiBudgetEntry &entry)
+{
+	CAIInstance *instance = CAIS::instance().getAIInstance(entry.Instance);
+	if (!instance)
+		return false; // instance gone: drop the entry
+	if (entry.Task == KAI_BUDGET_TASK_AMBIENT)
+	{
+		instance->kaiAmbient().update(*instance, currentRyzomTick());
+		return true;
+	}
+	if (entry.Task == KAI_BUDGET_TASK_ATTRACTION)
+	{
+		runAttractions(*instance, currentRyzomTick());
+		return true;
+	}
+	return false; // unknown task id
 }
 
 void CKaiScriptRuntime::collectAttractionCandidates(CAIInstance &instance, vector<KAI_ATTRACTION::SKaiAttractionCandidate> &out)

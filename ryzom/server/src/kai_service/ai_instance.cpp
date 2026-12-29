@@ -438,9 +438,10 @@ void CAIInstance::update()
 		const uint64 nowRyzomTick = (uint64)rt.getRyzomDay() * KAI_SCHEDULE::KAI_DAY_IN_TICKS + dayTick;
 		KAI_STAT::CKaiStat::routineSlotChecked();
 		_KaiScheduleRunner.update(nowRyzomTick, &CAIInstance::kaiScheduleTransition, this);
-		// Ambient chatter (NPC-53): at most one line or emote per fire,
+		// Ambient chatter (NPC-53/58b): at most one line or emote per fire,
 		// every 30..120 s, from the pool of the NPC's current routine slot.
-		_KaiAmbient.update(*this, nowRyzomTick);
+		// KaiBudgetWiring > 0 routes the update through the KAI budget queue.
+		KAI_RUNTIME::CKaiScriptRuntime::instance().tickAmbient(*this, nowRyzomTick);
 		// Anchored role rare break windows (kai_script_runtime.cpp).
 		KAI_RUNTIME::CKaiScriptRuntime::instance().updateInstance(*this, nowRyzomTick);
 	}
