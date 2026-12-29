@@ -116,6 +116,10 @@ class CStateInstance;
  *                           (default 25, NPC-86b)
  *   KaiDangerRefugeFile     refuge table path (empty = cower in place,
  *                           NPC-86b)
+ *   KaiSceneEmotes          play scene `emote;` catalog animations after the
+ *                           say line (default off, NPC-130)
+ *   KaiAmbientAnimations    play ambient `anim=` catalog animations after
+ *                           the chatter line (default off, NPC-130)
  *   KaiMaxSavedVars         saved script variables one script may declare
  *                           (default 8; 0 rejects any `saved` declaration,
  *                           NPC-109)
