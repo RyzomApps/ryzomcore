@@ -26,6 +26,7 @@
 #include "ai_player.h"
 #include "ai_profile_npc.h"
 #include "continent.h"
+#include "kai_roads.h"
 #include "kai_stat.h"
 #include "script_compiler.h"
 #include "state_instance.h"
@@ -1072,6 +1073,186 @@ NLMISC_COMMAND(kaiLoadScript, "bind a KAI .kai script to a group", "<aiInstanceN
 		return false;
 	}
 	log.displayNL("kaiLoadScript: '%s' bound to group '%s'", args[2].c_str(), group->getName().c_str());
+	return true;
+}
+
+static void collectContinentRoadGraph(CContinent &continent, KAI_ROADS::SGraph &graph,
+	std::map<CNpcZone*, uint32> &zoneIds)
+{
+	graph.Zones.clear();
+	graph.Roads.clear();
+	zoneIds.clear();
+	uint32 nextZoneId = 1;
+	for (CCont<CRegion>::iterator regionIt = continent.regions().begin();
+		regionIt != continent.regions().end(); ++regionIt)
+	{
+		CRegion *region = *regionIt;
+		if (!region)
+			continue;
+		for (CCont<CCellZone>::iterator cellZoneIt = region->cellZones().begin();
+			cellZoneIt != region->cellZones().end(); ++cellZoneIt)
+		{
+			CCellZone *cellZone = *cellZoneIt;
+			if (!cellZone)
+				continue;
+			for (CCont<CCell>::iterator cellIt = cellZone->cells().begin();
+				cellIt != cellZone->cells().end(); ++cellIt)
+			{
+				CCell *cell = *cellIt;
+				if (!cell)
+					continue;
+				for (uint32 i = 0; i < (uint32)cell->npcZoneCount(); ++i)
+				{
+					CNpcZone *zone = cell->npcZone(i);
+					if (!zone || zoneIds.find(zone) != zoneIds.end())
+						continue;
+					const uint32 id = nextZoneId++;
+					zoneIds[zone] = id;
+					graph.Zones.push_back(KAI_ROADS::SZone(id, zone->getAliasTreeOwner().getName(),
+						!zone->roads().empty()));
+				}
+			}
+		}
+	}
+	uint32 nextRoadId = 1;
+	for (CCont<CRegion>::iterator regionIt = continent.regions().begin();
+		regionIt != continent.regions().end(); ++regionIt)
+	{
+		CRegion *region = *regionIt;
+		if (!region)
+			continue;
+		for (CCont<CCellZone>::iterator cellZoneIt = region->cellZones().begin();
+			cellZoneIt != region->cellZones().end(); ++cellZoneIt)
+		{
+			CCellZone *cellZone = *cellZoneIt;
+			if (!cellZone)
+				continue;
+			for (CCont<CCell>::iterator cellIt = cellZone->cells().begin();
+				cellIt != cellZone->cells().end(); ++cellIt)
+			{
+				CCell *cell = *cellIt;
+				if (!cell)
+					continue;
+				CAliasCont<CRoad> &roads = cell->roads();
+				for (uint32 i = 0; i < roads.size(); ++i)
+				{
+					CRoad *road = roads[i];
+					if (!road)
+						continue;
+					CNpcZone *startZone = road->startZone();
+					CNpcZone *endZone = road->endZone();
+					bool startValid = startZone != NULL;
+					bool endValid = endZone != NULL;
+					uint32 startId = 0;
+					uint32 endId = 0;
+					if (startValid)
+					{
+						std::map<CNpcZone*, uint32>::const_iterator it = zoneIds.find(startZone);
+						if (it != zoneIds.end())
+							startId = it->second;
+						else
+							startValid = false;
+					}
+					if (endValid)
+					{
+						std::map<CNpcZone*, uint32>::const_iterator it = zoneIds.find(endZone);
+						if (it != zoneIds.end())
+							endId = it->second;
+						else
+							endValid = false;
+					}
+					graph.Roads.push_back(KAI_ROADS::SRoad(nextRoadId++, startId, endId, startValid, endValid));
+				}
+			}
+		}
+	}
+}
+
+NLMISC_COMMAND(kaiRoadsReport, "report road network and waypoint zones (NPC-124)", "[aiInstanceNumber]")
+{
+	if (args.size() > 1)
+		return false;
+	std::vector<CAIInstance*> instances;
+	if (args.size() == 1)
+	{
+		const uint32 instanceNumber = (uint32)atoi(args[0].c_str());
+		CAIInstance *instance = CAIS::instance().getAIInstance(instanceNumber);
+		if (!instance)
+		{
+			log.displayNL("kaiRoadsReport: no AI instance %u", instanceNumber);
+			return false;
+		}
+		instances.push_back(instance);
+	}
+	else
+	{
+		for (CCont<CAIInstance>::iterator it = CAIS::instance().aiinstances().begin();
+			it != CAIS::instance().aiinstances().end(); ++it)
+		{
+			if (*it)
+				instances.push_back(*it);
+		}
+	}
+	if (instances.empty())
+	{
+		log.displayNL("kaiRoadsReport: no AI instance loaded");
+		return false;
+	}
+
+	const std::map<std::string, KAI_RUNTIME::SWaypoint> &waypoints = KAI_RUNTIME::CKaiScriptRuntime::instance().waypoints();
+	for (size_t instanceIndex = 0; instanceIndex < instances.size(); ++instanceIndex)
+	{
+		CAIInstance *instance = instances[instanceIndex];
+		bool reportedContinent = false;
+		for (CCont<CContinent>::iterator continentIt = instance->continents().begin();
+			continentIt != instance->continents().end(); ++continentIt)
+		{
+			CContinent *continent = *continentIt;
+			if (!continent)
+				continue;
+			reportedContinent = true;
+			KAI_ROADS::SGraph graph;
+			std::map<CNpcZone*, uint32> zoneIds;
+			collectContinentRoadGraph(*continent, graph, zoneIds);
+			std::vector<KAI_ROADS::SWaypoint> waypointInputs;
+			waypointInputs.reserve(waypoints.size());
+			for (std::map<std::string, KAI_RUNTIME::SWaypoint>::const_iterator it = waypoints.begin();
+				it != waypoints.end(); ++it)
+			{
+				const CAIVector pos(it->second.X, it->second.Y);
+				CNpcZone *zone = NULL;
+				CContinent *waypointContinent = instance->locateContinentForPos(pos);
+				if (waypointContinent)
+					zone = waypointContinent->findNpcZone(pos);
+				uint32 zoneId = KAI_ROADS::KAI_ROADS_NO_ZONE;
+				if (zone)
+				{
+					std::map<CNpcZone*, uint32>::const_iterator zoneIt = zoneIds.find(zone);
+					if (zoneIt != zoneIds.end())
+						zoneId = zoneIt->second;
+				}
+				waypointInputs.push_back(KAI_ROADS::SWaypoint(it->first, zoneId));
+			}
+			const KAI_ROADS::SReport report = KAI_ROADS::analyze(graph, waypointInputs);
+			const bool gate = report.ZoneCount > 0 && report.RoadCount > 0 && report.ZonesWithoutRoad == 0
+				&& report.LargestComponentZones == report.ZoneCount && report.WaypointCount > 0
+				&& report.WaypointsOutsideZone == 0 && report.WaypointsUnreachable == 0;
+			log.displayNL("kaiRoadsReport: instance %u continent '%s' zones=%u roads=%u roadsMissingStart=%u roadsMissingEnd=%u zonesWithoutRoad=%u largestComponent=%u/%u (%.1f%%) components=%u",
+				instance->getInstanceNumber(), continent->getName().c_str(), report.ZoneCount,
+				report.RoadCount, report.RoadsMissingStart, report.RoadsMissingEnd,
+				report.ZonesWithoutRoad, report.LargestComponentZones, report.ZoneCount,
+				report.LargestComponentShare * 100.0, report.ComponentCount);
+			log.displayNL("kaiRoadsReport: instance %u continent '%s' waypoints=%u inZone=%u outsideZone=%u first='%s' firstInZone=%u reachableZonesFromFirst=%u unreachableFromFirst=%u",
+				instance->getInstanceNumber(), continent->getName().c_str(), report.WaypointCount,
+				report.WaypointsInZone, report.WaypointsOutsideZone, report.FirstWaypointName.c_str(),
+				report.FirstWaypointInZone ? 1u : 0u, report.ReachableZonesFromFirst,
+				report.WaypointsUnreachable);
+			log.displayNL("kaiRoadsReport: instance %u continent '%s' gate=%s (require zones>0, roads>0, connected graph, all waypoints in a zone and reachable)",
+				instance->getInstanceNumber(), continent->getName().c_str(), gate ? "continue" : "stop");
+		}
+		if (!reportedContinent)
+			log.displayNL("kaiRoadsReport: instance %u has no continent loaded", instance->getInstanceNumber());
+	}
 	return true;
 }
 

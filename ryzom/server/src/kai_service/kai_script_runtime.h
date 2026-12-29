@@ -159,6 +159,13 @@ namespace KAI_RUNTIME
 		/// True when at least one group is bound to this script runtime.
 		size_t bindingCount() const { return _Bindings.size(); }
 
+		/// Loaded waypoint table (loads from KaiWaypointsFile on first use).
+		const std::map<std::string, SWaypoint> &waypoints()
+		{
+			ensureWaypoints();
+			return _Waypoints;
+		}
+
 		/// Current absolute Ryzom tick (see kai_schedule.h).
 		static uint64 currentRyzomTick();
 
