@@ -48,12 +48,18 @@
  * Scene definition file (whole file rejected on any error, `file:line:`):
  *
  *   scene;<name>;<cooldownTicks>   starts a scene, 0..10000 ticks
- *   point;<waypointId>             one per participant (2..3 points)
+ *   point;<waypointId>|<name>      one per participant (2..3 points)
  *   npc;<alias>                    participants (2..3)
  *   say;<text>                     lines (1..8), spoken in order
  *
  * Lines starting with `#` are comments. Points and participants pair up by
- * order: participant i stands on point i.
+ * order: participant i stands on point i. A point is either a numeric
+ * waypoint id (0..65535) or a shared waypoint name from the runtime table
+ * (`[A-Za-z0-9_.:-]`, max 64 chars), so every NPC can meet at the shared
+ * POIs. Named points carry the name in KAI_SCENE_SAY / KAI_SCENE_TRAVEL
+ * events; the integrator resolves it through the waypoint table.
+ *
+ * User event slot 7 belongs to scenes (KAI_USER_EVENT_SCENE).
  */
 
 namespace KAI_SCENE
@@ -61,6 +67,9 @@ namespace KAI_SCENE
 
 	// One beat every 10 s.
 	const uint32 KAI_SCENE_BEAT_TICKS = 100;
+
+	// User event fired on scene participants (start, SAY beat, END).
+	const uint8 KAI_USER_EVENT_SCENE = 7;
 
 	// Extra lease time held beyond the scene end before the grace starts.
 	const uint32 KAI_SCENE_LEASE_MARGIN_TICKS = 30;
@@ -85,7 +94,8 @@ namespace KAI_SCENE
 		uint32 SceneId;
 		uint32 Speaker; // participant for TRAVEL and SAY
 		uint32 Facing;  // participant to face (SAY: next one; TRAVEL: 0)
-		uint16 Waypoint; // travel point (SAY: the speaker's point)
+		uint16 Waypoint; // numeric travel point (0 for a named point)
+		std::string PointName; // named travel point (empty for a numeric point)
 		uint8 BeatIndex; // beat number for SAY, 0 otherwise
 		std::string Line; // say text (empty for TRAVEL and END)
 	};
@@ -97,10 +107,29 @@ namespace KAI_SCENE
 	{
 		std::string Name;
 		std::vector<uint16> Points;
+		std::vector<std::string> PointNames; // parallel to Points; empty = numeric
 		std::vector<uint32> Participants;
 		std::vector<std::string> Lines;
 		uint32 CooldownTicks;
 	};
+
+	/// Freepoint spot id of point `index`: the numeric id, or a stable hash
+	/// of the shared waypoint name for a named point (0 when out of range).
+	inline uint32 pointSpotId(const SKaiSceneDef &def, size_t index)
+	{
+		if (index >= def.Points.size())
+			return 0;
+		if (index >= def.PointNames.size() || def.PointNames[index].empty())
+			return def.Points[index];
+		const std::string &name = def.PointNames[index];
+		uint32 hash = 2166136261u; // FNV-1a 32 bit
+		for (size_t i = 0; i < name.size(); ++i)
+		{
+			hash ^= (uint32)(unsigned char)name[i];
+			hash *= 16777619u;
+		}
+		return hash == 0 ? 1u : hash;
+	}
 
 	/// Parse a scene definition file. Whole-file reject with `file:line:`
 	/// errors. Returns the definitions in file order.

@@ -30,6 +30,7 @@
 #include "kai_guard_post.h"
 #include "kai_gossip.h"
 #include "kai_hot_reload.h"
+#include "kai_scene.h"
 
 #include <map>
 #include <string>
@@ -139,6 +140,17 @@ class CStateInstance;
  * boundary, where the compiled group is swapped, the routine schedule and
  * controller are re-registered and the slot is applied from the new table.
  * A rejected edit keeps the loaded group.
+ *
+ * Scene wiring (NPC-68b): with KaiSceneFile set (default empty = off) the
+ * scene definition file is loaded once and shared by all instances. At a
+ * free-time slot boundary the runtime tries each scene whose participants
+ * are all free, spawned, bound and not already in a scene or watching an
+ * attraction. Scene points are resolved through the waypoint table by
+ * shared name or numeric id; the scene owns one freepoint table per
+ * instance. TRAVEL moves the participant, SAY faces the next participant
+ * and sends the line as say chat, END resumes the routine slot valid at
+ * that minute; a fight or a slot change aborts the scene (points released
+ * into grace). User event slot 7 fires on participants (KAI_SCENE::KAI_USER_EVENT_SCENE).
  */
 
 namespace KAI_RUNTIME
@@ -351,6 +363,7 @@ namespace KAI_RUNTIME
 			uint32 WatchingEventId;
 			bool HasPatrol;
 			bool PatrolRegistered;
+			uint32 SceneId; // NPC-68b: active scene id, 0 when not in a scene
 			KAI_PATROL::SKaiPatrolPlan PatrolPlan;
 			std::vector<SWaypoint> PatrolRoute;
 			KAI_GOSSIP::CKaiGossip Gossip; // NPC-67b: per-NPC digest persisted in the kai_gossip set
@@ -369,12 +382,14 @@ namespace KAI_RUNTIME
 				, WatchingEventId(0)
 				, HasPatrol(false)
 				, PatrolRegistered(false)
+				, SceneId(0)
 			{
 			}
 		};
 
 		std::map<SKey, SBinding> _Bindings;
 		std::map<std::string, SWaypoint> _Waypoints;
+		std::vector<std::string> _WaypointOrder; // file order, 1-based numeric id
 		std::map<SInteractionKey, uint32> _InteractionSpeechTicks;
 		SInteractionKey _CurrentInteraction;
 		bool _InteractionSpeechActive;
@@ -411,6 +426,28 @@ namespace KAI_RUNTIME
 		// Guard post wiring (NPC-64b): one guard table per instance.
 		std::map<uint32, KAI_GUARD_POST::CKaiGuardPosts> _GuardPosts;
 		KAI_GUARD_POST::CKaiGuardPosts &guardsFor(uint32 instanceNumber);
+
+		// Scene wiring (NPC-68b).
+		struct SInstanceScenes
+		{
+			CKaiScriptRuntime *Runtime;
+			uint32 InstanceNumber;
+			KAI_SCENE::CKaiScenes Scenes;
+			KAI_FREEPOINT::CKaiFreepoints Spots;
+			SInstanceScenes() : Runtime(NULL), InstanceNumber(0) {}
+		};
+		std::vector<KAI_SCENE::SKaiSceneDef> _SceneDefs;
+		bool _ScenesLoaded;
+		std::map<uint32, SInstanceScenes> _SceneInstances;
+		void ensureScenesLoaded();
+		SInstanceScenes &scenesFor(CAIInstance &instance);
+		void updateScenes(CAIInstance &instance, uint64 nowTick);
+		void tryStartScenes(CAIInstance &instance, uint64 nowTick);
+		void abortScene(CAIInstance &instance, uint32 sceneId, uint64 nowTick, bool resumeRoutine, const char *reason);
+		void applySceneBeat(CAIInstance &instance, const KAI_SCENE::SKaiSceneBeat &event, uint64 nowTick);
+		static void sceneCallback(const KAI_SCENE::SKaiSceneBeat &event);
+
+		bool resolveWaypoint(uint16 id, const std::string &name, SWaypoint &out);
 
 		// Hot reload wiring (NPC-75b).
 		KAI_HOT_RELOAD::CKaiHotReload _HotReload;

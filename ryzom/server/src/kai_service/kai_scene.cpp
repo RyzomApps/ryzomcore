@@ -27,6 +27,21 @@ namespace
 {
 
 // Unsigned decimal parse, no sign, no spaces, no empty string.
+bool validPointName(const std::string &name)
+{
+	if (name.empty() || name.size() > 64)
+		return false;
+	for (size_t i = 0; i < name.size(); ++i)
+	{
+		const char c = name[i];
+		const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+			|| (c >= '0' && c <= '9') || c == '_' || c == '.' || c == ':' || c == '-';
+		if (!ok)
+			return false;
+	}
+	return true;
+}
+
 bool parseUInt(const std::string &text, uint64 &out)
 {
 	if (text.empty())
@@ -131,14 +146,22 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 		{
 			if (!splitFields(line, 2, fields))
 			{
-				error = file + ":" + toString(lineNumber) + ": expected point;<waypointId>";
+				error = file + ":" + toString(lineNumber) + ": expected point;<waypointId>|<name>";
 				ok = false;
 				break;
 			}
+			const std::string pointField = trim(fields[1]);
 			uint64 waypoint = 0;
-			if (!parseUInt(fields[1], waypoint) || waypoint > (uint64)0xFFFF)
+			const bool numeric = parseUInt(pointField, waypoint);
+			if (numeric && waypoint > (uint64)0xFFFF)
 			{
-				error = file + ":" + toString(lineNumber) + ": waypointId must be 0..65535";
+				error = file + ":" + toString(lineNumber) + ": waypointId must be 0..65535 or a waypoint name";
+				ok = false;
+				break;
+			}
+			if (!numeric && !validPointName(pointField))
+			{
+				error = file + ":" + toString(lineNumber) + ": invalid waypoint name (expected [A-Za-z0-9_.:-], max 64 chars)";
 				ok = false;
 				break;
 			}
@@ -148,7 +171,8 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 				ok = false;
 				break;
 			}
-			def->Points.push_back((uint16)waypoint);
+			def->Points.push_back(numeric ? (uint16)waypoint : (uint16)0);
+			def->PointNames.push_back(numeric ? std::string() : pointField);
 			continue;
 		}
 		if (line.compare(0, 4, "npc;") == 0)
@@ -215,7 +239,7 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 			scenes.clear();
 			return false;
 		}
-		if (defs[i].Points.size() != defs[i].Participants.size())
+		if (defs[i].Points.size() != defs[i].Participants.size() || defs[i].PointNames.size() != defs[i].Points.size())
 		{
 			error = file + ": scene '" + defs[i].Name + "' needs one point per npc";
 			scenes.clear();
@@ -300,7 +324,7 @@ bool CKaiScenes::startScene(uint32 sceneId, uint32 cellId, KAI_FREEPOINT::CKaiFr
 		std::vector<bool> fresh;
 		for (size_t i = 0; i < def.Participants.size(); ++i)
 		{
-			const KAI_FREEPOINT::EKaiClaimResult result = spots->claim(cellId, def.Points[i], def.Participants[i], nowTick, leaseTicks);
+			const KAI_FREEPOINT::EKaiClaimResult result = spots->claim(cellId, pointSpotId(def, i), def.Participants[i], nowTick, leaseTicks);
 			// A participant already holding its point (routine slot) renews
 			// the lease instead of taking it; both count as held for the scene.
 			if (result != KAI_FREEPOINT::KAI_CLAIM_OK && result != KAI_FREEPOINT::KAI_CLAIM_RENEWED)
@@ -310,7 +334,7 @@ bool CKaiScenes::startScene(uint32 sceneId, uint32 cellId, KAI_FREEPOINT::CKaiFr
 				for (size_t r = 0; r < claimed; ++r)
 				{
 					if (fresh[r])
-						spots->release(cellId, def.Points[r], def.Participants[r], nowTick, 0);
+						spots->release(cellId, pointSpotId(def, r), def.Participants[r], nowTick, 0);
 				}
 				return false;
 			}
@@ -335,6 +359,7 @@ bool CKaiScenes::startScene(uint32 sceneId, uint32 cellId, KAI_FREEPOINT::CKaiFr
 			event.Speaker = def.Participants[i];
 			event.Facing = 0;
 			event.Waypoint = def.Points[i];
+			event.PointName = i < def.PointNames.size() ? def.PointNames[i] : std::string();
 			event.BeatIndex = 0;
 			event.Line.clear();
 			callback(event);
@@ -358,12 +383,14 @@ void CKaiScenes::update(uint64 nowTick, SceneCallback callback)
 		{
 			if (callback != NULL)
 			{
+				const size_t pointIndex = it->second.BeatIndex % def.Points.size();
 				SKaiSceneBeat event;
 				event.Kind = KAI_SCENE_SAY;
 				event.SceneId = it->second.SceneId;
 				event.Speaker = def.Participants[it->second.BeatIndex % def.Participants.size()];
 				event.Facing = def.Participants[(it->second.BeatIndex + 1) % def.Participants.size()];
-				event.Waypoint = def.Points[it->second.BeatIndex % def.Points.size()];
+				event.Waypoint = def.Points[pointIndex];
+				event.PointName = pointIndex < def.PointNames.size() ? def.PointNames[pointIndex] : std::string();
 				event.BeatIndex = it->second.BeatIndex;
 				event.Line = def.Lines[it->second.BeatIndex];
 				callback(event);
@@ -381,6 +408,7 @@ void CKaiScenes::update(uint64 nowTick, SceneCallback callback)
 				event.Speaker = 0;
 				event.Facing = 0;
 				event.Waypoint = 0;
+				event.PointName.clear();
 				event.BeatIndex = 0;
 				event.Line.clear();
 				callback(event);
@@ -401,7 +429,7 @@ void CKaiScenes::abort(uint32 sceneId, uint32 cellId, KAI_FREEPOINT::CKaiFreepoi
 	{
 		const SKaiSceneDef &def = _Defs[sceneId - 1];
 		for (size_t i = 0; i < def.Participants.size(); ++i)
-			spots->release(cellId, def.Points[i], def.Participants[i], nowTick);
+			spots->release(cellId, pointSpotId(def, i), def.Participants[i], nowTick);
 	}
 	_Active.erase(it);
 }

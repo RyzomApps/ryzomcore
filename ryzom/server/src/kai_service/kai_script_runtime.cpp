@@ -35,6 +35,8 @@
 #include "state_instance.h"
 #include "time_interface.h"
 #include "game_share/visual_slot_manager.h"
+#include "game_share/chat_group.h"
+#include "game_share/send_chat.h"
 
 #include "nel/misc/command.h"
 #include "nel/misc/mem_stream.h"
@@ -158,8 +160,19 @@ CVariable<string> KaiEventChainGroup("kai", "KaiEventChainGroup",
 	"KAI: target group name or alias for event chain user events (empty = all bound groups).",
 	"", 0, true);
 
+// Scene wiring (NPC-68b): scene definition file, empty = off.
+CVariable<string> KaiSceneFile("kai", "KaiSceneFile",
+	"KAI: NPC-to-NPC scene definition file (empty = scenes off, NPC-68b).",
+	"", 0, true);
+
 namespace KAI_RUNTIME
 {
+
+// Scene callback has no context pointer in the pure scene module (NPC-68);
+// the runtime sets these around startScene/update on the service thread.
+static CKaiScriptRuntime *GSceneRuntimeContext = NULL;
+static uint32 GSceneInstanceContext = 0;
+static uint64 GSceneTickContext = 0;
 
 static string trimField(const string &text)
 {
@@ -395,8 +408,9 @@ CKaiScriptRuntime::CKaiScriptRuntime()
 , _BudgetReady(false)
 , _BudgetFirstTask(false)
 , _PatrolAssignmentsLoaded(false)
-	, _WorldStateLogged(false)
-	, _ChainsLoaded(false)
+, _WorldStateLogged(false)
+, _ChainsLoaded(false)
+, _ScenesLoaded(false)
 {
 }
 
@@ -418,6 +432,7 @@ uint64 CKaiScriptRuntime::currentRyzomTick()
 bool CKaiScriptRuntime::loadWaypoints(const string &path, string &error)
 {
 	_Waypoints.clear();
+	_WaypointOrder.clear();
 	_WaypointsLoaded = true;
 	if (path.empty())
 		return true;
@@ -474,11 +489,327 @@ bool CKaiScriptRuntime::loadWaypoints(const string &path, string &error)
 			_Waypoints.clear();
 			return false;
 		}
+		if (_Waypoints.find(name) == _Waypoints.end())
+			_WaypointOrder.push_back(name);
 		_Waypoints[name] = SWaypoint(x, y);
 	}
 
 	nlinfo("KAI runtime: loaded %u waypoints from '%s'", (uint32)_Waypoints.size(), path.c_str());
 	return true;
+}
+
+bool CKaiScriptRuntime::resolveWaypoint(uint16 id, const string &name, SWaypoint &out)
+{
+	ensureWaypoints();
+	if (!name.empty())
+	{
+		const SWaypoint *named = findWaypoint(name);
+		if (named == NULL)
+			return false;
+		out = *named;
+		return true;
+	}
+	// Numeric ids first resolve a decimal waypoint name (table aliases), then
+	// fall back to the 1-based file order of the shared waypoint table.
+	const SWaypoint *decimal = findWaypoint(toString((uint32)id));
+	if (decimal != NULL)
+	{
+		out = *decimal;
+		return true;
+	}
+	if (id == 0 || (size_t)id > _WaypointOrder.size())
+		return false;
+	const SWaypoint *indexed = findWaypoint(_WaypointOrder[(size_t)id - 1]);
+	if (indexed == NULL)
+		return false;
+	out = *indexed;
+	return true;
+}
+
+void CKaiScriptRuntime::ensureScenesLoaded()
+{
+	if (_ScenesLoaded)
+		return;
+	_ScenesLoaded = true;
+	const string path = trimField(KaiSceneFile.get());
+	if (path.empty())
+	{
+		nlinfo("KAI scene: KaiSceneFile empty, scenes off (NPC-68b)");
+		return;
+	}
+	string text;
+	string error;
+	if (!readTextFile(path, text, error))
+	{
+		nlwarning("KAI scene: scene file rejected: %s", error.c_str());
+		return;
+	}
+	vector<KAI_SCENE::SKaiSceneDef> defs;
+	if (!KAI_SCENE::parseScenes(text, path, defs, error))
+	{
+		nlwarning("KAI scene: scene file rejected: %s", error.c_str());
+		return;
+	}
+	_SceneDefs.swap(defs);
+	nlinfo("KAI scene: loaded %u scenes from '%s' (NPC-68b)", (uint32)_SceneDefs.size(), path.c_str());
+}
+
+CKaiScriptRuntime::SInstanceScenes &CKaiScriptRuntime::scenesFor(CAIInstance &instance)
+{
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	map<uint32, SInstanceScenes>::iterator it = _SceneInstances.find(instanceNumber);
+	if (it != _SceneInstances.end())
+		return it->second;
+	SInstanceScenes &state = _SceneInstances[instanceNumber];
+	state.Runtime = this;
+	state.InstanceNumber = instanceNumber;
+	for (size_t i = 0; i < _SceneDefs.size(); ++i)
+	{
+		const KAI_SCENE::SKaiSceneDef &def = _SceneDefs[i];
+		state.Scenes.addScene(def);
+		for (size_t p = 0; p < def.Points.size(); ++p)
+			state.Spots.addSpot(0, KAI_SCENE::pointSpotId(def, p));
+	}
+	return state;
+}
+
+void CKaiScriptRuntime::sceneCallback(const KAI_SCENE::SKaiSceneBeat &event)
+{
+	if (GSceneRuntimeContext == NULL)
+		return;
+	CAIInstance *instance = CAIS::instance().getAIInstance(GSceneInstanceContext);
+	if (instance == NULL)
+		return;
+	GSceneRuntimeContext->applySceneBeat(*instance, event, GSceneTickContext);
+}
+
+void CKaiScriptRuntime::updateScenes(CAIInstance &instance, uint64 nowTick)
+{
+	ensureScenesLoaded();
+	if (_SceneDefs.empty())
+		return;
+	SInstanceScenes &state = scenesFor(instance);
+	GSceneRuntimeContext = this;
+	GSceneInstanceContext = instance.getInstanceNumber();
+	GSceneTickContext = nowTick;
+	state.Scenes.update(nowTick, &CKaiScriptRuntime::sceneCallback);
+	GSceneRuntimeContext = NULL;
+	GSceneInstanceContext = 0;
+	GSceneTickContext = 0;
+}
+
+void CKaiScriptRuntime::tryStartScenes(CAIInstance &instance, uint64 nowTick)
+{
+	ensureScenesLoaded();
+	if (_SceneDefs.empty())
+		return;
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	SInstanceScenes &state = scenesFor(instance);
+	for (size_t i = 0; i < _SceneDefs.size(); ++i)
+	{
+		const KAI_SCENE::SKaiSceneDef &def = _SceneDefs[i];
+		const uint32 sceneId = (uint32)i + 1;
+		if (state.Scenes.isActive(sceneId))
+			continue;
+		if (def.Points.size() != def.Participants.size())
+			continue;
+
+		bool free = true;
+		for (size_t p = 0; p < def.Participants.size(); ++p)
+		{
+			SBinding *binding = findBinding(instanceNumber, def.Participants[p]);
+			if (binding == NULL || binding->SceneId != 0 || binding->Watching)
+			{
+				free = false;
+				break;
+			}
+			if (!binding->Controller.hasSlot() || binding->Controller.isInterrupted())
+			{
+				free = false;
+				break;
+			}
+			const KAI_SCHEDULE::SKaiSlotRow *row = binding->Controller.slot().Row;
+			if (row == NULL || !KAI_ATTRACTION::isFreeTimeActivity(row->Activity))
+			{
+				free = false;
+				break;
+			}
+			if (binding->HasPatrol && binding->PatrolRegistered)
+			{
+				free = false;
+				break;
+			}
+			CGroupNpc *group = dynamic_cast<CGroupNpc*>(instance.findGroup(def.Participants[p]));
+			if (group == NULL || !group->isSpawned() || group->getSpawnObj() == NULL)
+			{
+				free = false;
+				break;
+			}
+			SWaypoint point;
+			const string pointName = p < def.PointNames.size() ? def.PointNames[p] : string();
+			if (!resolveWaypoint(def.Points[p], pointName, point))
+			{
+				free = false;
+				break;
+			}
+		}
+		if (!free)
+			continue;
+
+		GSceneRuntimeContext = this;
+		GSceneInstanceContext = instanceNumber;
+		GSceneTickContext = nowTick;
+		const bool started = state.Scenes.startScene(sceneId, 0, &state.Spots, nowTick, &CKaiScriptRuntime::sceneCallback);
+		GSceneRuntimeContext = NULL;
+		GSceneInstanceContext = 0;
+		GSceneTickContext = 0;
+		if (!started)
+			continue;
+
+		for (size_t p = 0; p < def.Participants.size(); ++p)
+		{
+			SBinding *binding = findBinding(instanceNumber, def.Participants[p]);
+			if (binding == NULL)
+				continue;
+			binding->SceneId = sceneId;
+			binding->HasApplied = false;
+			binding->LastRow = 0;
+			binding->PendingSit = false;
+			CGroupNpc *group = dynamic_cast<CGroupNpc*>(instance.findGroup(def.Participants[p]));
+			if (group != NULL)
+			{
+				applyMealOutfit(group, false);
+				CAILogicActionSitDownHelper::standUp(group);
+				group->setEvent(KAI_SCENE::KAI_USER_EVENT_SCENE);
+			}
+		}
+		nlinfo("KAI scene: instance %u scene '%s' (%u) started with %u participants at %02u:%02u tick %llu",
+			instanceNumber, def.Name.c_str(), sceneId, (uint32)def.Participants.size(),
+			KAI_SCHEDULE::ryzomMinuteOfTick(nowTick) / 60, KAI_SCHEDULE::ryzomMinuteOfTick(nowTick) % 60,
+			(unsigned long long)nowTick);
+	}
+}
+
+void CKaiScriptRuntime::abortScene(CAIInstance &instance, uint32 sceneId, uint64 nowTick, bool resumeRoutine, const char *reason)
+{
+	if (sceneId == 0 || sceneId > (uint32)_SceneDefs.size())
+		return;
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	map<uint32, SInstanceScenes>::iterator it = _SceneInstances.find(instanceNumber);
+	if (it != _SceneInstances.end())
+		it->second.Scenes.abort(sceneId, 0, &it->second.Spots, nowTick);
+	const KAI_SCENE::SKaiSceneDef &def = _SceneDefs[sceneId - 1];
+	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+	const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+	for (size_t p = 0; p < def.Participants.size(); ++p)
+	{
+		SBinding *binding = findBinding(instanceNumber, def.Participants[p]);
+		if (binding == NULL || binding->SceneId != sceneId)
+			continue;
+		binding->SceneId = 0;
+		binding->HasApplied = false;
+		binding->LastRow = 0;
+		binding->PendingSit = false;
+		if (resumeRoutine)
+		{
+			binding->Controller.setRyzomDay(day);
+			binding->Controller.deriveFromTick(nowTick, dayType);
+			applyRoutineSlot(*binding, instance, nowTick);
+		}
+		else
+		{
+			binding->Controller.stop(nowTick);
+		}
+	}
+	nlinfo("KAI scene: instance %u scene '%s' (%u) aborted (%s) at %02u:%02u tick %llu",
+		instanceNumber, def.Name.c_str(), sceneId, reason != NULL ? reason : "-",
+		minute / 60, minute % 60, (unsigned long long)nowTick);
+}
+
+void CKaiScriptRuntime::applySceneBeat(CAIInstance &instance, const KAI_SCENE::SKaiSceneBeat &event, uint64 nowTick)
+{
+	if (event.SceneId == 0 || event.SceneId > (uint32)_SceneDefs.size())
+		return;
+	const KAI_SCENE::SKaiSceneDef &def = _SceneDefs[event.SceneId - 1];
+	const uint32 instanceNumber = instance.getInstanceNumber();
+
+	if (event.Kind == KAI_SCENE::KAI_SCENE_TRAVEL)
+	{
+		SWaypoint point;
+		if (!resolveWaypoint(event.Waypoint, event.PointName, point))
+		{
+			nlwarning("KAI scene: scene '%s' point '%s' has no waypoint coordinates",
+				def.Name.c_str(), event.PointName.empty() ? toString((uint32)event.Waypoint).c_str() : event.PointName.c_str());
+			return;
+		}
+		CGroupNpc *group = dynamic_cast<CGroupNpc*>(instance.findGroup(event.Speaker));
+		if (group == NULL || group->getSpawnObj() == NULL)
+			return;
+		moveGroupTo(group, point, 1.0);
+		nlinfo("KAI scene: scene '%s' (%u) participant %u travels to point %s (%f,%f)",
+			def.Name.c_str(), event.SceneId, event.Speaker,
+			event.PointName.empty() ? toString((uint32)event.Waypoint).c_str() : event.PointName.c_str(), point.X, point.Y);
+		return;
+	}
+
+	if (event.Kind == KAI_SCENE::KAI_SCENE_SAY)
+	{
+		CGroupNpc *speakerGroup = dynamic_cast<CGroupNpc*>(instance.findGroup(event.Speaker));
+		CGroupNpc *facingGroup = dynamic_cast<CGroupNpc*>(instance.findGroup(event.Facing));
+		CSpawnBotNpc *speakerBot = NULL;
+		if (speakerGroup != NULL)
+		{
+			CBot *bot = speakerGroup->getBot(0);
+			CSpawnBot *spawn = bot != NULL ? bot->getSpawnObj() : NULL;
+			speakerBot = dynamic_cast<CSpawnBotNpc*>(spawn);
+		}
+		CSpawnBot *facingSpawn = NULL;
+		if (facingGroup != NULL)
+		{
+			CBot *bot = facingGroup->getBot(0);
+			facingSpawn = bot != NULL ? bot->getSpawnObj() : NULL;
+		}
+		if (speakerBot != NULL && facingSpawn != NULL)
+			speakerBot->setFacing(speakerBot->pos().angleTo(facingSpawn->pos()));
+		if (speakerBot != NULL && speakerBot->isAlive())
+		{
+			ucstring line = event.Line;
+			npcChatToChannelSentence(speakerBot->dataSetRow(), CChatGroup::say, line);
+		}
+		if (speakerGroup != NULL)
+			speakerGroup->setEvent(KAI_SCENE::KAI_USER_EVENT_SCENE);
+		nlinfo("KAI scene: scene '%s' (%u) beat %u speaker %u faces %u line '%s'",
+			def.Name.c_str(), event.SceneId, (uint32)event.BeatIndex, event.Speaker, event.Facing, event.Line.c_str());
+		return;
+	}
+
+	if (event.Kind == KAI_SCENE::KAI_SCENE_END)
+	{
+		const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+		const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+		for (size_t p = 0; p < def.Participants.size(); ++p)
+		{
+			SBinding *binding = findBinding(instanceNumber, def.Participants[p]);
+			if (binding == NULL)
+				continue;
+			if (binding->SceneId == event.SceneId)
+			{
+				binding->SceneId = 0;
+				binding->HasApplied = false;
+				binding->LastRow = 0;
+				binding->PendingSit = false;
+			}
+			CGroupNpc *group = dynamic_cast<CGroupNpc*>(instance.findGroup(def.Participants[p]));
+			if (group != NULL)
+				group->setEvent(KAI_SCENE::KAI_USER_EVENT_SCENE);
+			binding->Controller.setRyzomDay(day);
+			binding->Controller.deriveFromTick(nowTick, dayType);
+			applyRoutineSlot(*binding, instance, nowTick);
+		}
+		nlinfo("KAI scene: instance %u scene '%s' (%u) ended at tick %llu",
+			instanceNumber, def.Name.c_str(), event.SceneId, (unsigned long long)nowTick);
+	}
 }
 
 void CKaiScriptRuntime::ensureWaypoints()
@@ -509,8 +840,12 @@ const SWaypoint *CKaiScriptRuntime::findWaypoint(const string &name) const
 void CKaiScriptRuntime::clear()
 {
 	_HotReload.clear();
+	_SceneInstances.clear();
+	_SceneDefs.clear();
+	_ScenesLoaded = false;
 	_Bindings.clear();
 	_Waypoints.clear();
+	_WaypointOrder.clear();
 	_WaypointsLoaded = false;
 	_Budget.clearAll(); // drop any pending budget entries (NPC-58b)
 	_PatrolInstances.clear();
@@ -606,7 +941,7 @@ void CKaiScriptRuntime::updateGossip(CAIInstance &instance, uint64 nowRyzomTick)
 		SBinding &binding = it->second;
 		if (binding.InstanceNumber != instanceNumber)
 			continue;
-		if (binding.Watching || !binding.Controller.hasSlot() || binding.Controller.isInterrupted())
+		if (binding.Watching || binding.SceneId != 0 || !binding.Controller.hasSlot() || binding.Controller.isInterrupted())
 			continue;
 		const KAI_SCHEDULE::SKaiSlotRow *row = binding.Controller.slot().Row;
 		if (row == NULL || row->Activity != KAI_SCHEDULE::KAI_ACT_CHAT)
@@ -829,6 +1164,8 @@ void CKaiScriptRuntime::applyBreakWindow(SBinding &binding, CAIInstance &instanc
 void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTick)
 {
 	_HotReload.update(nowRyzomTick);
+	ensureScenesLoaded();
+	updateScenes(instance, nowRyzomTick);
 	updateAttractions(instance, nowRyzomTick);
 	updatePatrol(instance, nowRyzomTick);
 	updateChains(instance, nowRyzomTick);
@@ -839,6 +1176,8 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 			continue;
 		if (it->second.Watching)
 			continue; // the routine is suspended while the NPC watches
+		if (it->second.SceneId != 0)
+			continue; // the routine is suspended while the NPC is in a scene
 		applyBreakWindow(it->second, instance, nowRyzomTick);
 	}
 }
@@ -895,10 +1234,12 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 		binding = &it->second;
 	if (!binding)
 		return;
+	const uint64 nowTick = currentRyzomTick();
+	if (binding->SceneId != 0)
+		abortScene(instance, binding->SceneId, nowTick, true, "slot change");
 	if (binding->Watching)
 		return; // the routine clock is derived again at resume (NPC-77)
 
-	const uint64 nowTick = currentRyzomTick();
 	const KAI_SCRIPT::SKaiCompiledGroup *reloaded = _HotReload.onStateBoundary(instance.getInstanceNumber(), groupAlias, nowTick);
 	if (reloaded != NULL)
 	{
@@ -922,11 +1263,13 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 			if (guardIt->second.inFight(groupAlias))
 				return;
 			applyRoutineSlot(*binding, instance, nowTick);
+			tryStartScenes(instance, nowTick);
 			return;
 		}
 	}
 	binding->Controller.onBoundary(minute, dayType, nowTick);
 	applyRoutineSlot(*binding, instance, nowTick);
+	tryStartScenes(instance, nowTick);
 }
 
 void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const string &eventName)
@@ -945,6 +1288,13 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 
 	SBinding &binding = it->second;
 	const uint64 nowTick = currentRyzomTick();
+	if (binding.SceneId != 0)
+	{
+		if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
+			abortScene(*instance, binding.SceneId, nowTick, true, "fight");
+		else if (eventName == "group_despawned")
+			abortScene(*instance, binding.SceneId, nowTick, false, "despawn");
+	}
 	if (eventName == "group_despawned" && binding.PatrolRegistered)
 		stopPatrol(*instance, binding, nowTick);
 	KAI_GUARD_POST::CKaiGuardPosts *guards = NULL;
@@ -997,14 +1347,14 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 			applyMealOutfit(npc, false);
 	}
 	handleAttractionEvent(*instance, *group, eventName, nowTick);
-	if (eventName == "group_spawned" && !binding.Watching)
+	if (eventName == "group_spawned" && !binding.Watching && binding.SceneId == 0)
 	{
 		// Scripts may load before spawnInstances; apply the slot that could
 		// not be applied while the group had no spawn object.
 		binding.HasApplied = false;
 		binding.LastRow = 0;
 		applyRoutineSlot(binding, *instance, nowTick);
-		if (binding.HasPatrol && !binding.Watching)
+		if (binding.HasPatrol && !binding.Watching && binding.SceneId == 0)
 		{
 			if (binding.PatrolRegistered)
 				stopPatrol(*instance, binding, nowTick);
@@ -1222,7 +1572,7 @@ void CKaiScriptRuntime::collectAttractionCandidates(CAIInstance &instance, vecto
 		const SBinding &binding = it->second;
 		if (binding.InstanceNumber != instanceNumber)
 			continue;
-		if (binding.Watching)
+		if (binding.Watching || binding.SceneId != 0)
 			continue;
 		if (!binding.Controller.hasSlot() || binding.Controller.isInterrupted())
 			continue;
@@ -1973,6 +2323,8 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	const SKey key(instanceNumber, alias);
 	if (_Bindings.find(key) != _Bindings.end())
 	{
+		if (_Bindings[key].SceneId != 0)
+			abortScene(instance, _Bindings[key].SceneId, currentRyzomTick(), true, "rebind");
 		reactionsFor(instanceNumber).unregisterNpc(alias);
 		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
 		if (guardIt != _GuardPosts.end())
