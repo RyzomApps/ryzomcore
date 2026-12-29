@@ -28,8 +28,21 @@ namespace KAI_SCRIPT
 		string result;
 		if (!File.empty())
 			result += File + ":";
-		result += to_string((unsigned long long)Line) + ":" + to_string((unsigned long long)Column) + ": " + Message;
+		result += to_string((unsigned long long)Line) + ":" + to_string((unsigned long long)Column) + ": ";
+		if (Warning)
+			result += "warning: ";
+		result += Message;
 		return result;
+	}
+
+	bool hasErrors(const vector<SDiagnostic> &diagnostics)
+	{
+		for (size_t i = 0; i < diagnostics.size(); ++i)
+		{
+			if (!diagnostics[i].Warning)
+				return true;
+		}
+		return false;
 	}
 }
 

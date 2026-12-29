@@ -1587,6 +1587,39 @@ namespace
 		return all;
 	}
 
+	// NPC-111: the warnings of a compile as "file:line:col: warning: message".
+	string warningText(const SKaiCompileResult &result)
+	{
+		string all;
+		for (size_t i = 0; i < result.Diagnostics.size(); ++i)
+		{
+			if (result.Diagnostics[i].Warning)
+				all += result.Diagnostics[i].format() + "\n";
+		}
+		return all.empty() ? "(no warnings)" : all;
+	}
+
+	size_t warningCount(const SKaiCompileResult &result)
+	{
+		size_t count = 0;
+		for (size_t i = 0; i < result.Diagnostics.size(); ++i)
+		{
+			if (result.Diagnostics[i].Warning)
+				++count;
+		}
+		return count;
+	}
+
+	const SDiagnostic *warningOnLine(const SKaiCompileResult &result, uint32 line)
+	{
+		for (size_t i = 0; i < result.Diagnostics.size(); ++i)
+		{
+			if (result.Diagnostics[i].Warning && result.Diagnostics[i].Line == line)
+				return &result.Diagnostics[i];
+		}
+		return 0;
+	}
+
 	// NPC-92: one verb without arguments (sitDown, standUp, spawn).
 	void testNoArgVerb(vector<size_t> &code, const string &name)
 	{
@@ -3182,4 +3215,208 @@ TEST(KaiScriptShowcase, KeeperDayFullDayCompilesClean)
 	const SKaiCompileResult again = compileScript(ShowcaseKeeperDayScript, "keeper_day.kai");
 	ASSERT_TRUE(again.ok()) << compileDiagnosticText(again);
 	EXPECT_EQ(dumpCompiledGroup(compiled.Group), dumpCompiledGroup(again.Group));
+}
+
+// NPC-111: load warnings. They name script mistakes an author should fix; the
+// script still compiles, loads and runs, so every case asserts ok() and checks
+// the warning text and position.
+TEST(KaiScriptWarnings, UnusedVariableIsAWarningNotAnError)
+{
+	const char *source = R"KAI(npc keeper
+  sheet s
+
+on start_of_state
+  mood = "calm"
+  say "loaded"
+)KAI";
+
+	const SKaiCompileResult compiled = compileScript(source, "warnings.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	ASSERT_EQ((size_t)1, warningCount(compiled)) << warningText(compiled);
+	const SDiagnostic *warn = warningOnLine(compiled, 5);
+	ASSERT_TRUE(warn) << warningText(compiled);
+	EXPECT_NE(string::npos, warn->Message.find("mood")) << warn->Message;
+	EXPECT_NE(string::npos, warn->Message.find("never read")) << warn->Message;
+	EXPECT_NE(string::npos, compiled.Diagnostics[0].format().find("warnings.kai:5:3: warning: "))
+		<< compiled.Diagnostics[0].format();
+}
+
+TEST(KaiScriptWarnings, UnusedFunctionAndUnusedParameter)
+{
+	const char *source = R"KAI(npc keeper
+  sheet s
+
+fn spare()
+  say "idle"
+
+fn greet(name)
+  return "hello"
+
+on start_of_state
+  greet(3)
+)KAI";
+
+	const SKaiCompileResult compiled = compileScript(source, "warnings.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	ASSERT_EQ((size_t)2, warningCount(compiled)) << warningText(compiled);
+	const SDiagnostic *fnWarn = warningOnLine(compiled, 4);
+	ASSERT_TRUE(fnWarn) << warningText(compiled);
+	EXPECT_NE(string::npos, fnWarn->Message.find("function 'spare'")) << fnWarn->Message;
+	EXPECT_NE(string::npos, fnWarn->Message.find("never called")) << fnWarn->Message;
+	bool foundParam = false;
+	for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
+	{
+		if (compiled.Diagnostics[i].Warning
+			&& compiled.Diagnostics[i].Message.find("parameter 'name'") != string::npos)
+			foundParam = true;
+	}
+	EXPECT_TRUE(foundParam) << warningText(compiled);
+}
+
+TEST(KaiScriptWarnings, StatementAfterReturnIsNeverReached)
+{
+	const char *source = R"KAI(npc keeper
+  sheet s
+
+fn announce()
+  say "first"
+  return 1
+  say "second"
+
+on start_of_state
+  announce()
+)KAI";
+
+	const SKaiCompileResult compiled = compileScript(source, "warnings.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	ASSERT_EQ((size_t)1, warningCount(compiled)) << warningText(compiled);
+	const SDiagnostic *warn = warningOnLine(compiled, 7);
+	ASSERT_TRUE(warn) << warningText(compiled);
+	EXPECT_NE(string::npos, warn->Message.find("statement after 'return'")) << warn->Message;
+}
+
+TEST(KaiScriptWarnings, GuardLeavesOnlyWhenItsConditionHolds)
+{
+	// A guard jumps out when the condition is true; the statements after it
+	// run when it is false, so they are not dead code.
+	const char *source = R"KAI(npc keeper
+  sheet s
+
+on start_of_state
+  guard hp > 1
+  say "reachable"
+)KAI";
+
+	const SKaiCompileResult compiled = compileScript(source, "guard.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ((size_t)0, warningCount(compiled)) << warningText(compiled);
+}
+
+TEST(KaiScriptWarnings, UnusedConstAndUnusedScriptParam)
+{
+	const char *source = R"KAI(const LIMIT = 25
+
+npc keeper
+  param  GREETING = "hello"
+  sheet s
+
+on start_of_state
+  say "hi"
+)KAI";
+
+	const SKaiCompileResult compiled = compileScript(source, "warnings.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	ASSERT_EQ((size_t)2, warningCount(compiled)) << warningText(compiled);
+	const SDiagnostic *paramWarn = warningOnLine(compiled, 4);
+	ASSERT_TRUE(paramWarn) << warningText(compiled);
+	EXPECT_NE(string::npos, paramWarn->Message.find("param 'GREETING'")) << paramWarn->Message;
+	const SDiagnostic *constWarn = warningOnLine(compiled, 1);
+	ASSERT_TRUE(constWarn) << warningText(compiled);
+	EXPECT_NE(string::npos, constWarn->Message.find("const 'LIMIT'")) << constWarn->Message;
+}
+
+TEST(KaiScriptWarnings, UnusedLocalIsReportedWhenItsScopeEnds)
+{
+	const char *source = R"KAI(npc keeper
+  sheet s
+
+fn pick()
+  local unused = 3
+  return 1
+
+on start_of_state
+  pick()
+)KAI";
+
+	const SKaiCompileResult compiled = compileScript(source, "warnings.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	ASSERT_EQ((size_t)1, warningCount(compiled)) << warningText(compiled);
+	const SDiagnostic *warn = warningOnLine(compiled, 5);
+	ASSERT_TRUE(warn) << warningText(compiled);
+	EXPECT_NE(string::npos, warn->Message.find("local variable 'unused'")) << warn->Message;
+}
+
+TEST(KaiScriptWarnings, ReadNamesSilenceTheWarnings)
+{
+	// Nothing here is unused: the const and the param are read, the fn is
+	// called, the local and the parameter are read, the compound assignment
+	// reads its target.
+	const char *source = R"KAI(const LIMIT = 25
+
+npc keeper
+  param  GREETING = "hello"
+  sheet s
+
+fn greet(name)
+  local greeting = GREETING
+  name += 1
+  say greeting
+  return name > LIMIT
+
+on start_of_state
+  mood = 2
+  mood += 1
+  if mood > LIMIT:  greet(mood)
+  say GREETING
+)KAI";
+
+	const SKaiCompileResult compiled = compileScript(source, "clean.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ((size_t)0, warningCount(compiled)) << warningText(compiled);
+}
+
+TEST(KaiScriptWarnings, AFileWithErrorsReportsNoWarnings)
+{
+	// Warnings only describe a file that loads; with an error the author is
+	// told the error and nothing else.
+	const char *source = R"KAI(const GREETING = "hello"
+
+npc keeper
+  sheet s
+
+fn greet()
+  return 1
+
+on start_of_state
+  guard GREETING
+)KAI";
+
+	const SKaiCompileResult compiled = compileScript(source, "bad.kai");
+	ASSERT_FALSE(compiled.ok());
+	EXPECT_EQ((size_t)0, warningCount(compiled)) << warningText(compiled);
+	const SDiagnostic *found = 0;
+	for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
+	{
+		if (!compiled.Diagnostics[i].Warning)
+			found = &compiled.Diagnostics[i];
+	}
+	ASSERT_TRUE(found) << compileDiagnosticText(compiled);
+	EXPECT_EQ(10u, found->Line);
+}
+
+TEST(KaiScriptWarnings, ShowcaseScriptLoadsWithoutWarnings)
+{
+	const SKaiCompileResult compiled = compileScript(ShowcaseKeeperDayScript, "keeper_day.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ((size_t)0, warningCount(compiled)) << warningText(compiled);
 }

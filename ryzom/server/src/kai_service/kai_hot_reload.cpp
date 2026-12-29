@@ -96,11 +96,9 @@ bool CKaiHotReload::watchScript(uint32 instanceNumber, uint32 groupAlias, const 
 	}
 
 	const KAI_SCRIPT::SKaiCompileResult compiled = KAI_SCRIPT::compileScript(file.Content, filePath);
+	diagnostics = compiled.Diagnostics; // NPC-111: warnings of an accepted file too
 	if (!compiled.ok())
-	{
-		diagnostics = compiled.Diagnostics;
 		return false;
-	}
 
 	const SGroupKey key(instanceNumber, groupAlias);
 	SGroup group;
@@ -223,11 +221,9 @@ size_t CKaiHotReload::scan()
 		if (!file.Ok)
 			continue;
 		const KAI_SCRIPT::SKaiCompileResult compiled = KAI_SCRIPT::compileScript(file.Content, path);
-		if (!compiled.ok())
-		{
-			for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
-				nlwarning("KAI hot reload: %s", compiled.Diagnostics[i].format().c_str());
-		}
+		// NPC-111: warnings of a file that still compiles are logged too.
+		for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
+			nlwarning("KAI hot reload: %s", compiled.Diagnostics[i].format().c_str());
 		compiledByPath[path] = compiled;
 	}
 

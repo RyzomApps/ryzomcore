@@ -78,7 +78,8 @@ namespace KAI_SCRIPT
 		SKaiCompiledGroup Group;
 		std::vector<SDiagnostic> Diagnostics;
 
-		bool ok() const { return Diagnostics.empty(); }
+		/// Only error diagnostics reject the script; NPC-111 warnings load it.
+		bool ok() const { return !hasErrors(Diagnostics); }
 	};
 
 	/// Parse, analyze and compile one v1 script. Syntax and semantic errors

@@ -64,20 +64,28 @@ namespace KAI_SCRIPT
 	};
 
 	/// One load diagnostic, formatted as "<File>:<Line>:<Column>: <Message>".
+	/// NPC-111: a warning diagnostic carries `Warning` and formats with a
+	/// "warning: " prefix; it never rejects the script (see `hasErrors`).
 	struct SDiagnostic
 	{
 		std::string File;
 		uint32 Line;
 		uint32 Column;
 		std::string Message;
+		bool Warning;
 
-		SDiagnostic() : Line(0), Column(0) {}
-		SDiagnostic(const std::string &file, uint32 line, uint32 column, const std::string &message)
-			: File(file), Line(line), Column(column), Message(message) {}
+		SDiagnostic() : Line(0), Column(0), Warning(false) {}
+		SDiagnostic(const std::string &file, uint32 line, uint32 column, const std::string &message,
+			bool warning = false)
+			: File(file), Line(line), Column(column), Message(message), Warning(warning) {}
 
-		/// "file:line:col: message"
+		/// "file:line:col: message", "file:line:col: warning: message" for warnings
 		std::string format() const;
 	};
+
+	/// True if the list holds at least one error diagnostic. Warnings alone
+	/// keep a script loadable (NPC-111).
+	bool hasErrors(const std::vector<SDiagnostic> &diagnostics);
 
 	/// Token kinds of the lexer.
 	enum class ETokenKind : uint8

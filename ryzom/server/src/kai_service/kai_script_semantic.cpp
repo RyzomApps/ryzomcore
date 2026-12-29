@@ -19,6 +19,9 @@
 // existing tables, checks arity, overloads and types, variables, lists,
 // return rules, loops and the npc properties; annotations are written into
 // the syntax tree in place.
+// NPC-111: the pass also collects load warnings (unused variable, unused fn,
+// statement after return, unused const or param, local never read). Warnings
+// are reported only for files without errors and never fail the load.
 
 #include "stdpch.h"
 #include "kai_script.h"
@@ -28,6 +31,7 @@
 #include <cctype>
 #include <map>
 #include <set>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -412,6 +416,9 @@ namespace
 		EValueType Type;
 		SPosition Pos;
 		string Storage; // compiler variable slot, __kai_l_<n>
+		bool Read;      // NPC-111: read at least once (value, context, compound)
+
+		SLocalBinding() : Type(EValueType::Unknown), Read(false) {}
 	};
 
 	struct SFnInfo
@@ -420,6 +427,7 @@ namespace
 		string Name;
 		vector<EValueType> ParamTypes;
 		vector<bool> ParamHasCallSite;
+		vector<bool> ParamRead; // NPC-111: referenced at least once in the body
 		EValueType ReturnType;
 		bool SawValueReturn;
 		bool SawBareReturn;
@@ -427,10 +435,11 @@ namespace
 		bool Analyzed;
 		bool Analyzing;
 		bool IsDuplicate;
+		bool Called; // NPC-111: reached by at least one call site
 
 		SFnInfo() : Fn(0), ReturnType(EValueType::Unknown), SawValueReturn(false),
 			SawBareReturn(false), MixReported(false), Analyzed(false), Analyzing(false),
-			IsDuplicate(false) {}
+			IsDuplicate(false), Called(false) {}
 	};
 
 	struct SContext
@@ -492,6 +501,8 @@ namespace
 				}
 			}
 			_File.VariableTypes = _Variables;
+			if (_ErrorCount == 0)
+				reportWarnings();
 			return _ErrorCount == 0;
 		}
 
@@ -507,11 +518,68 @@ namespace
 		vector<SFnInfo> _Functions;
 		map<string, size_t> _FunctionIndex;
 		map<string, size_t> _BehaviourIndex;
+		// NPC-111 warning collection: names read in expressions, the first
+		// assignment of every global variable, locals never read and the
+		// first statement after a return.
+		set<string> _ReadNames;
+		map<string, SPosition> _VarFirstWrite;
+		vector<pair<string, SPosition> > _UnreadLocals;
+		vector<SPosition> _DeadCode;
 
 		void error(const SPosition &pos, const string &message)
 		{
 			_Diagnostics.push_back(SDiagnostic(_File.SourceName, pos.Line, pos.Column, message));
 			++_ErrorCount;
+		}
+
+		void warning(const SPosition &pos, const string &message)
+		{
+			_Diagnostics.push_back(SDiagnostic(_File.SourceName, pos.Line, pos.Column, message, true));
+		}
+
+		// NPC-111: warnings for a file that passed the error checks. The load
+		// keeps running with them; they name the declaration or the first
+		// assignment so the author can find the line.
+		void reportWarnings()
+		{
+			for (size_t i = 0; i < _File.Consts.size(); ++i)
+			{
+				const SConstDecl &decl = _File.Consts[i];
+				if (_ReadNames.find(decl.Name) == _ReadNames.end())
+					warning(decl.Pos, "const '" + decl.Name + "' is never used");
+			}
+			if (_File.HasNpc)
+			{
+				for (size_t i = 0; i < _File.Npc.Params.size(); ++i)
+				{
+					const SNpcParam &param = _File.Npc.Params[i];
+					if (_ReadNames.find(param.Name) == _ReadNames.end())
+						warning(param.NamePos, "param '" + param.Name + "' is never used");
+				}
+			}
+			for (size_t i = 0; i < _Functions.size(); ++i)
+			{
+				const SFnInfo &fn = _Functions[i];
+				if (fn.IsDuplicate)
+					continue;
+				if (!fn.Called)
+					warning(fn.Fn->NamePos, "function '" + fn.Name + "' is never called");
+				for (size_t p = 0; p < fn.Fn->Params.size(); ++p)
+				{
+					if (p >= fn.ParamRead.size() || !fn.ParamRead[p])
+						warning(fn.Fn->Params[p].Pos, "parameter '" + fn.Fn->Params[p].Name
+							+ "' of function '" + fn.Name + "' is never used");
+				}
+			}
+			for (map<string, SPosition>::const_iterator it = _VarFirstWrite.begin(); it != _VarFirstWrite.end(); ++it)
+			{
+				if (_ReadNames.find(it->first) == _ReadNames.end())
+					warning(it->second, "variable '" + it->first + "' is assigned but never read");
+			}
+			for (size_t i = 0; i < _UnreadLocals.size(); ++i)
+				warning(_UnreadLocals[i].second, "local variable '" + _UnreadLocals[i].first + "' is never read");
+			for (size_t i = 0; i < _DeadCode.size(); ++i)
+				warning(_DeadCode[i], "statement after 'return' is never reached");
 		}
 
 		// ------------------------------------------------------------------
@@ -585,6 +653,7 @@ namespace
 				info.Name = info.Fn->Name;
 				info.ParamTypes.assign(info.Fn->Params.size(), EValueType::Unknown);
 				info.ParamHasCallSite.assign(info.Fn->Params.size(), false);
+				info.ParamRead.assign(info.Fn->Params.size(), false);
 				_Functions.push_back(info);
 			}
 
@@ -730,7 +799,16 @@ namespace
 			if (!ctx.Scopes.empty())
 				ctx.Scopes.pop_back();
 			if (!ctx.Locals.empty())
+			{
+				// NPC-111: a local whose scope ended without a read is never read.
+				const map<string, SLocalBinding> &scope = ctx.Locals.back();
+				for (map<string, SLocalBinding>::const_iterator it = scope.begin(); it != scope.end(); ++it)
+				{
+					if (!it->second.Read)
+						_UnreadLocals.push_back(make_pair(it->second.Name, it->second.Pos));
+				}
 				ctx.Locals.pop_back();
+			}
 		}
 
 		const SListBinding *findList(const SContext &ctx, const string &name) const
@@ -779,6 +857,14 @@ namespace
 					return (int)i;
 			}
 			return -1;
+		}
+
+		// NPC-111: a param counts as used when the body reads it; assigning
+		// to it alone does not.
+		void markParamRead(const SContext &ctx, int param)
+		{
+			if (ctx.Function && param >= 0 && param < (int)ctx.Function->ParamRead.size())
+				ctx.Function->ParamRead[param] = true;
 		}
 
 		// Non-mutating type guess for overload hints (rule 4).
@@ -873,6 +959,7 @@ namespace
 			SCallResult result;
 			SFnInfo &fn = _Functions[functionIndex];
 			call.IsUserFunction = true;
+			fn.Called = true; // NPC-111: the fn has at least one call site
 
 			// NPC-110: trailing parameters may carry a default value; a call
 			// may omit them. Everything before the first default is required.
@@ -1101,18 +1188,20 @@ namespace
 				const string &contextName = call.Context;
 				if (!isPredeclaredName(contextName))
 				{
-					const SLocalBinding *local = findLocal(ctx, contextName);
+					SLocalBinding *local = findLocal(ctx, contextName);
 					const int param = findParam(ctx.Function, contextName);
 					EValueType contextType = EValueType::Unknown;
 					bool found = false;
 					if (local)
 					{
+						local->Read = true; // NPC-111: a context call reads the local
 						contextType = local->Type;
 						found = true;
 						call.ContextLocalStorage = local->Storage;
 					}
 					else if (param >= 0)
 					{
+						markParamRead(ctx, param); // NPC-111: context call reads the param
 						contextType = ctx.Function->ParamTypes[param];
 						found = true;
 					}
@@ -1121,6 +1210,7 @@ namespace
 						map<string, EValueType>::const_iterator variable = _Variables.find(contextName);
 						if (variable != _Variables.end())
 						{
+							_ReadNames.insert(contextName);
 							contextType = variable->second;
 							found = true;
 						}
@@ -1359,9 +1449,10 @@ namespace
 					expr.Type = EValueType::Ctx;
 					return;
 				}
-				const SLocalBinding *local = findLocal(ctx, expr.Text);
+				SLocalBinding *local = findLocal(ctx, expr.Text);
 				if (local)
 				{
+					local->Read = true;
 					expr.Type = local->Type;
 					expr.LocalStorage = local->Storage;
 					return;
@@ -1369,18 +1460,21 @@ namespace
 				const int param = findParam(ctx.Function, expr.Text);
 				if (param >= 0)
 				{
+					markParamRead(ctx, param); // NPC-111: the body reads the param
 					expr.Type = ctx.Function->ParamTypes[param];
 					return;
 				}
 				map<string, EValueType>::const_iterator variable = _Variables.find(expr.Text);
 				if (variable != _Variables.end())
 				{
+					_ReadNames.insert(expr.Text); // script param or group variable (NPC-111)
 					expr.Type = variable->second;
 					return;
 				}
 				map<string, EValueType>::const_iterator constant = _Consts.find(expr.Text);
 				if (constant != _Consts.end())
 				{
+					_ReadNames.insert(expr.Text);
 					expr.Type = constant->second;
 					return;
 				}
@@ -1489,8 +1583,12 @@ namespace
 			if (variable == _Variables.end())
 			{
 				_Variables[name] = valueType;
+				if (_VarFirstWrite.find(name) == _VarFirstWrite.end())
+					_VarFirstWrite[name] = pos; // NPC-111: first assignment of a new variable
 				return string();
 			}
+			if (_VarFirstWrite.find(name) == _VarFirstWrite.end())
+				_VarFirstWrite[name] = pos;
 			if (variable->second == EValueType::Unknown)
 			{
 				if (valueType != EValueType::Unknown)
@@ -1678,18 +1776,25 @@ namespace
 				const int param = findParam(ctx.Function, name);
 				if (local)
 				{
+					local->Read = true; // NPC-111: a compound assignment reads the target
 					targetType = local->Type;
 					stmt.TargetLocalStorages[0] = local->Storage;
 				}
 				else if (param >= 0)
+				{
+					markParamRead(ctx, param); // NPC-111: a compound assignment reads the param
 					targetType = ctx.Function->ParamTypes[param];
+				}
 				else
 				{
 					map<string, EValueType>::const_iterator variable = _Variables.find(name);
 					if (variable == _Variables.end())
 						error(pos, "variable '" + name + "' is read before its first assignment");
 					else
+					{
+						_ReadNames.insert(name);
 						targetType = variable->second;
+					}
 				}
 			}
 			analyzeExpr(stmt.Value, EValueType::Num, ctx);
@@ -1860,9 +1965,15 @@ namespace
 					{
 						map<string, EValueType>::iterator variable = _Variables.find(name);
 						if (variable == _Variables.end())
+						{
 							_Variables[name] = elementType;
+							if (_VarFirstWrite.find(name) == _VarFirstWrite.end())
+								_VarFirstWrite[name] = pos; // NPC-111: loop variable, first write
+						}
 						else if (variable->second == EValueType::Unknown)
 						{
+							if (_VarFirstWrite.find(name) == _VarFirstWrite.end())
+								_VarFirstWrite[name] = pos;
 							if (elementType != EValueType::Unknown)
 								variable->second = elementType;
 						}
@@ -2066,8 +2177,25 @@ namespace
 		void analyzeBlock(vector<SStmt> &body, SContext &ctx)
 		{
 			pushScope(ctx);
+			bool afterReturn = false;
 			for (size_t i = 0; i < body.size(); ++i)
+			{
 				analyzeStmt(body[i], ctx);
+				// NPC-111: an unconditional `return` ends the block, so the
+				// first statement after it is never reached. A `guard` only
+				// leaves when its condition holds, so statements after a
+				// guard stay reachable and are not reported.
+				if (body[i].Kind == EStmtKind::Return)
+				{
+					afterReturn = true;
+					continue;
+				}
+				if (afterReturn)
+				{
+					_DeadCode.push_back(body[i].Pos);
+					afterReturn = false;
+				}
+			}
 			popScope(ctx);
 		}
 

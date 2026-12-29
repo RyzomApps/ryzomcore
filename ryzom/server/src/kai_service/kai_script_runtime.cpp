@@ -2833,10 +2833,11 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 
 	const KAI_SCRIPT::SKaiCompileResult compiled = KAI_SCRIPT::compileScript(source, path, &CKaiWorldState::instance());
 	result.Diagnostics = compiled.Diagnostics;
+	// NPC-111: warnings are logged on every load, errors reject the script.
+	for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
+		nlwarning("KAI script: %s", compiled.Diagnostics[i].format().c_str());
 	if (!compiled.ok())
 	{
-		for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
-			nlwarning("KAI script: %s", compiled.Diagnostics[i].format().c_str());
 		result.Error = compiled.Diagnostics.empty() ? "compile failed" : compiled.Diagnostics[0].format();
 		return result;
 	}
@@ -2913,11 +2914,9 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 
 	{
 		vector<KAI_SCRIPT::SDiagnostic> watchDiagnostics;
-		if (!_HotReload.watchScript(instanceNumber, alias, binding.GroupName, path, watchDiagnostics))
-		{
-			for (size_t i = 0; i < watchDiagnostics.size(); ++i)
-				nlwarning("KAI hot reload: %s", watchDiagnostics[i].format().c_str());
-		}
+		_HotReload.watchScript(instanceNumber, alias, binding.GroupName, path, watchDiagnostics);
+		for (size_t i = 0; i < watchDiagnostics.size(); ++i)
+			nlwarning("KAI hot reload: %s", watchDiagnostics[i].format().c_str());
 	}
 
 	const uint64 nowTick = currentRyzomTick();

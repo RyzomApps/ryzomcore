@@ -671,6 +671,40 @@ trainer_yubo.kai:24:1: duplicate handler for event 'user_event_9'
 trainer_yubo.kai:5:3: duplicate property 'role'
 ```
 
+### 5.14 Warnings
+
+A warning is a script mistake that does not break the script. It uses the same
+position format with a `warning: ` prefix and never rejects the file: a script
+with only warnings compiles, loads and runs. Warnings are reported only for a
+file without errors, so an author sees the errors first.
+
+```
+<source>:<line>:<col>: warning: <message>
+```
+
+The load logs every diagnostic (errors reject, warnings are informational), and
+hot reload logs the warnings of a file it still accepts. The semantic pass
+reports:
+
+| Warning | Position | Rule |
+|---|---|---|
+| `variable '<name>' is assigned but never read` | first assignment | a group variable written, never read in any expression, context call or compound assignment |
+| `local variable '<name>' is never read` | declaration | a `local` whose scope ends without a read |
+| `function '<name>' is never called` | `fn` name | no call site anywhere in the file. A `fn` with parameters already needs a call site (error), so this warning covers a parameterless `fn` |
+| `parameter '<name>' of function '<name>' is never used` | parameter name | the body never reads the parameter (assigning to it alone does not count) |
+| `param '<name>' is never used` | npc parameter name | a script parameter no handler or function reads |
+| `const '<name>' is never used` | `const` declaration | a constant no expression reads |
+| `statement after 'return' is never reached` | the first statement after the return | an unconditional `return` ends the block |
+
+A `guard` is not treated as ending the block: it leaves only when its condition
+holds, so the statements after it stay reachable.
+
+```
+keeper.kai:5:3: warning: variable 'mood' is assigned but never read
+keeper.kai:4:4: warning: function 'greet' is never called
+keeper.kai:7:3: warning: statement after 'return' is never reached
+```
+
 ## 6. Keyword and name tables
 
 The lists in this section are copies of the code tables named under each
