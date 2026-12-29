@@ -30,6 +30,7 @@
 #include "continent.h"
 #include "continent_inline.h"
 #include "group_profile.h"
+#include "kai_emote_runtime.h"
 #include "kai_roads.h"
 #include "kai_stat.h"
 #include "kai_witness.h"
@@ -173,6 +174,12 @@ CVariable<string> KaiEventChainGroup("kai", "KaiEventChainGroup",
 CVariable<string> KaiSceneFile("kai", "KaiSceneFile",
 	"KAI: NPC-to-NPC scene definition file (empty = scenes off, NPC-68b).",
 	"", 0, true);
+
+// Scene emotes (NPC-130): play the catalog animation of a scene beat's
+// `emote;<name>` directive after its say line. Off by default.
+CVariable<bool> KaiSceneEmotes("kai", "KaiSceneEmotes",
+	"KAI: play scene emote; catalog animations after the say line (NPC-130). Off by default.",
+	false, 0, true);
 
 // Danger wiring (NPC-86b): civilians flee from a nearby fight; off by default.
 CVariable<bool> KaiDangerEnabled("kai", "KaiDangerEnabled",
@@ -853,11 +860,17 @@ void CKaiScriptRuntime::applySceneBeat(CAIInstance &instance, const KAI_SCENE::S
 		{
 			ucstring line = event.Line;
 			npcChatToChannelSentence(speakerBot->dataSetRow(), CChatGroup::say, line);
+			if (!event.Emote.empty() && KaiSceneEmotes.get() && speakerGroup != NULL)
+				KAI_RUNTIME::sendGroupAnimationEmote(speakerGroup, event.Emote, "scene");
 		}
 		if (speakerGroup != NULL)
 			speakerGroup->setEvent(KAI_SCENE::KAI_USER_EVENT_SCENE);
-		nlinfo("KAI scene: scene '%s' (%u) beat %u speaker %u faces %u line '%s'",
-			def.Name.c_str(), event.SceneId, (uint32)event.BeatIndex, event.Speaker, event.Facing, event.Line.c_str());
+		if (event.Emote.empty())
+			nlinfo("KAI scene: scene '%s' (%u) beat %u speaker %u faces %u line '%s'",
+				def.Name.c_str(), event.SceneId, (uint32)event.BeatIndex, event.Speaker, event.Facing, event.Line.c_str());
+		else
+			nlinfo("KAI scene: scene '%s' (%u) beat %u speaker %u faces %u line '%s' emote '%s'",
+				def.Name.c_str(), event.SceneId, (uint32)event.BeatIndex, event.Speaker, event.Facing, event.Line.c_str(), event.Emote.c_str());
 		return;
 	}
 
