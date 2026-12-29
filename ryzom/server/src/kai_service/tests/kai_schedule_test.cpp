@@ -73,6 +73,11 @@ const char *TableRunner =
 const char *TableRunnerEarly =
 	"07:00;08:00;eat;wp_fire;matis\n";
 
+// NPC-112: a boundary at 23:59 whose staggered wake lands on the next day.
+const char *TableLateDayBoundary =
+	"00:00;23:59;work;wp_shop;matis\n"
+	"23:59;24:00;sleep;-;-\n";
+
 // NPC-103: two variants on one slot plus a chat slot for role/reachability.
 const char *TablePlausibility =
 	"06:00;12:00;work;wp_alpha;z;variant=0\n"
@@ -117,17 +122,19 @@ struct STransitionLog
 		uint32 Alias;
 		uint16 Minute;
 		uint64 Tick;
+		uint64 BoundaryTick;
 	};
 	std::vector<SEvent> Events;
 	uint64 NowTick;
 
-	static void callback(void *context, uint32 alias, uint16 minuteOfDay)
+	static void callback(void *context, uint32 alias, uint16 minuteOfDay, uint64 boundaryTick)
 	{
 		STransitionLog *log = (STransitionLog*)context;
 		SEvent event;
 		event.Alias = alias;
 		event.Minute = minuteOfDay;
 		event.Tick = log->NowTick;
+		event.BoundaryTick = boundaryTick;
 		log->Events.push_back(event);
 	}
 };
@@ -1731,6 +1738,89 @@ TEST(KaiScheduleRunner, BatchStaggerSpreadsTransitions)
 }
 
 // ----------------------------------------------------------------------
+// NPC-112: the boundary day. A staggered wake fires up to 8.5 Ryzom minutes
+// after its boundary, so a 23:59 boundary runs on the next day. The callback
+// carries the boundary tick, and the day for day-stable decisions (variant
+// pick, anti-repeat, break plan) must come from it, not from the wake tick.
+// ----------------------------------------------------------------------
+
+TEST(KaiScheduleRunner, LateDayBoundaryPassesBoundaryTick)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableLateDayBoundary, "late_day.sched", table, error)) << error;
+
+	const uint64 boundary = 1439 * KAI_TICKS_PER_MINUTE; // 23:59 day 0
+	const uint64 start = 300 * KAI_TICKS_PER_MINUTE;     // 05:00 day 0
+
+	// Without a stagger the wake is the boundary tick itself: nothing changes.
+	CKaiScheduleRunner noStagger;
+	noStagger.registerNpc(100, &table, start);
+	EXPECT_EQ(noStagger.nextWakeTick(100), boundary);
+	STransitionLog plainLog;
+	plainLog.NowTick = boundary;
+	ASSERT_TRUE(noStagger.update(boundary, &STransitionLog::callback, &plainLog));
+	ASSERT_EQ(plainLog.Events.size(), (size_t)1);
+	EXPECT_EQ(plainLog.Events[0].Minute, (uint16)1439);
+	EXPECT_EQ(plainLog.Events[0].Tick, boundary);
+	EXPECT_EQ(plainLog.Events[0].BoundaryTick, boundary);
+	EXPECT_EQ(KAI_SCHEDULE::ryzomDayOfTick(plainLog.Events[0].BoundaryTick), (uint32)0);
+
+	// With the full stagger window (NPC-52, 256 ticks = 8.5 Ryzom minutes) a
+	// wake after 23:59 crosses midnight into day 1. Pick an alias whose shift
+	// does that.
+	uint32 alias = 0;
+	uint64 wake = 0;
+	for (uint32 n = 100; n < 200; ++n)
+	{
+		CKaiScheduleRunner probe;
+		probe.registerNpc(n, &table, start, 0, KAI_MAX_BATCH_STAGGER);
+		const uint64 w = probe.nextWakeTick(n);
+		if (w > (uint64)KAI_DAY_IN_TICKS)
+		{
+			alias = n;
+			wake = w;
+			break;
+		}
+	}
+	ASSERT_NE(alias, (uint32)0) << "no staggered wake crosses midnight";
+	ASSERT_GT(wake, (uint64)KAI_DAY_IN_TICKS);
+
+	CKaiScheduleRunner runner;
+	runner.registerNpc(alias, &table, start, 0, KAI_MAX_BATCH_STAGGER);
+	STransitionLog log;
+	log.NowTick = wake;
+	ASSERT_TRUE(runner.update(wake, &STransitionLog::callback, &log));
+	ASSERT_EQ(log.Events.size(), (size_t)1);
+	const STransitionLog::SEvent &event = log.Events[0];
+	EXPECT_EQ(event.Alias, alias);
+	EXPECT_EQ(event.Minute, (uint16)1439);   // the boundary minute, not 00:0x
+	EXPECT_EQ(event.Tick, wake);             // the tick the callback ran on
+	EXPECT_EQ(event.BoundaryTick, boundary); // NPC-112: the boundary's own tick
+	EXPECT_EQ(KAI_SCHEDULE::ryzomDayOfTick(event.BoundaryTick), (uint32)0);
+	EXPECT_EQ(KAI_SCHEDULE::ryzomDayOfTick(event.Tick), (uint32)1);
+	// A day-stable decision made from the boundary tick keeps the old day's
+	// hash; derived from the wake tick it would answer for the new day.
+	const size_t boundarySlot = 1; // sleep row
+	EXPECT_NE(kaiDayHash(alias, KAI_SCHEDULE::ryzomDayOfTick(event.BoundaryTick), (uint32)boundarySlot, KAI_HASH_STREAM_ANTI_REPEAT),
+			  kaiDayHash(alias, KAI_SCHEDULE::ryzomDayOfTick(event.Tick), (uint32)boundarySlot, KAI_HASH_STREAM_ANTI_REPEAT));
+
+	// The transition is about the boundary: the slot valid at the boundary
+	// minute (sleep) is not the slot the wake tick's clock picks (work).
+	size_t slotAtBoundary = 0;
+	size_t slotAtWake = 0;
+	ASSERT_TRUE(kaiSlotIndexAtTick(table, alias, 0, event.BoundaryTick, slotAtBoundary));
+	ASSERT_TRUE(kaiSlotIndexAtTick(table, alias, 0, event.Tick, slotAtWake));
+	EXPECT_NE(slotAtBoundary, slotAtWake);
+
+	// Re-armed strictly after the boundary: the next wake is the next boundary
+	// (00:00 day 1, the row's start) with the same stagger shift.
+	const uint64 nextBoundary = KAI_DAY_IN_TICKS;
+	EXPECT_EQ(runner.nextWakeTick(alias),
+			  nextBoundary + kaiBatchShift(alias, (uint32)nextBoundary, KAI_MAX_BATCH_STAGGER - 1));
+}
+
+// ----------------------------------------------------------------------
 // NPC-48: roles, anchored giver/trainer validation and the rare break.
 // ----------------------------------------------------------------------
 
@@ -2324,7 +2414,7 @@ TEST(KaiBackstage, Bench500NpcsSevenDays)
 	struct SCounter
 	{
 		uint32 Count;
-		static void callback(void *context, uint32, uint16) { ++((SCounter *)context)->Count; }
+		static void callback(void *context, uint32, uint16, uint64) { ++((SCounter *)context)->Count; }
 	};
 
 	const uint32 count = 500;

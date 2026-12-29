@@ -1696,7 +1696,7 @@ bool CKaiScheduleRunner::update(uint64 nowRyzomTick, TTransitionCallback callbac
 			}
 			fired = true;
 			if (callback != NULL)
-				callback(context, entry.Alias, ryzomMinuteOfTick(nowRyzomTick));
+				callback(context, entry.Alias, ryzomMinuteOfTick(nowRyzomTick), nowRyzomTick);
 			continue;
 		}
 
@@ -1722,7 +1722,7 @@ bool CKaiScheduleRunner::update(uint64 nowRyzomTick, TTransitionCallback callbac
 
 		fired = true;
 		if (callback != NULL)
-			callback(context, entry.Alias, minute);
+			callback(context, entry.Alias, minute, entry.BoundaryTick);
 	}
 	return fired;
 }

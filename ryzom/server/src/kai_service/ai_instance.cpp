@@ -405,22 +405,23 @@ std::string const& CAIInstance::findMissionName(uint32 alias)
 	return emptyString;
 }
 
-void CAIInstance::kaiScheduleTransition(void *context, uint32 alias, uint16 minuteOfDay)
+void CAIInstance::kaiScheduleTransition(void *context, uint32 alias, uint16 minuteOfDay, uint64 boundaryTick)
 {
-	static_cast<CAIInstance*>(context)->onKaiScheduleTransition(alias, minuteOfDay);
+	static_cast<CAIInstance*>(context)->onKaiScheduleTransition(alias, minuteOfDay, boundaryTick);
 }
 
-void CAIInstance::onKaiScheduleTransition(uint32 alias, uint16 minuteOfDay)
+void CAIInstance::onKaiScheduleTransition(uint32 alias, uint16 minuteOfDay, uint64 boundaryTick)
 {
-	(void)minuteOfDay;
 	KAI_STAT::CKaiStat::routineTransition();
 	CGroup *grp = findGroup(alias);
 	if (grp == NULL)
 		return;
 	// A slot boundary came: apply the new slot (movement/activity) and then
 	// trigger the new slot's user event. The schedule itself is derived
-	// from the clock, no routine state is stored.
-	KAI_RUNTIME::CKaiScriptRuntime::instance().onScheduleBoundary(*this, alias, minuteOfDay);
+	// from the clock, no routine state is stored. NPC-112: the boundary
+	// minute and tick come from the runner, so a staggered wake keeps the
+	// boundary's day.
+	KAI_RUNTIME::CKaiScriptRuntime::instance().onScheduleBoundary(*this, alias, minuteOfDay, boundaryTick);
 	grp->setEvent(KAI_SCHEDULE::KAI_USER_EVENT_SLOT);
 }
 

@@ -537,15 +537,20 @@ namespace KAI_SCHEDULE
 	/// One instance's routine wake-up list: a min-heap of the next boundary per
 	/// registered NPC. update() only compares the heap top with the clock, so
 	/// there is no per-NPC clock test in the tick and nothing happens between
-	/// boundaries. Each due boundary fires the callback once with the alias
-	/// and the minute of day of its boundary, then re-arms that alias. With a
-	/// stagger (NPC-52) an entry fires up to staggerMask ticks after its
-	/// boundary, which spreads the transitions of NPCs sharing a boundary over
-	/// that window; the callback minute stays the boundary minute.
+	/// boundaries. Each due boundary fires the callback once with the alias,
+	/// the minute of day of its boundary and the boundary tick itself, then
+	/// re-arms that alias. With a stagger (NPC-52) an entry fires up to
+	/// staggerMask ticks after its boundary, which spreads the transitions of
+	/// NPCs sharing a boundary over that window; the callback minute stays the
+	/// boundary minute. NPC-112: the boundary tick is passed too, because a
+	/// staggered wake can land on the next day - decisions derived from the
+	/// day (day type, variant hash, break plan) must use the boundary tick,
+	/// not the tick the callback runs on. A clock jump (NPC-52 re-seat) passes
+	/// the current tick as the boundary tick.
 	class CKaiScheduleRunner
 	{
 	public:
-		typedef void (*TTransitionCallback)(void *context, uint32 alias, uint16 minuteOfDay);
+		typedef void (*TTransitionCallback)(void *context, uint32 alias, uint16 minuteOfDay, uint64 boundaryTick);
 
 		CKaiScheduleRunner();
 		~CKaiScheduleRunner();

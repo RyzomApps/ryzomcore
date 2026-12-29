@@ -233,8 +233,8 @@ private:
 	KAI_ATTRACTION::CKaiAttractionManager _KaiAttractions;
 
 	/// Trampoline for the schedule runner callback; fires the slot user event.
-	static void kaiScheduleTransition(void *context, uint32 alias, uint16 minuteOfDay);
-	void onKaiScheduleTransition(uint32 alias, uint16 minuteOfDay);
+	static void kaiScheduleTransition(void *context, uint32 alias, uint16 minuteOfDay, uint64 boundaryTick);
+	void onKaiScheduleTransition(uint32 alias, uint16 minuteOfDay, uint64 boundaryTick);
 	
 	CAIEntity* tryToGetEntity(char const* str);
 	

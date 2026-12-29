@@ -428,8 +428,11 @@ namespace KAI_RUNTIME
 		void dispatchStateEvent(CStateInstance *stateInstance, const std::string &eventName);
 
 		/// Slot boundary hook from CAIInstance::onKaiScheduleTransition before
-		/// the group's user_event_9 is fired.
-		void onScheduleBoundary(CAIInstance &instance, uint32 groupAlias, uint16 minuteOfDay);
+		/// the group's user_event_9 is fired. minuteOfDay and boundaryTick are
+		/// the boundary's minute and tick (NPC-112): with a stagger the wake
+		/// runs later, possibly on the next day, so the day for slot and hash
+		/// decisions comes from boundaryTick, not from the current tick.
+		void onScheduleBoundary(CAIInstance &instance, uint32 groupAlias, uint16 minuteOfDay, uint64 boundaryTick);
 
 		/// Per-tick instance hook for anchored role break windows.
 		void updateInstance(CAIInstance &instance, uint64 nowRyzomTick);

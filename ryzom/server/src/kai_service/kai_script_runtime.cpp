@@ -1597,7 +1597,7 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 	}
 }
 
-void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAlias, uint16 minuteOfDay)
+void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAlias, uint16 minuteOfDay, uint64 boundaryTick)
 {
 	SBinding *binding = NULL;
 	map<SKey, SBinding>::iterator it = _Bindings.find(SKey(instance.getInstanceNumber(), groupAlias));
@@ -1621,7 +1621,12 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 	if (!binding->Controller.schedule())
 		return;
 
-	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+	// NPC-112: the day for the slot and its hash decisions is the boundary's
+	// day. A staggered wake runs up to 8.5 Ryzom minutes after the boundary,
+	// so a 23:5x boundary lands on the next day; deriving the day from the
+	// current tick would pick the variant, anti-repeat and break plan of the
+	// wrong day. Cooldowns and scene timing stay on the current tick.
+	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(boundaryTick);
 	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
 	KAI_STAT::CKaiStat::routineSlotChecked();
 	binding->Controller.setRyzomDay(day);
