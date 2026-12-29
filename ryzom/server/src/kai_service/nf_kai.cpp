@@ -231,6 +231,99 @@ void kaiIsBackstage__f(CStateInstance *si, CScriptStack &stack)
 	stack.push(value ? 1.0f : 0.0f);
 }
 
+//----------------------------------------------------------------------------
+/** @page code
+
+@subsection kaiChance_f_f
+
+Day-stable coin flip: the same NPC answers the same way all day (NPC-94)
+
+Arguments: (p) -> f(0|1)
+@param[in] p chance of the decision happening, 0..1
+@return 1 when the NPC's day roll falls below p
+
+The roll is `kaiDayHash(alias, ryzomDay, salt)` on the script stream, nothing
+is stored: after a restart or a respawn the answer of the day is the same, the
+next day gives a new one. Salt 0 is fixed for this native, so every
+`kaiChance` call of one NPC answers the same question on one day; use
+`kaiRoll` for independent decisions.
+
+@code
+if (()kaiChance(0.3)) { ... } // 30 % of the days, the same call repeats
+@endcode
+
+*/
+void kaiChance_f_f(CStateInstance *si, CScriptStack &stack)
+{
+	const float p = stack.top();
+	const KAI_SCHEDULE::CKaiRoutineController *controller = kaiRoutineFor(si);
+	const bool hit = controller != NULL
+		&& KAI_NF::kaiChanceValue(controller->alias(), controller->ryzomDay(), KAI_NF::KAI_SCRIPT_SALT_CHANCE, p);
+	stack.top() = hit ? 1.0f : 0.0f;
+}
+
+//----------------------------------------------------------------------------
+/** @page code
+
+@subsection kaiRandom_ff_f
+
+Day-stable integer pick between two bounds (NPC-94)
+
+Arguments: (a, b) -> f(value)
+@param[in] a lower bound
+@param[in] b upper bound
+@return an integer in [a, b] for this NPC and Ryzom day; bounds are truncated
+to integers and swapped when given the wrong way round
+
+@code
+@pos = ()kaiRandom(0, 2); // same pick all day, another one tomorrow
+@endcode
+
+*/
+void kaiRandom_ff_f(CStateInstance *si, CScriptStack &stack)
+{
+	const float b = stack.top();
+	stack.pop();
+	const float a = stack.top();
+	const KAI_SCHEDULE::CKaiRoutineController *controller = kaiRoutineFor(si);
+	stack.top() = controller != NULL
+		? KAI_NF::kaiRandomValue(controller->alias(), controller->ryzomDay(), KAI_NF::KAI_SCRIPT_SALT_RANDOM, a, b)
+		: a;
+}
+
+//----------------------------------------------------------------------------
+/** @page code
+
+@subsection kaiRoll_ff_f
+
+Day-stable decision with its own salt (NPC-94)
+
+Arguments: (salt, p) -> f(0|1)
+@param[in] salt 0..65535, one per decision of the script; salts above the
+range wrap, salt 0 and 1 are the fixed salts of `kaiChance` and `kaiRandom`
+@param[in] p chance of the decision happening, 0..1
+@return 1 when the roll of this salt falls below p
+
+Two different salts on one day are independent decisions; the same salt always
+repeats. Nothing is stored.
+
+@code
+if (()kaiRoll(2, 0.5)) { ... } // coin flip, independent from kaiChance
+@endcode
+
+*/
+void kaiRoll_ff_f(CStateInstance *si, CScriptStack &stack)
+{
+	const float p = stack.top();
+	stack.pop();
+	const uint32 saltValue = (uint32)stack.top();
+	const KAI_SCHEDULE::CKaiRoutineController *controller = kaiRoutineFor(si);
+	const bool hit = controller != NULL
+		&& KAI_NF::kaiChanceValue(controller->alias(), controller->ryzomDay(),
+			(uint16)(saltValue % (KAI_NF::KAI_SCRIPT_MAX_SALT + 1)), p);
+	stack.top() = hit ? 1.0f : 0.0f;
+}
+
 //////////////////////////////////////////////////////////////////////////////
 //	Register List
 //////////////////////////////////////////////////////////////////////////////
@@ -249,6 +342,9 @@ std::map<std::string, FScrptNativeFunc> nfGetKaiNativeFunctions()
 	REGISTER_NATIVE_FUNC(functions, kaiSeason__f);
 	REGISTER_NATIVE_FUNC(functions, kaiRole__s);
 	REGISTER_NATIVE_FUNC(functions, kaiIsBackstage__f);
+	REGISTER_NATIVE_FUNC(functions, kaiChance_f_f);
+	REGISTER_NATIVE_FUNC(functions, kaiRandom_ff_f);
+	REGISTER_NATIVE_FUNC(functions, kaiRoll_ff_f);
 
 	return functions;
 }

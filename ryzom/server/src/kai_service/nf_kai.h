@@ -101,6 +101,63 @@ namespace KAI_NF
 	{
 		return runner.isDistrictBackstage(runner.districtOf(alias));
 	}
+
+	// ------------------------------------------------------------------
+	// Day-stable randomness (NPC-94)
+	// ------------------------------------------------------------------
+	//
+	// A script decision is one KAI_SCHEDULE::kaiDayHash of (alias, Ryzom day,
+	// salt) on stream KAI_HASH_STREAM_SCRIPT, the same mix the schedule table
+	// uses. Nothing is stored: the same NPC on the same Ryzom day gives the
+	// same answer after a restart or a respawn, another answer on the next
+	// day. The salt separates decisions of one NPC on one day; 0..65535.
+	//
+	// Salt 0 and 1 are fixed for the salt-less natives below so kaiChance and
+	// kaiRandom do not answer the same question; a script's own salts start
+	// at 2.
+
+	/// Fixed salt of `kaiChance(p)`.
+	const uint16 KAI_SCRIPT_SALT_CHANCE = 0;
+
+	/// Fixed salt of `kaiRandom(a, b)`.
+	const uint16 KAI_SCRIPT_SALT_RANDOM = 1;
+
+	/// Upper bound of the script salt range.
+	const uint32 KAI_SCRIPT_MAX_SALT = 0xFFFF;
+
+	/// True when the day roll of (alias, ryzomDay, salt) falls below p, i.e.
+	/// the decision happens with probability p. p <= 0 never happens, p >= 1
+	/// always happens; the roll is uniform over the full 32-bit range.
+	inline bool kaiChanceValue(uint32 alias, uint32 ryzomDay, uint16 salt, float p)
+	{
+		if (!(p > 0.0f))
+			return false;
+		if (p >= 1.0f)
+			return true;
+		const uint32 bound = (uint32)(p * 4294967296.0);
+		return KAI_SCHEDULE::kaiDayHash(alias, ryzomDay, salt, KAI_SCHEDULE::KAI_HASH_STREAM_SCRIPT) < bound;
+	}
+
+	/// Integer in [a, b] from the day roll of (alias, ryzomDay, salt). Bounds
+	/// are truncated to integers and swapped when given the wrong way round.
+	/// A range above 2^32 is clamped to 2^32; results above 2^24 are not exact
+	/// in a float (the VM carries numbers as float).
+	inline float kaiRandomValue(uint32 alias, uint32 ryzomDay, uint16 salt, float a, float b)
+	{
+		sint64 lo = (sint64)a;
+		sint64 hi = (sint64)b;
+		if (hi < lo)
+		{
+			const sint64 swap = lo;
+			lo = hi;
+			hi = swap;
+		}
+		uint64 range = (uint64)(hi - lo) + 1;
+		if (range > 4294967296ull)
+			range = 4294967296ull;
+		const uint32 roll = KAI_SCHEDULE::kaiDayHash(alias, ryzomDay, salt, KAI_SCHEDULE::KAI_HASH_STREAM_SCRIPT);
+		return (float)(lo + (sint64)(roll % range));
+	}
 }
 
 #endif // KAI_NF_KAI_H

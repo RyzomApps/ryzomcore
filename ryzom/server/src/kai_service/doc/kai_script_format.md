@@ -741,7 +741,7 @@ player_left_trigger_zone
 `user_event_9` is fired by the KAI schedule runner at slot boundaries
 (section 5.4). Handler names are case sensitive.
 
-### 6.5 Native functions (225 signatures, 179 names)
+### 6.5 Native functions (228 signatures, 182 names)
 
 Registered by `REGISTER_NATIVE_FUNC` in five files (line of the function):
 
@@ -751,7 +751,7 @@ Registered by `REGISTER_NATIVE_FUNC` in five files (line of the function):
 | `nf_state_instance.cpp:749` | 21 | `nfGetStateInstanceNativeFunctions()` |
 | `nf_grp.cpp:4679` | 98 | `nfGetGroupNativeFunctions()` |
 | `nf_grp_npc.cpp:2544` | 48 | `nfGetNpcGroupNativeFunctions()` |
-| `nf_kai.cpp:238` | 8 | `nfGetKaiNativeFunctions()` |
+| `nf_kai.cpp:331` | 11 | `nfGetKaiNativeFunctions()` |
 
 Signature names are `name_in_out`: `in` and `out` are one character per
 value (`f` = num/float, `s` = str, `c` = ctx); either part may be empty.
@@ -776,6 +776,20 @@ group; a group without KAI binding gets empty values:
 | `kaiSeason` | num | 1 spring, 2 summer, 3 autumn, 4 winter (KAI 90-day seasons counted from the Ryzom day number, same basis as `kaiDayType`) |
 | `kaiRole` | str | routine role of the group (`npc`, `merchant`, `guard`, `giver`, `trainer`) |
 | `kaiIsBackstage` | num | 1 while the NPC's scheduling district is backstage (NPC-69; 0 while no hotzone district is wired) |
+| `kaiChance` | num | 1 when the NPC's day roll falls below `p` (0..1), else 0 (NPC-94) |
+| `kaiRandom` | num | integer in `[a, b]` from the NPC's day roll (NPC-94); bounds truncated to integers, swapped when given the wrong way round |
+| `kaiRoll` | num | 1 when the day roll of `salt` (0..65535) falls below `p` (0..1), else 0 (NPC-94) |
+
+Day-stable randomness (NPC-94): `kaiChance`, `kaiRandom` and `kaiRoll` are one
+`kaiDayHash(alias, ryzomDay, salt)` on stream `KAI_HASH_STREAM_SCRIPT`
+(`0xFFF9`), the same mix the schedule table rolls its day decisions on, and
+nothing is stored. The same NPC on the same Ryzom day gives the same answer
+after a restart or a respawn; the next day gives another one. The salt
+separates decisions of one NPC on one day: salt 0 is fixed for `kaiChance`,
+salt 1 for `kaiRandom`, so a script's own salts start at 2. A salt above
+`65535` wraps. On a group without KAI binding `kaiChance` and `kaiRoll` answer
+0 and `kaiRandom` answers `a`. The table path (section 5.3, anti-repeat and
+break plan) keeps its own streams and stays bit-identical.
 
 ### 6.6 Legacy `.ai` parser tokens (reference only)
 
@@ -790,6 +804,9 @@ Comments: `#` at line start and `//`. The cfg table adds a `for` token
 v1 replaces the keywords `print`, `log` (call `info`, `warning`, `debug`),
 `switch`, `case` (if/else), `rand` (`rndm` native) and `onchildren`
 (navigate the group/children with the existing natives and `ctx.call`).
+`rndm` stays available and is not stable for a day decision: it draws a new
+value on every call, so a "same decision all day" script line uses
+`kaiChance`, `kaiRandom` or `kaiRoll` (section 6.5), not `rndm`.
 
 ## 7. Examples
 
@@ -1169,11 +1186,11 @@ The name lists in section 6 are extracted from the code tables:
 grep -o 'addEvent("[a-z0-9_]*"' ryzom/server/src/kai_service/event_reaction_container.h | sed 's/addEvent("//;s/"//'
 # action verbs (44)
 grep -o 'BUILD( *"[a-z0-9_]*"' ryzom/server/src/kai_service/generic_logic_action.cpp | sed 's/.*"\([a-z0-9_]*\)"/\1/'
-# native signatures (225)
+# native signatures (228)
 grep -h -E '^[[:space:]]*REGISTER_NATIVE_FUNC\(functions, [A-Za-z0-9_]+\)' ryzom/server/src/kai_service/nf_static.cpp ryzom/server/src/kai_service/nf_state_instance.cpp ryzom/server/src/kai_service/nf_grp.cpp ryzom/server/src/kai_service/nf_grp_npc.cpp ryzom/server/src/kai_service/nf_kai.cpp | sed 's/.*functions, //;s/).*//'
 ```
 
-Native counts measured at NPC-93: 225 signatures under 179 names, 34 names
+Native counts measured at NPC-94: 228 signatures under 182 names, 34 names
 with more than one signature (the commented-out registrations of
 `nf_grp_npc.cpp` are not counted, so the pattern is anchored at the line
 start).

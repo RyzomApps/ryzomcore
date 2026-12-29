@@ -779,6 +779,10 @@ namespace KAI_SCHEDULE
 	/// Shared guard relief jitter stream (NPC-120): hash key is the post id
 	/// instead of the NPC alias, so both guards of one post share a shift.
 	const uint16 KAI_HASH_STREAM_RELIEF = 0xFFFB;
+	/// Script randomness stream (NPC-94): the `kaiChance`, `kaiRandom` and
+	/// `kaiRoll` natives of nf_kai.cpp roll on it with the script salt as slot
+	/// index, so a script decision never collides with a table decision.
+	const uint16 KAI_HASH_STREAM_SCRIPT = 0xFFF9;
 
 	/// Upper bound for the slot jitter (12 h); setSlotJitter clamps to it.
 	const uint16 KAI_MAX_SLOT_JITTER = 720;
