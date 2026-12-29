@@ -20,6 +20,7 @@
 
 #include "ai.h"
 #include "ai_instance.h"
+#include "ai_instance_inline.h"
 #include "ai_bot_npc.h"
 #include "ai_grp_npc.h"
 #include "ai_logic_action.h"
@@ -56,7 +57,7 @@ extern NLMISC::CRefPtr<CBotPlayer> TempPlayer;
 // Waypoint table for routine rows. Empty (default): scripts load, but no
 // routine destination can be resolved.
 CVariable<string> KaiWaypointsFile("kai", "KaiWaypointsFile",
-	"Waypoint table for KAI routines (name;x;y). Empty: no waypoints.",
+	"Waypoint table for KAI routines (name;x;y[;zone]). Empty: no waypoints.",
 	"", 0, true);
 
 // Patrol assignment table (NPC-60b): group;planFile;waypoint1,waypoint2,...
@@ -445,6 +446,56 @@ uint64 CKaiScriptRuntime::currentRyzomTick()
 	return (uint64)rt.getRyzomDay() * KAI_SCHEDULE::KAI_DAY_IN_TICKS + dayTick;
 }
 
+namespace
+{
+	CAIInstance *firstWaypointInstance()
+	{
+		CCont<CAIInstance> &instances = CAIS::instance().aiinstances();
+		for (CCont<CAIInstance>::iterator it = instances.begin(); it != instances.end(); ++it)
+		{
+			if (*it)
+				return *it;
+		}
+		return NULL;
+	}
+
+	class CKaiInstanceWaypointZoneResolver : public IKaiWaypointZoneResolver
+	{
+	public:
+		CKaiInstanceWaypointZoneResolver(CAIInstance *instance) : _Instance(instance) {}
+
+		virtual TStringId zoneIdForName(const string &zoneName) const
+		{
+			if (_Instance == NULL)
+				return NULL;
+			const TStringId zoneId = CStringMapper::map(zoneName);
+			CAIInstance::TZoneList::const_iterator it = _Instance->zoneList.find(zoneId);
+			if (it == _Instance->zoneList.end() || !it->second)
+				return NULL;
+			return zoneId;
+		}
+
+		virtual bool zoneForPosition(double x, double y, string &zoneName, TStringId &zoneId) const
+		{
+			if (_Instance == NULL)
+				return false;
+			const CAIVector pos(x, y);
+			CContinent *continent = _Instance->locateContinentForPos(pos);
+			if (continent == NULL)
+				return false;
+			CNpcZone *zone = continent->findNpcZone(pos);
+			if (zone == NULL)
+				return false;
+			zoneName = zone->getAliasTreeOwner().getName();
+			zoneId = CStringMapper::map(zoneName);
+			return true;
+		}
+
+	private:
+		CAIInstance *_Instance;
+	};
+}
+
 bool CKaiScriptRuntime::loadWaypoints(const string &path, string &error)
 {
 	_Waypoints.clear();
@@ -457,57 +508,19 @@ bool CKaiScriptRuntime::loadWaypoints(const string &path, string &error)
 	if (!readTextFile(path, text, error))
 		return false;
 
-	size_t lineNumber = 0;
-	size_t pos = 0;
-	while (pos < text.size())
+	const CKaiInstanceWaypointZoneResolver resolver(firstWaypointInstance());
+	const SWaypointParseResult parsed = parseWaypointTable(path, text, resolver, _Waypoints, _WaypointOrder);
+	if (!parsed.Ok)
 	{
-		++lineNumber;
-		size_t lineEnd = text.find('\n', pos);
-		string line = text.substr(pos, lineEnd == string::npos ? string::npos : lineEnd - pos);
-		pos = lineEnd == string::npos ? text.size() : lineEnd + 1;
-		const size_t comment = line.find('#');
-		if (comment != string::npos)
-			line.erase(comment);
-		line = trimField(line);
-		if (line.empty())
-			continue;
-
-		vector<string> fields;
-		size_t fieldPos = 0;
-		while (true)
-		{
-			const size_t sep = line.find(';', fieldPos);
-			fields.push_back(trimField(line.substr(fieldPos, sep == string::npos ? string::npos : sep - fieldPos)));
-			if (sep == string::npos)
-				break;
-			fieldPos = sep + 1;
-		}
-		if (fields.size() != 3 && fields.size() != 4)
-		{
-			error = path + ":" + toString((uint32)lineNumber) + ": expected 'name;x;y'";
-			_Waypoints.clear();
-			return false;
-		}
-		const string &name = fields[0];
-		if (name.empty() || name.size() > 64)
-		{
-			error = path + ":" + toString((uint32)lineNumber) + ": invalid waypoint name";
-			_Waypoints.clear();
-			return false;
-		}
-		char *endX = NULL;
-		char *endY = NULL;
-		const double x = strtod(fields[1].c_str(), &endX);
-		const double y = strtod(fields[2].c_str(), &endY);
-		if (endX == fields[1].c_str() || *endX != '\0' || endY == fields[2].c_str() || *endY != '\0')
-		{
-			error = path + ":" + toString((uint32)lineNumber) + ": invalid coordinates for '" + name + "'";
-			_Waypoints.clear();
-			return false;
-		}
-		if (_Waypoints.find(name) == _Waypoints.end())
-			_WaypointOrder.push_back(name);
-		_Waypoints[name] = SWaypoint(x, y);
+		error = parsed.Error;
+		_Waypoints.clear();
+		_WaypointOrder.clear();
+		return false;
+	}
+	if (!parsed.OutsideZoneNames.empty())
+	{
+		nlwarning("KAI runtime: %u waypoint(s) outside every zone load with ZoneId 0, first '%s'",
+			(uint32)parsed.OutsideZoneNames.size(), parsed.OutsideZoneNames[0].c_str());
 	}
 
 	nlinfo("KAI runtime: loaded %u waypoints from '%s'", (uint32)_Waypoints.size(), path.c_str());

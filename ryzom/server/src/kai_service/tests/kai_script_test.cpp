@@ -2698,3 +2698,108 @@ TEST(KaiScript, RoutineOffModeOption)
 	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a matis off=fly\n", 3, "expected off mode");
 	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a matis off\n", 3, "expected '=' after slot option 'off'");
 }
+
+namespace
+{
+	class CTestWaypointZoneResolver : public KAI_RUNTIME::IKaiWaypointZoneResolver
+	{
+	public:
+		virtual NLMISC::TStringId zoneIdForName(const string &zoneName) const
+		{
+			if (zoneName == "dyron_plaza" || zoneName == "dyron_dock")
+				return NLMISC::CStringMapper::map(zoneName);
+			return NULL;
+		}
+
+		virtual bool zoneForPosition(double x, double y, string &zoneName,
+			NLMISC::TStringId &zoneId) const
+		{
+			(void)y;
+			if (x >= 100.0 && x < 200.0)
+			{
+				zoneName = "dyron_plaza";
+				zoneId = NLMISC::CStringMapper::map(zoneName);
+				return true;
+			}
+			return false;
+		}
+	};
+}
+
+TEST(KaiWaypoints, ExplicitZoneAndZoneResolvedFromPosition)
+{
+	const string text = "# waypoint table\n"
+		"plaza_trainer;16662;-24704\n"
+		"dock;16668;-24724;dyron_dock\n"
+		"\n"
+		"field;5;-3  # outside every zone\n";
+	map<string, KAI_RUNTIME::SWaypoint> waypoints;
+	vector<string> order;
+	const CTestWaypointZoneResolver resolver;
+	const KAI_RUNTIME::SWaypointParseResult result =
+		KAI_RUNTIME::parseWaypointTable("waypoints.txt", text, resolver, waypoints, order);
+	ASSERT_TRUE(result.Ok) << result.Error;
+	ASSERT_EQ((size_t)3, waypoints.size());
+	ASSERT_EQ((size_t)3, order.size());
+	EXPECT_EQ(string("plaza_trainer"), order[0]);
+	EXPECT_EQ(string("dock"), order[1]);
+	EXPECT_EQ(string("field"), order[2]);
+
+	const KAI_RUNTIME::SWaypoint &resolved = waypoints["plaza_trainer"];
+	EXPECT_EQ(16662.0, resolved.X);
+	EXPECT_EQ(-24704.0, resolved.Y);
+	EXPECT_EQ(string("dyron_plaza"), resolved.ZoneName);
+	ASSERT_TRUE(resolved.ZoneId != NULL);
+	EXPECT_EQ(string("dyron_plaza"), *resolved.ZoneId);
+
+	const KAI_RUNTIME::SWaypoint &explicitZone = waypoints["dock"];
+	EXPECT_EQ(string("dyron_dock"), explicitZone.ZoneName);
+	ASSERT_TRUE(explicitZone.ZoneId != NULL);
+	EXPECT_EQ(string("dyron_dock"), *explicitZone.ZoneId);
+
+	const KAI_RUNTIME::SWaypoint &outside = waypoints["field"];
+	EXPECT_EQ(5.0, outside.X);
+	EXPECT_EQ(-3.0, outside.Y);
+	EXPECT_TRUE(outside.ZoneName.empty());
+	EXPECT_TRUE(outside.ZoneId == NULL);
+	ASSERT_EQ((size_t)1, result.OutsideZoneNames.size());
+	EXPECT_EQ(string("field"), result.OutsideZoneNames[0]);
+}
+
+TEST(KaiWaypoints, UnknownZoneNameRejectsWholeFileWithPathAndLine)
+{
+	const string text = "a;1;2\ntrainer;16662;-24704;no_such_zone\nb;3;4\n";
+	map<string, KAI_RUNTIME::SWaypoint> waypoints;
+	vector<string> order;
+	const CTestWaypointZoneResolver resolver;
+	const KAI_RUNTIME::SWaypointParseResult result =
+		KAI_RUNTIME::parseWaypointTable("data/kai_dyron_waypoints.txt", text, resolver, waypoints, order);
+	EXPECT_FALSE(result.Ok);
+	EXPECT_EQ((size_t)0, waypoints.size());
+	EXPECT_EQ((size_t)0, order.size());
+	EXPECT_EQ((size_t)0, result.Error.find("data/kai_dyron_waypoints.txt:2:"));
+	EXPECT_NE(string::npos, result.Error.find("unknown zone"));
+	EXPECT_NE(string::npos, result.Error.find("no_such_zone"));
+}
+
+TEST(KaiWaypoints, ExistingThreeFieldTableLoadsAsBefore)
+{
+	const string text = "wp_a;1;2\nwp_b;3;4\n";
+	map<string, KAI_RUNTIME::SWaypoint> waypoints;
+	vector<string> order;
+	const CTestWaypointZoneResolver resolver;
+	const KAI_RUNTIME::SWaypointParseResult result =
+		KAI_RUNTIME::parseWaypointTable("old.txt", text, resolver, waypoints, order);
+	ASSERT_TRUE(result.Ok) << result.Error;
+	ASSERT_EQ((size_t)2, waypoints.size());
+	ASSERT_EQ((size_t)2, order.size());
+	EXPECT_EQ(string("wp_a"), order[0]);
+	EXPECT_EQ(string("wp_b"), order[1]);
+	EXPECT_EQ(1.0, waypoints["wp_a"].X);
+	EXPECT_EQ(2.0, waypoints["wp_a"].Y);
+	EXPECT_EQ(3.0, waypoints["wp_b"].X);
+	EXPECT_EQ(4.0, waypoints["wp_b"].Y);
+	EXPECT_TRUE(waypoints["wp_a"].ZoneId == NULL);
+	EXPECT_TRUE(waypoints["wp_b"].ZoneId == NULL);
+	EXPECT_EQ((size_t)2, result.OutsideZoneNames.size());
+}

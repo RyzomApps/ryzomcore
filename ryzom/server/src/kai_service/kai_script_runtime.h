@@ -18,6 +18,8 @@
 #define KAI_SCRIPT_RUNTIME_H
 
 #include "nel/misc/types_nl.h"
+#include "nel/misc/string_mapper.h"
+#include "nel/misc/string_conversion.h"
 
 #include "kai_script_compile.h"
 #include "kai_schedule.h"
@@ -58,10 +60,13 @@ class CStateInstance;
  * Routine waypoints come from a small table file (KaiWaypointsFile):
  *
  *   name;x;y
- *   name;x;y;z
+ *   name;x;y;zone
  *
  * `#` starts a comment, blank lines are ignored, coordinates use the same
- * world units as the primitive CPrimPoint points (metres).
+ * world units as the primitive CPrimPoint points (metres). The optional
+ * zone is a zone name from the AI instance; an empty zone is resolved from
+ * x;y through the instance continents at load time and cached in the entry
+ * (ZoneId 0 when the point falls in no zone).
  *
  * Budget wiring (NPC-58b): with the cvar KaiBudgetWiring > 0 the ambient
  * chatter updates and the attraction candidate scan / claim search run
@@ -179,15 +184,142 @@ class CStateInstance;
 
 namespace KAI_RUNTIME
 {
-	/// One waypoint position in world metres.
+	/// One waypoint position in world metres with its resolved zone
+	/// (ZoneId 0 = no zone).
 	struct SWaypoint
 	{
 		double X;
 		double Y;
+		std::string ZoneName;
+		NLMISC::TStringId ZoneId;
 
-		SWaypoint() : X(0.0), Y(0.0) {}
-		SWaypoint(double x, double y) : X(x), Y(y) {}
+		SWaypoint() : X(0.0), Y(0.0), ZoneId(NULL) {}
+		SWaypoint(double x, double y) : X(x), Y(y), ZoneId(NULL) {}
+		SWaypoint(double x, double y, const std::string &zoneName, NLMISC::TStringId zoneId)
+			: X(x), Y(y), ZoneName(zoneName), ZoneId(zoneId) {}
 	};
+
+	/// Zone lookup used by the waypoint parser. Implementations map a zone
+	/// name to its string id or resolve x;y to the containing NPC zone.
+	struct IKaiWaypointZoneResolver
+	{
+		virtual ~IKaiWaypointZoneResolver() {}
+		virtual NLMISC::TStringId zoneIdForName(const std::string &zoneName) const = 0;
+		virtual bool zoneForPosition(double x, double y, std::string &zoneName,
+			NLMISC::TStringId &zoneId) const = 0;
+	};
+
+	/// Result of parsing one waypoint table.
+	struct SWaypointParseResult
+	{
+		bool Ok;
+		std::string Error;
+		std::vector<std::string> OutsideZoneNames;
+
+		SWaypointParseResult() : Ok(false) {}
+	};
+
+	/// Parse a KaiWaypointsFile table (`name;x;y[;zone]`). Explicit zone
+	/// names must resolve through the resolver or the whole file is rejected
+	/// with path:line; an empty zone is resolved from x;y and a point that
+	/// falls in no zone loads with ZoneId 0 (listed in OutsideZoneNames).
+	inline SWaypointParseResult parseWaypointTable(const std::string &path,
+		const std::string &text, const IKaiWaypointZoneResolver &resolver,
+		std::map<std::string, SWaypoint> &waypoints, std::vector<std::string> &order)
+	{
+		SWaypointParseResult result;
+		waypoints.clear();
+		order.clear();
+		size_t lineNumber = 0;
+		size_t pos = 0;
+		while (pos < text.size())
+		{
+			++lineNumber;
+			const size_t lineEnd = text.find('\n', pos);
+			std::string line = text.substr(pos, lineEnd == std::string::npos ? std::string::npos : lineEnd - pos);
+			pos = lineEnd == std::string::npos ? text.size() : lineEnd + 1;
+			const size_t comment = line.find('#');
+			if (comment != std::string::npos)
+				line.erase(comment);
+			size_t begin = line.find_first_not_of(" \t\r");
+			size_t end = line.find_last_not_of(" \t\r");
+			line = (begin == std::string::npos) ? std::string() : line.substr(begin, end - begin + 1);
+			if (line.empty())
+				continue;
+
+			std::vector<std::string> fields;
+			size_t fieldPos = 0;
+			while (true)
+			{
+				const size_t sep = line.find(';', fieldPos);
+				std::string field = line.substr(fieldPos, sep == std::string::npos ? std::string::npos : sep - fieldPos);
+				size_t fb = field.find_first_not_of(" \t\r");
+				size_t fe = field.find_last_not_of(" \t\r");
+				fields.push_back(fb == std::string::npos ? std::string() : field.substr(fb, fe - fb + 1));
+				if (sep == std::string::npos)
+					break;
+				fieldPos = sep + 1;
+			}
+			if (fields.size() != 3 && fields.size() != 4)
+			{
+				result.Error = path + ":" + NLMISC::toString((uint32)lineNumber) + ": expected 'name;x;y[;zone]'";
+				waypoints.clear();
+				order.clear();
+				return result;
+			}
+			const std::string &name = fields[0];
+			if (name.empty() || name.size() > 64)
+			{
+				result.Error = path + ":" + NLMISC::toString((uint32)lineNumber) + ": invalid waypoint name";
+				waypoints.clear();
+				order.clear();
+				return result;
+			}
+			char *endX = NULL;
+			char *endY = NULL;
+			const double x = strtod(fields[1].c_str(), &endX);
+			const double y = strtod(fields[2].c_str(), &endY);
+			if (endX == fields[1].c_str() || *endX != '\0' || endY == fields[2].c_str() || *endY != '\0')
+			{
+				result.Error = path + ":" + NLMISC::toString((uint32)lineNumber) + ": invalid coordinates for '" + name + "'";
+				waypoints.clear();
+				order.clear();
+				return result;
+			}
+			SWaypoint spot(x, y);
+			const std::string zone = fields.size() == 4 ? fields[3] : std::string();
+			if (!zone.empty())
+			{
+				const NLMISC::TStringId zoneId = resolver.zoneIdForName(zone);
+				if (zoneId == NULL)
+				{
+					result.Error = path + ":" + NLMISC::toString((uint32)lineNumber) + ": unknown zone '" + zone + "' for '" + name + "'";
+					waypoints.clear();
+					order.clear();
+					return result;
+				}
+				spot.ZoneName = zone;
+				spot.ZoneId = zoneId;
+			}
+			else
+			{
+				std::string resolvedName;
+				NLMISC::TStringId resolvedId = NULL;
+				if (resolver.zoneForPosition(x, y, resolvedName, resolvedId) && resolvedId != NULL)
+				{
+					spot.ZoneName = resolvedName;
+					spot.ZoneId = resolvedId;
+				}
+				else
+					result.OutsideZoneNames.push_back(name);
+			}
+			if (waypoints.find(name) == waypoints.end())
+				order.push_back(name);
+			waypoints[name] = spot;
+		}
+		result.Ok = true;
+		return result;
+	}
 
 	/// Routine posture of a KAI NPC (NPC-128). REST is the AFK sleep pose.
 	enum EKaiRoutinePosture
