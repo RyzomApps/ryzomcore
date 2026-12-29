@@ -2044,7 +2044,7 @@ void CKaiScriptRuntime::enqueueBudgetTask(uint32 instanceNumber, TKaiBudgetTask 
 	{
 		_Budget.init(0); // pool allocated once, size KaiBudgetQueueSize
 		_BudgetReady = true;
-		log.displayNL("KAI budget wiring on: chatter and attraction work queue with %u us budget per tick",
+		nlinfo("KAI budget wiring on: chatter and attraction work queue with %u us budget per tick",
 			(uint32)KaiBudgetMicroseconds);
 	}
 	_Budget.enqueue(instanceNumber, task);
@@ -2058,7 +2058,7 @@ void CKaiScriptRuntime::drainBudget()
 	if (drained != 0 && _BudgetFirstTask)
 	{
 		_BudgetFirstTask = false;
-		log.displayNL("KAI budget wiring first drain: drained " NL64U " dropped " NL64U " pending %u",
+		nlinfo("KAI budget wiring first drain: drained %" NL_I64 "u dropped %" NL_I64 "u pending %u",
 			_Budget.drained(), _Budget.dropped(), _Budget.pending());
 	}
 }
@@ -2679,13 +2679,13 @@ void CKaiScriptRuntime::handleReactionEvent(CAIInstance &instance, CGroup &group
 				gossipScore = gossipBinding->Gossip.addScore((uint32)playerId, KAI_GOSSIP_TARGET_DELTA, nowTick);
 				saveGossip(*gossipBinding);
 				greet.LineIndex = KAI_REACTION::CKaiReactions::fameBand(gossipGreetFame(fame, gossipScore), factionMatched);
-				nlinfo("KAI reaction: group '%s' (%u:%u) kind=greet player=" NL64U " line=%u score=%d tone=%s",
+				nlinfo("KAI reaction: group '%s' (%u:%u) kind=greet player=%" NL_I64 "u " line=%u score=%d tone=%s",
 					group.getName().c_str(), instance.getInstanceNumber(), alias, playerId,
 					(uint32)greet.LineIndex, gossipScore, gossipToneName(gossipScore));
 			}
 			else
 			{
-				nlinfo("KAI reaction: group '%s' (%u:%u) kind=greet player=" NL64U " line=%u",
+				nlinfo("KAI reaction: group '%s' (%u:%u) kind=greet player=%" NL_I64 "u " line=%u",
 					group.getName().c_str(), instance.getInstanceNumber(), alias, playerId, (uint32)greet.LineIndex);
 			}
 		}
@@ -2694,7 +2694,7 @@ void CKaiScriptRuntime::handleReactionEvent(CAIInstance &instance, CGroup &group
 			suppressHandlers = true;
 		else
 		{
-			nlinfo("KAI reaction: group '%s' (%u:%u) kind=target player=" NL64U,
+			nlinfo("KAI reaction: group '%s' (%u:%u) kind=target player=%" NL_I64 "u,
 				group.getName().c_str(), instance.getInstanceNumber(), alias, playerId);
 		}
 		return;
@@ -2708,13 +2708,13 @@ void CKaiScriptRuntime::handleReactionEvent(CAIInstance &instance, CGroup &group
 		{
 			const sint32 gossipScore = gossipBinding->Gossip.addScore((uint32)playerId, KAI_GOSSIP_FOLLOW_DELTA, nowTick);
 			saveGossip(*gossipBinding);
-			nlinfo("KAI reaction: group '%s' (%u:%u) kind=follow player=" NL64U " score=%d tone=%s",
+			nlinfo("KAI reaction: group '%s' (%u:%u) kind=follow player=%" NL_I64 "u " score=%d tone=%s",
 				group.getName().c_str(), instance.getInstanceNumber(), alias, playerId,
 				gossipScore, gossipToneName(gossipScore));
 		}
 		else
 		{
-			nlinfo("KAI reaction: group '%s' (%u:%u) kind=follow player=" NL64U,
+			nlinfo("KAI reaction: group '%s' (%u:%u) kind=follow player=%" NL_I64 "u,
 				group.getName().c_str(), instance.getInstanceNumber(), alias, playerId);
 		}
 		return;
@@ -2724,7 +2724,7 @@ void CKaiScriptRuntime::handleReactionEvent(CAIInstance &instance, CGroup &group
 		const KAI_REACTION::SKaiReaction zone = reactions.zoneEnter(alias, playerId, nowTick);
 		if (zone.Kind != KAI_REACTION::KAI_REACT_NONE)
 		{
-			nlinfo("KAI reaction: group '%s' (%u:%u) kind=zone_enter player=" NL64U,
+			nlinfo("KAI reaction: group '%s' (%u:%u) kind=zone_enter player=%" NL_I64 "u,
 				group.getName().c_str(), instance.getInstanceNumber(), alias, playerId);
 		}
 		return;
