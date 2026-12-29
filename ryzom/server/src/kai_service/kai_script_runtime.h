@@ -123,6 +123,18 @@ class CStateInstance;
  *   KaiMaxSavedVars         saved script variables one script may declare
  *                           (default 8; 0 rejects any `saved` declaration,
  *                           NPC-109)
+ *   KaiWitnessEnabled       wire KAI witness memory into fight events
+ *                           (default off; requires KaiGossipEnabled, NPC-131)
+ *   KaiWitnessRadius        witness FightInSight radius in metres
+ *                           (default 20, NPC-131)
+ *   KaiWitnessTargetMemorySeconds  seconds a player click stays the recent
+ *                           targeter for fight events (default 10; 0 = only
+ *                           an active TempPlayer, NPC-131)
+ *   KaiHostileEmotes        play a HOSTILE catalog animation when a hostile
+ *                           player targets the NPC (default off, NPC-131)
+ *   KaiHostileEmoteCooldownSeconds  seconds between hostile gestures of one
+ *                           NPC for one player (default 30; 0 = no cooldown,
+ *                           NPC-131)
  *
  * World state wiring (NPC-62b): the existing persistent variable set `kai`
  * (`kai:<flag>`) is read through CKaiWorldState at startup before the first
@@ -592,6 +604,8 @@ namespace KAI_RUNTIME
 			double RoadRadius; // NPC-126: routine radius for the exact spot wander
 			std::vector<SWaypoint> PatrolRoute;
 			KAI_GOSSIP::CKaiGossip Gossip; // NPC-67b: per-NPC digest persisted in the kai_gossip set
+			uint32 LastTargetPlayerId; // NPC-131: last player that clicked/followed this NPC
+			uint64 LastTargetTick; // NPC-131: tick of that click/follow
 
 			// NPC-109: one cache entry per saved variable of the compiled group,
 			// in group.SavedVars order. Id is the mapped variable name the handler
@@ -633,6 +647,8 @@ namespace KAI_RUNTIME
 				, RoadContinuationActive(false)
 				, RoadContinuationCycle(0)
 				, RoadRadius(1.0)
+				, LastTargetPlayerId(0)
+				, LastTargetTick(0)
 			{
 			}
 		};
@@ -658,6 +674,8 @@ namespace KAI_RUNTIME
 		bool _InteractionSpeechActive;
 		bool _InteractionSpeechAllowed;
 		bool _WaypointsLoaded;
+		std::map<SInteractionKey, uint64> _HostileEmoteTicks; // NPC-131: per NPC/player hostile gesture cooldown
+		bool _WitnessDisabledLogged; // NPC-131: warn once when witness runs without gossip
 
 		// Budget wiring (NPC-58b): one global queue, pool allocated once on
 		// the first enqueue, drained per tick inside CAIInstance::update().
@@ -784,6 +802,9 @@ namespace KAI_RUNTIME
 		static		void patrolCallback(void *context, uint32 alias, uint32 pointIndex, uint8 phase);
 		void handlePatrolPhase(SInstancePatrol &state, uint32 alias, uint32 pointIndex, uint8 phase);
 		void handleReactionEvent(CAIInstance &instance, CGroup &group, const std::string &eventName, uint64 nowTick, bool &suppressHandlers);
+		bool witnessActive();
+		void handleWitnessEvent(CAIInstance &instance, CGroup &group, SBinding &binding, const std::string &eventName, uint64 nowTick);
+		void handleHostileEmote(CAIInstance &instance, CGroup &group, SBinding &binding, const KAI_GUARD_POST::CKaiGuardPosts *guards, uint64 nowTick);
 
 		CKaiScriptRuntime();
 

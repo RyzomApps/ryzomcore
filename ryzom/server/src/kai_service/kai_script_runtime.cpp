@@ -21,6 +21,7 @@
 #include "ai.h"
 #include "ai_instance.h"
 #include "ai_instance_inline.h"
+#include "ai_bot.h"
 #include "ai_bot_npc.h"
 #include "ai_grp_npc.h"
 #include "ai_logic_action.h"
@@ -30,6 +31,7 @@
 #include "continent.h"
 #include "continent_inline.h"
 #include "group_profile.h"
+#include "kai_emote.h"
 #include "kai_emote_runtime.h"
 #include "kai_roads.h"
 #include "kai_stat.h"
@@ -98,6 +100,27 @@ CVariable<uint32> KaiGossipExchangeIntervalSeconds("kai", "KaiGossipExchangeInte
 CVariable<uint32> KaiGossipExchangeRadius("kai", "KaiGossipExchangeRadius",
 	"KAI: pair-chat gossip exchange radius in metres (NPC-67b).",
 	8, 0, true);
+
+// Witness wiring (NPC-131): a fight with a known player id writes Attack on
+// the fighting group and FightInSight on neighbours. Requires gossip on.
+CVariable<bool> KaiWitnessEnabled("kai", "KaiWitnessEnabled",
+	"KAI: wire witness memory into fight events (default off, requires KaiGossipEnabled, NPC-131).",
+	false, 0, true);
+CVariable<uint32> KaiWitnessRadius("kai", "KaiWitnessRadius",
+	"KAI: witness FightInSight radius in metres (0 = default 20, NPC-131).",
+	20, 0, true);
+CVariable<uint32> KaiWitnessTargetMemorySeconds("kai", "KaiWitnessTargetMemorySeconds",
+	"KAI: seconds a player click stays the recent targeter for fight events (0 = only active TempPlayer, NPC-131).",
+	10, 0, true);
+
+// Hostile gesture (NPC-131): a hostile player (witness memory) targeting the
+// NPC plays a HOSTILE catalog animation, with a per-NPC/player cooldown.
+CVariable<bool> KaiHostileEmotes("kai", "KaiHostileEmotes",
+	"KAI: play a HOSTILE catalog animation when a hostile player targets the NPC (default off, NPC-131).",
+	false, 0, true);
+CVariable<uint32> KaiHostileEmoteCooldownSeconds("kai", "KaiHostileEmoteCooldownSeconds",
+	"KAI: seconds between hostile gestures of one NPC for one player (0 = no cooldown, NPC-131).",
+	30, 0, true);
 
 // Item sheet held while a KAI NPC sits at a routine eat slot; weapons and hat
 // are hidden for the meal. Empty (default): meal outfit off.
@@ -307,6 +330,46 @@ static const char *gossipToneName(sint32 score)
 	return "neutral";
 }
 
+static uint32 countLivingBots(CGroup *group)
+{
+	if (group == NULL)
+		return 0;
+	uint32 alive = 0;
+	for (CCont<CBot>::iterator it = group->bots().begin(), itEnd = group->bots().end(); it != itEnd; ++it)
+	{
+		CBot *bot = *it;
+		if (bot == NULL || !bot->isSpawned())
+			continue;
+		CSpawnBot *spawnBot = bot->getSpawnObj();
+		if (spawnBot == NULL || !spawnBot->isAlive())
+			continue;
+		++alive;
+	}
+	return alive;
+}
+
+static bool groupInFight(CGroup *group)
+{
+	if (group == NULL)
+		return false;
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(group);
+	CSpawnGroupNpc *spawn = npc != NULL ? npc->getSpawnObj() : NULL;
+	if (spawn != NULL && spawn->activityProfile().getAIProfileType() == AITYPES::FIGHT_NORMAL)
+		return true;
+	for (CCont<CBot>::iterator it = group->bots().begin(), itEnd = group->bots().end(); it != itEnd; ++it)
+	{
+		CBot *bot = *it;
+		if (bot == NULL || !bot->isSpawned())
+			continue;
+		CSpawnBot *spawnBot = bot->getSpawnObj();
+		if (spawnBot == NULL || !spawnBot->isAlive())
+			continue;
+		if (!spawnBot->getTarget().isNULL())
+			return true;
+	}
+	return false;
+}
+
 static string resolveFile(const string &path)
 {
 	try
@@ -433,6 +496,7 @@ CKaiScriptRuntime::CKaiScriptRuntime()
 , _InteractionSpeechActive(false)
 , _InteractionSpeechAllowed(false)
 , _WaypointsLoaded(false)
+, _WitnessDisabledLogged(false)
 , _BudgetReady(false)
 , _BudgetFirstTask(false)
 , _PatrolAssignmentsLoaded(false)
@@ -1162,6 +1226,8 @@ void CKaiScriptRuntime::clear()
 	_DangerLoaded = false;
 	_DangerLogged = false;
 	_LastGossipExchangeTick.clear();
+	_HostileEmoteTicks.clear();
+	_WitnessDisabledLogged = false;
 }
 
 void CKaiScriptRuntime::loadGossip(SBinding &binding)
@@ -1823,6 +1889,11 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 
 	SBinding &binding = *bindingPtr;
 	const uint64 nowTick = currentRyzomTick();
+	if ((eventName == "player_target_npc" || eventName == "player_follow_npc") && TempPlayer != NULL)
+	{
+		binding.LastTargetPlayerId = (uint32)TempPlayer->dataSetRow().getIndex();
+		binding.LastTargetTick = nowTick;
+	}
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance->getInstanceNumber());
 	if (binding.SceneId != 0)
 	{
@@ -1875,6 +1946,10 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 				group->getName().c_str(), instance->getInstanceNumber(), group->getAlias());
 		}
 	}
+	if (eventName == "player_target_npc")
+		handleHostileEmote(*instance, *group, binding, guards, nowTick);
+	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
+		handleWitnessEvent(*instance, *group, binding, eventName, nowTick);
 	if (eventName == "group_attack_end")
 		releaseDangerForThreat(*instance, group->getAlias(), nowTick);
 	if (eventName == "group_despawned")
@@ -2780,6 +2855,144 @@ KAI_REACTION::CKaiReactions &CKaiScriptRuntime::reactionsFor(uint32 instanceNumb
 KAI_GUARD_POST::CKaiGuardPosts &CKaiScriptRuntime::guardsFor(uint32 instanceNumber)
 {
 	return _GuardPosts[instanceNumber];
+}
+
+bool CKaiScriptRuntime::witnessActive()
+{
+	if (!KaiWitnessEnabled.get())
+		return false;
+	if (!KaiGossipEnabled.get())
+	{
+		if (!_WitnessDisabledLogged)
+		{
+			_WitnessDisabledLogged = true;
+			nlwarning("KAI witness: KaiWitnessEnabled requires KaiGossipEnabled, witness memory inactive (NPC-131)");
+		}
+		return false;
+	}
+	return true;
+}
+
+void CKaiScriptRuntime::handleWitnessEvent(CAIInstance &instance, CGroup &group, SBinding &binding, const string &eventName, uint64 nowTick)
+{
+	if (!witnessActive())
+		return;
+	if (eventName != "bot_begin_fight" && eventName != "group_under_attack")
+		return;
+	uint32 playerId = 0;
+	const char *source = eventName.c_str();
+	if (TempPlayer != NULL)
+		playerId = (uint32)TempPlayer->dataSetRow().getIndex();
+	if (playerId == 0)
+	{
+		const uint32 memorySeconds = KaiWitnessTargetMemorySeconds.get();
+		if (memorySeconds > 0 && binding.LastTargetPlayerId != 0 && nowTick >= binding.LastTargetTick
+			&& nowTick - binding.LastTargetTick <= (uint64)memorySeconds * 10)
+		{
+			playerId = binding.LastTargetPlayerId;
+			source = "target_memory";
+		}
+	}
+	if (playerId == 0)
+	{
+		nlinfo("KAI witness: group '%s' (%u:%u) %s without player id, skipped",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, eventName.c_str());
+		return;
+	}
+
+	const sint32 ownScore = KAI_WITNESS::storeWitness(binding.Gossip, KAI_WITNESS::Attack, playerId, nowTick);
+	saveGossip(binding);
+	nlinfo("KAI witness: group '%s' (%u:%u) stored Attack for player=%u score=%d (source=%s)",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, playerId, ownScore, source);
+
+	CGroupNpc *sourceNpc = dynamic_cast<CGroupNpc*>(&group);
+	CSpawnGroupNpc *sourceSpawn = sourceNpc != NULL ? sourceNpc->getSpawnObj() : NULL;
+	if (sourceSpawn == NULL)
+		return;
+	CAIVector sourcePos;
+	if (!sourceSpawn->calcCenterPos(sourcePos))
+		return;
+	const double sx = sourcePos.x().asDouble();
+	const double sy = sourcePos.y().asDouble();
+	const uint32 radiusMetres = KaiWitnessRadius.get() == 0 ? 20u : KaiWitnessRadius.get();
+	const double radius = (double)radiusMetres;
+	const double radiusSq = radius * radius;
+	const vector<uint32> *bindingIndices = instanceBindingIndices(instance.getInstanceNumber());
+	if (bindingIndices == NULL)
+		return;
+	for (size_t bi = 0; bi < bindingIndices->size(); ++bi)
+	{
+		SBinding &other = _Bindings[(*bindingIndices)[bi]];
+		if (other.GroupAlias == binding.GroupAlias)
+			continue;
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(other.GroupAlias));
+		if (npc == NULL || !npc->isSpawned())
+			continue;
+		CSpawnGroupNpc *spawn = npc->getSpawnObj();
+		if (spawn == NULL || countLivingBots(npc) == 0)
+			continue;
+		CAIVector pos;
+		if (!spawn->calcCenterPos(pos))
+			continue;
+		const double dx = pos.x().asDouble() - sx;
+		const double dy = pos.y().asDouble() - sy;
+		if (dx * dx + dy * dy > radiusSq)
+			continue;
+		const sint32 score = KAI_WITNESS::storeWitness(other.Gossip, KAI_WITNESS::FightInSight, playerId, nowTick);
+		saveGossip(other);
+		nlinfo("KAI witness: group '%s' (%u:%u) stored FightInSight for player=%u score=%d (source=%s)",
+			other.GroupName.c_str(), other.InstanceNumber, other.GroupAlias, playerId, score, source);
+	}
+}
+
+void CKaiScriptRuntime::handleHostileEmote(CAIInstance &instance, CGroup &group, SBinding &binding, const KAI_GUARD_POST::CKaiGuardPosts *guards, uint64 nowTick)
+{
+	if (!KaiHostileEmotes.get() || !witnessActive())
+		return;
+	if (TempPlayer == NULL)
+		return;
+	const uint32 playerId = (uint32)TempPlayer->dataSetRow().getIndex();
+	if (playerId == 0)
+		return;
+	if (binding.Watching || binding.SceneId != 0)
+		return;
+	if (guards != NULL && guards->inFight(binding.GroupAlias))
+		return;
+	if (!group.isSpawned() || countLivingBots(&group) == 0 || groupInFight(&group))
+		return;
+	const sint32 score = KAI_WITNESS::witnessScoreOf(binding.Gossip, playerId, nowTick);
+	if (!KAI_WITNESS::hostile(score))
+		return;
+	const uint64 cooldownTicks = (uint64)KaiHostileEmoteCooldownSeconds.get() * 10;
+	const SInteractionKey key(instance.getInstanceNumber(), binding.GroupAlias, playerId);
+	if (cooldownTicks > 0)
+	{
+		map<SInteractionKey, uint64>::iterator it = _HostileEmoteTicks.find(key);
+		if (it != _HostileEmoteTicks.end() && nowTick < it->second + cooldownTicks)
+			return;
+	}
+	const uint32 hash = (uint32)binding.GroupAlias * 2654435761u ^ playerId * 2246822519u ^ (uint32)(nowTick & 0xFFFFFFFFu);
+	const string *emote = KAI_EMOTE::pickEmote(KAI_EMOTE::HOSTILE, hash, NULL);
+	if (emote == NULL)
+		return;
+	if (!KAI_RUNTIME::sendGroupAnimationEmote(&group, *emote, "hostile"))
+		return;
+	if (cooldownTicks > 0)
+	{
+		_HostileEmoteTicks[key] = nowTick;
+		if (_HostileEmoteTicks.size() > 4096)
+		{
+			for (map<SInteractionKey, uint64>::iterator old = _HostileEmoteTicks.begin(); old != _HostileEmoteTicks.end(); )
+			{
+				if (old->second + cooldownTicks <= nowTick)
+					old = _HostileEmoteTicks.erase(old);
+				else
+					++old;
+			}
+		}
+	}
+	nlinfo("KAI emote: group '%s' (%u:%u) hostile gesture '%s' player=%u score=%d",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, emote->c_str(), playerId, score);
 }
 
 void CKaiScriptRuntime::handleReactionEvent(CAIInstance &instance, CGroup &group, const string &eventName, uint64 nowTick, bool &suppressHandlers)
