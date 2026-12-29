@@ -98,7 +98,7 @@ on start_of_state
 
 on user_event_9
   act = pick_day_part()
-  if kaiIsInGap() == 0 and kaiActivity() == "wander":
+  if act == "wander" and kaiIsInGap() == 0:
     say "The road to the south gate is clear."
 
 on player_target_npc
