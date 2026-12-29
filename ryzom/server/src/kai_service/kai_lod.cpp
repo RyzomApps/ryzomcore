@@ -87,8 +87,8 @@ CKaiLod::ETier CKaiLod::update(uint32 groupAlias, CKaiUpdateClass::EClass cls, b
 	}
 
 	ETier newTier = state.Tier;
-	const uint64 dropTicks = (uint64)KaiLodDropSeconds.get() * KAI_LOD_TICKS_PER_SECOND;
-	const uint64 wakeTicks = (uint64)KaiLodWakeSeconds.get() * KAI_LOD_TICKS_PER_SECOND;
+	const uint64 dropTicks = (uint64)KaiLodDropSeconds.get() * KAI_LOD::KAI_LOD_TICKS_PER_SECOND;
+	const uint64 wakeTicks = (uint64)KaiLodWakeSeconds.get() * KAI_LOD::KAI_LOD_TICKS_PER_SECOND;
 	if (state.Candidate == Close)
 	{
 		if (nowRyzomTick - state.CandidateSince >= wakeTicks)
