@@ -122,7 +122,8 @@ behaviour_part  = "on" "enter" body
                 | "every" expr body ;
 
 handler         = "on" EVENT body ;
-function        = "fn" IDENT "(" [ IDENT { "," IDENT } ] ")" body ;
+function        = "fn" IDENT "(" [ param { "," param } ] ")" body ;
+param           = IDENT [ "=" const_value ] ;
 
 body            = ":" simple_statement NEWLINE
                 | NEWLINE block ;
@@ -132,13 +133,14 @@ block           = INDENT statement NEWLINE
 statement       = simple_statement | compound_statement ;
 simple_statement = assignment | local_decl | call | verb_stmt
                  | "wait" expr | "cancel_wait" | "go" IDENT
-                 | "break" | return_stmt ;
+                 | "break" | return_stmt | guard_stmt ;
 compound_statement = if_stmt | while_stmt | for_stmt ;
 
 if_stmt         = "if" expr body [ "else" body ] ;
 while_stmt      = "while" expr body ;
 for_stmt        = "for" IDENT "in" ( IDENT | list_literal ) body ;
 return_stmt     = "return" [ expr ] ;
+guard_stmt      = "guard" expr ;
 local_decl      = "local" IDENT "=" expr ;
 
 assignment      = target assign_op ( expr | list_literal ) ;
@@ -190,6 +192,9 @@ const_item      = [ "-" ] ( NUMBER | DURATION )
 - A `param` line is one `npc` block line; a `template_line` is the optional
   first line of the `routine` block (sections 5.2 and 5.3). Both take the
   same literal values as `const_value`.
+- A `param` in the `function` production (NPC-110) is a `fn` parameter with
+  an optional default value; it also takes `const_value`. The word `param`
+  stays contextual: the `npc` block line keeps its meaning (section 6.2).
 - A `comparison` does not chain: `a < b < c` is a syntax error, parenthesise.
 - `and`, `or`, `not` return and take `num` values (1 true, 0 false) and do
   not short-circuit; both operands are evaluated (VM `AND`/`OR`/`NOT`,
@@ -368,6 +373,14 @@ restart) with the existing persistence natives `dataSetVar`, `dataGetVar`,
   type (`num`, `str`, `ctx`) is the type of the argument at every call site
   in the file. All call sites of one parameter must agree; a parameter with
   no call site (or with conflicting call-site types) is a load error.
+- A parameter may carry a default value (NPC-110): `fn name(a, b = 5)`. The
+  default is a `const_value` literal (number, duration, string, `true`/
+  `false`). Defaults must be trailing: a parameter without a default that
+  follows one with a default is a load error. A call may omit the trailing
+  parameters that have defaults; omitting one counts as a call site for its
+  type, and a default of another type than the call-site types is a load
+  error. A call with too few (or too many) arguments is a load error,
+  reported as the accepted range (`expects 1..3 argument(s), got 0`).
 - `return <expr>` returns a value; `return` without an expression returns
   nothing; falling off the end returns nothing. A function is either a value
   function (at least one `return <expr>`, all return expressions of the same
@@ -549,6 +562,17 @@ Other calls rules:
   clears the outstanding waits before its body runs; a file without one
   gets a compiler-synthesized cancel-only handler. `cancel_wait` without a
   `wait` in the file is a load error.
+- `guard <expr>` (NPC-110) is a one-line early exit: when `<expr>` is false
+  (zero) it leaves the current body, when it is true nothing happens. The
+  condition must be `num`. A guard is a bare return for the mixing rules of
+  section 5.6 (a function with a `guard` and a `return <expr>` is a load
+  error) and is not allowed in a value function. Where it leaves: in a `fn`
+  the function; in a handler or an `on enter`/`on leave` body the whole body
+  (the exit jump lands on the EOP at its end); in an `every` body the rest of
+  that body only, the behaviour timer keeps re-arming. A guard does
+  not cancel an outstanding wait and is not a control-flow jump out of a
+  loop: `guard x` as the first statement of a loop body skips the body but
+  keeps the loop running.
 
 ### 5.11 Verb statements
 
@@ -655,14 +679,14 @@ Section 6.6 shows the commands that extract the lists.
 
 ### 6.1 Keywords (reserved words)
 
-32 words, from the grammar in section 4:
+33 words, from the grammar in section 4:
 
 ```
 npc      role     post     sheet
 routine  behaviour
 on       fn
 return   if       else     while    for      local    in       break
-and      or       not      true     false
+guard    and      or       not      true     false
 say      emote    sit_down stand_up spawn    despawn
 wait     cancel_wait go     const    param
 ```
@@ -810,7 +834,7 @@ value on every call, so a "same decision all day" script line uses
 
 ## 7. Examples
 
-Nine complete files. Every name, event, verb and signature in them exists
+Ten complete files. Every name, event, verb and signature in them exists
 in the tables of section 6; routine rows follow section 5.3.
 
 ### 7.1 Schedule

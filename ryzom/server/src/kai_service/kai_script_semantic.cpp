@@ -874,9 +874,17 @@ namespace
 			SFnInfo &fn = _Functions[functionIndex];
 			call.IsUserFunction = true;
 
-			if (call.Operands.size() != fn.Fn->Params.size())
+			// NPC-110: trailing parameters may carry a default value; a call
+			// may omit them. Everything before the first default is required.
+			size_t requiredCount = 0;
+			while (requiredCount < fn.Fn->Params.size() && !fn.Fn->Params[requiredCount].HasDefault)
+				++requiredCount;
+			if (call.Operands.size() < requiredCount || call.Operands.size() > fn.Fn->Params.size())
 			{
-				error(call.Pos, "call to '" + call.Text + "' expects " + numberText(fn.Fn->Params.size())
+				string expected = numberText(requiredCount);
+				if (requiredCount != fn.Fn->Params.size())
+					expected += ".." + numberText(fn.Fn->Params.size());
+				error(call.Pos, "call to '" + call.Text + "' expects " + expected
 					+ " argument(s), got " + numberText(call.Operands.size()));
 				for (size_t i = 0; i < call.Operands.size(); ++i)
 					analyzeExpr(call.Operands[i], EValueType::Unknown, ctx);
@@ -896,6 +904,25 @@ namespace
 					error(call.Pos, "call to '" + call.Text + "': argument " + numberText(i + 1)
 						+ " has type " + typeName(argType) + ", parameter '"
 						+ fn.Fn->Params[i].Name + "' has type " + typeName(fn.ParamTypes[i]));
+				if (fn.Fn->Params[i].HasDefault && argType != fn.Fn->Params[i].DefaultValue.Type)
+					error(call.Pos, "call to '" + call.Text + "': argument " + numberText(i + 1)
+						+ " has type " + typeName(argType) + ", default value of parameter '"
+						+ fn.Fn->Params[i].Name + "' has type "
+						+ typeName(fn.Fn->Params[i].DefaultValue.Type));
+			}
+
+			// Omitted trailing parameters take their default value; the
+			// default has the same type rules as an argument at a call site.
+			for (size_t i = call.Operands.size(); i < fn.Fn->Params.size(); ++i)
+			{
+				fn.ParamHasCallSite[i] = true;
+				const EValueType defaultType = fn.Fn->Params[i].DefaultValue.Type;
+				if (fn.ParamTypes[i] == EValueType::Unknown)
+					fn.ParamTypes[i] = defaultType;
+				else if (fn.ParamTypes[i] != defaultType)
+					error(call.Pos, "call to '" + call.Text + "': parameter '"
+						+ fn.Fn->Params[i].Name + "' has type " + typeName(fn.ParamTypes[i])
+						+ ", its default value has type " + typeName(defaultType));
 			}
 
 			if (fn.Analyzing)
@@ -1891,6 +1918,26 @@ namespace
 			}
 		}
 
+		// NPC-110: `guard <expr>` loads to `if not <expr>: return`. In a
+		// handler or behaviour body it leaves the body early; in a function
+		// it is a bare return, so it follows the bare-return rules: a value
+		// function may not contain one.
+		void analyzeGuard(SStmt &stmt, SContext &ctx)
+		{
+			analyzeExpr(stmt.Value, EValueType::Num, ctx);
+			if (stmt.Value.Type != EValueType::Unknown && stmt.Value.Type != EValueType::Num)
+				error(stmt.Value.Pos, "guard condition must be num, got " + string(typeName(stmt.Value.Type)));
+			if (!ctx.Function)
+				return;
+			SFnInfo &fn = *ctx.Function;
+			if (fn.SawValueReturn)
+			{
+				error(stmt.Pos, "'guard' in a value function '" + fn.Name + "'");
+				return;
+			}
+			fn.SawBareReturn = true;
+		}
+
 		void analyzeBehaviours()
 		{
 			for (size_t i = 0; i < _File.Behaviours.size(); ++i)
@@ -1981,6 +2028,9 @@ namespace
 				return;
 			case EStmtKind::Return:
 				analyzeReturn(stmt, ctx);
+				return;
+			case EStmtKind::Guard:
+				analyzeGuard(stmt, ctx);
 				return;
 			case EStmtKind::If:
 			{

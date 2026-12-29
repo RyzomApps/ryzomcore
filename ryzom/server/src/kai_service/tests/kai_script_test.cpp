@@ -712,6 +712,45 @@ routine
 		"expected template option 'name=value' after 'template'");
 }
 
+TEST(KaiScript, ParsesGuardAndParameterDefaults)
+{
+	const SParseResult result = parseScript("npc a\nfn area(w, h = 2)\n  return w * h\n\nfn rest(t = 30s)\n  say \"x\"\n\non start_of_state\n  guard hp > 1\n  say \"x\"\n",
+		"guard.kai");
+	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
+
+	// Trailing parameter defaults keep the literal on the parameter.
+	ASSERT_EQ(2u, result.File.Functions.size());
+	const SFunction &area = result.File.Functions[0];
+	ASSERT_EQ(2u, area.Params.size());
+	EXPECT_FALSE(area.Params[0].HasDefault);
+	EXPECT_TRUE(area.Params[1].HasDefault);
+	EXPECT_EQ("h", area.Params[1].Name);
+	EXPECT_EQ(EExprKind::Number, area.Params[1].DefaultValue.Kind);
+	EXPECT_DOUBLE_EQ(2.0, area.Params[1].DefaultValue.Number);
+	const SFunction &rest = result.File.Functions[1];
+	ASSERT_EQ(1u, rest.Params.size());
+	EXPECT_TRUE(rest.Params[0].HasDefault);
+	EXPECT_EQ(EExprKind::Duration, rest.Params[0].DefaultValue.Kind);
+	EXPECT_DOUBLE_EQ(30.0, rest.Params[0].DefaultValue.Number);
+
+	// A guard keeps its condition on the statement.
+	ASSERT_EQ(1u, result.File.Handlers.size());
+	ASSERT_EQ(2u, result.File.Handlers[0].Body.size());
+	const SStmt &guard = result.File.Handlers[0].Body[0];
+	EXPECT_EQ(EStmtKind::Guard, guard.Kind);
+	EXPECT_TRUE(guard.HasValue);
+	EXPECT_EQ(EExprKind::Binary, guard.Value.Kind);
+}
+
+TEST(KaiScript, RejectsMalformedGuardsAndDefaults)
+{
+	expectErrorOnLine("npc a\non start_of_state\n  guard\n", 3, "expected guard condition after 'guard'");
+	expectErrorOnLine("npc a\nfn f(a = 1, b)\n  return a\non start_of_state\n  x = f(2)\n", 2,
+		"parameter 'b' needs a default value: it follows a parameter with one");
+	expectErrorOnLine("npc a\nfn f(a = x)\n  return a\non start_of_state\n  x = f(2)\n", 2,
+		"default value for parameter 'a' must be a number, duration, string or boolean literal");
+}
+
 TEST(KaiScript, AcceptsCrlfTabsAndMissingFinalNewline)
 {
 	const string crlf = "npc a\r\n\trole npc\r\n\tsheet yubo_a\r\n\r\non start_of_state\r\n\tsay \"x\"\r\n";
@@ -1357,6 +1396,44 @@ on player_target_npc
 		"cannot assign num to local variable 'n' of type str");
 }
 
+TEST(KaiScriptSemantic, ChecksGuardStatements)
+{
+	// A guard in a handler body is fine; its condition must be num.
+	const SParseResult ok = parseAnalyzed("npc a\non start_of_state\n  guard hp > 1\n  say \"x\"\n", "semantic.kai");
+	EXPECT_TRUE(ok.ok()) << firstDiagnosticText(ok);
+	expectSemanticError("npc a\non start_of_state\n  guard \"x\"\n", 3, "guard condition must be num, got str");
+	// In a function the guard is a bare return: a value function rejects it.
+	expectSemanticError("npc a\nfn f(a)\n  guard a > 0\n  return a\non start_of_state\n  x = f(1)\n", 3,
+		"'guard' in a value function 'f'");
+	// A guard inside a loop body is allowed (it leaves the handler body).
+	const SParseResult loop = parseAnalyzed("npc a\non start_of_state\n  for n in [1, 2]:\n    guard n > 1\n    say \"x\"\n",
+		"semantic.kai");
+	EXPECT_TRUE(loop.ok()) << firstDiagnosticText(loop);
+}
+
+TEST(KaiScriptSemantic, ChecksDefaultParameters)
+{
+	// Omitted trailing parameters take their default value.
+	const SParseResult ok = parseAnalyzed("npc a\nfn area(w, h = 2)\n  return w * h\non start_of_state\n  x = area(3)\n  y = area(3, 4)\n",
+		"semantic.kai");
+	EXPECT_TRUE(ok.ok()) << firstDiagnosticText(ok);
+	// The call count range is required..total.
+	expectSemanticError("npc a\nfn area(w, h = 2)\n  return w * h\non start_of_state\n  x = area(3, 4, 5)\n", 5,
+		"call to 'area' expects 1..2 argument(s), got 3");
+	expectSemanticError("npc a\nfn area(w, h = 2)\n  return w * h\non start_of_state\n  x = area()\n", 5,
+		"call to 'area' expects 1..2 argument(s), got 0");
+	// An argument must have the type of the parameter's default value.
+	expectSemanticError("npc a\nfn tag(t = \"a\")\n  return t\non start_of_state\n  x = tag(1)\n", 5,
+		"argument 1 has type num, default value of parameter 't' has type str");
+	// A parameter type inferred at another call site and the default must agree.
+	expectSemanticError("npc a\nfn g(a, b = \"x\")\n  return a\non start_of_state\n  x = g(1, 2)\n  y = g(1)\n", 6,
+		"parameter 'b' has type num, its default value has type str");
+	// An omitted default parameter counts as a call site.
+	const SParseResult used = parseAnalyzed("npc a\nfn tag(t = \"a\")\n  return t\non start_of_state\n  x = tag()\n",
+		"semantic.kai");
+	EXPECT_TRUE(used.ok()) << firstDiagnosticText(used);
+}
+
 TEST(KaiScriptSemantic, ChecksFunctions)
 {
 	expectSemanticError("npc a\nfn f()\n  return 1\nfn f()\n  return 2\non start_of_state\n  say \"x\"\n", 4,
@@ -1919,6 +1996,141 @@ on start_of_state
 	expected.Handlers.push_back(handler);
 
 	const SKaiCompileResult compiled = compileScript(source, "functions.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ(dumpCompiledGroup(expected), dumpCompiledGroup(compiled.Group));
+}
+
+TEST(KaiScriptCompile, GuardLeavesTheHandlerBodyEarly)
+{
+	const char *source = "npc helper\n  sheet s
+
+fn twice(v)
+  return v * 2
+
+on start_of_state
+  x = 5
+  guard x > 3
+  say \"low\"
+";
+
+	SKaiCompiledGroup expected;
+	expected.Alias = "helper";
+	expected.Role = "npc";
+	expected.HasSheet = true;
+	expected.Sheet = "s";
+
+	vector<size_t> fragment;
+	testVar(fragment, AIVM::CScriptVM::PUSH_VAR_VAL, "__kai_fn_twice_v");
+	testFloat(fragment, 2.f);
+	testOp(fragment, AIVM::CScriptVM::MUL);
+	testVar(fragment, AIVM::CScriptVM::SET_VAR_VAL, "__kai_fn_twice_ret");
+	const size_t returnJump = testJump(fragment, AIVM::CScriptVM::JUMP);
+	testPatch(fragment, returnJump, fragment.size());
+
+	vector<size_t> code;
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
+	testOp(code, AIVM::CScriptVM::FUNCTION);
+	code.push_back(testStringWord("twice"));
+	testOp(code, AIVM::CScriptVM::JUMP);
+	code.push_back(fragment.size() + 2);
+	code.insert(code.end(), fragment.begin(), fragment.end());
+	testOp(code, AIVM::CScriptVM::EOP);
+
+	// `guard x > 3` lowers to `if not x > 3: return`: the condition, NOT, the
+	// jump over the exit and the exit jump to the EOP at the end of the body.
+	testFloat(code, 5.f);
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "x");
+	testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, "x");
+	testFloat(code, 3.f);
+	testOp(code, AIVM::CScriptVM::SUP);
+	testOp(code, AIVM::CScriptVM::NOT);
+	const size_t continueJump = testJump(code, AIVM::CScriptVM::JE);
+	const size_t exitJump = testJump(code, AIVM::CScriptVM::JUMP);
+	testPatch(code, continueJump, code.size());
+	testString(code, "low");
+	testString(code, "say");
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
+	testNative(code, "npcSay", "ss", "");
+	testPatch(code, exitJump, code.size());
+	testOp(code, AIVM::CScriptVM::EOP);
+
+	SKaiCompiledHandler handler;
+	handler.Event = "start_of_state";
+	NLMISC::CSmartPtr<AIVM::CByteCode> byteCode = new AIVM::CByteCode("guard.kai:start_of_state");
+	byteCode->_opcodes = code;
+	handler.Code = &(*byteCode);
+	expected.Handlers.push_back(handler);
+
+	const SKaiCompileResult compiled = compileScript(source, "guard.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ(dumpCompiledGroup(expected), dumpCompiledGroup(compiled.Group));
+}
+
+TEST(KaiScriptCompile, DefaultParametersLowerToStorageWrites)
+{
+	const char *source = "npc helper
+  sheet s
+
+fn twice(v, factor = 2)
+  return v * factor
+
+on start_of_state
+  n = twice(3)
+  m = twice(3, 4)
+";
+
+	SKaiCompiledGroup expected;
+	expected.Alias = "helper";
+	expected.Role = "npc";
+	expected.HasSheet = true;
+	expected.Sheet = "s";
+
+	vector<size_t> fragment;
+	testVar(fragment, AIVM::CScriptVM::PUSH_VAR_VAL, "__kai_fn_twice_v");
+	testVar(fragment, AIVM::CScriptVM::PUSH_VAR_VAL, "__kai_fn_twice_factor");
+	testOp(fragment, AIVM::CScriptVM::MUL);
+	testVar(fragment, AIVM::CScriptVM::SET_VAR_VAL, "__kai_fn_twice_ret");
+	const size_t returnJump = testJump(fragment, AIVM::CScriptVM::JUMP);
+	testPatch(fragment, returnJump, fragment.size());
+
+	vector<size_t> code;
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
+	testOp(code, AIVM::CScriptVM::FUNCTION);
+	code.push_back(testStringWord("twice"));
+	testOp(code, AIVM::CScriptVM::JUMP);
+	code.push_back(fragment.size() + 2);
+	code.insert(code.end(), fragment.begin(), fragment.end());
+	testOp(code, AIVM::CScriptVM::EOP);
+
+	// The omitted trailing argument takes its default literal as storage write.
+	testFloat(code, 3.f);
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "__kai_fn_twice_v");
+	testFloat(code, 2.f);
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "__kai_fn_twice_factor");
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
+	testVar(code, AIVM::CScriptVM::CALL, "twice");
+	testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, "__kai_fn_twice_ret");
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "n");
+
+	// A call that passes the parameter keeps the normal argument writes.
+	testFloat(code, 3.f);
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "__kai_fn_twice_v");
+	testFloat(code, 4.f);
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "__kai_fn_twice_factor");
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
+	testVar(code, AIVM::CScriptVM::CALL, "twice");
+	testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, "__kai_fn_twice_ret");
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "m");
+	testOp(code, AIVM::CScriptVM::EOP);
+
+	SKaiCompiledHandler handler;
+	handler.Event = "start_of_state";
+	NLMISC::CSmartPtr<AIVM::CByteCode> byteCode = new AIVM::CByteCode("defaults.kai:start_of_state");
+	byteCode->_opcodes = code;
+	handler.Code = &(*byteCode);
+	expected.Handlers.push_back(handler);
+
+	const SKaiCompileResult compiled = compileScript(source, "defaults.kai");
 	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
 	EXPECT_EQ(dumpCompiledGroup(expected), dumpCompiledGroup(compiled.Group));
 }

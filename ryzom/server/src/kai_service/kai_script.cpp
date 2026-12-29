@@ -52,7 +52,7 @@ namespace
 		return isIdentifierStart(c) || isDigitChar(c);
 	}
 
-	/// The 32 reserved words of spec section 6.1.
+	/// The 33 reserved words of spec section 6.1.
 	ETokenKind keywordKind(const string &text)
 	{
 		if (text == "npc") return ETokenKind::KwNpc;
@@ -87,6 +87,7 @@ namespace
 		if (text == "go") return ETokenKind::KwGo;
 		if (text == "const") return ETokenKind::KwConst;
 		if (text == "param") return ETokenKind::KwParam;
+		if (text == "guard") return ETokenKind::KwGuard;
 		return ETokenKind::Identifier;
 	}
 
@@ -1401,6 +1402,7 @@ namespace
 			advance();
 			if (peek().Kind != ETokenKind::RParen)
 			{
+				bool seenDefault = false;
 				for (;;)
 				{
 					const SToken &param = peek();
@@ -1409,8 +1411,56 @@ namespace
 					SParam entry;
 					entry.Name = param.Text;
 					entry.Pos = posOf(param);
-					function.Params.push_back(entry);
 					advance();
+					if (peek().Kind == ETokenKind::Assign)
+					{
+						// NPC-110: default parameter value; a literal like a
+						// const. Defaults are trailing: once one parameter
+						// has a value, the rest need one too.
+						advance();
+						const SToken &value = peek();
+						SExpr expr;
+						if (value.Kind == ETokenKind::Number)
+						{
+							expr.Kind = EExprKind::Number;
+							expr.Number = value.Number;
+							expr.Type = EValueType::Num;
+						}
+						else if (value.Kind == ETokenKind::Duration)
+						{
+							expr.Kind = EExprKind::Duration;
+							expr.Number = value.Number;
+							expr.Type = EValueType::Num;
+						}
+						else if (value.Kind == ETokenKind::String)
+						{
+							expr.Kind = EExprKind::String;
+							expr.Text = value.Text;
+							expr.Type = EValueType::Str;
+						}
+						else if (value.Kind == ETokenKind::KwTrue || value.Kind == ETokenKind::KwFalse)
+						{
+							expr.Kind = EExprKind::Boolean;
+							expr.Number = value.Kind == ETokenKind::KwTrue ? 1 : 0;
+							expr.Type = EValueType::Num;
+						}
+						else
+						{
+							fail(value, "default value for parameter '" + entry.Name
+								+ "' must be a number, duration, string or boolean literal");
+						}
+						expr.Pos = posOf(value);
+						entry.HasDefault = true;
+						entry.DefaultValue = std::move(expr);
+						seenDefault = true;
+						advance();
+					}
+					else if (seenDefault)
+					{
+						fail(param, "parameter '" + entry.Name
+							+ "' needs a default value: it follows a parameter with one");
+					}
+					function.Params.push_back(entry);
 					if (peek().Kind == ETokenKind::Comma)
 					{
 						advance();
@@ -1705,6 +1755,17 @@ namespace
 					stmt.Value = parseExpression();
 					stmt.HasValue = true;
 				}
+				return;
+			case ETokenKind::KwGuard:
+				// NPC-110: `guard <expr>` leaves the body early when the
+				// condition is false; it lowers to `if not <expr>: return`.
+				stmt.Kind = EStmtKind::Guard;
+				stmt.Pos = posOf(first);
+				advance();
+				if (atLineEnd())
+					fail(peek(), "expected guard condition after 'guard'");
+				stmt.Value = parseExpression();
+				stmt.HasValue = true;
 				return;
 			case ETokenKind::Identifier:
 				parseIdentifierStatement(stmt);

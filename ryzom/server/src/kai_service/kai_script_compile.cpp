@@ -185,6 +185,10 @@ namespace
 		map<string, SExpr> _ParamValues;
 		vector<vector<size_t> > _BreakJumps;
 		vector<size_t> _ReturnJumps;
+		// NPC-110: exit jumps of `guard` statements outside functions - one
+		// compiled body (handler, behaviour fragment, every pass) clears the
+		// list before its body and patches every entry to its end.
+		vector<size_t> _ExitJumps;
 		vector<map<string, vector<SExpr> > > _ListScopes;
 		vector<vector<size_t> > _FunctionFragments;
 		// behaviour lowering (NPC-92): one enter and one leave callback
@@ -566,6 +570,16 @@ namespace
 			return "__kai_fn_" + fn.Name + "_ret";
 		}
 
+		// NPC-110: parameters with a default value are trailing, so the
+		// parameters without one are the required prefix of the list.
+		static size_t requiredParamCount(const SFunction &fn)
+		{
+			size_t required = 0;
+			while (required < fn.Params.size() && !fn.Params[required].HasDefault)
+				++required;
+			return required;
+		}
+
 		string targetStorage(const string &name) const
 		{
 			const int param = findParam(name);
@@ -795,7 +809,7 @@ namespace
 					error(call.Pos, "unknown function '" + call.Text + "'");
 					return;
 				}
-				if (call.Operands.size() != fn->Params.size())
+				if (call.Operands.size() < requiredParamCount(*fn) || call.Operands.size() > fn->Params.size())
 				{
 					error(call.Pos, "wrong argument count for '" + call.Text + "'");
 					return;
@@ -806,6 +820,21 @@ namespace
 					if (_Failed)
 						return;
 					const EValueType paramType = i < fn->ParamTypes.size() ? fn->ParamTypes[i] : call.Operands[i].Type;
+					emitVarWrite(paramStorage(*fn, i), paramType);
+				}
+				// NPC-110: an omitted trailing parameter writes its default.
+				for (size_t i = call.Operands.size(); i < fn->Params.size(); ++i)
+				{
+					if (!fn->Params[i].HasDefault)
+					{
+						error(call.Pos, "missing argument for parameter '" + fn->Params[i].Name +
+						                "' of '" + call.Text + "'");
+						return;
+					}
+					compileExpr(fn->Params[i].DefaultValue);
+					if (_Failed)
+						return;
+					const EValueType paramType = i < fn->ParamTypes.size() ? fn->ParamTypes[i] : fn->Params[i].DefaultValue.Type;
 					emitVarWrite(paramStorage(*fn, i), paramType);
 				}
 				emitCallContext(call.Context, call.ContextLocalStorage);
@@ -928,6 +957,9 @@ namespace
 				_ReturnJumps.push_back(emitJump(CScriptVM::JUMP));
 				return;
 			}
+			case EStmtKind::Guard:
+				compileGuard(stmt);
+				return;
 			case EStmtKind::If:
 				compileIf(stmt);
 				return;
@@ -1020,6 +1052,25 @@ namespace
 					break;
 			}
 			popListScope();
+		}
+
+		// NPC-110: `guard <expr>` lowers to `if not <expr>: return`. In a
+		// function the exit shares the return jumps of the body; outside a
+		// function (handler, behaviour fragment, every pass) the exit jumps
+		// to the end of the compiled body through _ExitJumps.
+		void compileGuard(const SStmt &stmt)
+		{
+			compileExpr(stmt.Value);
+			if (_Failed)
+				return;
+			emitOp(CScriptVM::NOT);
+			const size_t continueJump = emitJump(CScriptVM::JE);
+			const size_t exitJump = emitJump(CScriptVM::JUMP);
+			if (_Function)
+				_ReturnJumps.push_back(exitJump);
+			else
+				_ExitJumps.push_back(exitJump);
+			patchJump(continueJump, _Code.size());
 		}
 
 		void compileIf(const SStmt &stmt)
@@ -1270,6 +1321,7 @@ namespace
 				_Code.clear();
 				_BreakJumps.clear();
 				_ReturnJumps.clear();
+				_ExitJumps.clear();
 				_ListScopes.clear();
 				_HandlerSites[i] = vector<SWaitSite>();
 				compileBlock(_File.Handlers[i].Body);
@@ -1499,10 +1551,17 @@ namespace
 					_Code.clear();
 					_BreakJumps.clear();
 					_ReturnJumps.clear();
+					_ExitJumps.clear();
 					_ListScopes.clear();
 					compileBlock(behaviour.EnterBody);
 					if (_Failed)
 						return;
+					// A `guard` in the fragment leaves it: its exit jump goes
+					// to the EOP appendPreambleFragment adds after the
+					// fragment (NPC-110).
+					const size_t end = _Code.size();
+					for (size_t j = 0; j < _ExitJumps.size(); ++j)
+						patchJump(_ExitJumps[j], end);
 					_BehaviourFragments[i].Enter.swap(_Code);
 				}
 				if (behaviour.HasLeave)
@@ -1511,10 +1570,14 @@ namespace
 					_Code.clear();
 					_BreakJumps.clear();
 					_ReturnJumps.clear();
+					_ExitJumps.clear();
 					_ListScopes.clear();
 					compileBlock(behaviour.LeaveBody);
 					if (_Failed)
 						return;
+					const size_t end = _Code.size();
+					for (size_t j = 0; j < _ExitJumps.size(); ++j)
+						patchJump(_ExitJumps[j], end);
 					_BehaviourFragments[i].Leave.swap(_Code);
 				}
 			}
@@ -1535,6 +1598,7 @@ namespace
 				_Code.clear();
 				_ReturnJumps.clear();
 				_BreakJumps.clear();
+				_ExitJumps.clear();
 				_ListScopes.clear();
 				compileBlock(fn.Body);
 				if (_Failed)
@@ -1631,6 +1695,7 @@ namespace
 				_Code.clear();
 				_BreakJumps.clear();
 				_ReturnJumps.clear();
+				_ExitJumps.clear();
 				_ListScopes.clear();
 
 				map<size_t, vector<SWaitSite> >::iterator sites = _HandlerSites.find(i);
@@ -1647,7 +1712,11 @@ namespace
 					return;
 				vector<size_t> body;
 				body.swap(_Code);
+				// A `guard` in the body leaves the handler: its exit jump
+				// goes to the end of the body (NPC-110).
 				const size_t bodyEop = body.size();
+				for (size_t j = 0; j < _ExitJumps.size(); ++j)
+					patchJumpIn(body, _ExitJumps[j], bodyEop);
 				body.push_back((size_t)CScriptVM::EOP);
 				if (hasWaits)
 				{
@@ -1745,6 +1814,7 @@ namespace
 			_Code.clear();
 			_BreakJumps.clear();
 			_ReturnJumps.clear();
+			_ExitJumps.clear();
 			_ListScopes.clear();
 			vector<size_t> endJumps;
 			for (size_t i = 0; i < _File.Behaviours.size(); ++i)
@@ -1760,6 +1830,12 @@ namespace
 				compileBlock(behaviour.EveryBody);
 				if (_Failed)
 					return;
+				// A `guard` in an `every` body stops the rest of the body; the
+				// interval re-arm below still runs (NPC-110).
+				const size_t afterBody = _Code.size();
+				for (size_t j = 0; j < _ExitJumps.size(); ++j)
+					patchJump(_ExitJumps[j], afterBody);
+				_ExitJumps.clear();
 				// Re-arm only when the body did not switch to another behaviour.
 				emitVarRead(KaiBehaviourCurrentVar, EValueType::Num);
 				emitFloat((float)id);

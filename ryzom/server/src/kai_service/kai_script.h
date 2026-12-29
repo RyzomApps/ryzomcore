@@ -100,7 +100,7 @@ namespace KAI_SCRIPT
 		KwReturn, KwIf, KwElse, KwWhile, KwFor, KwLocal, KwIn, KwBreak,
 		KwAnd, KwOr, KwNot, KwTrue, KwFalse,
 		KwSay, KwEmote, KwSitDown, KwStandUp, KwSpawn, KwDespawn,
-		KwWait, KwCancelWait, KwGo, KwConst, KwParam,
+		KwWait, KwCancelWait, KwGo, KwConst, KwParam, KwGuard,
 		// Reserved word patterns: trigger_event_0..8, set_timer_t0..3.
 		TriggerEvent, SetTimer
 	};
@@ -197,6 +197,7 @@ namespace KAI_SCRIPT
 		Go,             // Targets[0] is the target behaviour name (NPC-92)
 		Break,
 		Return,
+		Guard,          // Value condition; leaves the body early (NPC-110)
 		If,             // Value condition, Body, Else
 		While,          // Value condition, Body
 		For             // Targets[0] loop variable, Value iterable (Identifier or List), Body
@@ -326,8 +327,12 @@ namespace KAI_SCRIPT
 	{
 		std::string Name;
 		SPosition Pos;
+		// Default parameter value (NPC-110): `name = <literal>` in the fn
+		// header. Defaults are trailing; a call that omits them uses them.
+		bool HasDefault;
+		SExpr DefaultValue;
 
-		SParam() : Pos() {}
+		SParam() : Pos(), HasDefault(false) {}
 	};
 
 	struct SFunction
