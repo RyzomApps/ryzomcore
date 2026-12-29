@@ -29,6 +29,7 @@
 #include "kai_event_chain.h"
 #include "kai_guard_post.h"
 #include "kai_gossip.h"
+#include "kai_hot_reload.h"
 
 #include <map>
 #include <string>
@@ -130,6 +131,14 @@ class CStateInstance;
  *
  * Viewer attractions (NPC-77) are driven by the pure manager in
  * kai_attraction.h; the command kaiAttract starts an event by hand.
+ *
+ * Hot reload wiring (NPC-75b): every bound script is watched by the
+ * service-wide CKaiHotReload. With KaiHotReload set (default off), the
+ * watcher scans at its poll interval inside updateInstance(); a changed
+ * script is compiled and held pending until the group's next schedule
+ * boundary, where the compiled group is swapped, the routine schedule and
+ * controller are re-registered and the slot is applied from the new table.
+ * A rejected edit keeps the loaded group.
  */
 
 namespace KAI_RUNTIME
@@ -392,6 +401,10 @@ namespace KAI_RUNTIME
 		// Guard post wiring (NPC-64b): one guard table per instance.
 		std::map<uint32, KAI_GUARD_POST::CKaiGuardPosts> _GuardPosts;
 		KAI_GUARD_POST::CKaiGuardPosts &guardsFor(uint32 instanceNumber);
+
+		// Hot reload wiring (NPC-75b).
+		KAI_HOT_RELOAD::CKaiHotReload _HotReload;
+		void applyReloadedGroup(CAIInstance &instance, SBinding &binding, const KAI_SCRIPT::SKaiCompiledGroup &group, uint64 nowTick);
 
 		// Gossip wiring (NPC-67b): persistence, score updates, pair-chat rumors.
 		std::map<uint32, uint64> _LastGossipExchangeTick;

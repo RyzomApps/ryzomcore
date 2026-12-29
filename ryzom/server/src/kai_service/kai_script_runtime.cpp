@@ -508,6 +508,7 @@ const SWaypoint *CKaiScriptRuntime::findWaypoint(const string &name) const
 
 void CKaiScriptRuntime::clear()
 {
+	_HotReload.clear();
 	_Bindings.clear();
 	_Waypoints.clear();
 	_WaypointsLoaded = false;
@@ -827,6 +828,7 @@ void CKaiScriptRuntime::applyBreakWindow(SBinding &binding, CAIInstance &instanc
 
 void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTick)
 {
+	_HotReload.update(nowRyzomTick);
 	updateAttractions(instance, nowRyzomTick);
 	updatePatrol(instance, nowRyzomTick);
 	updateChains(instance, nowRyzomTick);
@@ -841,6 +843,50 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	}
 }
 
+void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &binding,
+	const KAI_SCRIPT::SKaiCompiledGroup &group, uint64 nowTick)
+{
+	binding.Group = group;
+	binding.HasApplied = false;
+	binding.LastRow = 0;
+	binding.PendingSit = false;
+	binding.HasBreakPlan = false;
+	binding.BreakDay = 0xFFFFFFFFu;
+	const uint16 jitterMinutes = (uint16)std::min<uint32>((uint32)KAI_SCHEDULE::KAI_MAX_SLOT_JITTER, KaiRoutineJitterMinutes.get());
+	const uint8 antiRepeat = (uint8)std::min<uint32>(100u, KaiRoutineAntiRepeatPercent.get());
+
+	if (!binding.Group.HasRoutine)
+	{
+		instance.kaiScheduleRunner().unregisterNpc(binding.GroupAlias);
+		binding.Controller.setSchedule(NULL, binding.GroupAlias);
+		return;
+	}
+
+	instance.kaiScheduleRunner().registerNpc(binding.GroupAlias, &binding.Group.Schedule, nowTick, jitterMinutes, 0);
+	binding.Controller.setSchedule(&binding.Group.Schedule, binding.GroupAlias);
+	binding.Controller.setSlotJitter(jitterMinutes);
+	binding.Controller.setAntiRepeatPercent(antiRepeat);
+	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+	binding.Controller.deriveFromTick(nowTick, dayType);
+	refreshBreakPlan(binding, day);
+
+	KAI_ROLES::EKaiRole role;
+	const bool guard = KaiGuardPostsEnabled.get()
+		&& KAI_ROLES::roleFromName(binding.Group.Role, role)
+		&& role == KAI_ROLES::KAI_ROLE_GUARD;
+	if (guard)
+	{
+		guardsFor(instance.getInstanceNumber()).registerGuard(binding.GroupAlias, &binding.Controller);
+	}
+	else
+	{
+		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instance.getInstanceNumber());
+		if (guardIt != _GuardPosts.end())
+			guardIt->second.unregisterGuard(binding.GroupAlias);
+	}
+}
+
 void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAlias, uint16 minuteOfDay)
 {
 	SBinding *binding = NULL;
@@ -851,10 +897,17 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 		return;
 	if (binding->Watching)
 		return; // the routine clock is derived again at resume (NPC-77)
+
+	const uint64 nowTick = currentRyzomTick();
+	const KAI_SCRIPT::SKaiCompiledGroup *reloaded = _HotReload.onStateBoundary(instance.getInstanceNumber(), groupAlias, nowTick);
+	if (reloaded != NULL)
+	{
+		applyReloadedGroup(instance, *binding, *reloaded, nowTick);
+		binding->HasApplied = false;
+	}
 	if (!binding->Controller.schedule())
 		return;
 
-	const uint64 nowTick = currentRyzomTick();
 	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
 	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
 	KAI_STAT::CKaiStat::routineSlotChecked();
@@ -1948,6 +2001,15 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	{
 		nlwarning("KAI script: group '%s' (%u) script '%s' names group '%s'",
 			npcGroup->getName().c_str(), alias, path.c_str(), compiled.Group.Alias.c_str());
+	}
+
+	{
+		vector<KAI_SCRIPT::SDiagnostic> watchDiagnostics;
+		if (!_HotReload.watchScript(instanceNumber, alias, binding.GroupName, path, watchDiagnostics))
+		{
+			for (size_t i = 0; i < watchDiagnostics.size(); ++i)
+				nlwarning("KAI hot reload: %s", watchDiagnostics[i].format().c_str());
+		}
 	}
 
 	const uint64 nowTick = currentRyzomTick();
