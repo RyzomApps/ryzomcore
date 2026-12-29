@@ -128,6 +128,10 @@ namespace KAI_EVENT_CHAIN
 	};
 
 	const uint8 KAI_CHAIN_MAX_EVENT_INDEX = 9;         // trigger_event_0..9
+	// User event slot fired on the target group when a chain changes state
+	// (NPC-63b). Slots 9..5 belong to schedule, patrol, scene, guard post and
+	// reactions.
+	const uint8 KAI_USER_EVENT_CHAIN = 4;
 	const uint16 KAI_CHAIN_MAX_RULES = 64;
 	const uint32 KAI_CHAIN_MAX_TIMER_TICKS = 43200;    // one Ryzom day
 
@@ -178,6 +182,9 @@ namespace KAI_EVENT_CHAIN
 		/// constructor does not ask the backup service for the variable file,
 		/// getInstance() does).
 		explicit CKaiEventChains(CAIScriptDataManager *vars = NULL);
+
+		/// Attach the variable store after construction (runtime wiring).
+		void setVars(CAIScriptDataManager *vars) { _Vars = vars; }
 
 		void setCallback(TChainCallback callback, void *context) { _Callback = callback; _Context = context; }
 

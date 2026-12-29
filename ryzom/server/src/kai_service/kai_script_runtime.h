@@ -26,6 +26,7 @@
 #include "kai_budget.h"
 #include "kai_patrol.h"
 #include "kai_reaction.h"
+#include "kai_event_chain.h"
 
 #include <map>
 #include <string>
@@ -363,6 +364,33 @@ namespace KAI_RUNTIME
 		// Reaction wiring (NPC-61b): one reaction gate per instance.
 		std::map<uint32, KAI_REACTION::CKaiReactions> _Reactions;
 		KAI_REACTION::CKaiReactions &reactionsFor(uint32 instanceNumber);
+
+		// Event chain wiring (NPC-63b): one chain runner per instance.
+		struct SChainRuntime
+		{
+			KAI_EVENT_CHAIN::SKaiRegionChain Def;
+			uint32 Id;
+			std::map<std::string, std::string> LastVars;
+			SChainRuntime() : Id(0) {}
+		};
+		struct SInstanceChains
+		{
+			CKaiScriptRuntime *Runtime;
+			uint32 InstanceNumber;
+			KAI_EVENT_CHAIN::CKaiEventChains Runner;
+			std::map<uint32, SChainRuntime> Chains;
+			SInstanceChains() : Runtime(NULL), InstanceNumber(0) {}
+		};
+		std::vector<KAI_EVENT_CHAIN::SKaiRegionChain> _ChainDefs;
+		bool _ChainsLoaded;
+		std::map<uint32, SInstanceChains> _EventChains;
+		void ensureChainsLoaded();
+		SInstanceChains &chainsFor(uint32 instanceNumber);
+		void ensureInstanceChains(CAIInstance &instance, uint64 nowTick);
+		void updateChains(CAIInstance &instance, uint64 nowTick);
+		void handleChainEvent(CAIInstance &instance, const std::string &eventName, uint64 nowTick);
+		void handleChainTransition(SInstanceChains &state, uint32 chainId, uint8 oldState, uint8 newState, uint64 nowTick);
+		static void chainCallback(void *context, uint32 chainId, uint8 oldState, uint8 newState);
 		bool loadPatrolAssignments(std::string &error);
 		void ensurePatrolAssignments();
 		bool configurePatrol(SBinding &binding);

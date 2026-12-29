@@ -25,6 +25,7 @@
 #include "ai_logic_action.h"
 #include "ai_player.h"
 #include "ai_profile_npc.h"
+#include "ai_script_data_manager.h"
 #include "continent.h"
 #include "kai_roads.h"
 #include "kai_stat.h"
@@ -124,6 +125,17 @@ CVariable<uint32> KaiAttractionStandRadius("kai", "KaiAttractionStandRadius",
 CVariable<uint32> KaiBudgetWiring("kai", "KaiBudgetWiring",
 	"KAI: route chatter and attraction work through the budget queue (0 = off).",
 	0, 0, true);
+
+// Event chain wiring (NPC-63b): one or more chain files (one chain per file,
+// separated by ';' or ','), empty = off. KaiEventChainGroup names the target
+// group (name or alias); empty fires the chain user event on every bound group
+// of the instance.
+CVariable<string> KaiEventChainFile("kai", "KaiEventChainFile",
+	"KAI: event chain file list (one chain per file), empty = off (NPC-63b).",
+	"", 0, true);
+CVariable<string> KaiEventChainGroup("kai", "KaiEventChainGroup",
+	"KAI: target group name or alias for event chain user events (empty = all bound groups).",
+	"", 0, true);
 
 namespace KAI_RUNTIME
 {
@@ -266,6 +278,7 @@ CKaiScriptRuntime::CKaiScriptRuntime()
 , _BudgetFirstTask(false)
 , _PatrolAssignmentsLoaded(false)
 	, _WorldStateLogged(false)
+	, _ChainsLoaded(false)
 {
 }
 
@@ -386,6 +399,9 @@ void CKaiScriptRuntime::clear()
 	_PatrolAssignmentsLoaded = false;
 	_WorldStateLogged = false;
 	_Reactions.clear();
+	_EventChains.clear();
+	_ChainDefs.clear();
+	_ChainsLoaded = false;
 }
 
 void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres)
@@ -576,6 +592,7 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 {
 	updateAttractions(instance, nowRyzomTick);
 	updatePatrol(instance, nowRyzomTick);
+	updateChains(instance, nowRyzomTick);
 	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
 	{
 		if (it->second.InstanceNumber != instance.getInstanceNumber())
@@ -665,6 +682,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 
 	bool suppressHandlers = false;
 	handleReactionEvent(*instance, *group, eventName, nowTick, suppressHandlers);
+	if (eventName.compare(0, 11, "user_event_") == 0)
+		handleChainEvent(*instance, eventName, nowTick);
 	const bool interactionEvent = (eventName == "player_target_npc" || eventName == "player_follow_npc");
 	const bool previousInteractionActive = _InteractionSpeechActive;
 	const bool previousInteractionAllowed = _InteractionSpeechAllowed;
@@ -1025,6 +1044,218 @@ void CKaiScriptRuntime::logWorldStateFlags()
 	}
 }
 
+void CKaiScriptRuntime::ensureChainsLoaded()
+{
+	if (_ChainsLoaded)
+		return;
+	_ChainsLoaded = true;
+	const string list = trimField(KaiEventChainFile.get());
+	if (list.empty())
+	{
+		nlinfo("KAI chain: KaiEventChainFile empty, event chains off (NPC-63b)");
+		return;
+	}
+	size_t pos = 0;
+	while (pos <= list.size())
+	{
+		size_t end = list.find_first_of(";,", pos);
+		if (end == string::npos)
+			end = list.size();
+		const string path = trimField(list.substr(pos, end - pos));
+		pos = end + 1;
+		if (path.empty())
+			continue;
+		string text;
+		string error;
+		if (!readTextFile(path, text, error))
+		{
+			nlwarning("KAI chain: chain file '%s' rejected: %s", path.c_str(), error.c_str());
+			continue;
+		}
+		KAI_EVENT_CHAIN::SKaiRegionChain chain;
+		if (!KAI_EVENT_CHAIN::parseChain(text, path, chain, error))
+		{
+			nlwarning("KAI chain: chain file '%s' rejected: %s", path.c_str(), error.c_str());
+			continue;
+		}
+		_ChainDefs.push_back(chain);
+		nlinfo("KAI chain: loaded chain '%s' rules=%u from '%s' (NPC-63b)",
+			chain.Name.c_str(), (uint32)chain.Rules.size(), path.c_str());
+	}
+	nlinfo("KAI chain: loaded %u chains from '%s'", (uint32)_ChainDefs.size(), list.c_str());
+}
+
+CKaiScriptRuntime::SInstanceChains &CKaiScriptRuntime::chainsFor(uint32 instanceNumber)
+{
+	map<uint32, SInstanceChains>::iterator it = _EventChains.find(instanceNumber);
+	if (it != _EventChains.end())
+		return it->second;
+	SInstanceChains &state = _EventChains[instanceNumber];
+	state.Runtime = this;
+	state.InstanceNumber = instanceNumber;
+	state.Runner.setVars(CAIScriptDataManager::getInstance());
+	state.Runner.setCallback(&CKaiScriptRuntime::chainCallback, &state);
+	return state;
+}
+
+void CKaiScriptRuntime::chainCallback(void *context, uint32 chainId, uint8 oldState, uint8 newState)
+{
+	SInstanceChains *state = static_cast<SInstanceChains*>(context);
+	if (state != NULL && state->Runtime != NULL)
+		state->Runtime->handleChainTransition(*state, chainId, oldState, newState, currentRyzomTick());
+}
+
+void CKaiScriptRuntime::ensureInstanceChains(CAIInstance &instance, uint64 nowTick)
+{
+	ensureChainsLoaded();
+	if (_ChainDefs.empty())
+		return;
+	SInstanceChains &state = chainsFor(instance.getInstanceNumber());
+	if (!state.Chains.empty())
+		return;
+	for (size_t i = 0; i < _ChainDefs.size(); ++i)
+	{
+		SChainRuntime &runtimeChain = state.Chains[(uint32)i];
+		runtimeChain.Def = _ChainDefs[i];
+		const uint32 id = state.Runner.registerChain(&runtimeChain.Def, nowTick, &CKaiWorldState::instance());
+		if (id == 0)
+		{
+			nlwarning("KAI chain: instance %u could not register chain '%s'",
+				instance.getInstanceNumber(), runtimeChain.Def.Name.c_str());
+			continue;
+		}
+		runtimeChain.Id = id;
+		for (size_t r = 0; r < runtimeChain.Def.Rules.size(); ++r)
+		{
+			const KAI_EVENT_CHAIN::SKaiChainRule &rule = runtimeChain.Def.Rules[r];
+			if (rule.Trigger == KAI_EVENT_CHAIN::KAI_CHAIN_TRIGGER_VAR)
+				runtimeChain.LastVars[rule.TriggerVar] = state.Runner.variableValue(id, rule.TriggerVar);
+		}
+		nlinfo("KAI chain: instance %u registered chain '%s' id %u rules %u",
+			instance.getInstanceNumber(), runtimeChain.Def.Name.c_str(), id, (uint32)runtimeChain.Def.Rules.size());
+	}
+}
+
+void CKaiScriptRuntime::handleChainEvent(CAIInstance &instance, const string &eventName, uint64 nowTick)
+{
+	if (eventName.size() <= 11)
+		return;
+	uint32 eventIndex = 0;
+	for (size_t i = 11; i < eventName.size(); ++i)
+	{
+		if (eventName[i] < '0' || eventName[i] > '9')
+			return;
+		eventIndex = eventIndex * 10 + (uint32)(eventName[i] - '0');
+	}
+	if (eventIndex > KAI_EVENT_CHAIN::KAI_CHAIN_MAX_EVENT_INDEX)
+		return;
+	ensureInstanceChains(instance, nowTick);
+	map<uint32, SInstanceChains>::iterator it = _EventChains.find(instance.getInstanceNumber());
+	if (it == _EventChains.end())
+		return;
+	SInstanceChains &state = it->second;
+	for (map<uint32, SChainRuntime>::iterator c = state.Chains.begin(); c != state.Chains.end(); ++c)
+	{
+		if (c->second.Id != 0)
+			state.Runner.fireEvent(c->second.Id, (uint8)eventIndex, nowTick);
+	}
+}
+
+void CKaiScriptRuntime::updateChains(CAIInstance &instance, uint64 nowTick)
+{
+	if (_ChainsLoaded && _ChainDefs.empty())
+		return;
+	ensureInstanceChains(instance, nowTick);
+	if (_ChainDefs.empty())
+		return;
+	map<uint32, SInstanceChains>::iterator it = _EventChains.find(instance.getInstanceNumber());
+	if (it == _EventChains.end())
+		return;
+	SInstanceChains &state = it->second;
+	// Script dataSetVar writes go straight into the persistence; detect the
+	// changed chain variables and forward them as variableChanged rules.
+	for (map<uint32, SChainRuntime>::iterator c = state.Chains.begin(); c != state.Chains.end(); ++c)
+	{
+		SChainRuntime &runtimeChain = c->second;
+		if (runtimeChain.Id == 0)
+			continue;
+		for (size_t r = 0; r < runtimeChain.Def.Rules.size(); ++r)
+		{
+			const KAI_EVENT_CHAIN::SKaiChainRule &rule = runtimeChain.Def.Rules[r];
+			if (rule.Trigger != KAI_EVENT_CHAIN::KAI_CHAIN_TRIGGER_VAR)
+				continue;
+			const string current = state.Runner.variableValue(runtimeChain.Id, rule.TriggerVar);
+			map<string, string>::iterator seen = runtimeChain.LastVars.find(rule.TriggerVar);
+			if (seen == runtimeChain.LastVars.end())
+				runtimeChain.LastVars[rule.TriggerVar] = current;
+			else if (seen->second != current)
+			{
+				seen->second = current;
+				state.Runner.variableChanged(runtimeChain.Id, rule.TriggerVar, nowTick);
+			}
+		}
+		state.Runner.update(nowTick);
+	}
+}
+
+void CKaiScriptRuntime::handleChainTransition(SInstanceChains &state, uint32 chainId, uint8 oldState, uint8 newState, uint64 nowTick)
+{
+	const char *chainName = "?";
+	for (map<uint32, SChainRuntime>::iterator c = state.Chains.begin(); c != state.Chains.end(); ++c)
+	{
+		if (c->second.Id == chainId)
+		{
+			chainName = c->second.Def.Name.c_str();
+			break;
+		}
+	}
+	nlinfo("KAI chain: instance %u chain '%s' (%u) state %s -> %s tick %llu",
+		state.InstanceNumber, chainName, chainId,
+		KAI_EVENT_CHAIN::stateName(oldState), KAI_EVENT_CHAIN::stateName(newState),
+		(unsigned long long)nowTick);
+	CAIInstance *instance = CAIS::instance().getAIInstance(state.InstanceNumber);
+	if (instance == NULL)
+		return;
+	vector<CGroupNpc*> targets;
+	const string configured = trimField(KaiEventChainGroup.get());
+	if (!configured.empty())
+	{
+		vector<CGroup*> groups;
+		instance->findGroup(groups, configured);
+		if (groups.empty())
+		{
+			const uint32 alias = (uint32)atoi(configured.c_str());
+			if (alias != 0)
+			{
+				CGroup *group = instance->findGroup(alias);
+				if (group != NULL)
+					groups.push_back(group);
+			}
+		}
+		for (size_t i = 0; i < groups.size(); ++i)
+		{
+			CGroupNpc *npc = dynamic_cast<CGroupNpc*>(groups[i]);
+			if (npc != NULL)
+				targets.push_back(npc);
+		}
+	}
+	else
+	{
+		for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+		{
+			if (it->second.InstanceNumber != state.InstanceNumber)
+				continue;
+			CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance->findGroup(it->second.GroupAlias));
+			if (npc != NULL)
+				targets.push_back(npc);
+		}
+	}
+	for (size_t i = 0; i < targets.size(); ++i)
+		targets[i]->setEvent(KAI_EVENT_CHAIN::KAI_USER_EVENT_CHAIN);
+	nlinfo("KAI chain: instance %u chain '%s' fired user_event_%u on %u group(s)",
+		state.InstanceNumber, chainName, (uint32)KAI_EVENT_CHAIN::KAI_USER_EVENT_CHAIN, (uint32)targets.size());
+}
+
 void CKaiScriptRuntime::ensurePatrolAssignments()
 {
 	if (_PatrolAssignmentsLoaded)
@@ -1307,6 +1538,7 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	AICOMP::CCompiler::getInstance();
 	ensureWaypoints();
 	logWorldStateFlags();
+	ensureChainsLoaded();
 
 	CGroupNpc *npcGroup = dynamic_cast<CGroupNpc*>(&group);
 	if (!npcGroup)
