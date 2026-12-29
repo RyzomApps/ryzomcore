@@ -34,7 +34,7 @@ CVariable<std::string> KaiRelationsFile("kai_relations", "KaiRelationsFile",
 
 bool enabled()
 {
-	return !KaiRelationsFile.getValue().empty();
+	return !KaiRelationsFile.get().empty();
 }
 
 namespace

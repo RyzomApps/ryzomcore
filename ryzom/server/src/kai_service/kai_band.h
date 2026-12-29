@@ -260,7 +260,6 @@ namespace KAI_BAND
 
 		SNpc *findNpc(uint32 alias);
 		const SNpc *findNpc(uint32 alias) const;
-		const SKaiBand *bandOf(uint32 bandId) const;
 		// stop index of a rotated patrol point
 		uint32 bandStop(const SNpc &npc, uint32 pointIndex) const;
 		// start stop of an NPC on a band for one Ryzom day

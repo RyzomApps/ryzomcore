@@ -32,7 +32,7 @@ CVariable<string> KaiBandFiles("kai_band", "KaiBandFiles",
 
 bool enabled()
 {
-	return !KaiBandFiles.getValue().empty();
+	return !KaiBandFiles.get().empty();
 }
 
 namespace
@@ -308,7 +308,7 @@ bool loadBandFile(const string &path, SKaiBand &out, string &error)
 bool loadBandFiles(vector<SKaiBand> &out, string &error)
 {
 	out.clear();
-	const string list = KaiBandFiles.getValue();
+	const string list = KaiBandFiles.get();
 	size_t loaded = 0;
 	size_t pos = 0;
 	while (pos < list.size())
@@ -371,7 +371,7 @@ void CKaiBands::clearBands()
 
 const SKaiBand &CKaiBands::band(uint32 bandId) const
 {
-	static const SKaiBand EmptyBand;
+	static const SKaiBand EmptyBand = SKaiBand();
 	if (bandId == 0 || bandId > (uint32)_Bands.size())
 		return EmptyBand;
 	return *_Bands[bandId - 1];
