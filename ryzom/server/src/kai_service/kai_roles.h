@@ -43,6 +43,16 @@
  * Hash streams reserved for the role layer:
  *   0xFFFD  break day roll (one day in BreakChancePercent)
  *   0xFFFC  break start offset inside the work slot
+ *   0xFFFA  template trait variation of one NPC
+ *
+ * Template traits (NPC-100) come from the header lines of a schedule table
+ * (see kai_schedule.h): confidence, energy, sociability, 0..100. They are
+ * per-template; every NPC gets its own +-10 of each trait from the day hash,
+ * so ten guards of one template are not clones. The scaling helpers below
+ * give the integrator the numbers to apply: confidence the flee distance and
+ * the wait of the danger response, energy the wander pause and the chatter
+ * interval, sociability the chance to start a scene or join a gathering.
+ * A trait of 50 (the default of a template that declares none) scales 100%.
  */
 
 namespace KAI_ROLES
@@ -134,6 +144,48 @@ namespace KAI_ROLES
 	/// kai_schedule.h (anti-repeat 0xFFFF, jitter 0xFFFE).
 	const uint16 KAI_HASH_STREAM_ROLE_BREAK = 0xFFFD;
 	const uint16 KAI_HASH_STREAM_ROLE_BREAK_OFFSET = 0xFFFC;
+
+	/// Hash stream of the per-NPC trait variation (NPC-100).
+	const uint16 KAI_HASH_STREAM_TRAIT = 0xFFFA;
+
+	/// Spread of one trait around the template value (NPC-100).
+	const uint8 KAI_TRAIT_VARIATION = 10;
+
+	/// +-10 of one trait for one NPC on one Ryzom day, deterministic and
+	/// clamped to 0..KAI_SCHEDULE::KAI_TRAIT_MAX.
+	uint8 traitForAlias(uint8 baseTrait, uint32 alias, uint32 ryzomDay);
+
+	/// Percent multiplier of a distance or an interval that shrinks as the
+	/// trait grows: 150% at 0, 100% at KAI_TRAIT_DEFAULT, 50% at 100.
+	uint16 inverseScalePercent(uint8 trait);
+
+	/// Percent multiplier of a chance that grows as the trait grows:
+	/// 50% at 0, 100% at KAI_TRAIT_DEFAULT, 150% at 100.
+	uint16 forwardScalePercent(uint8 trait);
+
+	/// base * percent / 100, never below 1.
+	uint32 scaledByPercent(uint32 base, uint16 percent);
+
+	/// Distance in meters at which the NPC starts to flee (NPC-86): a low
+	/// confidence NPC reacts from further away, a high confidence one stands
+	/// its ground until the threat is close.
+	uint32 fleeDistanceMeters(uint8 confidence, uint32 baseMeters);
+
+	/// How long the danger response keeps the NPC away or waiting (NPC-86):
+	/// low confidence waits longer than high confidence.
+	uint32 dangerWaitTicks(uint8 confidence, uint32 baseTicks);
+
+	/// Pause of a wander slot (NPC-53): an energetic NPC pauses less.
+	uint32 wanderPauseTicks(uint8 energy, uint32 baseTicks);
+
+	/// Interval of ambient chatter (NPC-53/88): an energetic NPC chatters more
+	/// often, i.e. a shorter interval.
+	uint32 chatterIntervalTicks(uint8 energy, uint32 baseTicks);
+
+	/// Chance in percent that the NPC starts a scene (NPC-68) or joins a
+	/// gathering (NPC-85): a sociable NPC starts more often. Clamped to 100.
+	uint32 sceneStartChancePercent(uint8 sociability, uint32 basePercent);
+	uint32 gatheringJoinChancePercent(uint8 sociability, uint32 basePercent);
 
 	/// One day's rare break of an anchored NPC. Inactive on all other days.
 	struct SKaiBreakPlan

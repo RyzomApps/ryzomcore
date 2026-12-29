@@ -63,6 +63,78 @@ namespace KAI_ROLES
 		return role == KAI_ROLE_GIVER || role == KAI_ROLE_TRAINER;
 	}
 
+	uint8 traitForAlias(uint8 baseTrait, uint32 alias, uint32 ryzomDay)
+	{
+		if (baseTrait > KAI_TRAIT_MAX)
+			baseTrait = KAI_TRAIT_MAX;
+		const uint32 roll = KAI_SCHEDULE::kaiDayHash(alias, ryzomDay, 0, KAI_HASH_STREAM_TRAIT);
+		const sint32 delta = (sint32)(roll % (2u * KAI_TRAIT_VARIATION + 1u)) - (sint32)KAI_TRAIT_VARIATION;
+		sint32 value = (sint32)baseTrait + delta;
+		if (value < 0)
+			value = 0;
+		if (value > (sint32)KAI_TRAIT_MAX)
+			value = (sint32)KAI_TRAIT_MAX;
+		return (uint8)value;
+	}
+
+	uint16 inverseScalePercent(uint8 trait)
+	{
+		if (trait > KAI_TRAIT_MAX)
+			trait = KAI_TRAIT_MAX;
+		return (uint16)(150 - trait);
+	}
+
+	uint16 forwardScalePercent(uint8 trait)
+	{
+		if (trait > KAI_TRAIT_MAX)
+			trait = KAI_TRAIT_MAX;
+		return (uint16)(50 + trait);
+	}
+
+	uint32 scaledByPercent(uint32 base, uint16 percent)
+	{
+		const uint64 scaled = ((uint64)base * percent) / 100;
+		return scaled == 0 ? 1u : (uint32)scaled;
+	}
+
+	static uint32 scaledChancePercent(uint32 basePercent, uint16 percent)
+	{
+		uint64 scaled = ((uint64)basePercent * percent) / 100;
+		if (scaled > 100)
+			scaled = 100;
+		return (uint32)scaled;
+	}
+
+	uint32 fleeDistanceMeters(uint8 confidence, uint32 baseMeters)
+	{
+		return scaledByPercent(baseMeters, inverseScalePercent(confidence));
+	}
+
+	uint32 dangerWaitTicks(uint8 confidence, uint32 baseTicks)
+	{
+		return scaledByPercent(baseTicks, inverseScalePercent(confidence));
+	}
+
+	uint32 wanderPauseTicks(uint8 energy, uint32 baseTicks)
+	{
+		return scaledByPercent(baseTicks, inverseScalePercent(energy));
+	}
+
+	uint32 chatterIntervalTicks(uint8 energy, uint32 baseTicks)
+	{
+		return scaledByPercent(baseTicks, inverseScalePercent(energy));
+	}
+
+	uint32 sceneStartChancePercent(uint8 sociability, uint32 basePercent)
+	{
+		return scaledChancePercent(basePercent, forwardScalePercent(sociability));
+	}
+
+	uint32 gatheringJoinChancePercent(uint8 sociability, uint32 basePercent)
+	{
+		return scaledChancePercent(basePercent, forwardScalePercent(sociability));
+	}
+
 	bool validateSchedule(EKaiRole role, const std::string &post, const KAI_SCHEDULE::SKaiSchedule &schedule,
 		const SRoleRules &rules, std::string &error, size_t *badRow)
 	{

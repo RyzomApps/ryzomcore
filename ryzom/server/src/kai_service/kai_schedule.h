@@ -65,6 +65,20 @@
  *                          (NPC-99): walk | stay | patrol | none, default
  *                          walk
  *
+ *   - optional header lines before the rows declare the template traits of
+ *     the NPC (NPC-100), one trait per line:
+ *
+ *         confidence ; 60
+ *         energy ; 40
+ *         sociability ; 80
+ *
+ *     the value is an integer 0..100. A trait the template does not declare
+ *     is KAI_TRAIT_DEFAULT (50), which keeps today's behaviour. A trait
+ *     written twice is a load error. The personality layer in kai_roles.h
+ *     scales with them: confidence the flee distance and wait of the danger
+ *     response (NPC-86), energy the wander pause and chatter interval
+ *     (NPC-53/88), sociability the scene and gathering starts (NPC-68/85).
+ *
  *   - fields are trimmed of spaces and tabs around their value
  *
  * Example
@@ -95,6 +109,8 @@
  *     end/start times do not overlap
  *   - gate flag names follow the waypoint name rule without ':'; a table
  *     with gates needs a world state flag source (see IKaiWorldFlagSource)
+ *   - trait header lines name confidence, energy or sociability, carry
+ *     exactly one value in 0..100, and appear at most once per trait
  */
 
 namespace KAI_ROLES
@@ -126,6 +142,16 @@ namespace KAI_SCHEDULE
 	};
 
 	const uint16 KAI_MINUTES_PER_DAY = 24 * 60;
+
+	/// Template traits of a schedule template (NPC-100): integer 0..100.
+	const uint8 KAI_TRAIT_MAX = 100;
+	/// Trait value of a template that declares none: every scale in
+	/// kai_roles.h is 100% at this value, so today's behaviour is unchanged.
+	const uint8 KAI_TRAIT_DEFAULT = 50;
+
+	/// Trait header line names of a table. `slot` is 0 = confidence,
+	/// 1 = energy, 2 = sociability; false for any other field name.
+	bool traitFieldFromName(const std::string &name, uint8 &slot);
 
 	/// Offscreen behaviour of a slot row in a backstage district (NPC-99).
 	enum EKaiOffMode : uint8
@@ -193,6 +219,19 @@ namespace KAI_SCHEDULE
 		std::vector<uint16> Boundaries;     // sorted unique slot boundaries, 0..1439
 		std::vector<SKaiCompiledSlot> Slots;   // unique (From, To) slots, first-appearance order
 		std::vector<SKaiCompiledRow> SlotRows; // rows grouped per slot, table row order
+
+		// Template traits from the header lines (NPC-100). A table built by
+		// hand (script routine rows, NPC-73) carries the default: 50.
+		uint8 Confidence;
+		uint8 Energy;
+		uint8 Sociability;
+
+		SKaiSchedule()
+			: Confidence(KAI_TRAIT_DEFAULT)
+			, Energy(KAI_TRAIT_DEFAULT)
+			, Sociability(KAI_TRAIT_DEFAULT)
+		{
+		}
 
 		size_t rowCount() const { return Rows.size(); }
 		size_t slotCount() const { return Slots.size(); }

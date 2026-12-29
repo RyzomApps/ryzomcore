@@ -2655,3 +2655,150 @@ TEST(KaiScheduleRunner, SharedReliefJitterKeepsGuardsTogether)
 	ASSERT_TRUE(nextJitteredBoundaryTick(table, guardA, 10, start, aliasWake, aliasMinute));
 	EXPECT_NE(aliasWake, sharedWake);
 }
+
+// NPC-100: template traits of the schedule header and the personality scales.
+
+TEST(KaiTraits, HeaderLinesParseAndDefault)
+{
+	SKaiSchedule table;
+	std::string error;
+
+	ASSERT_TRUE(parseTable("confidence ; 60\nenergy ; 30\nsociability ; 90\n06:00;12:00;work;wp_post;matis\n",
+		"traits.sched", table, error)) << error;
+	EXPECT_EQ(table.Confidence, (uint8)60);
+	EXPECT_EQ(table.Energy, (uint8)30);
+	EXPECT_EQ(table.Sociability, (uint8)90);
+	// the traits take part in no row check
+	EXPECT_EQ(table.rowCount(), 1u);
+	ASSERT_TRUE(compileSlots(table, error)) << error;
+
+	// a table without header lines keeps today's behaviour on every trait
+	ASSERT_TRUE(parseTable("06:00;12:00;work;-;-", "plain.sched", table, error)) << error;
+	EXPECT_EQ(table.Confidence, (uint8)KAI_TRAIT_DEFAULT);
+	EXPECT_EQ(table.Energy, (uint8)KAI_TRAIT_DEFAULT);
+	EXPECT_EQ(table.Sociability, (uint8)KAI_TRAIT_DEFAULT);
+
+	// a table built by hand (script routine rows) carries the default too
+	SKaiSchedule built;
+	EXPECT_EQ(built.Confidence, (uint8)KAI_TRAIT_DEFAULT);
+	EXPECT_EQ(built.Energy, (uint8)KAI_TRAIT_DEFAULT);
+	EXPECT_EQ(built.Sociability, (uint8)KAI_TRAIT_DEFAULT);
+
+	// comments and spaces around the fields are trimmed
+	ASSERT_TRUE(parseTable("# trait header\nenergy ;  40  \n06:00;12:00;work;-;-",
+		"trimmed.sched", table, error)) << error;
+	EXPECT_EQ(table.Energy, (uint8)40);
+}
+
+TEST(KaiTraits, HeaderLineErrors)
+{
+	SKaiSchedule table;
+	std::string error;
+
+	error = "";
+	ASSERT_FALSE(parseTable("confidence ; 60\nconfidence ; 70\n06:00;12:00;work;-;-", "dup.sched", table, error));
+	EXPECT_NE(error.find("dup.sched:line 2: duplicate trait 'confidence'"), std::string::npos) << error;
+
+	error = "";
+	ASSERT_FALSE(parseTable("energy ; 101\n06:00;12:00;work;-;-", "range.sched", table, error));
+	EXPECT_NE(error.find("range.sched:line 1: 'energy' must be an integer in 0..100"), std::string::npos) << error;
+
+	error = "";
+	ASSERT_FALSE(parseTable("energy ; 12.5\n06:00;12:00;work;-;-", "float.sched", table, error));
+	EXPECT_NE(error.find("line 1: 'energy' must be an integer in 0..100"), std::string::npos) << error;
+
+	error = "";
+	ASSERT_FALSE(parseTable("confidence\n06:00;12:00;work;-;-", "novalue.sched", table, error));
+	EXPECT_NE(error.find("novalue.sched:line 1: trait 'confidence' expects one value"), std::string::npos) << error;
+
+	// a trait line after the first row is rejected, not silently applied
+	error = "";
+	ASSERT_FALSE(parseTable("06:00;12:00;work;-;- \nenergy ; 40\n", "late.sched", table, error));
+	EXPECT_NE(error.find("late.sched:line 2: trait 'energy' must come before the first row"), std::string::npos) << error;
+
+	// an unknown name is not a trait line: the row error names the fields
+	error = "";
+	ASSERT_FALSE(parseTable("shyness ; 40\n06:00;12:00;work;-;-", "unknown.sched", table, error));
+	EXPECT_NE(error.find("expected at least 5 fields"), std::string::npos) << error;
+}
+
+TEST(KaiTraits, ConfidenceScalesFleeDistanceAndWait)
+{
+	// low confidence flees from further away and waits longer
+	EXPECT_EQ(KAI_ROLES::fleeDistanceMeters(0, 40), 60u);
+	EXPECT_EQ(KAI_ROLES::fleeDistanceMeters(50, 40), 40u); // today's behaviour
+	EXPECT_EQ(KAI_ROLES::fleeDistanceMeters(100, 40), 20u); // stands its ground
+	EXPECT_EQ(KAI_ROLES::dangerWaitTicks(0, 600), 900u);
+	EXPECT_EQ(KAI_ROLES::dangerWaitTicks(50, 600), 600u);
+	EXPECT_EQ(KAI_ROLES::dangerWaitTicks(100, 600), 300u);
+	// ordering over the whole range
+	for (uint8 c = 1; c <= KAI_TRAIT_MAX; ++c)
+		EXPECT_LE(KAI_ROLES::fleeDistanceMeters(c, 40), KAI_ROLES::fleeDistanceMeters(c - 1, 40)) << "confidence " << c;
+}
+
+TEST(KaiTraits, EnergyScalesWanderPauseAndChatterInterval)
+{
+	// an energetic NPC pauses less and chatters more often
+	EXPECT_EQ(KAI_ROLES::wanderPauseTicks(100, 600), 300u);
+	EXPECT_EQ(KAI_ROLES::wanderPauseTicks(50, 600), 600u);
+	EXPECT_EQ(KAI_ROLES::wanderPauseTicks(0, 600), 900u);
+	EXPECT_EQ(KAI_ROLES::chatterIntervalTicks(100, 1200), 600u);
+	EXPECT_EQ(KAI_ROLES::chatterIntervalTicks(50, 1200), 1200u);
+	EXPECT_EQ(KAI_ROLES::chatterIntervalTicks(0, 1200), 1800u);
+	// an interval never drops below one tick
+	EXPECT_EQ(KAI_ROLES::chatterIntervalTicks(100, 1), 1u);
+}
+
+TEST(KaiTraits, SociabilityScalesSceneAndGatheringStarts)
+{
+	EXPECT_EQ(KAI_ROLES::sceneStartChancePercent(100, 40), 60u);
+	EXPECT_EQ(KAI_ROLES::sceneStartChancePercent(50, 40), 40u);
+	EXPECT_EQ(KAI_ROLES::sceneStartChancePercent(0, 40), 20u);
+	// a chance is clamped at 100, and a base of 0 stays off
+	EXPECT_EQ(KAI_ROLES::gatheringJoinChancePercent(100, 80), 100u);
+	EXPECT_EQ(KAI_ROLES::gatheringJoinChancePercent(100, 0), 0u);
+}
+
+TEST(KaiTraits, VariationPerNpcIsDeterministicAndBounded)
+{
+	// the same NPC on the same day gets the same value
+	EXPECT_EQ(KAI_ROLES::traitForAlias(50, 42, 7), KAI_ROLES::traitForAlias(50, 42, 7));
+
+	// ten guards of one template are not clones: +-10 around the template value
+	std::set<uint8> values;
+	for (uint32 alias = 1; alias <= 40; ++alias)
+	{
+		const uint8 v = KAI_ROLES::traitForAlias(50, alias, 7);
+		EXPECT_GE(v, (uint8)40) << "alias " << alias;
+		EXPECT_LE(v, (uint8)60) << "alias " << alias;
+		values.insert(v);
+	}
+	EXPECT_GT(values.size(), 1u);
+
+	// clamped at the extremes of the trait range
+	for (uint32 alias = 1; alias <= 40; ++alias)
+	{
+		EXPECT_LE(KAI_ROLES::traitForAlias(0, alias, 3), (uint8)10) << "alias " << alias;
+		EXPECT_GE(KAI_ROLES::traitForAlias(100, alias, 3), (uint8)90) << "alias " << alias;
+	}
+
+	// the next day shifts the value of at least one NPC
+	bool shifted = false;
+	for (uint32 alias = 1; alias <= 40; ++alias)
+	{
+		if (KAI_ROLES::traitForAlias(50, alias, 7) != KAI_ROLES::traitForAlias(50, alias, 8))
+		{
+			shifted = true;
+			break;
+		}
+	}
+	EXPECT_TRUE(shifted);
+
+	// the trait stream is not the routine or jitter stream: the variation of
+	// one NPC does not move its routine picks
+	const uint32 traitRoll = KAI_SCHEDULE::kaiDayHash(42, 7, 0, KAI_ROLES::KAI_HASH_STREAM_TRAIT);
+	EXPECT_NE(traitRoll, KAI_SCHEDULE::kaiDayHash(42, 7, 0, KAI_HASH_STREAM_JITTER));
+	EXPECT_NE(traitRoll, KAI_SCHEDULE::kaiDayHash(42, 7, 0, KAI_HASH_STREAM_ANTI_REPEAT));
+	EXPECT_NE(traitRoll, KAI_SCHEDULE::kaiDayHash(42, 7, 0, KAI_ROLES::KAI_HASH_STREAM_ROLE_BREAK));
+}
+

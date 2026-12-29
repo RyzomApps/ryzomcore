@@ -150,6 +150,21 @@ bool validFlagName(const string &name)
 	return validScheduleName(name) && name.find(':') == string::npos;
 }
 
+// NPC-100: trait header line names of a table. Rows start with a HH:MM time,
+// so these names never collide with a row's first field.
+bool traitFieldFromName(const string &name, uint8 &slot)
+{
+	if (name == "confidence")
+		slot = 0;
+	else if (name == "energy")
+		slot = 1;
+	else if (name == "sociability")
+		slot = 2;
+	else
+		return false;
+	return true;
+}
+
 static bool internName(vector<string> &names, const string &name, uint16 &id)
 {
 	for (size_t i = 1; i < names.size(); ++i)
@@ -387,6 +402,7 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 	out.Zones.push_back(string());
 	vector<uint32> rowLines;
 	uint32 gatedOutRows = 0;
+	uint8 traitSeen = 0; // bit per trait header line written (NPC-100)
 
 	size_t pos = 0;
 	uint32 lineNo = 0;
@@ -419,6 +435,43 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 			if (semi == string::npos)
 				break;
 			start = semi + 1;
+		}
+
+		// Template trait header lines of the schedule template (NPC-100):
+		// one trait name and one value, before the first row.
+		uint8 traitSlot = 0;
+		if (traitFieldFromName(fields[0], traitSlot))
+		{
+			if (!rowLines.empty())
+			{
+				error = formatError(sourceName, lineNo, "trait '" + fields[0] + "' must come before the first row");
+				return false;
+			}
+			const uint8 traitBit = (uint8)(1u << traitSlot);
+			if (traitSeen & traitBit)
+			{
+				error = formatError(sourceName, lineNo, "duplicate trait '" + fields[0] + "'");
+				return false;
+			}
+			if (fields.size() != 2)
+			{
+				error = formatError(sourceName, lineNo, "trait '" + fields[0] + "' expects one value: '" + fields[0] + ";<0..100>'");
+				return false;
+			}
+			uint32 parsed = 0;
+			if (!parseUInt(fields[1], 0, KAI_TRAIT_MAX, parsed))
+			{
+				error = formatError(sourceName, lineNo, "'" + fields[0] + "' must be an integer in 0..100");
+				return false;
+			}
+			traitSeen |= traitBit;
+			if (traitSlot == 0)
+				out.Confidence = (uint8)parsed;
+			else if (traitSlot == 1)
+				out.Energy = (uint8)parsed;
+			else
+				out.Sociability = (uint8)parsed;
+			continue;
 		}
 
 		if (fields.size() < 5)
