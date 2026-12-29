@@ -511,6 +511,9 @@ namespace KAI_RUNTIME
 		/// attraction event (NPC-77): ambient gaze leaves it alone.
 		bool isGroupWatching(uint32 instanceNumber, uint32 groupAlias) const;
 
+		/// NPC-134: true while the group has an active KAI patrol.
+		bool isGroupOnPatrol(uint32 instanceNumber, uint32 groupAlias) const;
+
 		/// NPC-132: true when the bound group may play a passive social
 		/// greeting: routine slot is free-time or gap, not interrupted, and the
 		/// group is not watching, in a scene or in danger.

@@ -175,6 +175,13 @@ TEST(KaiNfRoutine, DayTypeSeasonAndRole)
 	EXPECT_EQ(KAI_NF::kaiRoleValue(npc), "trainer");
 }
 
+TEST(KaiNfPatrol, IsOnPatrolValue)
+{
+	// NPC-134: the helper mirrors the binding's patrol registration.
+	EXPECT_FALSE(KAI_NF::kaiIsOnPatrolValue(false));
+	EXPECT_TRUE(KAI_NF::kaiIsOnPatrolValue(true));
+}
+
 TEST(KaiNfRoutine, BackstageDistrict)
 {
 	SKaiSchedule table;

@@ -102,6 +102,13 @@ namespace KAI_NF
 		return runner.isDistrictBackstage(runner.districtOf(alias));
 	}
 
+	/// True while the group's KAI binding has an active patrol (NPC-134);
+	/// groups without binding or patrol answer false.
+	inline bool kaiIsOnPatrolValue(bool patrolRegistered)
+	{
+		return patrolRegistered;
+	}
+
 	// ------------------------------------------------------------------
 	// Day-stable randomness (NPC-94)
 	// ------------------------------------------------------------------

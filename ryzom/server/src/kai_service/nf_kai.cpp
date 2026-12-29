@@ -235,6 +235,38 @@ void kaiIsBackstage__f(CStateInstance *si, CScriptStack &stack)
 //----------------------------------------------------------------------------
 /** @page code
 
+@subsection kaiIsOnPatrol__f
+
+True while the group has an active KAI patrol (NPC-134)
+
+Arguments: () -> f(0|1)
+@return 1 while the group's KAI binding has an active patrol, 0 otherwise
+(no binding, no patrol file, not registered, on break/watch/scene)
+
+*/
+void kaiIsOnPatrol__f(CStateInstance *si, CScriptStack &stack)
+{
+	bool value = false;
+	if (si != NULL)
+	{
+		CGroup *group = si->getGroup();
+		if (group != NULL)
+		{
+			CAIInstance *instance = group->getAIInstance();
+			if (instance != NULL)
+			{
+				value = KAI_NF::kaiIsOnPatrolValue(
+					KAI_RUNTIME::CKaiScriptRuntime::instance().isGroupOnPatrol(
+						instance->getInstanceNumber(), group->getAlias()));
+			}
+		}
+	}
+	stack.push(value ? 1.0f : 0.0f);
+}
+
+//----------------------------------------------------------------------------
+/** @page code
+
 @subsection kaiChance_f_f
 
 Day-stable coin flip: the same NPC answers the same way all day (NPC-94)
@@ -343,6 +375,7 @@ std::map<std::string, FScrptNativeFunc> nfGetKaiNativeFunctions()
 	REGISTER_NATIVE_FUNC(functions, kaiSeason__f);
 	REGISTER_NATIVE_FUNC(functions, kaiRole__s);
 	REGISTER_NATIVE_FUNC(functions, kaiIsBackstage__f);
+	REGISTER_NATIVE_FUNC(functions, kaiIsOnPatrol__f);
 	REGISTER_NATIVE_FUNC(functions, kaiChance_f_f);
 	REGISTER_NATIVE_FUNC(functions, kaiRandom_ff_f);
 	REGISTER_NATIVE_FUNC(functions, kaiRoll_ff_f);

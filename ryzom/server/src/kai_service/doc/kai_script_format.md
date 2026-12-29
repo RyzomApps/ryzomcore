@@ -860,7 +860,7 @@ player_left_trigger_zone
 `user_event_9` is fired by the KAI schedule runner at slot boundaries
 (section 5.4). Handler names are case sensitive.
 
-### 6.5 Native functions (228 signatures, 182 names)
+### 6.5 Native functions (229 signatures, 183 names)
 
 Registered by `REGISTER_NATIVE_FUNC` in five files (line of the function):
 
@@ -870,7 +870,7 @@ Registered by `REGISTER_NATIVE_FUNC` in five files (line of the function):
 | `nf_state_instance.cpp:749` | 21 | `nfGetStateInstanceNativeFunctions()` |
 | `nf_grp.cpp:4679` | 98 | `nfGetGroupNativeFunctions()` |
 | `nf_grp_npc.cpp:2544` | 48 | `nfGetNpcGroupNativeFunctions()` |
-| `nf_kai.cpp:331` | 11 | `nfGetKaiNativeFunctions()` |
+| `nf_kai.cpp:364` | 12 | `nfGetKaiNativeFunctions()` |
 
 Signature names are `name_in_out`: `in` and `out` are one character per
 value (`f` = num/float, `s` = str, `c` = ctx); either part may be empty.
@@ -895,6 +895,7 @@ group; a group without KAI binding gets empty values:
 | `kaiSeason` | num | 1 spring, 2 summer, 3 autumn, 4 winter (KAI 90-day seasons counted from the Ryzom day number, same basis as `kaiDayType`) |
 | `kaiRole` | str | routine role of the group (`npc`, `merchant`, `guard`, `giver`, `trainer`) |
 | `kaiIsBackstage` | num | 1 while the NPC's scheduling district is backstage (NPC-69; 0 while no hotzone district is wired) |
+| `kaiIsOnPatrol` | num | 1 while the group's KAI binding has an active patrol (NPC-134); 0 without binding, patrol file or registration |
 | `kaiChance` | num | 1 when the NPC's day roll falls below `p` (0..1), else 0 (NPC-94) |
 | `kaiRandom` | num | integer in `[a, b]` from the NPC's day roll (NPC-94); bounds truncated to integers, swapped when given the wrong way round |
 | `kaiRoll` | num | 1 when the day roll of `salt` (0..65535) falls below `p` (0..1), else 0 (NPC-94) |
@@ -1305,11 +1306,11 @@ The name lists in section 6 are extracted from the code tables:
 grep -o 'addEvent("[a-z0-9_]*"' ryzom/server/src/kai_service/event_reaction_container.h | sed 's/addEvent("//;s/"//'
 # action verbs (44)
 grep -o 'BUILD( *"[a-z0-9_]*"' ryzom/server/src/kai_service/generic_logic_action.cpp | sed 's/.*"\([a-z0-9_]*\)"/\1/'
-# native signatures (228)
+# native signatures (229)
 grep -h -E '^[[:space:]]*REGISTER_NATIVE_FUNC\(functions, [A-Za-z0-9_]+\)' ryzom/server/src/kai_service/nf_static.cpp ryzom/server/src/kai_service/nf_state_instance.cpp ryzom/server/src/kai_service/nf_grp.cpp ryzom/server/src/kai_service/nf_grp_npc.cpp ryzom/server/src/kai_service/nf_kai.cpp | sed 's/.*functions, //;s/).*//'
 ```
 
-Native counts measured at NPC-94: 228 signatures under 182 names, 34 names
+Native counts measured at NPC-134: 229 signatures under 183 names, 34 names
 with more than one signature (the commented-out registrations of
 `nf_grp_npc.cpp` are not counted, so the pattern is anchored at the line
 start).

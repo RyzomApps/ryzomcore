@@ -2279,6 +2279,12 @@ bool CKaiScriptRuntime::isGroupWatching(uint32 instanceNumber, uint32 groupAlias
 	return binding != NULL && binding->Watching;
 }
 
+bool CKaiScriptRuntime::isGroupOnPatrol(uint32 instanceNumber, uint32 groupAlias) const
+{
+	const SBinding *binding = findBinding(instanceNumber, groupAlias);
+	return binding != NULL && binding->PatrolRegistered;
+}
+
 bool CKaiScriptRuntime::isGroupFreeForSocial(uint32 instanceNumber, uint32 groupAlias) const
 {
 	const SBinding *binding = findBinding(instanceNumber, groupAlias);

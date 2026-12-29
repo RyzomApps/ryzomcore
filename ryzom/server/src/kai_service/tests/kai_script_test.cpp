@@ -3442,6 +3442,26 @@ on start_of_state
 	EXPECT_EQ(10u, found->Line);
 }
 
+TEST(KaiScriptNpc134, KaiIsOnPatrolNativeCompiles)
+{
+	const char *source = R"KAI(npc guard
+  role guard
+
+behaviour weapon_training
+  every 15s
+    if kaiIsInterrupted() == 0 and kaiIsOnPatrol() == 0:
+      emote "exercise"
+
+on user_event_9
+  if kaiIsOnPatrol() == 0:
+    go weapon_training
+)KAI";
+
+	const SKaiCompileResult compiled = compileScript(source, "patrol_native.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ((size_t)0, warningCount(compiled)) << warningText(compiled);
+}
+
 TEST(KaiScriptWarnings, ShowcaseScriptLoadsWithoutWarnings)
 {
 	const SKaiCompileResult compiled = compileScript(ShowcaseKeeperDayScript, "keeper_day.kai");

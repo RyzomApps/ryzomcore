@@ -113,6 +113,7 @@ IF (WITH_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_script.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_script_semantic.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_script_compile.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_hot_reload.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp

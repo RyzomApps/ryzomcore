@@ -160,3 +160,63 @@ survivor plays a `KAI_EMOTE::GRIEF` name and logs `... grief '<name>' lost=<n>
 alive=<n>`. If both apply, both are sent in the same tick (grief last). A wiped
 group and a dead single-bot group have no survivor to animate; player-kill
 heroic stays outside KAI because EGS does not report it to KAI.
+
+## 9. Routine showcase snippets (NPC-134)
+
+Copyable script behaviours using only the 79 catalog names. Local scripts may
+use any catalog name with `emote "<name>"`; all names below pass
+`KAI_EMOTE::isValidEmote`.
+
+```kai
+behaviour festival_dance
+  every 10s
+    if kaiIsInterrupted() == 0:
+      emote "dance"
+
+on user_event_9
+  if kaiDayType() == "festival" and kaiActivity() == "look" and kaiIsInterrupted() == 0 and kaiRoll(2, 0.5) == 1:
+    go festival_dance
+  else:
+    go idle
+```
+
+```kai
+behaviour weapon_training
+  every 15s
+    if kaiIsInterrupted() == 0 and kaiIsOnPatrol() == 0 and kaiActivity() == "wander":
+      emote "exercise"
+    if kaiIsInterrupted() == 0 and kaiIsOnPatrol() == 0 and kaiActivity() == "look":
+      emote "exercise"
+
+on user_event_9
+  if kaiRole() == "guard" and kaiIsOnPatrol() == 0 and kaiIsInterrupted() == 0 and kaiActivity() == "wander" and kaiRoll(3, 0.6) == 1:
+    go weapon_training
+  if kaiRole() == "guard" and kaiIsOnPatrol() == 0 and kaiIsInterrupted() == 0 and kaiActivity() == "look" and kaiRoll(3, 0.6) == 1:
+    go weapon_training
+  if kaiActivity() != "wander" and kaiActivity() != "look":
+    go idle
+```
+
+```kai
+behaviour tavern_drunk
+  on enter
+    drinks = 0
+  every 20s
+    if kaiIsInterrupted() == 0:
+      drinks += 1
+      if drinks >= 3:
+        if kaiRoll(4, 0.25) == 1:
+          emote "burp"
+        else:
+          emote "drunk"
+
+on user_event_9
+  if kaiActivity() == "chat" and kaiDayType() == "workday" and kaiIsInterrupted() == 0 and kaiRoll(5, 0.4) == 1:
+    go tavern_drunk
+  else:
+    go idle
+```
+
+`idle` is the no-op reset behaviour (`behaviour idle` with `on enter
+info(...)`). `kaiIsOnPatrol()` is read-only and returns 1 while the group has
+an active KAI patrol; guards on patrol never train.
