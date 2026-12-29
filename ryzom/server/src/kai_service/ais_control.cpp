@@ -85,25 +85,6 @@ public:
 	 */
 
 
-	// activate a scenario generated easter egg
-	virtual void activateEasterEgg(uint32 easterEggId, TSessionId scenarioId, uint32 actId, const std::string & items, float x, float y, float z, float heading, const std::string& grpCtrl, const std::string& name, const std::string & clientSheet) NL_OVERRIDE
-	{
-		DROP_IF( !_ServerAnimationProxy, "ServerAnimation module not present", return );
-		CServerAnimationItfProxy ServerAnimation( _ServerAnimationProxy );
-		ServerAnimation.activateEasterEgg(this, easterEggId, scenarioId, actId, items, x, y, z, heading, grpCtrl, name, clientSheet);
-	}
-	
-	// deactivate a scenario generated easter egg
-	virtual void deactivateEasterEgg(uint32 easterEggId, TSessionId scenarioId, uint32 actId) NL_OVERRIDE
-	{
-		//DROP_IF( !_CharacterControlProxy, "CharacterControl module not present", return );
-		//CharacterControlItfProxy CharacterControl( _CharacterControlProxy );
-		//CharacterControl.deactivateEasterEgg(this, easterEggId, scenarioId);
-		DROP_IF( !_ServerAnimationProxy, "ServerAnimation module not present", return );
-		CServerAnimationItfProxy ServerAnimation( _ServerAnimationProxy );
-		ServerAnimation.deactivateEasterEgg(this, easterEggId, scenarioId, actId);
-	}
-
 	virtual void dssMessage(TSessionId sessionId, const std::string& mode, const std::string& who, const std::string &msg) NL_OVERRIDE 
 	{
 		DROP_IF( !_ServerAnimationProxy, "ServerAnimation module not present", return );

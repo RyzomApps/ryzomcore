@@ -301,10 +301,7 @@ public:
 	static bool								getNextToken		(std::string const& text, size_t& index, std::string& tokenName, std::string& textValue);
 	static std::string const&				getOpcodeName		(AIVM::CScriptVM::EOpcode const& op);
 	static AIVM::CScriptVM::EOpcode			getOpcodeAndValue	(std::string const& str, std::string& value);
-	/// The native function a script that is compiled calls. While the scenario of a Ring session is
-	/// loaded (CRingScenarioGuard::CLoadScope) this is NULL for a function a scenario may not call.
-	static CScriptNativeFuncParams*			getNativeFunc		(std::string const& funcName, std::string const& inparams, std::string const& outparams);
-	/// The native function a compiled script calls when it runs
+	/// The native function a compiled script calls, when it is compiled or when it runs
 	static CScriptNativeFuncParams*			getNativeFuncForCall(std::string const& funcName, std::string const& inparams, std::string const& outparams);
 	
 	static CCompiler& getInstance()

@@ -153,7 +153,6 @@
 
 #include "stdpch.h"
 #include "script_compiler.h"
-#include "ring_scenario_guard.h"
 #include <list>
 
 using namespace std;
@@ -182,33 +181,12 @@ extern int aidebug;			/*  nonzero means print parse trace	*/
 // fit the stack of the thread
 #define YYSTACK_USE_ALLOCA 0
 
-// True while the scripts of the scenario of a Ring session are compiled. Such a script is made by a
-// client: what its expressions are made of is tested here, where the scripts of the shard are trusted.
-static bool aiScenario ()
-{
-	return CRingScenarioGuard::isLoadingScenario ();
-}
 void aiOutputError (int line, const char *format, ...);
 
-// The errors of the script of a scenario that are kept. Past them the lexer ends the text
-// (aiTooManyErrors): a script is not read on for the errors it has left.
-static const int aiMaxScenarioErrors = 3;
-// The first error of the text that is compiled
-static std::string aiFirstError;
-
-bool aiTooManyErrors ()
-{
-	return aiScenario () && aiErrorCount >= aiMaxScenarioErrors;
-}
-
-// Called by the lexer for a character no token of the script language begins with. The scripts of
-// the shard keep what they had: the character is written out and the text is read on.
+// Called by the lexer for a character no token of the script language begins with
 void aiUnknownCharacter (char c)
 {
-	if (aiScenario ())
-		aiOutputError (aiLine, "the character 0x%02x is not of the script language", (uint)(uint8)c);
-	else
-		fwrite (&c, 1, 1, stdout);
+	fwrite (&c, 1, 1, stdout);
 }
 
 #define fprintf myfprintf
@@ -244,7 +222,6 @@ bool aiCompile (std::vector<size_t> &dest, const char *script, const char *scrip
 #endif // AI_COMP_DEBUG
 	aiLine = 1;
 	aiErrorCount = 0;
-	aiFirstError.clear ();
 	// A compilation reads its own text only: nothing the lexer read of an earlier text is left for
 	// this one
 	aiResetLexer ();
@@ -265,10 +242,7 @@ bool aiCompile (std::vector<size_t> &dest, const char *script, const char *scrip
 	bool error = err || aiErrorCount;
 	if (error)
 	{
-		if (aiScenario ())
-			CRingScenarioGuard::refuseScript (scriptName, "does not compile (" + (aiFirstError.empty () ? string ("syntax error") : aiFirstError) + ")");
-		else
-			nlwarning ("compilation failed for %s - %d error(s)", scriptName, aiErrorCount);
+		nlwarning ("compilation failed for %s - %d error(s)", scriptName, aiErrorCount);
 		aiErrorMessage += toString ("compilation failed for %s - %d error(s)\n", scriptName, aiErrorCount);
 	}
 	else
@@ -330,16 +304,6 @@ void aiOutputError(int line, const char *format, ...)
 	char buffer[1024];
 	vsnprintf (buffer, sizeof (buffer), format, args);
 	va_end (args);
-	if (aiScenario ())
-	{
-		// The errors of the script of a scenario make one line, when the compilation ends
-		// (aiCompile): the first error says what the script has
-		if (aiErrorCount == 1)
-			aiFirstError = toString ("line %d: %s", line, buffer);
-		if (aiErrorCount <= aiMaxScenarioErrors)
-			aiErrorMessage += toString ("%s(%d):%s\n", aiFile, line, buffer);
-		return;
-	}
 	nlwarning ("%s(%d):%s", aiFile, line, buffer);
 	aiErrorMessage += toString ("%s(%d):%s\n", aiFile, line, buffer);
 }
@@ -462,7 +426,7 @@ void nativeFunc (CByteCodeYacc &dest, size_t name, const char *in, const char *o
 	string outParamsSig = out;
 	
 	// Get the native function
-	CScriptNativeFuncParams *funcParam=CCompiler::getNativeFunc(funcName, inParamsSig, outParamsSig);
+	CScriptNativeFuncParams *funcParam=CCompiler::getNativeFuncForCall(funcName, inParamsSig, outParamsSig);
 	if (!funcParam)
 	{
 		string signature = funcName + "_" + inParamsSig + "_" + outParamsSig;
@@ -1700,10 +1664,7 @@ yyreduce:
   case 6:
 #line 372 "ai_service/script_parser.yacc"
     {
-					// The result is typed as a number whatever is added. In the script of a scenario numbers are added
-					// and nothing else, so that the type is the right one for what uses the result.
-					if (aiScenario () && !yyvsp[-2].ByteCode.isFloat ()) aiOutputError (aiLine, "the left '+' expression must be a float in the script of a scenario but it is a %s", yyvsp[-2].ByteCode.getType ());
-					if (aiScenario () && !yyvsp[0].ByteCode.isFloat ()) aiOutputError (aiLine, "the right '+' expression must be a float in the script of a scenario but it is a %s", yyvsp[0].ByteCode.getType ());
+					// The result is typed as a number whatever is added
 					NODEA3 (yyval.ByteCode, yyvsp[-2].ByteCode, yyvsp[0].ByteCode, yyvsp[-1].Opcode); TYPEF (yyval.ByteCode);
 				;}
     break;
@@ -2243,7 +2204,7 @@ yyreduce:
 
   case 99:
 #line 617 "ai_service/script_parser.yacc"
-    { if (aiScenario () && !yyvsp[-1].ByteCode.isFloat ()) aiOutputError (aiLine, "the '%s' expression must be a float in the script of a scenario but it is a %s", yyvsp[-2].Operator.Operator, yyvsp[-1].ByteCode.getType ()); NODE6 (yyval.ByteCode, CScriptVM::PUSH_VAR_VAL, yyvsp[-3].Opcode, yyvsp[-1].ByteCode, yyvsp[-2].Operator, CScriptVM::SET_VAR_VAL, yyvsp[-3].Opcode); ;}
+    { NODE6 (yyval.ByteCode, CScriptVM::PUSH_VAR_VAL, yyvsp[-3].Opcode, yyvsp[-1].ByteCode, yyvsp[-2].Operator, CScriptVM::SET_VAR_VAL, yyvsp[-3].Opcode); ;}
     break;
 
   case 100:
@@ -2258,7 +2219,7 @@ yyreduce:
 
   case 102:
 #line 621 "ai_service/script_parser.yacc"
-    { if (aiScenario () && !yyvsp[-1].ByteCode.isFloat ()) aiOutputError (aiLine, "the '%s' expression must be a float in the script of a scenario but it is a %s", yyvsp[-2].Operator.Operator, yyvsp[-1].ByteCode.getType ()); NODE8 (yyval.ByteCode, yyvsp[-4].ByteCode, CScriptVM::PUSH_CONTEXT_VAR_VAL, yyvsp[-4].ByteCode, yyvsp[-1].ByteCode, yyvsp[-2].Operator, yyvsp[-4].ByteCode, CScriptVM::SET_CONTEXT_VAR_VAL, yyvsp[-3].Opcode); ;}
+    { NODE8 (yyval.ByteCode, yyvsp[-4].ByteCode, CScriptVM::PUSH_CONTEXT_VAR_VAL, yyvsp[-4].ByteCode, yyvsp[-1].ByteCode, yyvsp[-2].Operator, yyvsp[-4].ByteCode, CScriptVM::SET_CONTEXT_VAR_VAL, yyvsp[-3].Opcode); ;}
     break;
 
   case 103:

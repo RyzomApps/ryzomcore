@@ -22,7 +22,6 @@
 #include "visual_properties_interface.h"
 #include "server_share/msg_brick_service.h"
 #include "server_share/r2_variables.h"
-#include "ring_scenario_guard.h"
 
 using namespace MULTI_LINE_FORMATER;
 
@@ -508,7 +507,6 @@ NLMISC::CEntityId CBot::createEntityId() const
 	// motif is always 0 as we use automatic id assignement from mirror
 	uint64	motif = 0;
 	
-	//	fake, just waiting real pets implementation in mirror.
 	RYZOMID::TTypeId	botType=getRyzomType();
 	if (botType==RYZOMID::pack_animal)
 		botType=RYZOMID::creature;
@@ -615,7 +613,7 @@ bool CBot::spawn()
 		return true;
 	if (getSheet()->SheetId() == NLMISC::CSheetId::Unknown)
 	{
-		RYAI_GROUP_WARNING(getOwner(), NLMISC::toString("Bot '%s'%s: invalid sheet id", getAliasFullName().c_str(), getAliasString().c_str()));
+		nlwarning("%s", (NLMISC::toString("Bot '%s'%s: invalid sheet id", getAliasFullName().c_str(), getAliasString().c_str())).c_str());
 		return false;
 	}
 	if (!getSpawnCounter().remainToMax())
@@ -630,7 +628,7 @@ bool CBot::spawn()
 	// Check the initial position is valid
 	if (!botWPos.isValid() && !isStuck())
 	{
-		RYAI_GROUP_WARNING(getOwner(), NLMISC::toString("Bot '%s'%s: invalid spawn pos and not stuck", getAliasFullName().c_str(), getAliasString().c_str()));
+		nlwarning("%s", (NLMISC::toString("Bot '%s'%s: invalid spawn pos and not stuck", getAliasFullName().c_str(), getAliasString().c_str())).c_str());
 		return false;
 	}
 	

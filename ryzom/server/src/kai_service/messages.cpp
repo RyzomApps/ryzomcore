@@ -24,11 +24,9 @@
 
 #include "npc_description_msg.h"
 #include "ai.h"
-#include "ai_mgr_pet.h"
 #include "ai_share/ai_actions.h"
 #include "aids_interface.h"
 #include "ai_player.h"
-#include "ai_grp_pet.h"
 #include "ai_bot_npc.h"
 #include "ai_mgr_npc.h"
 #include "ai_grp_npc.h"
@@ -125,12 +123,6 @@ static void cbAIDSServiceUp(  const std::string &serviceName, uint16 serviceId, 
 //--------------------------------------------------------------------------
 
 static void cbAddEntities( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-static void cbR2GoLive( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-static void cbR2StopLive( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-static void cbR2StartInstance( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-static void cbR2GroupUserEvent( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbR2NpcBotScriptById( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbR2NpcGroupScriptByName( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 static void cbValidateSourceSpawn( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 static void cbValidateSimpleSourceSpawn( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 extern void cbEventCreateNpcGroup( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
@@ -140,8 +132,6 @@ extern void cbEventFaunaBotResetRadii( NLNET::CMessage& msgin, const std::string
 extern void cbEventBotCanAggro( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 extern void cbEventBotSheet( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 extern void cbAskBotDespawnNotification( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbSpawnEasterEgg( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
-extern void cbDespawnEasterEgg( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 extern void cbBuilderReloadFile( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId );
 
 
@@ -150,12 +140,6 @@ TUnifiedCallbackItem CbArray[] =
 	{	"ADDED_ENTITIES",					cbAddEntities,					},
 	{	"SRC_SPWN_VLD",						cbValidateSourceSpawn			},
 	{	"S_SRC_SPWN_VLD",					cbValidateSimpleSourceSpawn		},
-	{	"R2_GOLIVE",						cbR2GoLive						},
-	{	"R2_STOPLIVE",						cbR2StopLive					},
-	{	"R2_STARTINSTANCE",					cbR2StartInstance				},
-	{	"R2_GROUP_USER_EVENT",				cbR2GroupUserEvent				},
-	{	"R2_NPC_BOT_SCRIPT_BY_ID",			cbR2NpcBotScriptById			},
-	{	"R2_NPC_GROUP_SCRIPT_BY_NAME",		cbR2NpcGroupScriptByName		},
 	{	"EVENT_CREATE_NPC_GROUP",			cbEventCreateNpcGroup			},
 	{	"EVENT_NPC_GROUP_SCRIPT",			cbEventNpcGroupScript			},
 	{	"EVENT_FAUNA_BOT_SET_RADII",		cbEventFaunaBotSetRadii			},
@@ -163,8 +147,6 @@ TUnifiedCallbackItem CbArray[] =
 	{	"EVENT_BOT_CAN_AGGRO",				cbEventBotCanAggro				},
 	{	"EVENT_BOT_SHEET",					cbEventBotSheet					},
 	{	"ASK_BOT_DESPAWN_NOTIFICATION",		cbAskBotDespawnNotification		},
-	{	"SPAWN_EASTER_EGG",					cbSpawnEasterEgg				},
-	{	"DESPAWN_EASTER_EGG",				cbDespawnEasterEgg				},
 	{	"BUILDER_RELOAD_FILE",				cbBuilderReloadFile				},
 };
 
@@ -199,301 +181,16 @@ void CMessages::notifyBotStopNpcControl(NLNET::TServiceId serviceId, uint32 botA
 	CUnifiedNetwork::getInstance()->send(serviceId, msgout);
 }
 
-//--------------------------------------------------------------------------
-// Messages from the DSS
-//--------------------------------------------------------------------------
-
 #include "nel/ligo/primitive.h"
 #include "nel/ligo/primitive_utils.h"
 
 #include "ai_share/ai_share.h"
 #include "ai_share/ai_actions.h"
 
-#include "game_share/task_list.h"
 
-#include "ring_scenario_guard.h"
-#include "script_compiler.h"
 
 
 
-
-
-// Load Scenarip phase 1 (remove old entities)
-class CTaskRingGoLive1 : public CTask<uint32>
-{
-public:
-	CTaskRingGoLive1(uint32 aiInstance, bool isBase)
-		:_AiInstance(aiInstance), _IsBase(isBase){}
-
-	virtual void doOperation() NL_OVERRIDE
-	{
-		nldebug("Tick %u CTaskRingGoLive1 (Despawn) %u %u", getTime(), _AiInstance, _IsBase);
-			std::string actFilename = toString("r2.%04d.act.primitive", _AiInstance);
-			std::string baseFilename= toString("r2.%04d.base.primitive", _AiInstance);
-
-			ICommand::execute(toString("createDynamicAIInstance %d", _AiInstance), *InfoLog);
-			ICommand::execute(toString("unloadPrimitiveFile \"%s\"", actFilename.c_str()), *InfoLog);
-
-			if (_IsBase)
-			{
-				ICommand::execute(toString("unloadPrimitiveFile \"%s\"", baseFilename.c_str()), *InfoLog);
-			}
-
-	}
-private:
-	uint32 _AiInstance;
-	bool _IsBase;
-};
-
-
-
-
-// Load Scenarip phase 2 (insert new entities)
-class CTaskRingGoLive2 : public CTask<uint32>
-{
-
-public:
-	CTaskRingGoLive2(TSessionId sessionId, uint32 aiInstance, bool isBase)
-		:_SessionId(sessionId), _AiInstance(aiInstance), _IsBase(isBase){}
-
-	virtual void doOperation() NL_OVERRIDE
-	{
-			
-		nldebug("Tick %u, CTaskRingGoLive2 (Spawn) session %u instance %u %u", getTime(), _SessionId.asInt(), _AiInstance, _IsBase);
-		CAIActions::IExecutor* executer;
-		executer = CAIActions::getExecuter();
-
-		ICommand::execute(toString("createDynamicAIInstance %d", _AiInstance), *InfoLog);
-
-		// The instance is of this session from here on: the functions that act for a session
-		// compare the session they are called for with it
-		CAIInstance *instance = CAIS::instance().getAIInstance(_AiInstance);
-		if (!instance)
-		{
-			nlwarning("RING: the AI instance %u of session %u could not be made, its scenario is not loaded", _AiInstance, _SessionId.asInt());
-			return;
-		}
-		instance->setRingSession(_SessionId);
-
-		AI_SHARE::CAIActionsDataRecordPtr dataRec;
-		dataRec.init(&Pdr);
-
-		{
-			// What is in the record was made from the upload of a client: the scripts in it are
-			// compiled as the scripts of a scenario
-			CRingScenarioGuard::CLoadScope loadScope(_SessionId, _AiInstance);
-			dataRec.applyToExecutor(*executer);
-		}
-		{
-			std::string cmd = toString("spawnManagers r2.%04d.%s", _SessionId.asInt(), _IsBase?"base":"act");
-			ICommand::execute(cmd, *InfoLog);
-		}
-		{			
-			std::string cmd = toString("spawnManagers r2.%04d.%s", _SessionId.asInt(), _IsBase?"base.zone_trigger":"act.zone_trigger");
-			ICommand::execute(cmd, *InfoLog);
-		}
-	}
-
-public:
-	CPersistentDataRecord	Pdr;
-
-private:
-	uint32 _AiInstance;
-	TSessionId _SessionId;
-	bool _IsBase;	
-};
-
-
-
-
-
-static void cbR2GoLive( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId )
-{
-	
-	TSessionId sessionId;
-	uint32 aiInstance;
-	bool isBase;
-	uint32 size;
-	
-	msgin.serial(sessionId);
-	msgin.serial(aiInstance);
-	msgin.serial(isBase);
-	msgin.serial(size);
-	if (size != 0)
-	{
-		// case where we want to start an instance but (at start of an edition session) but animation not started
-	
-		uint32 tick = CTimeInterface::gameCycle();
-		CTaskRingGoLive1* task1 = new CTaskRingGoLive1( aiInstance, isBase);
-		CTaskRingGoLive2* task2 = new CTaskRingGoLive2( sessionId, aiInstance, isBase);
-		task2->Pdr.clear();
-
-
-		uint8* buffer = new uint8[size];
-		msgin.serialBuffer(buffer, size);	
-		task2->Pdr.fromBuffer((const char*)buffer, size);
-		delete [] buffer;
-			
-
-		CAIS::instance().addTickedTask(tick + 1,task1);
-		CAIS::instance().addTickedTask(tick + 2, task2);
-
-		
-	}
-
-	if( isBase )
-	{
-		// ack to unblock DSS session queue
-		CMessage msgout("SESSION_ACK");
-		msgout.fastWrite( aiInstance );
-		CUnifiedNetwork::getInstance()->send("DSS",msgout);
-		nlinfo( "R2An: ack sent to DSS for anim session %u", aiInstance );
-	}
-	
-	return;
-}
-
-
-
-
-class CTaskR2StopLive : public CTask<uint32>
-{
-
-public:
-	CTaskR2StopLive(uint32 aiInstance, bool isBase)
-		:_AiInstance(aiInstance), _IsBase(isBase){}
-
-	virtual void doOperation() NL_OVERRIDE
-	{
-		ICommand::execute(toString("createDynamicAIInstance %d", _AiInstance), *InfoLog);
-
-		
-		// load a primitiv.binprim from DSS
-		//ICommand::execute(toString("despawnManagers %s", isBase?"base":"act"), *InfoLog);
-		ICommand::execute(toString("unloadPrimitiveFile \"r2.%04d.act.primitive\"", _AiInstance), *InfoLog);
-
-		//isBase == false <=> stop act
-		// isBase == true <=> stop Live
-		if (_IsBase)
-		{
-			ICommand::execute(toString("unloadPrimitiveFile \"r2.%04d.base.primitive\"", _AiInstance), *InfoLog);
-			CAIS::instance().destroyAIInstance(_AiInstance, true);
-		}
-
-	}
-
-
-private:
-	uint32 _AiInstance;
-	bool _IsBase;	
-};
-
-static void cbR2StopLive( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId )
-{
-
-	bool isBase;
-	uint32 aiInstance;
-	msgin.serial(aiInstance);
-	msgin.serial(isBase);
-
-	uint32 tick = CTimeInterface::gameCycle();
-	CTask<uint32>* task1 = new CTaskR2StopLive( aiInstance, isBase);	
-	CAIS::instance().addTickedTask(tick ,task1);
-
-}
-
-
-
-
-class CTaskR2StartInstance: public CTask<uint32>
-{
-
-public:
-	CTaskR2StartInstance(uint32 aiInstance)
-		:_AiInstance(aiInstance){}
-
-	virtual void doOperation() NL_OVERRIDE
-	{
-		// destroy the instance before exist
-		CAIS::instance().destroyAIInstance(_AiInstance, false);
-		ICommand::execute(toString("createDynamicAIInstance %d", _AiInstance), *InfoLog);
-	}
-
-
-private:
-	uint32 _AiInstance;
-};
-
-static void cbR2StartInstance( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId )
-{	
-	uint32 aiInstance;
-	msgin.serial(aiInstance);	
-
-	uint32 tick = CTimeInterface::gameCycle();
-	CTask<uint32>* task1 = new CTaskR2StartInstance( aiInstance);	
-	CAIS::instance().addTickedTask(tick ,task1);
-
-	
-}
-
-// A user event of a group of a scenario, asked by the scenario service: a user trigger of the
-// animator, or a chest that was looted. The group is named by the instance of its session and by
-// its alias, which the scenario service gave it: no name of the scenario is looked up for it.
-class CTaskR2GroupUserEvent : public CTask<uint32>
-{
-public:
-	CTaskR2GroupUserEvent(uint32 aiInstance, uint32 groupAlias, uint32 eventId)
-	    : m_AiInstance(aiInstance)
-	    , m_GroupAlias(groupAlias)
-	    , m_EventId(eventId)
-	{
-	}
-
-	virtual void doOperation() NL_OVERRIDE
-	{
-		CAIInstance *instance = CAIS::instance().getAIInstance(m_AiInstance);
-		CGroup *group = instance ? instance->findGroup(m_GroupAlias) : NULL;
-		if (!group || !group->getPersistentStateInstance())
-		{
-			// the act of the group can have been stopped since the event was asked
-			nlwarning("RING: user event %u for the group %s of AI instance %u: the %s is not there, nothing is triggered",
-			    m_EventId, LigoConfig.aliasToString(m_GroupAlias).c_str(), m_AiInstance, instance ? "group" : "instance");
-			return;
-		}
-
-		// the event is triggered as a script of the group does it
-		std::vector<std::string> codeLines;
-		codeLines.push_back(toString("()setEvent(%u);", m_EventId));
-		CSmartPtr<const AIVM::CByteCode> code = AICOMP::CCompiler::getInstance().compileCode(codeLines, "user event of the scenario service");
-		group->getPersistentStateInstance()->interpretCode(NULL, code);
-	}
-
-private:
-	uint32 m_AiInstance;
-	uint32 m_GroupAlias;
-	uint32 m_EventId;
-};
-
-static void cbR2GroupUserEvent(NLNET::CMessage &msgin, const std::string &serviceName, NLNET::TServiceId serviceId)
-{
-	uint32 aiInstance;
-	uint32 groupAlias;
-	uint32 eventId;
-	msgin.serial(aiInstance);
-	msgin.serial(groupAlias);
-	msgin.serial(eventId);
-
-	// a group has the user events 0 to 9
-	if (eventId > 9)
-	{
-		nlwarning("RING: R2_GROUP_USER_EVENT from service '%s' refused: user event %u, a group has the events 0 to 9", serviceName.c_str(), eventId);
-		return;
-	}
-
-	// run with the other tasks of the update, where a script can be interpreted
-	uint32 tick = CTimeInterface::gameCycle();
-	CAIS::instance().addTickedTask(tick, new CTaskR2GroupUserEvent(aiInstance, groupAlias, eventId));
-}
 
 //--------------------------------------------------------------------------
 // Messages from the GPMS
@@ -773,13 +470,6 @@ void CMessages::init()
 	TRANSPORT_CLASS_REGISTER( CGiveItemRequestMsg );
 	TRANSPORT_CLASS_REGISTER( CReceiveItemRequestMsg );
 	
-	//	Classes used for comms between AI and EGS
-	TRANSPORT_CLASS_REGISTER (CPetSpawnMsgImp);
-	TRANSPORT_CLASS_REGISTER (CPetSpawnConfirmationMsg);
-
-	TRANSPORT_CLASS_REGISTER (CPetCommandMsgImp);
-	TRANSPORT_CLASS_REGISTER (CPetCommandConfirmationMsg);
-	
 	TRANSPORT_CLASS_REGISTER (CBSAIDeathReport);
 	TRANSPORT_CLASS_REGISTER (CCAisActionMsg);
 	
@@ -802,8 +492,6 @@ void CMessages::init()
 	TRANSPORT_CLASS_REGISTER (CAIInfosOnEntityMsg);
 	TRANSPORT_CLASS_REGISTER (CEnableAggroOnPlayerImp);
 	TRANSPORT_CLASS_REGISTER (CChangeActionFlagMsgImp);
-
-	TRANSPORT_CLASS_REGISTER (CPetSetOwnerImp);
 
 	TRANSPORT_CLASS_REGISTER (CSetBotHeadingImp);
 

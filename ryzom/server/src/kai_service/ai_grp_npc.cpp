@@ -28,7 +28,6 @@
 #include "ai_player.h"
 #include "ai_profile_npc.h"
 #include "server_share/r2_variables.h"
-#include "ring_scenario_guard.h"
 
 extern bool simulateBug(int bugId);
 
@@ -164,10 +163,6 @@ void CSpawnGroupNpc::update()
 	if (inFight)
 	{
 		updateTrigger = 0;
-	}
-	else if ( getPersistent().isRingGrp() )
-	{
-		updateTrigger = 4;
 	}
 	else if (_GroupInVision)
 	{
@@ -379,7 +374,7 @@ void CSpawnGroupNpc::despawnBots(bool immediately)
 			continue;
 		
 		if (TheDataset.getOnlineTimestamp( bot->getSpawnObj()->dataSetRow()) >= CTickEventHandler::getGameCycle())
-			RYAI_GROUP_WARNING(&getPersistent(), NLMISC::toString("Bots %s:%s spawn/despawn in the same tick ! despawn ignored", getPersistent().getName().c_str(), bot->getName().c_str()));
+			nlwarning("%s", (NLMISC::toString("Bots %s:%s spawn/despawn in the same tick ! despawn ignored", getPersistent().getName().c_str(), bot->getName().c_str())).c_str());
 		else
 			bot->despawnBot();
 	}
@@ -406,7 +401,6 @@ CGroupNpc::CGroupNpc(CMgrNpc* mgr, CAIAliasDescriptionNode* aliasTree, RYAI_MAP_
 	_PlayerAttackable = false;
 	_BotAttackable = false;
 	_AggroDist = 0;
-	_RingGrp = false;
 }
 
 CGroupNpc::CGroupNpc(CMgrNpc* mgr, uint32 alias, std::string const& name, RYAI_MAP_CRUNCH::TAStarFlag denyFlags)
@@ -585,7 +579,6 @@ void CGroupNpc::clearParameters()
 {
 	_PlayerAttackable = false;
 	_BotAttackable = false;
-	_RingGrp = false;
 	_AggroDist = DefaultNpcAggroDist;
 	setEscortTeamId(CTEAM::InvalidTeamId);
 	setEscortRange(DefaultEscortRange);
@@ -604,7 +597,6 @@ void CGroupNpc::addParameter(std::string const& parameter)
 	static std::string ESCORT_RANGE("escort range");
 	static std::string RESPAWN_TIME("respawn time");
 	static std::string DESPAWN_TIME("despawn time");
-	static std::string RING("ring");
 	static std::string DENIED_ASTAR_FLAGS("denied_astar_flags");
 	
 	std::string key, tail;
@@ -615,11 +607,6 @@ void CGroupNpc::addParameter(std::string const& parameter)
 	
 	breakable
 	{
-		if (key == RING)
-		{
-			_RingGrp = true;
-			break;
-		}
 		if (key == BOT_ATTACKABLE)
 		{
 			_BotAttackable = true;

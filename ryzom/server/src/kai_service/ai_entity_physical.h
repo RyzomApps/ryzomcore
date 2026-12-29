@@ -40,7 +40,6 @@
 #include "nel/misc/variable.h"
 
 class CAIEntityPhysical;
-class CPetOwner;
 class CFightFaunaProfile;
 
 extern NLMISC::CVariable<float>	SpeedFactor;

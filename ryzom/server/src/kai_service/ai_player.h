@@ -23,7 +23,6 @@
 #include "nel/misc/sheet_id.h"
 #include "ai.h"
 #include "ai_bot.h"
-#include "owners.h"
 
 class CFauna;
 
@@ -41,7 +40,6 @@ class CFauna;
 class CBotPlayer
 : public NLMISC::CDbgRefCount<CBotPlayer>
 , public CChild<CManagerPlayer>
-, public CPetOwner
 , public CAIEntityPhysical
 , public CPersistentOfPhysical
 {

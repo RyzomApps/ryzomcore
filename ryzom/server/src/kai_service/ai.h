@@ -47,7 +47,6 @@ extern	const	std::string	disengageString;
 extern	const	std::string	egsString;
 
 extern	NLMISC::CVariable<uint32>	TotalMaxPlayer;
-extern	NLMISC::CVariable<uint32>	TotalMaxPet;
 extern	NLMISC::CVariable<uint32>	TotalMaxFauna;
 extern	NLMISC::CVariable<uint32>	TotalMaxNpc;
 extern	NLMISC::CVariable<uint32>	TotalMaxFx;
@@ -63,7 +62,6 @@ class CAIEntityMatrixIteratorTblLinear;
 //class CManager;
 class CAIEntityPhysical;
 class CAIEntity;
-class CMgrPet;
 class CManagerPlayer;
 class CGroupNpc;
 class CPersistentOfPhysical;
@@ -114,11 +112,6 @@ public:
 	 *	Return std::numeric_limits<uint32>::max() if the instance number is already in use.
 	 */
 	uint32	createAIInstance(const std::string &continentName, uint32 instanceNumber);
-	/** destroy an AI Instance (useful for ring creation / destruction of session)
-	@param instanceNumber is the AiInstance Id
-	@param displayWarningIfInstanceNotExist If false nothing happends when the specified instance do not exist
-	*/
-	void	destroyAIInstance(uint32 instanceNumber, bool displayWarningIfInstanceNotExist);
 
 	// the update routine called once per tick
 	// this is the routine that calls the managers' updates
@@ -265,7 +258,6 @@ public:
 		uint32	_Max;
 	};
 	
-	CCounter	_PetBotCounter;
 	CCounter	_NpcBotCounter;
 	CCounter	_FaunaBotCounter;
 

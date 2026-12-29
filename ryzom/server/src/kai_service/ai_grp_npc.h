@@ -237,7 +237,6 @@ public:
 	
 	void setColour(uint8 colour);
 	
-	bool isRingGrp() const { return _RingGrp;}
 	
 private:
 	/// group basics
@@ -296,7 +295,6 @@ private:
 	uint32				_DespawnTimeWhenNoMoreHandle;
 	bool				_AutoSpawnWhenNoMoreHandle;
 	NLMISC::CVirtualRefPtr<const CNpcZone> _SpawnZone;
-	bool				_RingGrp;//Ring rulez: like a override bandit profile
 
 };
 

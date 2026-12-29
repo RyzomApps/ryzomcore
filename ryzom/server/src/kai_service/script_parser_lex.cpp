@@ -4098,7 +4098,6 @@ using namespace AICOMP;
 using namespace AIVM;
 
 extern void aiClean ();
-extern bool aiTooManyErrors ();
 extern void aiUnknownCharacter (char c);
 
 // A character no rule begins with (the lexer would write it to the standard output)
@@ -4293,11 +4292,6 @@ YY_DECL
 	NL_REGISTER int yy_act;
 
 #line 90 "ai_service/script_parser.lex"
-
-	// The text of a scenario that has too many errors ends here
-	if (aiTooManyErrors ())
-		yyterminate ();
-
 
 #line 4269 "ai_service/script_parser_lex.cpp"
 

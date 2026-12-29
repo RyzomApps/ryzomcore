@@ -33,7 +33,6 @@
 #include "ais_user_models.h"
 #include "dyn_grp_inline.h"
 #include "kai_gaze.h"
-#include "ring_scenario_guard.h"
 
 using namespace MULTI_LINE_FORMATER;
 
@@ -544,7 +543,7 @@ void CBotNpc::calcSpawnPos(RYAI_MAP_CRUNCH::CWorldMap const& worldMap)
 	}
 
 	if (!wp.isValid() && !isStuck())
-		RYAI_GROUP_WARNING(getOwner(), NLMISC::toString("Cannot generate a valid position for Npc %s", getFullName().c_str()));
+		nlwarning("%s", (NLMISC::toString("Cannot generate a valid position for Npc %s", getFullName().c_str())).c_str());
 }
 
 CGroupNpc& CBotNpc::grp() const
@@ -694,7 +693,7 @@ bool CBotNpc::spawn()
 {
 	if (!isSheetValid())
 	{
-		RYAI_GROUP_WARNING(getOwner(), NLMISC::toString("spawn() Aborted for bot '%s' due to bad sheet", getFullName().c_str()));
+		nlwarning("%s", (NLMISC::toString("spawn() Aborted for bot '%s' due to bad sheet", getFullName().c_str())).c_str());
 		return false;
 	}
 	

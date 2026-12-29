@@ -26,14 +26,12 @@ namespace AISStat
 extern NLMISC::CVariable<uint32> StatMgrTotalUpdCtr;
 extern NLMISC::CVariable<uint32> StatMgrFaunaUpdCtr;
 extern NLMISC::CVariable<uint32> StatMgrNpcUpdCtr;
-extern NLMISC::CVariable<uint32> StatMgrPetUpdCtr;
 extern NLMISC::CVariable<uint32> StatMgrPlayerUpdCtr;
 
 // Groups
 extern NLMISC::CVariable<uint32> StatGrpTotalUpdCtr;
 extern NLMISC::CVariable<uint32> StatGrpFaunaUpdCtr;
 extern NLMISC::CVariable<uint32> StatGrpNpcUpdCtr;
-extern NLMISC::CVariable<uint32> StatGrpPetUpdCtr;
 
 // Bots
 extern NLMISC::CVariable<uint32> StatBotTotalUpdCtr;
@@ -61,13 +59,11 @@ extern NLMISC::CVariable<uint32> StatVision255Ctr;
 extern uint32 MgrTotalUpdCtr;
 extern uint32 MgrFaunaUpdCtr;
 extern uint32 MgrNpcUpdCtr;
-extern uint32 MgrPetUpdCtr;
 extern uint32 MgrPlayerUpdCtr;
 // Groups
 extern uint32 GrpTotalUpdCtr;
 extern uint32 GrpFaunaUpdCtr;
 extern uint32 GrpNpcUpdCtr;
-extern uint32 GrpPetUpdCtr;
 // Bots
 extern uint32 BotTotalUpdCtr;
 extern uint32 BotFaunaUpdCtr;
@@ -91,13 +87,11 @@ void countersBegin()
 	MgrTotalUpdCtr  = 0;
 	MgrFaunaUpdCtr  = 0;
 	MgrNpcUpdCtr    = 0;
-	MgrPetUpdCtr    = 0;
 	MgrPlayerUpdCtr = 0;
 	// Groups
 	GrpTotalUpdCtr  = 0;
 	GrpFaunaUpdCtr  = 0;
 	GrpNpcUpdCtr    = 0;
-	GrpPetUpdCtr    = 0;
 	// Bots
 	BotTotalUpdCtr  = 0;
 	BotFaunaUpdCtr  = 0;
@@ -123,13 +117,11 @@ void countersEnd()
 	StatMgrTotalUpdCtr  = MgrTotalUpdCtr;
 	StatMgrFaunaUpdCtr  = MgrFaunaUpdCtr;
 	StatMgrNpcUpdCtr    = MgrNpcUpdCtr;
-	StatMgrPetUpdCtr    = MgrPetUpdCtr;
 	StatMgrPlayerUpdCtr = MgrPlayerUpdCtr;
 	// Groups
 	StatGrpTotalUpdCtr  = GrpTotalUpdCtr;
 	StatGrpFaunaUpdCtr  = GrpFaunaUpdCtr;
 	StatGrpNpcUpdCtr    = GrpNpcUpdCtr;
-	StatGrpPetUpdCtr    = GrpPetUpdCtr;
 	// Bots
 	StatBotTotalUpdCtr  = BotTotalUpdCtr;
 	StatBotFaunaUpdCtr  = BotFaunaUpdCtr;

@@ -346,7 +346,7 @@ A list literal is a compile-time constant, not a runtime value:
 
 A call `name(args)` is either a call of a `fn` of the file or a native call.
 A name that is both is a load error at the `fn` declaration. Native names and
-signatures are the existing table (`CCompiler::getNativeFunc`,
+signatures are the existing table (`CCompiler::getNativeFuncForCall`,
 `script_compiler.cpp:1374`; section 6.5). In source the name is written
 without the signature suffix (`emote("smile")` for `emote_s_`,
 `dataSetVar("k", 1)` for `dataSetVar_sf_`).
@@ -529,7 +529,7 @@ In v1 `emot` is written `emote`, and every verb lowers to the native call of
 the table in section 5.11.
 
 The other 21 action-table names are not v1 statements; their work has a v1
-form (section 5.11) or is state-machine/Ring machinery not exposed
+form (section 5.11) or is state-machine machinery not exposed
 to v1 scripts:
 
 ```
@@ -577,7 +577,7 @@ value (`f` = num/float, `s` = str, `c` = ctx); either part may be empty.
 `getAggroListSize_f_f` is `getAggroListSize` with one `f` in and one `f`
 out, `dataSave__` has no argument and no result, `newNpcChildGroup_sssf_c`
 takes `str, str, str, num` and returns a context. The table is consulted by
-`CCompiler::getNativeFunc` / `findNativeFunc` (`script_compiler.cpp:1374-1425`).
+`CCompiler::getNativeFuncForCall` / `findNativeFunc` (`script_compiler.cpp`).
 34 names have more than one signature (e.g. `emote` with `s`, `ss`, `css`;
 `facing` with `f`, `cscs`; `dataGetVar` with `s->s`, `s->f`;
 `getEventParam` with `f->f`, `f->s`); section 5.9 resolves the overload.

@@ -42,7 +42,6 @@
 
 #include "script_vm.h"
 #include "script_compiler.h"
-#include "ring_scenario_guard.h"
 
 extern bool simulateBug(int bugId);
 
@@ -200,7 +199,7 @@ public:
 
 		if (_states.empty())
 		{
-			RYAI_SCRIPT_WARNING(entity, "begin_state failed because state list is empty");
+			nlwarning("begin_state failed because state list is empty");
 			return false;
 		}
 		uint i=CAIS::rand16((uint32)_states.size());
@@ -270,7 +269,7 @@ public:
 				}
 				if (grps.empty())
 				{
-					RYAI_SCRIPT_WARNING(entity, "Can't find group(s) for the name '" + _groupsName[i] + "'");
+					nlwarning("%s", ("Can't find group(s) for the name '" + _groupsName[i] + "'").c_str());
 					continue;
 				}
 				
@@ -282,7 +281,7 @@ public:
 
 		if (_groups.empty())
 		{
-			RYAI_SCRIPT_WARNING(entity, "user_event failed because group list is empty");
+			nlwarning("user_event failed because group list is empty");
 			return false;
 		}
 
@@ -473,7 +472,7 @@ public:
 	{
 		if (_subActions.empty())
 		{
-			RYAI_SCRIPT_WARNING(entity, "multi_action failed because sub-action list is empty");
+			nlwarning("multi_action failed because sub-action list is empty");
 			return false;
 		}
 
@@ -484,7 +483,7 @@ public:
 		{
 			if(_subActions[i]==NULL)
 			{
-				RYAI_SCRIPT_WARNING(entity, NLMISC::toString("multi actions : _subActions[%d] NULL ! ", i));
+				nlwarning("%s", (NLMISC::toString("multi actions : _subActions[%d] NULL ! ", i)).c_str());
 				continue;
 			}
 			if (!_subActions[i]->executeAction(entity,event))
@@ -532,7 +531,7 @@ public:
 	{
 		if (_states.empty())
 		{
-			RYAI_SCRIPT_WARNING(entity, "begin_punctual_state failed because state list is empty");
+			nlwarning("begin_punctual_state failed because state list is empty");
 			return false;
 		}
 		entity->setNextPunctualState(_states[CAIS::rand16((uint32)_states.size())]); 
@@ -612,7 +611,7 @@ public:
 	{
 		if (_subActions.empty())
 		{
-			RYAI_SCRIPT_WARNING(entity, "random_select failed because sub-action list is empty");
+			nlwarning("random_select failed because sub-action list is empty");
 			return false;
 		}
 		IAILogicAction *const action = _subActions[CAIS::rand16((uint32)_subActions.size())];
@@ -1359,7 +1358,7 @@ public:
 		case constant:
 			return var.Value;
 		default:
-			RYAI_SCRIPT_WARNING(stateInstance, "retreiveValue from invalid var type ! returning 0");
+			nlwarning("retreiveValue from invalid var type ! returning 0");
 			return 0;
 		}
 
@@ -1383,7 +1382,7 @@ public:
 		case not_equal:
 			return retreiveValue(stateInstance, var1) != retreiveValue(stateInstance, var2);
 		}
-		RYAI_SCRIPT_WARNING(stateInstance, NLMISC::toString("evalCondition invalid operator %u", (uint)op));
+		nlwarning("%s", (NLMISC::toString("evalCondition invalid operator %u", (uint)op)).c_str());
 		return false;
 	}
 
@@ -1995,7 +1994,7 @@ public:
 		else
 		{
 			if(group)
-				RYAI_SCRIPT_WARNING(entity, NLMISC::toString("action emote for GroupAlias %s Group name %s : no bots can play the emot ! ", group->getAliasString().c_str(), group->getFullName().c_str()));
+				nlwarning("%s", (NLMISC::toString("action emote for GroupAlias %s Group name %s : no bots can play the emot ! ", group->getAliasString().c_str(), group->getFullName().c_str())).c_str());
 			else
 				nlwarning("action emote: no bots can play the emot !");
 		}
@@ -2830,7 +2829,7 @@ public:
 	{
 		if(_Sentence == "")
 		{
-			RYAI_SCRIPT_WARNING(entity, "npc has nothing to say!");
+			nlwarning("npc has nothing to say!");
 			return false;
 		}
 
@@ -2839,7 +2838,7 @@ public:
 		if ((aliasDesc && aliasDesc->getType() != AITypeGrp)
 		    || !entity->getGroup())
 		{
-			RYAI_SCRIPT_WARNING(entity, "group can't have 'npc_say' action !");
+			nlwarning("group can't have 'npc_say' action !");
 			return	true;
 		}
 
@@ -2854,7 +2853,7 @@ public:
 			CAliasCont<CBot> const& bots = grp->bots();
 			if(bots.size()==0)
 			{
-				RYAI_SCRIPT_WARNING(entity, "group empty! say nothing! ");
+				nlwarning("group empty! say nothing! ");
 				return true;
 			}
 
@@ -2862,7 +2861,7 @@ public:
 			if(!chld)
 			{
 				std::string tmp= "no npc named "+_Npc+"! say nothing!";
-				RYAI_SCRIPT_WARNING(entity, tmp);
+				nlwarning("%s", (tmp).c_str());
 				return true;
 			}
 			bot= chld->getSpawnObj();
@@ -2893,9 +2892,7 @@ public:
 		{
 			if(!_Arg)
 			{
-				// for the group of a Ring session the line of each sentence is a line of that session
-				if (!CRingScenarioGuard::forwardToDss(entity->getGroup(), bot->dataSetRow(), CChatGroup::say, _Sentence, _ScenarioId))
-					forwardToDss(bot->dataSetRow(),CChatGroup::say,_Sentence,_ScenarioId);
+				forwardToDss(bot->dataSetRow(),CChatGroup::say,_Sentence,_ScenarioId);
 			}
 			else
 			{
@@ -2932,16 +2929,6 @@ class CAILogicActionNull : public IAILogicAction
 	{return true;}
 	
 };
-//----------------------------------------------------------------------
-
-void CAILogicActionDssStartActHelper::dssStartAct(TSessionId sessionId, uint32 actId)
-{
-	NLNET::CMessage	msgout("DSS_START_ACT");		
-	msgout.serial(sessionId);
-	msgout.serial(actId);
-	NLNET::CUnifiedNetwork::getInstance()->send("DSS",msgout);
-}
-
 //----------------------------------------------------------------------
 
 
@@ -3002,7 +2989,7 @@ public:
 
 		if (_FacerNames.size()  !=2 ) 
 		{
-			RYAI_SCRIPT_WARNING(entity, "Warning CAILogicActionFacing: need two Npc name !");
+			nlwarning("Warning CAILogicActionFacing: need two Npc name !");
 			return false;
 		}
 
@@ -3015,7 +3002,7 @@ public:
 			CAliasCont<CBot> const& bots = grp->bots();
 			if(bots.size()==0)
 			{
-				RYAI_SCRIPT_WARNING(entity, "Warning CAILogicActionFacing: group empty! unable to face !");
+				nlwarning("Warning CAILogicActionFacing: group empty! unable to face !");
 				return false;
 			}
 
@@ -3025,7 +3012,7 @@ public:
 			chld=bots.getChildByName(_FacerNames[0]);
 			if(!chld)
 			{
-				RYAI_SCRIPT_WARNING(entity, NLMISC::toString("Warning CAILogicActionFacing: no npc named %s ! unable to face !", _FacerNames[0].c_str()));
+				nlwarning("%s", (NLMISC::toString("Warning CAILogicActionFacing: no npc named %s ! unable to face !", _FacerNames[0].c_str())).c_str());
 				return false;
 			}
 			botFaced= chld->getSpawnObj();
@@ -3043,7 +3030,7 @@ public:
 			CAliasCont<CBot> const& bots = grp->bots();
 			if(bots.size()==0)
 			{
-				RYAI_SCRIPT_WARNING(entity, "Warning CAILogicActionFacing: group empty! unable to face !");
+				nlwarning("Warning CAILogicActionFacing: group empty! unable to face !");
 				return false;
 			}
 
@@ -3053,7 +3040,7 @@ public:
 			chld=bots.getChildByName(_FacerNames[1]);
 			if(!chld)
 			{
-				RYAI_SCRIPT_WARNING(entity, NLMISC::toString("Warning CAILogicActionFacing: no npc named %s ! unable to face !", _FacerNames[1].c_str()));
+				nlwarning("%s", (NLMISC::toString("Warning CAILogicActionFacing: no npc named %s ! unable to face !", _FacerNames[1].c_str())).c_str());
 				return false;
 			}
 			botFacer= chld->getSpawnObj();

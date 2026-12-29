@@ -31,7 +31,6 @@
 #include "continent.h"
 #include "ai_grp.h"
 #include "service_dependencies.h"
-#include "ring_scenario_guard.h"
 
 #include "sheets.h"
 #include "kai_schedule.h"
@@ -51,7 +50,6 @@ class CAIEntityMatrixIteratorTblLinear;
 
 class CAIEntityPhysical;
 class CAIEntity;
-class CMgrPet;
 class CManagerPlayer;
 class CGroupNpc;
 class CPersistentOfPhysical;
@@ -60,7 +58,6 @@ class CAIS;
 class CContinent;
 class CCell;
 class CBotPlayer;
-class CBotEasterEgg;
 
 class CAIInstance
 : public NLMISC::CDbgRefCount<CAIInstance>
@@ -124,7 +121,6 @@ public:
 	//-------------------------------------------------------------------
 	//	the previous interfaces for searching the data structures for named objects are transfered in CAIEntityId 
 	//	as its one of their object behavior. a solution to build id directly was added.
-	CMgrPet* getPetMgr() { return _PetManager; }
 	CManagerPlayer* getPlayerMgr() { return _PlayerManager; }
 	
 	//-------------------------------------------------------------------
@@ -191,14 +187,6 @@ public:
 	
 	void initInstance(std::string const& continentName, uint32 instanceNumber);
 	
-	/// The Ring session whose scenario is loaded in this instance, 0 for none. It is set when
-	/// the scenario service sends the scenario, and is what CRingScenarioGuard tests.
-	TSessionId getRingSession() const { return _RingSession; }
-	void setRingSession(TSessionId sessionId);
-	/// The operations of the script machine the scenario of the Ring session ran since the update
-	/// of this instance began (CScenarioWorkScope counts them, update() begins the count again)
-	CRingUpdateBudget &ringUpdateBudget() { return _RingUpdateBudget; }
-
 	/// Per-instance KAI routine schedule runner (NPC-41): a heap of next slot
 	/// boundaries. Empty until KAI-owned NPCs are registered with a schedule.
 	KAI_SCHEDULE::CKaiScheduleRunner &kaiScheduleRunner() { return _KaiScheduleRunner; }
@@ -216,13 +204,6 @@ public:
 	/// heightKnown: height is the height in millimetres of the ground at pos (the player it spawns at, or a z given with
 	/// the command), and the bots stand on the layer nearest to it rather than on the upper one
 	CGroupNpc *eventCreateNpcGroup(uint nbBots, NLMISC::CSheetId const &sheetId, CAIVector const &pos, double dispersionRadius, bool spawnBots, double orientation, const std::string &botsName, const std::string &look, bool heightKnown = false, sint32 height = 0);
-
-	/// create a new easter egg
-	CBotEasterEgg* createEasterEgg(uint32 easterEggId, NLMISC::CSheetId const& sheetId, std::string const& botName, double x, double y, double z, double heading, const std::string& look);
-	/// destroy an easter egg
-	void destroyEasterEgg(uint32 easterEggId);
-	/// get an easter egg by ID
-	CBotEasterEgg* getEasterEgg(uint32 easterEggId);
 
 private:
 	void sendInstanceInfoToEGS();
@@ -246,10 +227,6 @@ private:
 	std::string _ContinentName;
 	/// The ai instance number (multi ai system)
 	uint32 _InstanceNumber;
-	/// The Ring session whose scenario is loaded in this instance, 0 for none
-	TSessionId _RingSession;
-	/// What the scripts of that scenario ran since the update of this instance began
-	CRingUpdateBudget _RingUpdateBudget;
 	/// Next KAI routine slot boundary per registered NPC of this instance
 	KAI_SCHEDULE::CKaiScheduleRunner _KaiScheduleRunner;
 
@@ -263,19 +240,10 @@ private:
 	
 	CAIEntity* tryToGetEntity(char const* str);
 	
-	//	we must share pets and players .. later :)
-	///	pet manager
-	CMgrPet* _PetManager;
 	///	player Manager.
 	CManagerPlayer* _PlayerManager;
 	///	event npc Manager.
 	CMgrNpc* _EventNpcManager;
-	///	easter egg manager
-	NLMISC::CRefPtr<CMgrNpc> _EasterEggManager;
-
-	/// easter egg group
-	NLMISC::CRefPtr<CGroupNpc> _EasterEggGroup;
-
 	/// map of kami groups by alias (for kami groups associated with deposits)
 	std::map<uint, CGroupNpc*> _KamiDeposits;
 	

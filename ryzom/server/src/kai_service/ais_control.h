@@ -27,10 +27,6 @@ class IAisControl
 {
 public:
 
-	virtual void activateEasterEgg(uint32 easterEggId, TSessionId scenarioId, uint32 actId, const std::string &items, float x, float y, float z, float heading, const std::string &grpCtrl, const std::string& name="", const std::string& look="") =0;
-	
-	virtual void deactivateEasterEgg(uint32 easterEggId, TSessionId scenarioId, uint32 actId) =0;
-	
 	virtual void dssMessage(TSessionId sessionId, const std::string& mode, const std::string& who, const std::string &msg) =0;
 
 	virtual void giveRewardMessage(TDataSetRow characterRowId, TDataSetRow creatureRowId,

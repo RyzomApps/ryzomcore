@@ -149,12 +149,6 @@ void CCreatureDespawnImp::callback (const std::string &name, NLNET::TServiceId i
 				}
 			}
 			break;
-		case RYZOMID::pack_animal:	//	Pet.
-			{
-				CSpawnBotPet	*spawnBotPet = static_cast<CSpawnBotPet*>(ep);
-				spawnBotPet->getPersistent().despawnBot(); // direct despawn.
-			}
-			break;
 			
 		default:
 			nlwarning("CCreatureDespawnImp Entity %d is not processed", Entities[i].getIndex());

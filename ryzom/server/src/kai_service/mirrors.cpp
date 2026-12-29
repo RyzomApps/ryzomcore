@@ -28,8 +28,6 @@
 #include "game_share/fame.h"
 #include "ai_bot_npc.h"
 #include "ai_grp_npc.h"
-#include "server_share/r2_variables.h"
-#include "server_share/r2_vision.h"
 
 
 #include "ai.h"
@@ -60,7 +58,6 @@ uint32				*IsolatedMaxHitPoints = NULL;
 uint32				*IsolatedBestRoleLevel = NULL;
 uint8				*IsolatedCombatState = NULL;
 
-extern CVariable<double>	RingMaxSelectDist; 
 
 /*
  * Initialisation 2
@@ -110,7 +107,7 @@ void CMirrors::initMirror()
 	//Mirror.declareEntityTypeUser( RYZOMID::player );
 	
 	Mirror.declareEntityTypeOwner( RYZOMID::npc,		TotalMaxNpc.get()	);
-	Mirror.declareEntityTypeOwner( RYZOMID::creature,	TotalMaxFauna.get()+TotalMaxPet.get() );
+	Mirror.declareEntityTypeOwner( RYZOMID::creature,	TotalMaxFauna.get() );
 	Mirror.declareEntityTypeOwner( RYZOMID::fx_entity, TotalMaxFx );
 	
 	DataSet = &(Mirror.getDataSet("fe_temp"));
@@ -349,30 +346,8 @@ void	CMirrors::processMirrorUpdates()
 						
 					
 
-						if (IsRingShard)
-						{
-							CAIPos playerPos(player->pos());
-							CAIPos npcPos(bnpc->pos());
-							double dist = npcPos.quickDistTo(playerPos);
-							bool dm = false;
-
-							uint64 whoSeesMe = CMirrors::whoSeesMe(player->dataSetRow());
-							if (!R2_VISION::isEntityVisibleToPlayers(whoSeesMe))
-							{
-								// The player is invisible, its a Dm / Gm: no zone event must be triggered
-								dm = true;
-							}
-							
-							if (!dm && dist <= RingMaxSelectDist)
-							{
-								grpNpc.processStateEvent(grpNpc.getEventContainer().EventPlayerTargetNpc);
-							}
-						}
-						else
-						{
-							// generate en event on this bot group
-							grpNpc.processStateEvent(grpNpc.getEventContainer().EventPlayerTargetNpc);
-						}
+						// generate en event on this bot group
+						grpNpc.processStateEvent(grpNpc.getEventContainer().EventPlayerTargetNpc);
 							
 					
 							

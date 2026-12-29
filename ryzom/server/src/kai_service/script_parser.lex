@@ -20,7 +20,6 @@ using namespace AICOMP;
 using namespace AIVM;
 
 extern void aiClean ();
-extern bool aiTooManyErrors ();
 extern void aiUnknownCharacter (char c);
 
 // A character no rule begins with (the lexer would write it to the standard output)
@@ -93,12 +92,6 @@ comment2	\/\/[^\n]*\n
 string		\"([^\n"]|(\\\"))*\"
 	
 %%
-
-%{
-	// The text of a scenario that has too many errors ends here
-	if (aiTooManyErrors ())
-		yyterminate ();
-%}
 
 (\ |\t)		{ }
 

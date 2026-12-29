@@ -19,7 +19,6 @@
 
 #include "game_share/msg_ais_egs_gen.h"
 #include "ai_bot.h"
-#include "owners.h"
 #include "npc_description_msg.h"
 #include "states.h"
 #include "ai_player.h"
@@ -37,7 +36,6 @@ class CPlayerControlNpc;
 class CSpawnBotNpc
 : public NLMISC::CDbgRefCount<CSpawnBotNpc>
 , public CSpawnBot
-, public CPetOwner
 {
 public:
 	CSpawnBotNpc(TDataSetRow const& row, CBot& owner, NLMISC::CEntityId const& id, float radius, uint32 level, RYAI_MAP_CRUNCH::TAStarFlag denyFlags);

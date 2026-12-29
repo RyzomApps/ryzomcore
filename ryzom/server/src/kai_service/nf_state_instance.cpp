@@ -28,7 +28,7 @@
 
 #include "ai_script_data_manager.h"
 #include "ai_logic_action.h"
-#include "ring_scenario_guard.h"
+#include "game_share/r2_basic_types.h"
 using std::string;
 using std::vector;
 using namespace NLMISC;
@@ -64,11 +64,11 @@ void setEvent_f_(CStateInstance* entity, CScriptStack& stack)
 		return;
 	}
 	
-	// The number comes from a script, which can be the script of a scenario a client uploaded: a
-	// number that is not one of the user events is refused, and does not stop the service
+	// The number comes from a script: a number that is not one of the user events is refused,
+	// and does not stop the service
 	if (!(eventArg >= 0.f && eventArg < 10.f))
 	{
-		RYAI_SCRIPT_WARNING(entity, toString("setEvent: %g is not a user event (0 to 9), nothing is triggered", (double)eventArg));
+		nlwarning("%s", (toString("setEvent: %g is not a user event (0 to 9), nothing is triggered", (double)eventArg)).c_str());
 		return;
 	}
 	size_t const eventIndex = (size_t)eventArg;
@@ -120,11 +120,10 @@ void setTimer_ff_(CStateInstance* si, CScriptStack& stack)
 	
 	if (timerId<0 || timerId>3)
 	{
-		// the script can be the script of a scenario a client uploaded: the timer is not set, and
-		// the service goes on, as the other timer functions do
+		// the timer is not set and the service goes on, as the other timer functions do
 		string errStr("critical, native function setTimer used with out of bound parameter (0-3) equals to ");
 		errStr += toString(timerId);
-		RYAI_SCRIPT_WARNING(si, errStr);
+		nlwarning("%s", (errStr).c_str());
 		return;
 	}
 	
@@ -189,7 +188,7 @@ void timerSetRyzomDaytime_fff_(CStateInstance* si, CScriptStack& stack)
 	{
 		string errStr("critical, native function timerSetRyzomDaytime used with out of bound parameter (0-3) equals to ");
 		errStr += toString(timerId);
-		RYAI_SCRIPT_WARNING(si, errStr);
+		nlwarning("%s", (errStr).c_str());
 		return;
 	}
 	
@@ -230,7 +229,7 @@ void timerIsEnabled_f_f(CStateInstance* si, CScriptStack& stack)
 	{
 		string errStr("critical, native function timerIsEnabled used with out of bound parameter (0-3) equals to ");
 		errStr += toString(timerId);
-		RYAI_SCRIPT_WARNING(si, errStr);
+		nlwarning("%s", (errStr).c_str());
 		stack.push(0.f);
 		return;
 	}
@@ -273,7 +272,7 @@ void timerIsSuspended_f_f(CStateInstance* si, CScriptStack& stack)
 	{
 		string errStr("critical, native function timerIsSuspended used with out of bound parameter (0-3) equals to ");
 		errStr += toString(timerId);
-		RYAI_SCRIPT_WARNING(si, errStr);
+		nlwarning("%s", (errStr).c_str());
 		stack.push(0.f);
 		return;
 	}
@@ -313,7 +312,7 @@ void timerSuspend_f_(CStateInstance* si, CScriptStack& stack)
 	{
 		string errStr("critical, native function timerSuspend used with out of bound parameter (0-3) equals to ");
 		errStr += toString(timerId);
-		RYAI_SCRIPT_WARNING(si, errStr);
+		nlwarning("%s", (errStr).c_str());
 		return;
 	}
 	
@@ -351,7 +350,7 @@ void timerDisable_f_(CStateInstance* si, CScriptStack& stack)
 	{
 		string errStr("critical, native function timerDisable used with out of bound parameter (0-3) equals to ");
 		errStr += toString(timerId);
-		RYAI_SCRIPT_WARNING(si, errStr);
+		nlwarning("%s", (errStr).c_str());
 		return;
 	}
 	
@@ -389,7 +388,7 @@ void timerResume_f_(CStateInstance* si, CScriptStack& stack)
 	{
 		string errStr("critical, native function timerResume used with out of bound parameter (0-3) equals to ");
 		errStr += toString(timerId);
-		RYAI_SCRIPT_WARNING(si, errStr);
+		nlwarning("%s", (errStr).c_str());
 		return;
 	}
 	
@@ -432,7 +431,7 @@ void timerAdd_ff_(CStateInstance* si, CScriptStack& stack)
 	{
 		string errStr("critical, native function timerAdd used with out of bound parameter (0-3) equals to ");
 		errStr += toString(timerId);
-		RYAI_SCRIPT_WARNING(si, errStr);
+		nlwarning("%s", (errStr).c_str());
 		return;
 	}
 	
@@ -476,16 +475,17 @@ void dssStartAct_ff_(CStateInstance* si, CScriptStack& stack)
 	stack.pop();
 
 	
-	// the act is one of the scenario of the caller, and an index the scenario service can test
-	if (!(0 <= actId && actId < 65536.f))
+	if (!(0 <= actId && 0 <= sessionId))
 	{
 		return;
 	}
 
-	TSessionId session;
-	if (!CRingScenarioGuard::checkScriptSession(si, sessionId, "dssStartAct", session)) { return; }
-
-	CAILogicActionDssStartActHelper::dssStartAct(session, static_cast<uint32>(actId));
+	TSessionId session(static_cast<uint32>(sessionId));
+	uint32 act = static_cast<uint32>(actId);
+	NLNET::CMessage msgout("DSS_START_ACT");
+	msgout.serial(session);
+	msgout.serial(act);
+	NLNET::CUnifiedNetwork::getInstance()->send("DSS", msgout);
 }
 
 //----------------------------------------------------------------------------
@@ -521,7 +521,7 @@ void postNextState_s_(CStateInstance* si, CScriptStack& stack)
 			errStr="state "+NextStateName+" not found for "+si->getGroup()->getName();
 		else
 			errStr="state "+NextStateName+" not found for unnamed group";
-		RYAI_SCRIPT_WARNING(si, errStr);
+		nlwarning("%s", (errStr).c_str());
 		return;
 	}
 

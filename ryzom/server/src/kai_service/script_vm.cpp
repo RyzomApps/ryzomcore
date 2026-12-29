@@ -116,26 +116,10 @@ void CScriptVM::destroyInstance()
 	}
 }
 
-bool CScriptVM::_OpcodeBudgetSet = false;
-uint32 CScriptVM::_OpcodesLeft = 0;
-
 void scriptStop(const char *reason)
 {
 	throw EScriptStop(std::string(reason));
 }
-
-/// A line of the log a script causes while it runs. The context of the script takes the line when
-/// its lines are limited in number (IScriptContext::logScriptLine); if not, it is written here as
-/// it was, with logger (nlinfo, nlwarning). text is a string.
-#define SCRIPT_LOG_LINE(logger, context, text) \
-	do \
-	{ \
-		const std::string &scriptLogLine_ = (text); \
-		if (!(context) || !(context)->logScriptLine(scriptLogLine_)) \
-		{ \
-			logger("%s", scriptLogLine_.c_str()); \
-		} \
-	} while (false)
 
 /// Joins a part to the text a print or a log of a script writes: the text stays of a size
 static void appendPrintText(std::string &text, const std::string &part)
@@ -170,20 +154,11 @@ void CScriptVM::interpretCode(
 		EOpcode	op = (EOpcode)opcodes[index];
 	#endif
 		
-		// The scripts of a scenario of a Ring session have a number of operations for the work one
-		// event starts: when it is used up, every script of that work ends here
-		if (_OpcodeBudgetSet)
-		{
-			if (_OpcodesLeft == 0)
-				return;
-			--_OpcodesLeft;
-		}
-
 		switch (opcodes[index])
 		{
 		default:
 		case	INVALID_OPCODE:
-			SCRIPT_LOG_LINE(nlwarning, thisContext, toString("Invalid Opcode for Group '%s' with code in '%s'", thisContext ? thisContext->getContextName().c_str() : "", byteCode->_sourceName.c_str()));
+			nlwarning("%s", toString("Invalid Opcode for Group '%s' with code in '%s'", thisContext ? thisContext->getContextName().c_str() : "", byteCode->_sourceName.c_str()).c_str());
 			scriptStop("the code of the script has an operation the service does not know");
 			break;
 		case	EOP:
@@ -364,7 +339,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value!");
+					nlwarning("Stack top type invalid, poping top value!");
 				}
 				stack.pop();
 				thisContext->setLogicVar(*((TStringId*)&opcodes[index+1]), f);
@@ -387,7 +362,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value!");
+					nlwarning("Stack top type invalid, poping top value!");
 					thisContext->setStrLogicVar(*((TStringId*)&opcodes[index+1]),std::string());
 				}
 				stack.pop();
@@ -404,7 +379,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value!");
+					nlwarning("Stack top type invalid, poping top value!");
 					thisContext->setCtxLogicVar(*((TStringId*)&opcodes[index+1]), (IScriptContext*)0);
 				}
 				stack.pop();
@@ -642,7 +617,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value!");
+					nlwarning("Stack top type invalid, poping top value!");
 				}
 				stack.pop();
 				
@@ -661,7 +636,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value!");
+					nlwarning("Stack top type invalid, poping top value!");
 				}
 				if (otherContext)
 					otherContext->setLogicVar(*((TStringId*)&opcodes[index+1]), f);
@@ -680,7 +655,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value!");
+					nlwarning("Stack top type invalid, poping top value!");
 				}
 				stack.pop();
 				
@@ -699,7 +674,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value!");
+					nlwarning("Stack top type invalid, poping top value!");
 				}
 				if (otherContext)
 					otherContext->setStrLogicVar(*((TStringId*)&opcodes[index+1]), str);
@@ -718,7 +693,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value!");
+					nlwarning("Stack top type invalid, poping top value!");
 				}
 				stack.pop();
 				
@@ -731,7 +706,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value!");
+					nlwarning("Stack top type invalid, poping top value!");
 				}
 				if (otherContext)
 					otherContext->setCtxLogicVar(*((TStringId*)&opcodes[index+1]), ctx);
@@ -750,7 +725,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value!");
+					nlwarning("Stack top type invalid, poping top value!");
 				}
 				stack.pop();
 				
@@ -775,7 +750,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value!");
+					nlwarning("Stack top type invalid, poping top value!");
 				}
 				stack.pop();
 				
@@ -798,7 +773,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value!");
+					nlwarning("Stack top type invalid, poping top value!");
 				}
 				stack.pop();
 				
@@ -857,7 +832,7 @@ void CScriptVM::interpretCode(
 			{
 				if (AIScriptDisplayPrint)
 				{
-					SCRIPT_LOG_LINE(nlinfo, thisContext, currentString);
+					nlinfo("%s", currentString.c_str());
 				}
 				currentString.resize(0);
 				++index;
@@ -867,7 +842,7 @@ void CScriptVM::interpretCode(
 			{
 				if (AIScriptDisplayLog)
 				{
-					SCRIPT_LOG_LINE(nlinfo, thisContext, currentString);
+					nlinfo("%s", currentString.c_str());
 				}
 				currentString.resize(0);
 				++index;
@@ -923,7 +898,7 @@ void CScriptVM::interpretCode(
 					otherContext = thisContext->findContext(strId);
 				}
 				if (!otherContext)
-					SCRIPT_LOG_LINE(nlinfo, thisContext, toString("Group %s unknown, pushing a NULL context on the stack, this may lead to bad behaviours", CStringMapper::unmap(strId).c_str()));
+					nlinfo("%s", toString("Group %s unknown, pushing a NULL context on the stack, this may lead to bad behaviours", CStringMapper::unmap(strId).c_str()).c_str());
 				
 				stack.push(otherContext);
 				index+=2;
@@ -974,7 +949,7 @@ void CScriptVM::interpretCode(
 				}
 				else
 				{
-					SCRIPT_LOG_LINE(nlwarning, thisContext, toString("Calling a native function (%s) on a NULL group/context, rebuilding stack (this situation previously led to unknown behaviour, most of the time crashes)", funcName.c_str()));
+					nlwarning("%s", toString("Calling a native function (%s) on a NULL group/context, rebuilding stack (this situation previously led to unknown behaviour, most of the time crashes)", funcName.c_str()).c_str());
 					// If we have parameters we got to rebuild the stack
 					if (!inParamsSig.empty())
 					{
@@ -1046,7 +1021,7 @@ void CScriptVM::interpretCode(
 					}
 					break;
 				default:
-					SCRIPT_LOG_LINE(nlwarning, thisContext, "Stack top type invalid, poping top value");
+					nlwarning("Stack top type invalid, poping top value");
 					stack.pop();
 				}
 				

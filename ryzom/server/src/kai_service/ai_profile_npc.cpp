@@ -30,7 +30,6 @@
 #include "ai_generic_fight.h"
 #include "ai_profile_npc.h"
 #include "group_profile.h"
-#include "ring_scenario_guard.h"
 
 extern bool simulateBug(int bugId);
 
@@ -677,36 +676,29 @@ void CGrpProfileBandit::beginProfile()
 
 	CGroupNpc	&persGrp=_Grp->getPersistent();
 	
-	if (persGrp.isRingGrp())
-	{
-		_AggroRange = persGrp.getAggroDist();
-	}
+	// look for aggro range parameter or set a default value
+	float aggroRangeFloat = 0.f;
+
+	if (!_Grp->getProfileParameter("aggro range", aggroRangeFloat))
+		_AggroRange =static_cast<uint32>( CGrpProfileBanditFactory::getDefaultBanditAggroRange() );
 	else
-	{
-		// look for aggro range parameter or set a default value
-		float aggroRangeFloat = 0.f;
+		_AggroRange = static_cast<uint32>(aggroRangeFloat);
 
-		if (!_Grp->getProfileParameter("aggro range", aggroRangeFloat))
-			_AggroRange =static_cast<uint32>( CGrpProfileBanditFactory::getDefaultBanditAggroRange() );
-		else
-			_AggroRange = static_cast<uint32>(aggroRangeFloat);
+	bool resendInfo = false;
 	
-		bool resendInfo = false;
-		
 
-		if (!persGrp.getPlayerAttackable	())
-		{
-			persGrp.setPlayerAttackable	(true);
-			resendInfo = true;
-		}
-		if (!persGrp.getBotAttackable	())
-		{
-			persGrp.setBotAttackable	(true);
-			resendInfo = true;
-		}
-		if (resendInfo)
-			_Grp->sendInfoToEGS		();
+	if (!persGrp.getPlayerAttackable	())
+	{
+		persGrp.setPlayerAttackable	(true);
+		resendInfo = true;
 	}
+	if (!persGrp.getBotAttackable	())
+	{
+		persGrp.setBotAttackable	(true);
+		resendInfo = true;
+	}
+	if (resendInfo)
+		_Grp->sendInfoToEGS		();
 	
 
 }
@@ -912,14 +904,7 @@ void CGrpProfileGuard::beginProfile()
 	CGrpProfileNormal::beginProfile();
 	CGroupNpc	&persGrp=_Grp->getPersistent();
 	
-	if (persGrp.isRingGrp())
-	{
-		_AggroRange = persGrp.getAggroDist();
-	}
-	else
-	{
-		_AggroRange = 25;
-	}
+	_AggroRange = 25;
 }
 
 void CGrpProfileGuard::endProfile()
@@ -1782,7 +1767,7 @@ void	CGrpProfileFollowRoute::assignGeometryFromState()
 			nlassertex(_Geometry, ("CGrpProfileFollowRoute : NULL geometry data for group '%s'", persGrp.getFullName().c_str()));
 			if (_Geometry->empty())
 			{
-				RYAI_GROUP_WARNING(&persGrp, NLMISC::toString("CGrpProfileFollowRoute : missing geometry data for group '%s'", persGrp.getFullName().c_str()));
+				nlwarning("%s", (NLMISC::toString("CGrpProfileFollowRoute : missing geometry data for group '%s'", persGrp.getFullName().c_str())).c_str());
 			}
 		}
 		else
@@ -1802,9 +1787,9 @@ void	CGrpProfileFollowRoute::assignGeometryFromState()
 	const	CAIStatePositional	*const	sp = static_cast<const	CAIStatePositional	*const>(state);
 	if	(!sp->shape().hasPoints() && (_GeometryComeFromState))
 	{
-		RYAI_GROUP_WARNING(&pgrp, NLMISC::toString("Error, no position in state '%s'%s",
+		nlwarning("%s", (NLMISC::toString("Error, no position in state '%s'%s",
 			sp->getAliasFullName().c_str(),
-			sp->getAliasString().c_str()));
+			sp->getAliasString().c_str())).c_str());
 	}
 	else
 	{
@@ -2156,9 +2141,9 @@ void CGrpProfileStandOnVertices::beginProfile()
 		||	!grpState->isPositional())
 	{
 		if (grpState)
-			RYAI_GROUP_WARNING(&NpcGrp->getPersistent(), NLMISC::toString("CGrpProfileStandOnVertices::beginProfile : grpState without valid points %s for group %s", grpState->getAliasFullName().c_str(), NpcGrp->getPersistent().getFullName().c_str()));
+			nlwarning("%s", (NLMISC::toString("CGrpProfileStandOnVertices::beginProfile : grpState without valid points %s for group %s", grpState->getAliasFullName().c_str(), NpcGrp->getPersistent().getFullName().c_str())).c_str());
 		else
-			RYAI_GROUP_WARNING(&NpcGrp->getPersistent(), NLMISC::toString("CGrpProfileStandOnVertices::beginProfile : invalid no grpState for group %s", NpcGrp->getPersistent().getFullName().c_str()));
+			nlwarning("%s", (NLMISC::toString("CGrpProfileStandOnVertices::beginProfile : invalid no grpState for group %s", NpcGrp->getPersistent().getFullName().c_str())).c_str());
 	}
 	setCurrentValidPos	(grpState);
 	_Finished=false;
@@ -2219,7 +2204,7 @@ void	CGrpProfileStandOnVertices::addBot	(CBot	*bot)
 	
 	if ( grpState->shape().numPoints() < 1 )
 	{
-		RYAI_GROUP_WARNING(&grp, NLMISC::toString("CGrpProfileStandOnVertices : group state '%s'%s: no vertice !", grpState->getAliasFullName().c_str(),  grpState->getAliasString().c_str()));
+		nlwarning("%s", (NLMISC::toString("CGrpProfileStandOnVertices : group state '%s'%s: no vertice !", grpState->getAliasFullName().c_str(),  grpState->getAliasString().c_str())).c_str());
 		return;
 	}
 	
@@ -2563,9 +2548,9 @@ void CGrpProfileWander::affectZoneFromStateMachine()
 	if	(!sp->shape().hasPoints())
 	{
 		if (sp->getAliasNode())
-			RYAI_GROUP_WARNING(&pgrp, NLMISC::toString("Error, no position in state %s", sp->getAliasNode()->fullName().c_str()));
+			nlwarning("%s", (NLMISC::toString("Error, no position in state %s", sp->getAliasNode()->fullName().c_str())).c_str());
 		else
-			RYAI_GROUP_WARNING(&pgrp, NLMISC::toString("Error, no position in state %s", sp->getName().c_str()));
+			nlwarning("%s", (NLMISC::toString("Error, no position in state %s", sp->getName().c_str())).c_str());
 	}
 	if (sp->shape().hasPatat())
 		_RandomPos=&(sp->shape());
@@ -2776,7 +2761,7 @@ void CGrpProfileWander::updateProfile(uint ticksSinceLastUpdate)
 			}
 			continue;
 		}
-		
+
 		// A seated NPC keeps its seat: do not start a wander step while sitting,
 		// resting or eating (the routine sit/eat/sleep slots use these modes).
 		if (sbot->getMode() == MBEHAV::SIT || sbot->getMode() == MBEHAV::REST || sbot->getMode() == MBEHAV::EAT)
@@ -2807,7 +2792,7 @@ void CGrpProfileWander::updateProfile(uint ticksSinceLastUpdate)
 				CAIState const* const state = pgrp.getActiveState();
 				if (state != NULL)
 					stateName = state->getAliasFullName();
-				RYAI_GROUP_WARNING(&pgrp, NLMISC::toString("No valid wander position for state '%s'", stateName.c_str()));
+				nlwarning("%s", (NLMISC::toString("No valid wander position for state '%s'", stateName.c_str())).c_str());
 				return;
 			}
 		}
@@ -3119,7 +3104,7 @@ void CGrpProfileWanderNoPrim::updateProfile(uint ticksSinceLastUpdate)
 			}
 			continue;
 		}
-		
+
 		// A seated NPC keeps its seat: do not start a wander step while sitting,
 		// resting or eating (the routine sit/eat/sleep slots use these modes).
 		if (sbot->getMode() == MBEHAV::SIT || sbot->getMode() == MBEHAV::REST || sbot->getMode() == MBEHAV::EAT)

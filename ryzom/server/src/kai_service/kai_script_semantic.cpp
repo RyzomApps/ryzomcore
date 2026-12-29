@@ -49,7 +49,6 @@ namespace
 	static const char *const KaiNativeSignatureNames[] = {
 		"abs_f_f",
 		"acos_f_f",
-		"activateEasterEgg_fffsffffsss_",
 		"addBotChat_s_",
 		"addHP_f_",
 		"addHpDownTrigger_ff_",
@@ -86,7 +85,6 @@ namespace
 		"dataSave__",
 		"dataSetVar_sf_",
 		"dataSetVar_ss_",
-		"deactivateEasterEgg_fff_",
 		"debug_f_",
 		"debug_s_",
 		"delHpDownTrigger_ff_",

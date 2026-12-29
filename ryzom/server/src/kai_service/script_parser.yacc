@@ -2,7 +2,6 @@
 
 #include "stdpch.h"
 #include "script_compiler.h"
-#include "ring_scenario_guard.h"
 #include <list>
 
 using namespace std;
@@ -31,33 +30,12 @@ extern int aidebug;			/*  nonzero means print parse trace	*/
 // fit the stack of the thread
 #define YYSTACK_USE_ALLOCA 0
 
-// True while the scripts of the scenario of a Ring session are compiled. Such a script is made by a
-// client: what its expressions are made of is tested here, where the scripts of the shard are trusted.
-static bool aiScenario ()
-{
-	return CRingScenarioGuard::isLoadingScenario ();
-}
 void aiOutputError (int line, const char *format, ...);
 
-// The errors of the script of a scenario that are kept. Past them the lexer ends the text
-// (aiTooManyErrors): a script is not read on for the errors it has left.
-static const int aiMaxScenarioErrors = 3;
-// The first error of the text that is compiled
-static std::string aiFirstError;
-
-bool aiTooManyErrors ()
-{
-	return aiScenario () && aiErrorCount >= aiMaxScenarioErrors;
-}
-
-// Called by the lexer for a character no token of the script language begins with. The scripts of
-// the shard keep what they had: the character is written out and the text is read on.
+// Called by the lexer for a character no token of the script language begins with
 void aiUnknownCharacter (char c)
 {
-	if (aiScenario ())
-		aiOutputError (aiLine, "the character 0x%02x is not of the script language", (uint)(uint8)c);
-	else
-		fwrite (&c, 1, 1, stdout);
+	fwrite (&c, 1, 1, stdout);
 }
 
 #define fprintf myfprintf
@@ -93,7 +71,6 @@ bool aiCompile (std::vector<size_t> &dest, const char *script, const char *scrip
 #endif // AI_COMP_DEBUG
 	aiLine = 1;
 	aiErrorCount = 0;
-	aiFirstError.clear ();
 	// A compilation reads its own text only: nothing the lexer read of an earlier text is left for
 	// this one
 	aiResetLexer ();
@@ -114,10 +91,7 @@ bool aiCompile (std::vector<size_t> &dest, const char *script, const char *scrip
 	bool error = err || aiErrorCount;
 	if (error)
 	{
-		if (aiScenario ())
-			CRingScenarioGuard::refuseScript (scriptName, "does not compile (" + (aiFirstError.empty () ? string ("syntax error") : aiFirstError) + ")");
-		else
-			nlwarning ("compilation failed for %s - %d error(s)", scriptName, aiErrorCount);
+		nlwarning ("compilation failed for %s - %d error(s)", scriptName, aiErrorCount);
 		aiErrorMessage += toString ("compilation failed for %s - %d error(s)\n", scriptName, aiErrorCount);
 	}
 	else
@@ -179,16 +153,6 @@ void aiOutputError(int line, const char *format, ...)
 	char buffer[1024];
 	vsnprintf (buffer, sizeof (buffer), format, args);
 	va_end (args);
-	if (aiScenario ())
-	{
-		// The errors of the script of a scenario make one line, when the compilation ends
-		// (aiCompile): the first error says what the script has
-		if (aiErrorCount == 1)
-			aiFirstError = toString ("line %d: %s", line, buffer);
-		if (aiErrorCount <= aiMaxScenarioErrors)
-			aiErrorMessage += toString ("%s(%d):%s\n", aiFile, line, buffer);
-		return;
-	}
 	nlwarning ("%s(%d):%s", aiFile, line, buffer);
 	aiErrorMessage += toString ("%s(%d):%s\n", aiFile, line, buffer);
 }
@@ -311,7 +275,7 @@ void nativeFunc (CByteCodeYacc &dest, size_t name, const char *in, const char *o
 	string outParamsSig = out;
 	
 	// Get the native function
-	CScriptNativeFuncParams *funcParam=CCompiler::getNativeFunc(funcName, inParamsSig, outParamsSig);
+	CScriptNativeFuncParams *funcParam=CCompiler::getNativeFuncForCall(funcName, inParamsSig, outParamsSig);
 	if (!funcParam)
 	{
 		string signature = funcName + "_" + inParamsSig + "_" + outParamsSig;
@@ -440,10 +404,7 @@ condition:		condition TOKEN_LOGIC condition { NODEA3 ($$, $1, $3, $2); TYPEL ($$
 
 expression:		expression TOKEN_ADD expression 
 				{
-					// The result is typed as a number whatever is added. In the script of a scenario numbers are added
-					// and nothing else, so that the type is the right one for what uses the result.
-					if (aiScenario () && !$1.isFloat ()) aiOutputError (aiLine, "the left '+' expression must be a float in the script of a scenario but it is a %s", $1.getType ());
-					if (aiScenario () && !$3.isFloat ()) aiOutputError (aiLine, "the right '+' expression must be a float in the script of a scenario but it is a %s", $3.getType ());
+					// The result is typed as a number whatever is added
 					NODEA3 ($$, $1, $3, $2); TYPEF ($$); 
 				}
 				| expression TOKEN_SUB expression 
@@ -655,10 +616,10 @@ closedStatement:TOKEN_IF TOKEN_LP condition TOKEN_RP closedStatement TOKEN_ELSE 
 				| TOKEN_INCRDECR TOKEN_NAME TOKEN_PV { NODE5 ($$, CScriptVM::PUSH_VAR_VAL, $2, $1, CScriptVM::SET_VAR_VAL, $2); }
 				| context TOKEN_NAME TOKEN_INCRDECR TOKEN_PV { NODE7 ($$, $1, CScriptVM::PUSH_CONTEXT_VAR_VAL, $2, $3, $1, CScriptVM::SET_CONTEXT_VAR_VAL, $2); }
 				| TOKEN_INCRDECR context TOKEN_NAME TOKEN_PV { NODE7 ($$, $2, CScriptVM::PUSH_CONTEXT_VAR_VAL, $3, $1, $2, CScriptVM::SET_CONTEXT_VAR_VAL, $3); }
-				| TOKEN_NAME TOKEN_ASSIGN expression TOKEN_PV { if (aiScenario () && !$3.isFloat ()) aiOutputError (aiLine, "the '%s' expression must be a float in the script of a scenario but it is a %s", $2.Operator, $3.getType ()); NODE6 ($$, CScriptVM::PUSH_VAR_VAL, $1, $3, $2, CScriptVM::SET_VAR_VAL, $1); }
+				| TOKEN_NAME TOKEN_ASSIGN expression TOKEN_PV { NODE6 ($$, CScriptVM::PUSH_VAR_VAL, $1, $3, $2, CScriptVM::SET_VAR_VAL, $1); }
 				| TOKEN_NAME TOKEN_ASSIGN TOKEN_LP expression TOKEN_PV  { ERROR_DETECTED ($$, "missing ')' at the end of the expression");}
 				| TOKEN_NAME TOKEN_ASSIGN expression TOKEN_RP TOKEN_PV  { ERROR_DETECTED ($$, "missing '(' at the beginning of the expression");}
-				| context TOKEN_NAME TOKEN_ASSIGN expression TOKEN_PV { if (aiScenario () && !$4.isFloat ()) aiOutputError (aiLine, "the '%s' expression must be a float in the script of a scenario but it is a %s", $3.Operator, $4.getType ()); NODE8 ($$, $1, CScriptVM::PUSH_CONTEXT_VAR_VAL, $1, $4, $3, $1, CScriptVM::SET_CONTEXT_VAR_VAL, $2); }
+				| context TOKEN_NAME TOKEN_ASSIGN expression TOKEN_PV { NODE8 ($$, $1, CScriptVM::PUSH_CONTEXT_VAR_VAL, $1, $4, $3, $1, CScriptVM::SET_CONTEXT_VAR_VAL, $2); }
 				| context TOKEN_NAME TOKEN_ASSIGN TOKEN_LP expression TOKEN_PV  { ERROR_DETECTED ($$, "missing ')' at the end of the expression");}
 				| context TOKEN_NAME TOKEN_ASSIGN expression TOKEN_RP TOKEN_PV  { ERROR_DETECTED ($$, "missing '(' at the beginning of the expression");}
 				| statementBlock { NODE1 ($$, $1); }

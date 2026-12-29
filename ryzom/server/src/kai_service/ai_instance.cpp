@@ -25,7 +25,6 @@
 #include "ai_grp_npc.h"
 #include "ai_bot_fauna.h"
 #include "ai_grp_fauna.h"
-#include "ai_bot_easter_egg.h"
 
 #include "ai_instance_inline.h"
 #include "time_interface.h"
@@ -44,9 +43,7 @@ CAIInstance::CAIInstance(CAIS* owner)
 : CChild<CAIS>(owner)
 {
 	_PlayerManager = new CManagerPlayer(this);
-	_PetManager = static_cast<CMgrPet*>(newMgr(AITYPES::MgrTypePet, 0, "Pet Manager", "MapName: Pet Manager", ""));
 	_EventNpcManager = static_cast<CMgrNpc*>(newMgr(AITYPES::MgrTypeNpc, 0, "Event NPCs Manager", "MapName: Event NPCs Manager", ""));
-	_EasterEggManager = static_cast<CMgrNpc*>(newMgr(AITYPES::MgrTypeNpc, 0, "Easter Eggs Manager", "MapName: Easter Eggs Manager", ""));
 }
 
 CAIInstance::~CAIInstance()
@@ -57,13 +54,9 @@ CAIInstance::~CAIInstance()
 		delete _PlayerManager;
 		_PlayerManager = NULL;
 	}
-	_PetManager = NULL;
 	_EventNpcManager = NULL;
 	_Managers.clear();
 
-	// check if ref pointers were notified of the destruction
-	nlassert(_EasterEggGroup == NULL);
-	nlassert(_EasterEggManager == NULL);
 
 	// delete continents
 	_Continents.clear();
@@ -178,7 +171,7 @@ void CAIInstance::updateZoneTrigger(CBotPlayer* player)
 	if (!R2_VISION::isEntityVisibleToPlayers(whoSeesMe))
 	{
 		// The player is invisible, its a Dm / Gm: its moves trigger no zone event. A player who
-		// became invisible inside zones is not there anymore for the scenario, it leaves them;
+		// became invisible inside zones is not there anymore, it leaves them;
 		// visible again, its next position update counts it back in
 		std::set<uint32> insideZone;
 		std::vector<uint32> enterZone;
@@ -254,19 +247,6 @@ std::string CAIInstance::getManagerIndexString(CManager const* manager) const
 	return getIndexString()+NLMISC::toString(":m%u", manager->getChildIndex());
 }
 
-void CAIInstance::setRingSession(TSessionId sessionId)
-{
-	if (_RingSession.asInt() != 0 && _RingSession != sessionId)
-	{
-		// The edition session and the animation session of one owner have one instance, and the scenario
-		// of the one is unloaded when the other goes live: the instance is then of the session that
-		// goes live. This is the usual course, and is only noted.
-		nlinfo("RING: AI instance %u goes from the scenario of session %u to the scenario of session %u",
-		    _InstanceNumber, _RingSession.asInt(), sessionId.asInt());
-	}
-	_RingSession = sessionId;
-}
-
 void CAIInstance::initInstance(string const& continentName, uint32 instanceNumber)
 {
 	_ContinentName = continentName;
@@ -305,9 +285,6 @@ void CAIInstance::serviceEvent(CServiceEvent const& info)
 
 	FOREACH(it, CCont<CManager>, managers())
 		it->serviceEvent(info);
-
-	if (CMgrPet* petManager = getPetMgr())
-		petManager->serviceEvent(info);
 
 	if (_EventNpcManager)
 		_EventNpcManager->serviceEvent(info);
@@ -467,11 +444,6 @@ void CAIInstance::update()
 		// Anchored role rare break windows (kai_script_runtime.cpp).
 		KAI_RUNTIME::CKaiScriptRuntime::instance().updateInstance(*this, nowRyzomTick);
 	}
-
-	// The scripts of the scenario of a Ring session have a number of operations from one update of
-	// the instance to the next: what they run in this update, and for the messages and the tasks
-	// that come before the next one
-	_RingUpdateBudget.reset();
 
 	// Call the player manager's updates
 	{
@@ -914,112 +886,6 @@ CGroupNpc *CAIInstance::eventCreateNpcGroup(uint nbBots, NLMISC::CSheetId const 
 	return grp;
 }
 
-CBotEasterEgg* CAIInstance::createEasterEgg(uint32 easterEggId, NLMISC::CSheetId const& sheetId, std::string const& botName, double x, double y, double z, double heading, const std::string& look)
-{
-	if (_EasterEggManager == NULL)
-		return NULL;
-
-	if (_EasterEggGroup == NULL)
-	{
-		// create the easter egg group
-		CGroupNpc* grp = new CGroupNpc(_EasterEggManager, NULL, RYAI_MAP_CRUNCH::Nothing);
-		_EasterEggManager->groups().addAliasChild(grp);
-
-		// set the group parameters
-		grp->setAutoSpawn(false);
-		grp->setName("easter_egg_group");
-		grp->clearParameters();
-		grp->setPlayerAttackable(true);
-		grp->setBotAttackable(true); // if false the bot will not be attackable by players...
-		grp->autoDestroy(false);
-
-		// spawn the group
-		grp->spawn();
-
-		CSpawnGroupNpc* spawnGroup = grp->getSpawnObj();
-		if (spawnGroup == NULL)
-		{
-			// the spawning has failed, delete the useless object
-			nlwarning("Failed to spawn the easter egg group");
-			_EasterEggManager->groups().removeChildByIndex(grp->getChildIndex());
-			return NULL;
-		}
-
-		// easter eggs do not move
-		spawnGroup->movingProfile().setAIProfile(new CGrpProfileIdle(spawnGroup));
-
-		// keep a pointer on the easter egg group
-		_EasterEggGroup = grp;
-	}
-	nlassert(_EasterEggGroup != NULL);
-
-	if (getEasterEgg(easterEggId) != NULL)
-	{
-		nlwarning("An easter egg with ID %u already exists in instance %u", easterEggId, getInstanceNumber());
-		return NULL;
-	}
-
-	AISHEETS::ICreatureCPtr sheet = AISHEETS::CSheets::getInstance()->lookup(sheetId);
-	if (!sheet)
-	{
-		nlwarning("Invalid sheet '%s' while creating an easter egg", sheetId.toString().c_str());
-		return NULL;
-	}
-
-	// build the easter egg bot
-	CBotEasterEgg* bot = new CBotEasterEgg(_EasterEggGroup, 0, botName, easterEggId);
-	_EasterEggGroup->bots().addChild(bot);
-
-	bot->setSheet(sheet);
-	if (!look.empty()) { bot->setClientSheet(look); }
-	bot->equipmentInit();
-	bot->initEnergy(0);
-	bot->setStartPos(x, y, float(heading), AITYPES::vp_auto);
-
-	bot->spawn();
-	if (!bot->isSpawned())
-	{
-		// the spawning has failed, delete the useless object
-		nlwarning("Failed to spawn the easter egg bot");
-		_EasterEggGroup->bots().removeChildByIndex(bot->getChildIndex());
-		return NULL;
-	}
-
-	return bot;
-}
-
-void CAIInstance::destroyEasterEgg(uint32 easterEggId)
-{
-	CBotEasterEgg* bot = getEasterEgg(easterEggId);
-	if (bot != NULL)
-	{
-		bot->despawnBot();
-		_EasterEggGroup->bots().removeChildByIndex(bot->getChildIndex());
-	}
-	else
-	{
-		nlwarning("Cannot destroy easter egg %u because not found", easterEggId);
-	}
-}
-
-CBotEasterEgg* CAIInstance::getEasterEgg(uint32 easterEggId)
-{
-	if (_EasterEggGroup == NULL)
-		return NULL;
-
-	FOREACH(itBot, CCont<CBot>, _EasterEggGroup->bots())
-	{
-		CBotEasterEgg* bot = dynamic_cast<CBotEasterEgg*>(*itBot);
-#if !FINAL_VERSION
-		nlassert(bot != NULL);
-#endif
-		if (bot != NULL && bot->getEasterEggId() == easterEggId)
-			return bot;
-	}
-
-	return NULL;
-}
-
 void cbEventCreateNpcGroup( NLNET::CMessage& msgin, const std::string &serviceName, NLNET::TServiceId serviceId )
 {
 	uint32 messageVersion;
@@ -1321,40 +1187,6 @@ void cbEventBotSheet( NLNET::CMessage& msgin, const std::string &serviceName, NL
 	}
 }
 
-extern vector<vector<string> > scriptCommandsBotById;
-
-void cbR2NpcBotScriptById(NLNET::CMessage& msgin, const std::string& serviceName, NLNET::TServiceId serviceId)
-{
-	uint32 messageVersion;
-	string botId;
-	uint32 nbString;
-	vector<string> strings;
-	msgin.serial(messageVersion);
-	nlassert(messageVersion==1);
-	msgin.serial(nbString);
-	strings.resize(nbString);
-	for (uint32 i=0; i<nbString; ++i)
-		msgin.serial(strings[i]);
-	scriptCommandsBotById.push_back(strings);
-}
-
-extern vector<vector<string> > scriptCommandsGroupByName;
-
-void cbR2NpcGroupScriptByName(NLNET::CMessage& msgin, const std::string& serviceName, NLNET::TServiceId serviceId)
-{
-	uint32 messageVersion;
-	string botId;
-	uint32 nbString;
-	vector<string> strings;
-	msgin.serial(messageVersion);
-	nlassert(messageVersion==1);
-	msgin.serial(nbString);
-	strings.resize(nbString);
-	for (uint32 i=0; i<nbString; ++i)
-		msgin.serial(strings[i]);
-	scriptCommandsGroupByName.push_back(strings);
-}
-
 //////////////////////////////////////////////////////////////////////////////
 // CBotDespawnNotification                                                  //
 //////////////////////////////////////////////////////////////////////////////
@@ -1591,70 +1423,6 @@ void cbAskBotDespawnNotification(NLNET::CMessage& msgin, const std::string& serv
 	CBotDespawnNotification::getInstance()->registerService(serviceId, &bot->getPersistent(), botId);
 }
 
-void cbSpawnEasterEgg(NLNET::CMessage& msgin, const std::string& serviceName, NLNET::TServiceId serviceId)
-{
-	uint32 messageVersion;
-	uint32 instanceNumber;
-	uint32 easterEggId;
-	CSheetId sheetId;
-	string botName;
-	string look;
-
-	sint32 x, y, z;
-	float heading;
-
-	msgin.serial(messageVersion);
-	nlassert(messageVersion==1);
-	msgin.serial(instanceNumber);
-	msgin.serial(easterEggId);
-	msgin.serial(sheetId);
-	msgin.serial(botName);
-	msgin.serial(look);
-	msgin.serial(x, y, z, heading);
-
-	CAIInstance* instance = CAIS::instance().getAIInstance(instanceNumber);
-	if (instance != NULL)
-	{
-		CBotEasterEgg* bot = instance->createEasterEgg(easterEggId, sheetId, botName, float(x)/1000., float(y)/1000., float(z)/1000., heading, look );
-		if (bot != NULL)
-		{
-			nlassert(bot->getSpawn() != NULL);
-			CEntityId botId = bot->getSpawn()->getEntityId();
-
-			NLNET::CMessage msgout("EASTER_EGG_SPAWNED");
-			msgout.serial(botId);
-			msgout.serial(easterEggId);
-			sendMessageViaMirror(serviceId, msgout);
-		}
-		else
-		{
-			nlwarning("Cannot spawn easter egg %u!", easterEggId);
-		}
-	}
-	else
-	{
-		nlwarning("Cannot spawn easter egg %u, AI instance %u not found!", easterEggId, instanceNumber);
-	}
-}
-
-void cbDespawnEasterEgg(NLNET::CMessage& msgin, const std::string& serviceName, NLNET::TServiceId serviceId)
-{
-	uint32 messageVersion;
-	uint32 instanceNumber;
-	uint32 easterEggId;
-
-	msgin.serial(messageVersion);
-	nlassert(messageVersion==1);
-	msgin.serial(instanceNumber);
-	msgin.serial(easterEggId);
-
-	CAIInstance* instance = CAIS::instance().getAIInstance(instanceNumber);
-	if (instance != NULL)
-	{
-		instance->destroyEasterEgg(easterEggId);
-	}
-}
-
 NLMISC_COMMAND(simulateMsgAskBotDespawnNotification, "", "<service_id> <bot_alias> <bot_id>")
 {
 	if (args.size() != 3)
@@ -1681,68 +1449,6 @@ NLMISC_COMMAND(dumpBotDespawnNotification, "", "")
 		return false;
 
 	CBotDespawnNotification::getInstance()->dump(log);
-	return true;
-}
-
-NLMISC_COMMAND(simulateMsgSpawnEasterEgg, "", "<service_id> <ai_instance> <easter_egg_id> <sheet> <bot_name> <x> <y>")
-{
-	if (args.size() != 7)
-		return false;
-
-	uint16 id;
-	NLMISC::fromString(args[0], id);
-	NLNET::TServiceId serviceId(id);
-	uint32 instanceNumber;
-	NLMISC::fromString(args[1], instanceNumber);
-	uint32 easterEggId;
-	NLMISC::fromString(args[2], easterEggId);
-	CSheetId sheetId(args[3]);
-	string botName = args[4];
-	sint32 x;
-	NLMISC::fromString(args[5], x);
-	sint32 y;
-	NLMISC::fromString(args[6], y);
-	sint32 z = 0;
-	sint32 heading = 0;
-	std::string look = "";
-
-	NLNET::CMessage msg("SPAWN_EASTER_EGG");
-	uint32 messageVersion = 1;
-	msg.serial(messageVersion);
-	msg.serial(instanceNumber);
-	msg.serial(easterEggId);
-	msg.serial(sheetId);
-	msg.serial(botName);
-	msg.serial(look);
-
-	msg.serial(x, y, z, heading);
-	msg.invert();
-	cbSpawnEasterEgg(msg, "FAKE", serviceId);
-
-	return true;
-}
-
-NLMISC_COMMAND(simulateMsgDespawnEasterEgg, "", "<service_id> <ai_instance> <easter_egg_id>")
-{
-	if (args.size() != 3)
-		return false;
-
-	uint16 id;
-	NLMISC::fromString(args[0], id);
-	NLNET::TServiceId serviceId(id);
-	uint32 instanceNumber;
-	NLMISC::fromString(args[1], instanceNumber);
-	uint32 easterEggId;
-	NLMISC::fromString(args[2], easterEggId);
-
-	NLNET::CMessage msg("DESPAWN_EASTER_EGG");
-	uint32 messageVersion = 1;
-	msg.serial(messageVersion);
-	msg.serial(instanceNumber);
-	msg.serial(easterEggId);
-	msg.invert();
-	cbDespawnEasterEgg(msg, "FAKE", serviceId);
-
 	return true;
 }
 

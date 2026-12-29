@@ -34,7 +34,7 @@
 
 #include "ai_script_data_manager.h"
 #include "ais_control.h"
-#include "ring_scenario_guard.h"
+#include "game_share/r2_basic_types.h"
 
 using std::string;
 using std::vector;
@@ -120,7 +120,7 @@ void setFactionProp_ss_(CStateInstance* entity, CScriptStack& stack)
 			grpNpc->friendFaction() = tmpSet;
 			break;
 		}
-		RYAI_SCRIPT_WARNING(entity, toString("'%s' is not a correct faction name", CStringMapper::unmap(factionType).c_str()));
+		nlwarning("%s", (toString("'%s' is not a correct faction name", CStringMapper::unmap(factionType).c_str())).c_str());
 		return;
 	}
 }
@@ -221,8 +221,6 @@ Changes the activity of the group. Valid activities are:
 - "faction_no_assist"
 - "bandit"
 
-The group of a Ring session takes "faction" only.
-
 Arguments: s(Activity) ->
 @param[in] Activity is an activity name the group will take
 
@@ -251,18 +249,10 @@ void setActivity_s_(CStateInstance* entity, CScriptStack& stack)
 	}
 	CSpawnGroupNpc* spawnGroup = group->getSpawnObj();
 	if (!spawnGroup)
-	{	RYAI_SCRIPT_WARNING(entity, "setActivity failed: no spawned group");
+	{	nlwarning("setActivity failed: no spawned group");
 		return;
 	}
 
-	// The script the editor writes for a group gives it this one activity (r2_translator.lua).
-	// The profiles of the other words are made for the groups of a shard: the group of a Ring
-	// session does not take them.
-	if (aiInstance->getRingSession().asInt() != 0 && activity != "faction")
-	{
-		RYAI_SCRIPT_WARNING(entity, "setActivity: '" + activity + "' is not an activity of a scenario, the activity of the group is not changed");
-		return;
-	}
 	
 	breakable
 	{
@@ -308,7 +298,7 @@ void setActivity_s_(CStateInstance* entity, CScriptStack& stack)
 			break;
 		}
 
-		RYAI_SCRIPT_WARNING(entity, "trying to set activity profile to an unknown profile name");
+		nlwarning("trying to set activity profile to an unknown profile name");
 	}
 }
 
@@ -408,7 +398,7 @@ void stopMoving__(CStateInstance* entity, CScriptStack& stack)
 	CSpawnGroupNpc* spawnGroup = group->getSpawnObj();
 	if (!spawnGroup)
 	{
-		RYAI_SCRIPT_WARNING(entity, "stopMoving failed: no spawned group");
+		nlwarning("stopMoving failed: no spawned group");
 		return;
 	}
 	
@@ -601,7 +591,7 @@ void wander__(CStateInstance* entity, CScriptStack& stack)
 	CSpawnGroupNpc* spawnGroup = group->getSpawnObj();
 	if (!spawnGroup)
 	{
-		RYAI_SCRIPT_WARNING(entity, "wander failed: no spawned group");
+		nlwarning("wander failed: no spawned group");
 		return;
 	}
 	
@@ -1513,72 +1503,6 @@ void clearPlayerController_s_(CStateInstance* entity, CScriptStack& stack)
 //----------------------------------------------------------------------------
 /** @page code
 
-@subsection activateEasterEgg_fffsffffsss_
-
-Call the EGS function CCharacterControl::activateEasterEgg
-
-Arguments: f(easterEggId), f(scenarioId),  f(actId), s(items), f(x), f(y), f(z),f(heading), f(groupname), f(name), f(clientSheet)->
-@param[in] items is the sheet/quantity vector (a string of format "item1:qty1;item2:qty2;...")
-
-@code
-()activateEasterEgg(2, 1601, 4, "toto.sitem:2;tata.sitem:1;titi.sitem:3", 1247, 4627, 0, 0);
-@endcode
-
-*/
-void activateEasterEgg_fffsffffsss_(CStateInstance* si, CScriptStack& stack)
-{
-	std::string clientSheet = (std::string)stack.top(); stack.pop();
-	std::string name = (std::string)stack.top(); stack.pop();
-	std::string grpCtrl = (std::string)stack.top(); stack.pop();
-	float heading = (float)stack.top(); stack.pop();
-	float z = (float)stack.top(); stack.pop();
-	float y = (float)stack.top(); stack.pop();
-	float x = (float)stack.top(); stack.pop();
-	
-	string items = (string)stack.top(); stack.pop();
-	uint32 actId = static_cast<uint32>( (float)stack.top()); stack.pop();
-	float scenarioArg = (float)stack.top();
-	stack.pop();
-	uint32 easterEgg = static_cast<uint32>( (float)stack.top()); stack.pop();
-
-	// the session is the one of the caller
-	TSessionId scenarioId;
-	if (!CRingScenarioGuard::checkScriptSession(si, scenarioArg, "activateEasterEgg", scenarioId)) { return; }
-
-	IAisControl::getInstance()->activateEasterEgg(easterEgg, scenarioId, actId, items, x, y, z, heading, grpCtrl, name, clientSheet);
-}
-
-//----------------------------------------------------------------------------
-/** @page code
-
-@subsection deactivateEasterEgg_fff_
-
-Call the EGS function CCharacterControl::deactivateEasterEgg
-
-Arguments: f(easterEggId), f(scenarioId), f(actId) ->
-
-@code
-()deactivateEasterEgg(0, 4);
-@endcode
-
-*/
-void deactivateEasterEgg_fff_(CStateInstance* si, CScriptStack& stack)
-{
-	uint32 actId = static_cast<uint32>( (float)stack.top()); stack.pop();
-	float scenarioArg = (float)stack.top();
-	stack.pop();
-	uint32 easterEgg = static_cast<uint32>( (float)stack.top()); stack.pop();
-
-	// the session is the one of the caller
-	TSessionId scenarioId;
-	if (!CRingScenarioGuard::checkScriptSession(si, scenarioArg, "deactivateEasterEgg", scenarioId)) { return; }
-
-	IAisControl::getInstance()->deactivateEasterEgg(easterEgg, scenarioId, actId);
-}
-
-//----------------------------------------------------------------------------
-/** @page code
-
 @subsection receiveMissionItems_ssc_
 
 The npc will ask mission items to the targeter player.
@@ -1617,13 +1541,15 @@ void receiveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 
 	if (groupToNotify == NULL)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "receiveMissionItems failed: groupToNotify is NULL");
+		nlwarning("receiveMissionItems failed: groupToNotify is NULL");
+		DEBUG_STOP;
 		return;
 	}
 
 	if (missionItems.empty())
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "receiveMissionItems failed: missionItems is empty");
+		nlwarning("receiveMissionItems failed: missionItems is empty");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1633,7 +1559,8 @@ void receiveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 	CAIInstance* const aiInstance = dynamic_cast<CAIInstance*>(managerParent);
 	if (aiInstance == NULL)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "receiveMissionItems failed: the AI instance of the entity is NULL");
+		nlwarning("receiveMissionItems failed: the AI instance of the entity is NULL");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1643,7 +1570,8 @@ void receiveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 		||	talkingNpc == NULL
 		||	talkingNpc->getPersistent().getOwner() != group) // check if the talking npc is in this group
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "receiveMissionItems failed: invalid interlocutors");
+		nlwarning("receiveMissionItems failed: invalid interlocutors");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1669,7 +1597,8 @@ void receiveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 	NLMISC::splitString(missionItems, ";", itemAndQtyList);
 	if (itemAndQtyList.empty())
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "receiveMissionItems failed: the provided mission items string is invalid");
+		nlwarning("receiveMissionItems failed: the provided mission items string is invalid");
+		DEBUG_STOP;
 		return;
 	}
 	FOREACHC(it, std::vector<std::string>, itemAndQtyList)
@@ -1678,14 +1607,16 @@ void receiveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 		NLMISC::splitString(*it, ":", itemAndQty);
 		if (itemAndQty.size() != 2)
 		{
-			RYAI_SCRIPT_WARNING_STOP(entity, "receiveMissionItems failed: the provided mission items string is invalid");
+			nlwarning("receiveMissionItems failed: the provided mission items string is invalid");
+			DEBUG_STOP;
 			return;
 		}
 
 		const CSheetId sheetId(itemAndQty[0]);
 		if (sheetId == CSheetId::Unknown)
 		{
-			RYAI_SCRIPT_WARNING_STOP(entity, toString("receiveMissionItems failed: invalid mission item sheet '%s'", itemAndQty[0].c_str()));
+			nlwarning("%s", (toString("receiveMissionItems failed: invalid mission item sheet '%s'", itemAndQty[0].c_str())).c_str());
+			DEBUG_STOP;
 			return;
 		}
 
@@ -1693,7 +1624,8 @@ void receiveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 		NLMISC::fromString(itemAndQty[1], quantity);
 		if (quantity == 0)
 		{
-			RYAI_SCRIPT_WARNING_STOP(entity, toString("receiveMissionItems failed: invalid quantity '%s'", itemAndQty[1].c_str()));
+			nlwarning("%s", (toString("receiveMissionItems failed: invalid quantity '%s'", itemAndQty[1].c_str())).c_str());
+			DEBUG_STOP;
 			return;
 		}
 
@@ -1745,13 +1677,15 @@ void giveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 
 	if (groupToNotify == NULL)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "giveMissionItems failed: groupToNotify is NULL");
+		nlwarning("giveMissionItems failed: groupToNotify is NULL");
+		DEBUG_STOP;
 		return;
 	}
 
 	if (missionItems.empty())
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "giveMissionItems failed: missionItems is empty");
+		nlwarning("giveMissionItems failed: missionItems is empty");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1761,7 +1695,8 @@ void giveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 	CAIInstance* const aiInstance = dynamic_cast<CAIInstance*>(managerParent);
 	if (aiInstance == NULL)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "giveMissionItems failed: the AI instance of the entity is NULL");
+		nlwarning("giveMissionItems failed: the AI instance of the entity is NULL");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1771,7 +1706,8 @@ void giveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 		||	talkingNpc == NULL
 		||	talkingNpc->getPersistent().getOwner() != group) // check if the talking npc is in this group
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "giveMissionItems failed: invalid interlocutors");
+		nlwarning("giveMissionItems failed: invalid interlocutors");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1797,7 +1733,8 @@ void giveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 	NLMISC::splitString(missionItems, ";", itemAndQtyList);
 	if (itemAndQtyList.empty())
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "giveMissionItems failed: the provided mission items string is invalid");
+		nlwarning("giveMissionItems failed: the provided mission items string is invalid");
+		DEBUG_STOP;
 		return;
 	}
 	FOREACHC(it, std::vector<std::string>, itemAndQtyList)
@@ -1806,14 +1743,16 @@ void giveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 		NLMISC::splitString(*it, ":", itemAndQty);
 		if (itemAndQty.size() != 2)
 		{
-			RYAI_SCRIPT_WARNING_STOP(entity, "giveMissionItems failed: the provided mission items string is invalid");
+			nlwarning("giveMissionItems failed: the provided mission items string is invalid");
+			DEBUG_STOP;
 			return;
 		}
 
 		const CSheetId sheetId(itemAndQty[0]);
 		if (sheetId == CSheetId::Unknown)
 		{
-			RYAI_SCRIPT_WARNING_STOP(entity, toString("giveMissionItems failed: invalid mission item sheet '%s'", itemAndQty[0].c_str()));
+			nlwarning("%s", (toString("giveMissionItems failed: invalid mission item sheet '%s'", itemAndQty[0].c_str())).c_str());
+			DEBUG_STOP;
 			return;
 		}
 
@@ -1821,7 +1760,8 @@ void giveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 		NLMISC::fromString(itemAndQty[1], quantity);
 		if (quantity == 0)
 		{
-			RYAI_SCRIPT_WARNING_STOP(entity, toString("giveMissionItems failed: invalid quantity '%s'", itemAndQty[1].c_str()));
+			nlwarning("%s", (toString("giveMissionItems failed: invalid quantity '%s'", itemAndQty[1].c_str())).c_str());
+			DEBUG_STOP;
 			return;
 		}
 
@@ -1867,7 +1807,8 @@ void talkTo_sc_(CStateInstance* entity, CScriptStack& stack)
 
 	if (groupToNotify == NULL)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "talkTo failed: groupToNotify is NULL");
+		nlwarning("talkTo failed: groupToNotify is NULL");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1877,7 +1818,8 @@ void talkTo_sc_(CStateInstance* entity, CScriptStack& stack)
 	CAIInstance* const aiInstance = dynamic_cast<CAIInstance*>(managerParent);
 	if (aiInstance == NULL)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "talkTo failed: the AI instance of the entity is NULL");
+		nlwarning("talkTo failed: the AI instance of the entity is NULL");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1887,7 +1829,8 @@ void talkTo_sc_(CStateInstance* entity, CScriptStack& stack)
 		||	talkingNpc == NULL
 		||	talkingNpc->getPersistent().getOwner() != group) // check if the talking npc is in this group
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "talkTo failed: invalid interlocutors");
+		nlwarning("talkTo failed: invalid interlocutors");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1936,7 +1879,8 @@ void giveReward_ssssc_(CStateInstance* entity, CScriptStack& stack)
 	
 	if (groupToNotify == NULL)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "giveReward failed: groupToNotify is NULL");
+		nlwarning("giveReward failed: groupToNotify is NULL");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1946,7 +1890,8 @@ void giveReward_ssssc_(CStateInstance* entity, CScriptStack& stack)
 	CAIInstance* const aiInstance = dynamic_cast<CAIInstance*>(managerParent);
 	if (aiInstance == NULL)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "giveReward failed: the AI instance of the entity is NULL");
+		nlwarning("giveReward failed: the AI instance of the entity is NULL");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1955,7 +1900,8 @@ void giveReward_ssssc_(CStateInstance* entity, CScriptStack& stack)
 
 	if (charEid == CEntityId::Unknown || npcEid == CEntityId::Unknown)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "giveReward failed: the chareter or npc can't be retrreived from the event parameter");
+		nlwarning("giveReward failed: the chareter or npc can't be retrreived from the event parameter");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1980,7 +1926,8 @@ void giveReward_ssssc_(CStateInstance* entity, CScriptStack& stack)
 	if	(	talkingPlayer == NULL
 		||	talkingNpc == NULL)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "giveReward failed: invalid interlocutors");
+		nlwarning("giveReward failed: invalid interlocutors");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -1988,8 +1935,7 @@ void giveReward_ssssc_(CStateInstance* entity, CScriptStack& stack)
 	// player and the npc of an event of this group, so both are in the instance of the group
 	if (talkingPlayer->getAIInstance() != aiInstance || talkingNpc->getAIInstance() != aiInstance)
 	{
-		CRingScenarioGuard::logRefusal(aiInstance->getRingSession(), aiInstance->getInstanceNumber(),
-		    "the group '" + group->getName() + "' called giveReward for " + charEid.toString() + " and " + npcEid.toString() + ", which are not both in its instance");
+		nlwarning("%s", ("the group '" + group->getName() + "' called giveReward for " + charEid.toString() + " and " + npcEid.toString() + ", which are not both in its instance").c_str());
 		return;
 	}
 
@@ -2027,7 +1973,8 @@ void teleportNear_fffc_(CStateInstance* entity, CScriptStack& stack)
 	
 	if (groupToNotify == NULL)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "teleportNear failed: groupToNotify is NULL");
+		nlwarning("teleportNear failed: groupToNotify is NULL");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -2037,7 +1984,8 @@ void teleportNear_fffc_(CStateInstance* entity, CScriptStack& stack)
 	CAIInstance* const aiInstance = dynamic_cast<CAIInstance*>(managerParent);
 	if (aiInstance == NULL)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "giveReward failed: the AI instance of the entity is NULL");
+		nlwarning("giveReward failed: the AI instance of the entity is NULL");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -2046,7 +1994,8 @@ void teleportNear_fffc_(CStateInstance* entity, CScriptStack& stack)
 
 	if (charEid == CEntityId::Unknown || npcEid == CEntityId::Unknown)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "giveReward failed: the character or npc can't be retreived from the event parameter");
+		nlwarning("giveReward failed: the character or npc can't be retreived from the event parameter");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -2071,7 +2020,8 @@ void teleportNear_fffc_(CStateInstance* entity, CScriptStack& stack)
 	if	(	talkingPlayer == NULL
 		||	talkingNpc == NULL)
 	{
-		RYAI_SCRIPT_WARNING_STOP(entity, "giveReward failed: invalid interlocutors");
+		nlwarning("giveReward failed: invalid interlocutors");
+		DEBUG_STOP;
 		return;
 	}
 
@@ -2079,8 +2029,7 @@ void teleportNear_fffc_(CStateInstance* entity, CScriptStack& stack)
 	// player and the npc of an event of this group, so both are in the instance of the group
 	if (talkingPlayer->getAIInstance() != aiInstance || talkingNpc->getAIInstance() != aiInstance)
 	{
-		CRingScenarioGuard::logRefusal(aiInstance->getRingSession(), aiInstance->getInstanceNumber(),
-		    "the group '" + group->getName() + "' called teleportNear for " + charEid.toString() + " and " + npcEid.toString() + ", which are not both in its instance");
+		nlwarning("%s", ("the group '" + group->getName() + "' called teleportNear for " + charEid.toString() + " and " + npcEid.toString() + ", which are not both in its instance").c_str());
 		return;
 	}
 
@@ -2232,10 +2181,7 @@ void execSayHelper(CSpawnBot *spawnBot, NLMISC::CSString text, CChatGroup::TGrou
 			NLMISC::CSString phrase = text.right(text.length() - 4);
 			NLMISC::CSString idStr = phrase.strtok(" ",false,false,false,false);
 			uint32 scenarioId = atoi(idStr.c_str());
-			// the text is one of the texts of the session of the npc
-			if (!CRingScenarioGuard::checkSession(spawnBot->getAIInstance(), TSessionId(scenarioId), "npcSay (a text of a session)")) { return; }
-			if (!CRingScenarioGuard::forwardToDss(spawnBot->getPersistent().getOwner(), spawnBot->dataSetRow(), mode, phrase, scenarioId))
-				forwardToDss(spawnBot->dataSetRow(), mode, phrase, scenarioId);
+			forwardToDss(spawnBot->dataSetRow(), mode, phrase, scenarioId);
 			return;
 		}
 		
@@ -2325,11 +2271,11 @@ void npcSay_ss_(CStateInstance* entity, CScriptStack& stack)
 //----------------------------------------------------------------------------
 /** @page code
 
-@subsection deactivateEasterEgg_fff_
+@subsection dssMessage_fsss_
 
 Call the DSS function CAnimationModule::dssMessage
 
-Arguments: f(easterEggId), f(scenarioId), f(actId) ->
+Arguments: f(scenarioInstance), s(mode), s(who), s(msg) ->
 
 @code
 ()dssMessage(114, "BC", "Bob", "Life is harde");
@@ -2345,11 +2291,7 @@ void dssMessage_fsss_(CStateInstance* entity, CScriptStack& stack)
 	float instance = (float)stack.top();
 	stack.pop();
 	
-	// the message is for the players of the session of the caller
-	TSessionId sessionId;
-	if (!CRingScenarioGuard::checkScriptSession(entity, instance, "dssMessage", sessionId)) { return; }
-
-	IAisControl::getInstance()->dssMessage(sessionId, mode, who, msg);
+	IAisControl::getInstance()->dssMessage(TSessionId(uint32(instance)), mode, who, msg);
 	return;
 }
 
@@ -2375,11 +2317,7 @@ void setScenarioPoints_ff_(CStateInstance* entity, CScriptStack& stack)
 	float instance = (float)stack.top();
 	stack.pop();
 	
-	// the points are those of the session of the caller
-	TSessionId sessionId;
-	if (!CRingScenarioGuard::checkScriptSession(entity, instance, "setScenarioPoints", sessionId)) { return; }
-
-	IAisControl::getInstance()->setScenarioPoints(sessionId, scenarioPoints);
+	IAisControl::getInstance()->setScenarioPoints(TSessionId(uint32(instance)), scenarioPoints);
 	return;
 }
 
@@ -2403,11 +2341,7 @@ void startScenarioTiming_f_(CStateInstance* entity, CScriptStack& stack)
 	float instance = (float)stack.top();
 	stack.pop();
 	
-	// the timing is the one of the session of the caller
-	TSessionId sessionId;
-	if (!CRingScenarioGuard::checkScriptSession(entity, instance, "startScenarioTiming", sessionId)) { return; }
-
-	IAisControl::getInstance()->startScenarioTiming(sessionId);
+	IAisControl::getInstance()->startScenarioTiming(TSessionId(uint32(instance)));
 	return;
 }
 
@@ -2431,11 +2365,7 @@ void endScenarioTiming_f_(CStateInstance* entity, CScriptStack& stack)
 	float instance = (float)stack.top();
 	stack.pop();
 	
-	// the timing is the one of the session of the caller
-	TSessionId sessionId;
-	if (!CRingScenarioGuard::checkScriptSession(entity, instance, "endScenarioTiming", sessionId)) { return; }
-
-	IAisControl::getInstance()->endScenarioTiming(sessionId);
+	IAisControl::getInstance()->endScenarioTiming(TSessionId(uint32(instance)));
 	return;
 }
 
@@ -2768,8 +2698,6 @@ std::map<std::string, FScrptNativeFunc> nfGetNpcGroupNativeFunctions()
 	REGISTER_NATIVE_FUNC(functions, delNamedEntityListener_sss_);
 	REGISTER_NATIVE_FUNC(functions, setPlayerController_ss_);
 	REGISTER_NATIVE_FUNC(functions, clearPlayerController_s_);
-	REGISTER_NATIVE_FUNC(functions, activateEasterEgg_fffsffffsss_);
-	REGISTER_NATIVE_FUNC(functions, deactivateEasterEgg_fff_);
 	REGISTER_NATIVE_FUNC(functions, receiveMissionItems_ssc_);
 	REGISTER_NATIVE_FUNC(functions, giveMissionItems_ssc_);
 	REGISTER_NATIVE_FUNC(functions, talkTo_sc_);

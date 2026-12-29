@@ -299,15 +299,12 @@ void cbTick()
 	// cleanup stat variables
 //	StatCSpawnBotFauna	 = 0;
 //	StatCSpawnBotNpc	 = 0;
-//	StatCBotPet			 = 0;
 //	StatCAIContinent	 = 0;
 //	StatCSpawnGroupFauna = 0;
 //	StatCSpawnGroupNpc	 = 0;
-//	StatCSpawnGroupPet	 = 0;
 //	StatCAIInstance		 = 0;
 //	StatCMgrFauna		 = 0;
 //	StatCMgrNpc			 = 0;
-//	StatCMgrPet			 = 0;
 //	StatCBotPlayer		 = 0;
 //	StatCPlayerManager	 = 0;
 //	StatCcontinent		 = 0;

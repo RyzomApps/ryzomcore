@@ -27,13 +27,11 @@
 #include "ai_mgr.h"
 #include "ai_entity_matrix.h"
 #include "ai_player.h"
-#include "ai_mgr_pet.h"
 #include "ai_grp.h"
 #include "ai_mgr_fauna.h"
 #include "ai_mgr_npc.h"
 #include "ai_bot_npc.h"
 #include "ai_grp_npc.h"
-#include "ai_grp_pet.h"
 
 #include "ai_script_data_manager.h"
 
@@ -51,7 +49,6 @@
 
 #include "ai_variables.h"
 #include "kai_stat.h"
-#include "server_share/r2_variables.h"
 
 using namespace NLMISC;
 using namespace NLNET;
@@ -72,7 +69,6 @@ const	std::string	egsString("EGS");
 
 
 const	uint32 Default_MaxPlayers=5000;
-const	uint32 Default_MaxBotsPet=Default_MaxPlayers*4;
 const	uint32 Default_MaxBotsFauna=40000;
 const	uint32 Default_MaxBotsNpc=20000;
 const	uint32 Default_MaxBotsFx=200;
@@ -91,7 +87,6 @@ CAIS &CAIS::instance()
 
 
 CAIS::CAIS()
-:	_PetBotCounter(TotalMaxPet),
 	_FaunaBotCounter(TotalMaxFauna),
 	_NpcBotCounter(TotalMaxNpc)
 {
@@ -100,12 +95,6 @@ CAIS::CAIS()
 	_ClientCreatureDebug=false;
 }
 
-void setMaxPetCallBack(IVariable &var)
-{
-	uint32	newMax=NLMISC::safe_cast<CVariable<uint32>*>(&var)->get();
-	if (CAIS::instanceCreated())
-		CAIS::instance()._PetBotCounter.setMax(newMax);
-}
 void setMaxFaunaCallBack(IVariable &var)
 {
 	uint32	newMax=NLMISC::safe_cast<CVariable<uint32>*>(&var)->get();
@@ -120,7 +109,6 @@ void setMaxNpcCallBack(IVariable &var)
 }
 
 CVariable<uint32>	TotalMaxPlayer("ai", "NbPlayersLimit", "Security absolute limit to the number of Player",	Default_MaxPlayers,		0, true	);
-CVariable<uint32>	TotalMaxPet("ai", "NbPetLimit", "Security absolute limit to the number of Pets",			Default_MaxBotsPet,		0, true, setMaxPetCallBack		);
 CVariable<uint32>	TotalMaxFauna("ai", "NbFaunaLimit", "Security absolute limit to the number of Faunas",		Default_MaxBotsFauna,	0, true, setMaxFaunaCallBack	);
 CVariable<uint32>	TotalMaxNpc("ai", "NbNpcLimit", "Security absolute limit to the number of Npcs",			Default_MaxBotsNpc,		0, true, setMaxNpcCallBack		);
 CVariable<uint32>	TotalMaxFx("ai", "NbFxLimit", "Security absolute limit to the number of Fx",				Default_MaxBotsFx,		0, true );
@@ -310,33 +298,6 @@ uint32	CAIS::createAIInstance(const std::string &continentName, uint32 instanceN
 	return aii->getChildIndex();
 }
 
-void	CAIS::destroyAIInstance(uint32 instanceNumber, bool displayWarningIfInstanceNotExist)
-{
-	// this method is not fully tested for a Ryzom shard
-	// but it should work as expected for a Ring shard
-	nlassert(IsRingShard.get());
-
-	CRefPtr<CAIInstance> aii = getAIInstance(instanceNumber);
-	if (aii == NULL)
-	{
-		if (displayWarningIfInstanceNotExist)
-		{
-			nlwarning("AI instance %u does not exist but it was asked to delete here", instanceNumber);
-		}
-		return;
-	}
-	aii->despawn();
-	_AIInstances.removeChildByIndex(aii->getChildIndex());
-	nlassert(aii == NULL);
-
-	// notify the EGS
-	if (EGSHasMirrorReady)
-	{
-		CReportAIInstanceDespawnMsg msg;
-		msg.InstanceNumbers.push_back(instanceNumber);
-		msg.send("EGS");
-	}
-}
 
 
 // release the singleton before program exit

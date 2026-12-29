@@ -23,7 +23,6 @@
 #include "ai_place_xyr.h"
 #include "ai_grp.h"
 #include "ai_bot_fauna.h"
-#include "owners.h"
 #include "state_instance.h"
 
 #include "ai_generic_fight.h"

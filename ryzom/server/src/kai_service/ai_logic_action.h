@@ -20,7 +20,6 @@
 #define RYAI_LOGIC_ACTION_H
 
 #include "alias_tree_owner.h"
-#include "game_share/r2_basic_types.h"
 
 class IAIEvent;
 
@@ -62,11 +61,6 @@ public:
 };
 
 // Code use by native functions and LogicAction
-class CAILogicActionDssStartActHelper
-{
-public:	
-	static void dssStartAct(TSessionId sessionId, uint32 actId);	
-};
 
 class CAILogicActionSitDownHelper
 {

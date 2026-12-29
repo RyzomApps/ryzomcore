@@ -61,13 +61,11 @@ namespace AISStat
 CVariable<uint32> StatMgrTotalUpdCtr("ai_stat", "StatMgrTotalUpdCtr", "MgrTotalUpdCtr", 0, 100, false);
 CVariable<uint32> StatMgrFaunaUpdCtr("ai_stat", "StatMgrFaunaUpdCtr", "MgrFaunaUpdCtr", 0, 100, false);
 CVariable<uint32> StatMgrNpcUpdCtr("ai_stat", "StatMgrNpcUpdCtr", "MgrNpcUpdCtr", 0, 100, false);
-CVariable<uint32> StatMgrPetUpdCtr("ai_stat", "StatMgrPetUpdCtr", "MgrPetUpdCtr", 0, 100, false);
 CVariable<uint32> StatMgrPlayerUpdCtr("ai_stat", "StatMgrPlayerUpdCtr", "MgrPlayerUpdCtr", 0, 100, false);
 // groups
 CVariable<uint32> StatGrpTotalUpdCtr("ai_stat", "StatGrpTotalUpdCtr", "GrpTotalUpdCtr", 0, 100, false);
 CVariable<uint32> StatGrpFaunaUpdCtr("ai_stat", "StatGrpFaunaUpdCtr", "GrpFaunaUpdCtr", 0, 100, false);
 CVariable<uint32> StatGrpNpcUpdCtr("ai_stat", "StatGrpNpcUpdCtr", "GrpNpcUpdCtr", 0, 100, false);
-CVariable<uint32> StatGrpPetUpdCtr("ai_stat", "StatGrpPetUpdCtr", "GrpPetUpdCtr", 0, 100, false);
 // bots
 CVariable<uint32> StatBotTotalUpdCtr("ai_stat", "StatBotTotalUpdCtr", "BotTotalUpdCtr", 0, 100, false);
 CVariable<uint32> StatBotFaunaUpdCtr("ai_stat", "StatBotFaunaUpdCtr", "BotFaunaUpdCtr", 0, 100, false);
@@ -92,13 +90,11 @@ CVariable<uint32> StatVision255Ctr     ("ai_stat", "StatVision255Ctr",      "Pla
 uint32 MgrTotalUpdCtr;
 uint32 MgrFaunaUpdCtr;
 uint32 MgrNpcUpdCtr;
-uint32 MgrPetUpdCtr;
 uint32 MgrPlayerUpdCtr;
 // groups
 uint32 GrpTotalUpdCtr;
 uint32 GrpFaunaUpdCtr;
 uint32 GrpNpcUpdCtr;
-uint32 GrpPetUpdCtr;
 // bots
 uint32 BotTotalUpdCtr;
 uint32 BotFaunaUpdCtr;
@@ -135,9 +131,3 @@ CVariable<std::string> CampNpcShareAggroContinents("ai_aggro", "CampNpcShareAggr
 
 CVariable<uint32> HealSpecificDowntime("ai_heal", "HealSpecificDowntime", "", 100, 0, true);
 CVariable<uint32> HealSpecificDowntimeSelf("ai_heal", "HealSpecificDowntimeSelf", "", 100, 0, true);
-
-
-
-//max dist for npc selection (ring only)
-CVariable<double>	RingMaxSelectDist("ai", "RingMaxSelectDist", "Max dist used to allow far selection or not.", 20, 0, true);
-

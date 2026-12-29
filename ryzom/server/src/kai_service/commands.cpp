@@ -27,7 +27,6 @@
 #include "ai_mgr_fauna.h"
 #include "ai_grp_fauna.h"
 #include "ai_grp_npc.h"
-#include "ai_grp_pet.h"
 #include "ai_bot_npc.h"
 #include "mirrors.h"
 #include "server_share/mission_messages.h"
@@ -1335,15 +1334,11 @@ void	clearBufferedRetStrings()
 TCommandList	setEventCommands;
 TCommandList	scriptCommands;
 TCommandList	scriptCommands2;
-TCommandList	scriptCommandsBotById;
-TCommandList	scriptCommandsGroupByName;
 TCommandList	loadScriptCommands;
 
 bool execSetEvent(	CStringWriter& stringWriter, TCommand const& args);
 bool execScript(	CStringWriter& stringWriter, TCommand const& args);
 bool execScript2(	CStringWriter& stringWriter, TCommand const& args);
-bool execScriptBotById(	CStringWriter& stringWriter, TCommand const& args);
-bool execScriptGroupByName(	CStringWriter& stringWriter, TCommand const& args);
 bool execLoadScript(CStringWriter& stringWriter, TCommand const& args);
 
 void	execBufferedCommands()
@@ -1366,16 +1361,6 @@ void	execBufferedCommands()
 		execScript2(sw, *it);
 	}
 	scriptCommands2.clear();
-	FOREACHC(it, TCommandList, scriptCommandsBotById)
-	{
-		execScriptBotById(sw, *it);
-	}
-	scriptCommandsBotById.clear();
-	FOREACHC(it, TCommandList, scriptCommandsGroupByName)
-	{
-		execScriptGroupByName(sw, *it);
-	}
-	scriptCommandsGroupByName.clear();
 	FOREACHC(it, TCommandList, loadScriptCommands)
 	{
 		execLoadScript(sw, *it);
@@ -1593,64 +1578,6 @@ bool execScript2(CStringWriter& stringWriter, TCommand const& args)
 			}
 		}
 	}
-	return true;
-}
-
-//-------------------------------------------------------------------------
-// executes a script on groups containing a bot given its entity id
-bool execScriptBotById(CStringWriter& stringWriter, TCommand const& args)
-{
-	if (args.size()<2)
-		return false;
-	
-	NLMISC::CEntityId botId = NLMISC::CEntityId(args[0]);
-	if (botId==NLMISC::CEntityId::Unknown)
-		return false;
-	CAIEntityPhysical* entity = CAIEntityPhysicalLocator::getInstance()->getEntity(botId);
-	CSpawnBotNpc* bot = dynamic_cast<CSpawnBotNpc*>(entity);
-	if (!bot)
-		return false;
-	if (!bot->getPersistent().getOwner())
-		return false;
-	if (!bot->getPersistent().getOwner()->getPersistentStateInstance())
-		return false;
-	
-	vector<string> codeLines;
-	for (size_t i=1; i<args.size(); ++i)
-		codeLines.push_back(args[i]);
-	
-	CSmartPtr<const CByteCode> codePtr = CCompiler::getInstance().compileCode(codeLines, "script2 Command");
-	
-	bot->getPersistent().getOwner()->getPersistentStateInstance()->interpretCode(NULL, codePtr);
-	
-	return true;
-}
-
-//-------------------------------------------------------------------------
-// executes a script on groups containing a bot given its entity id
-bool execScriptGroupByName(CStringWriter& stringWriter, TCommand const& args)
-{
-	if (args.size()<2)
-		return false;
-	
-	string const& groupName = args[0];
-//	NLMISC::CEntityId botId = NLMISC::CEntityId(args[0]);
-//	if (botId==NLMISC::CEntityId::Unknown)
-//		return false;
-	CGroupNpc* group = dynamic_cast<CGroupNpc*>(CAliasTreeOwnerLocator::getInstance()->getEntity(groupName));
-	if (!group)
-		return false;
-	if (!group->getPersistentStateInstance())
-		return false;
-	
-	vector<string> codeLines;
-	for (size_t i=1; i<args.size(); ++i)
-		codeLines.push_back(args[i]);
-	
-	CSmartPtr<const CByteCode> codePtr = CCompiler::getInstance().compileCode(codeLines, "script2 Command");
-	
-	group->getPersistentStateInstance()->interpretCode(NULL, codePtr);
-	
 	return true;
 }
 
@@ -2488,17 +2415,6 @@ NLMISC_COMMAND(updateAI,"call CAIS::update() (simulate a tick off-line)","[tick]
 
 
 
-NLMISC_COMMAND(addPetsToPlayer,"Add some pets specified with a sheet to the specified player.","<player id> <nb pets> <pet_sheet>")
-{
-	if	(	args.size() !=3	)
-		return	false;	
-
-#ifdef NL_DEBUG
-	nlstopex(("Not Implemented"));
-#endif
-	return	true;	
-}
-
 //-------------------------------------------------------------------------
 // DISPLAYING FIGHT SHEET.
 
@@ -2821,15 +2737,6 @@ NLMISC_COMMAND(despawnEntity, "despawn an entity.","[entityId]")
 				break;
 
 			bot->getPersistent().getGroup().bots().removeChildByIndex(bot->getPersistent().getChildIndex());
-		}
-		break;
-	case RYZOMID::pack_animal:
-		{
-			CSpawnBotPet	*const	pet=safe_cast<CSpawnBotPet*>(phys);
-			if	(!pet)
-				break;
-
-			pet->getPersistent().setDespawn();
 		}
 		break;
 	default:

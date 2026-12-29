@@ -18,8 +18,6 @@
 #include "ai_mgr.h"
 #include "ai_mgr_fauna.h"
 #include "ai_mgr_npc.h"
-#include "ai_mgr_pet.h"
-#include "owners.h"
 
 using namespace MULTI_LINE_FORMATER;
 
@@ -45,7 +43,6 @@ CManager* CManager::createManager(AITYPES::TMgrType type, IManagerParent* manage
 		case AITYPES::MgrTypeKami:    manager = new CMgrNpc(managerParent, alias, name, filename);  break;
 		case AITYPES::MgrTypeNpc:     manager = new CMgrNpc(managerParent, alias, name, filename);  break;
 		case AITYPES::MgrTypeKaravan: manager = new CMgrNpc(managerParent, alias,name, filename);   break;
-		case AITYPES::MgrTypePet:     manager = new CMgrPet(managerParent, alias,name, filename);   break;
 		default:
 			nlwarning("CManager::createManager(): FAILED to instantiate manager due unmanaged type: %s", AITYPES::getName(type));
 			break;
