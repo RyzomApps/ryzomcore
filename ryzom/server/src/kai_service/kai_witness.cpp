@@ -44,7 +44,7 @@ sint32 storeWitness(KAI_GOSSIP::CKaiGossip &digest, EWitnessKind kind, uint32 pl
 	return digest.addScore(playerId, scoreForKind(kind), nowTick);
 }
 
-sint32 witnessScoreOf(const KAI_GOSSIP::CKaiGossip &digest, uint32 playerId, uint64 nowTick)
+sint32 witnessScoreOf(KAI_GOSSIP::CKaiGossip &digest, uint32 playerId, uint64 nowTick)
 {
 	// scoreOf decays the digest lazily and forgets entries that reach 0.
 	return digest.scoreOf(playerId, nowTick);

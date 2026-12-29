@@ -84,7 +84,7 @@ namespace KAI_WITNESS
 	sint32 storeWitness(KAI_GOSSIP::CKaiGossip &digest, EWitnessKind kind, uint32 playerId, uint64 nowTick);
 
 	/// The witness impression of a player, decayed to nowTick.
-	sint32 witnessScoreOf(const KAI_GOSSIP::CKaiGossip &digest, uint32 playerId, uint64 nowTick);
+	sint32 witnessScoreOf(KAI_GOSSIP::CKaiGossip &digest, uint32 playerId, uint64 nowTick);
 
 	/// True when the impression counts as hostile. A neutral impression is not.
 	bool hostile(sint32 score);

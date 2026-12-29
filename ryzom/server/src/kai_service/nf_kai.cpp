@@ -33,6 +33,7 @@
 using std::string;
 using namespace NLMISC;
 using namespace AIVM;
+using namespace AICOMP;
 
 namespace
 {
@@ -316,7 +317,7 @@ void kaiRoll_ff_f(CStateInstance *si, CScriptStack &stack)
 {
 	const float p = stack.top();
 	stack.pop();
-	const uint32 saltValue = (uint32)stack.top();
+	const uint32 saltValue = (uint32)(float)stack.top();
 	const KAI_SCHEDULE::CKaiRoutineController *controller = kaiRoutineFor(si);
 	const bool hit = controller != NULL
 		&& KAI_NF::kaiChanceValue(controller->alias(), controller->ryzomDay(),
