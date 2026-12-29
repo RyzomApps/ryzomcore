@@ -158,6 +158,107 @@ bool parsePlan(const string &text, const string &sourceName, SKaiPatrolPlan &out
 	return true;
 }
 
+bool parseAssignments(const string &text, const string &sourceName,
+	vector<SKaiPatrolAssignment> &out, string &error)
+{
+	out.clear();
+
+	size_t lineNumber = 0;
+	size_t pos = 0;
+	while (pos < text.size())
+	{
+		++lineNumber;
+		size_t lineEnd = text.find('\n', pos);
+		string line = text.substr(pos, lineEnd == string::npos ? string::npos : lineEnd - pos);
+		pos = lineEnd == string::npos ? text.size() : lineEnd + 1;
+		if (!line.empty() && line[line.size() - 1] == '\r')
+			line.erase(line.size() - 1);
+
+		const size_t comment = line.find('#');
+		if (comment != string::npos)
+			line.erase(comment);
+		if (trimField(line).empty())
+			continue;
+
+		vector<string> fields;
+		size_t fieldPos = 0;
+		while (true)
+		{
+			size_t sep = line.find(';', fieldPos);
+			fields.push_back(trimField(line.substr(fieldPos, sep == string::npos ? string::npos : sep - fieldPos)));
+			if (sep == string::npos)
+				break;
+			fieldPos = sep + 1;
+		}
+		if (fields.size() != 3)
+		{
+			error = lineError(sourceName, lineNumber, "expected 'group;planFile;waypoint1,waypoint2,...'");
+			out.clear();
+			return false;
+		}
+		SKaiPatrolAssignment assignment;
+		assignment.Target = fields[0];
+		assignment.PlanFile = fields[1];
+		if (assignment.Target.empty() || assignment.PlanFile.empty())
+		{
+			error = lineError(sourceName, lineNumber, "group and planFile must not be empty");
+			out.clear();
+			return false;
+		}
+		size_t routePos = 0;
+		while (routePos <= fields[2].size())
+		{
+			size_t comma = fields[2].find(',', routePos);
+			string waypoint = trimField(fields[2].substr(routePos, comma == string::npos ? string::npos : comma - routePos));
+			if (waypoint.empty())
+			{
+				error = lineError(sourceName, lineNumber, "empty waypoint in route");
+				out.clear();
+				return false;
+			}
+			if (assignment.Route.size() >= KAI_PATROL_MAX_POINTS)
+			{
+				error = lineError(sourceName, lineNumber, "more than " + toString((uint32)KAI_PATROL_MAX_POINTS) + " route waypoints");
+				out.clear();
+				return false;
+			}
+			assignment.Route.push_back(waypoint);
+			if (comma == string::npos)
+				break;
+			routePos = comma + 1;
+		}
+		if (assignment.Route.empty())
+		{
+			error = lineError(sourceName, lineNumber, "route must not be empty");
+			out.clear();
+			return false;
+		}
+		for (size_t i = 0; i < out.size(); ++i)
+		{
+			if (out[i].Target == assignment.Target)
+			{
+				error = lineError(sourceName, lineNumber, "duplicate group '" + assignment.Target + "'");
+				out.clear();
+				return false;
+			}
+		}
+		if (out.size() >= KAI_PATROL_MAX_POINTS * 4)
+		{
+			error = lineError(sourceName, lineNumber, "too many patrol assignments");
+			out.clear();
+			return false;
+		}
+		out.push_back(assignment);
+	}
+
+	if (out.empty())
+	{
+		error = lineError(sourceName, lineNumber, "assignment table is empty");
+		return false;
+	}
+	return true;
+}
+
 uint32 dwellTicksFor(const SKaiPatrolPlan &plan, uint32 alias, uint32 ryzomDay, size_t pointIndex)
 {
 	if (pointIndex >= plan.Points.size())

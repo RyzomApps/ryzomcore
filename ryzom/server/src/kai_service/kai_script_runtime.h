@@ -24,6 +24,7 @@
 #include "kai_roles.h"
 #include "kai_attraction.h"
 #include "kai_budget.h"
+#include "kai_patrol.h"
 
 #include <map>
 #include <string>
@@ -81,6 +82,17 @@ class CStateInstance;
  *   CooldownSeconds / StandRadius   viewer attraction tuning (NPC-77)
  *   KaiBudgetWiring         route chatter and attraction work through the
  *                           budget queue (default 0 = off, NPC-58b)
+ *   KaiPatrolFile           patrol assignment table path (empty = off,
+ *                           NPC-60b); each row names group;plan;route
+ *
+ * Patrol wiring (NPC-60b): with KaiPatrolFile set, a group matched by name
+ * or alias gets its NPC-60 plan and waypoint route. Phase callbacks move the
+ * group (TRAVEL) or park it (PAUSE/WAIT_SPOT/INTERRUPTED) and fire user event
+ * slot 8 (KAI_PATROL::KAI_USER_EVENT_PATROL). destination_reached* calls
+ * arrive(); group_despawned unregisters the patroller and releases its spot.
+ * The per-instance patrol runners are ticked from updateInstance() (the
+ * existing CAIInstance::update() call), so no new timer or extra instance
+ * call is needed.
  *
  * Viewer attractions (NPC-77) are driven by the pure manager in
  * kai_attraction.h; the command kaiAttract starts an event by hand.
@@ -268,9 +280,9 @@ namespace KAI_RUNTIME
 
 		struct SBinding
 		{
-			uint32 InstanceNumber;
-			uint32 GroupAlias;
-			std::string GroupName;
+		uint32 InstanceNumber;
+		uint32 GroupAlias;
+		std::string GroupName;
 			std::string FilePath;
 			KAI_SCRIPT::SKaiCompiledGroup Group;
 			KAI_SCHEDULE::CKaiRoutineController Controller;
@@ -284,6 +296,10 @@ namespace KAI_RUNTIME
 			bool HasBreakPlan;
 			bool Watching;
 			uint32 WatchingEventId;
+			bool HasPatrol;
+			bool PatrolRegistered;
+			KAI_PATROL::SKaiPatrolPlan PatrolPlan;
+			std::vector<SWaypoint> PatrolRoute;
 
 			SBinding()
 				: InstanceNumber(0)
@@ -297,6 +313,8 @@ namespace KAI_RUNTIME
 				, HasBreakPlan(false)
 				, Watching(false)
 				, WatchingEventId(0)
+				, HasPatrol(false)
+				, PatrolRegistered(false)
 			{
 			}
 		};
@@ -316,6 +334,29 @@ namespace KAI_RUNTIME
 		bool _BudgetFirstTask;
 		void enqueueBudgetTask(uint32 instanceNumber, TKaiBudgetTask task);
 		void drainBudget();
+
+		// Patrol wiring (NPC-60b): assignment table and one runner per instance.
+		struct SInstancePatrol
+		{
+			CKaiScriptRuntime *Runtime;
+			uint32 InstanceNumber;
+			KAI_PATROL::CKaiPatrolRunner Runner;
+			KAI_FREEPOINT::CKaiFreepoints Spots;
+			SInstancePatrol() : Runtime(NULL), InstanceNumber(0) {}
+		};
+		std::vector<KAI_PATROL::SKaiPatrolAssignment> _PatrolAssignments;
+		std::map<uint32, SInstancePatrol> _PatrolInstances;
+		bool _PatrolAssignmentsLoaded;
+		bool loadPatrolAssignments(std::string &error);
+		void ensurePatrolAssignments();
+		bool configurePatrol(SBinding &binding);
+		bool startPatrol(CAIInstance &instance, SBinding &binding, uint64 nowTick);
+		void stopPatrol(CAIInstance &instance, SBinding &binding, uint64 nowTick);
+		SInstancePatrol &patrolState(CAIInstance &instance);
+		void updatePatrol(CAIInstance &instance, uint64 nowTick);
+		void patrolArrive(CAIInstance &instance, SBinding &binding, uint64 nowTick);
+		static void patrolCallback(void *context, uint32 alias, uint32 pointIndex, uint8 phase);
+		void handlePatrolPhase(SInstancePatrol &state, uint32 alias, uint32 pointIndex, uint8 phase);
 
 		CKaiScriptRuntime();
 

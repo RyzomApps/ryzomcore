@@ -52,6 +52,12 @@ CVariable<string> KaiWaypointsFile("kai", "KaiWaypointsFile",
 	"Waypoint table for KAI routines (name;x;y). Empty: no waypoints.",
 	"", 0, true);
 
+// Patrol assignment table (NPC-60b): group;planFile;waypoint1,waypoint2,...
+// Empty (default): no patrol wired, behavior as before.
+CVariable<string> KaiPatrolFile("kai", "KaiPatrolFile",
+	"KAI: patrol assignment table (group;planFile;route), empty = patrol off (NPC-60b).",
+	"", 0, true);
+
 // Item sheet held while a KAI NPC sits at a routine eat slot; weapons and hat
 // are hidden for the meal. Empty (default): meal outfit off.
 CVariable<string> KaiMealLadleSheet("kai", "KaiMealLadleSheet",
@@ -251,6 +257,7 @@ CKaiScriptRuntime::CKaiScriptRuntime()
 , _WaypointsLoaded(false)
 , _BudgetReady(false)
 , _BudgetFirstTask(false)
+, _PatrolAssignmentsLoaded(false)
 {
 }
 
@@ -366,6 +373,9 @@ void CKaiScriptRuntime::clear()
 	_Waypoints.clear();
 	_WaypointsLoaded = false;
 	_Budget.clearAll(); // drop any pending budget entries (NPC-58b)
+	_PatrolInstances.clear();
+	_PatrolAssignments.clear();
+	_PatrolAssignmentsLoaded = false;
 }
 
 void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres)
@@ -555,6 +565,7 @@ void CKaiScriptRuntime::applyBreakWindow(SBinding &binding, CAIInstance &instanc
 void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTick)
 {
 	updateAttractions(instance, nowRyzomTick);
+	updatePatrol(instance, nowRyzomTick);
 	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
 	{
 		if (it->second.InstanceNumber != instance.getInstanceNumber())
@@ -603,6 +614,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 
 	SBinding &binding = it->second;
 	const uint64 nowTick = currentRyzomTick();
+	if (eventName == "group_despawned" && binding.PatrolRegistered)
+		stopPatrol(*instance, binding, nowTick);
 	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
 	{
 		// Fighting interrupts a meal: restore hat and weapons.
@@ -618,6 +631,12 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		binding.HasApplied = false;
 		binding.LastRow = 0;
 		applyRoutineSlot(binding, *instance, nowTick);
+		if (binding.HasPatrol && !binding.Watching)
+		{
+			if (binding.PatrolRegistered)
+				stopPatrol(*instance, binding, nowTick);
+			startPatrol(*instance, binding, nowTick);
+		}
 	}
 	const bool arrival = (eventName == "destination_reached" || eventName == "destination_reached_first"
 		|| eventName == "destination_reached_all");
@@ -631,6 +650,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		if (npc != NULL && slotRow != NULL && slotRow->Activity == KAI_SCHEDULE::KAI_ACT_EAT)
 			applyMealOutfit(npc, true);
 	}
+	if (arrival && binding.PatrolRegistered)
+		patrolArrive(*instance, binding, nowTick);
 
 	const bool interactionEvent = (eventName == "player_target_npc" || eventName == "player_follow_npc");
 	const bool previousInteractionActive = _InteractionSpeechActive;
@@ -973,6 +994,198 @@ void CKaiScriptRuntime::handleAttractionEvent(CAIInstance &instance, CGroup &gro
 	}
 }
 
+void CKaiScriptRuntime::ensurePatrolAssignments()
+{
+	if (_PatrolAssignmentsLoaded)
+		return;
+	string error;
+	loadPatrolAssignments(error);
+}
+
+bool CKaiScriptRuntime::loadPatrolAssignments(string &error)
+{
+	_PatrolAssignments.clear();
+	_PatrolAssignmentsLoaded = true;
+	const string path = trimField(KaiPatrolFile.get());
+	if (path.empty())
+	{
+		nlinfo("KAI patrol: KaiPatrolFile empty, patrol off (NPC-60b)");
+		return true;
+	}
+	string text;
+	if (!readTextFile(path, text, error))
+	{
+		nlwarning("KAI patrol: assignment table rejected: %s", error.c_str());
+		return false;
+	}
+	if (!KAI_PATROL::parseAssignments(text, path, _PatrolAssignments, error))
+	{
+		nlwarning("KAI patrol: assignment table rejected: %s", error.c_str());
+		_PatrolAssignments.clear();
+		return false;
+	}
+	nlinfo("KAI patrol: loaded %u assignments from '%s' (NPC-60b)",
+		(uint32)_PatrolAssignments.size(), path.c_str());
+	return true;
+}
+
+bool CKaiScriptRuntime::configurePatrol(SBinding &binding)
+{
+	ensurePatrolAssignments();
+	const string aliasText = toString(binding.GroupAlias);
+	for (size_t i = 0; i < _PatrolAssignments.size(); ++i)
+	{
+		const KAI_PATROL::SKaiPatrolAssignment &assignment = _PatrolAssignments[i];
+		if (assignment.Target != binding.GroupName && assignment.Target != aliasText)
+			continue;
+		string text;
+		string error;
+		if (!readTextFile(assignment.PlanFile, text, error))
+		{
+			nlwarning("KAI patrol: group '%s' plan '%s' rejected: %s",
+				binding.GroupName.c_str(), assignment.PlanFile.c_str(), error.c_str());
+			return false;
+		}
+		KAI_PATROL::SKaiPatrolPlan plan;
+		if (!KAI_PATROL::parsePlan(text, assignment.PlanFile, plan, error))
+		{
+			nlwarning("KAI patrol: group '%s' plan rejected: %s",
+				binding.GroupName.c_str(), error.c_str());
+			return false;
+		}
+		if (plan.Points.size() != assignment.Route.size())
+		{
+			nlwarning("KAI patrol: group '%s' route has %u waypoints for %u plan points",
+				binding.GroupName.c_str(), (uint32)assignment.Route.size(), (uint32)plan.Points.size());
+			return false;
+		}
+		binding.PatrolRoute.clear();
+		for (size_t p = 0; p < assignment.Route.size(); ++p)
+		{
+			const SWaypoint *waypoint = findWaypoint(assignment.Route[p]);
+			if (waypoint == NULL)
+			{
+				nlwarning("KAI patrol: group '%s' route waypoint '%s' not found in the waypoint table",
+					binding.GroupName.c_str(), assignment.Route[p].c_str());
+				binding.PatrolRoute.clear();
+				return false;
+			}
+			binding.PatrolRoute.push_back(*waypoint);
+		}
+		binding.PatrolPlan = plan;
+		binding.HasPatrol = true;
+		nlinfo("KAI patrol: group '%s' (%u) assigned plan '%s' points=%u (NPC-60b)",
+			binding.GroupName.c_str(), binding.GroupAlias, assignment.PlanFile.c_str(),
+			(uint32)plan.Points.size());
+		return true;
+	}
+	return false;
+}
+
+CKaiScriptRuntime::SInstancePatrol &CKaiScriptRuntime::patrolState(CAIInstance &instance)
+{
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	map<uint32, SInstancePatrol>::iterator it = _PatrolInstances.find(instanceNumber);
+	if (it != _PatrolInstances.end())
+		return it->second;
+	SInstancePatrol &state = _PatrolInstances[instanceNumber];
+	state.Runtime = this;
+	state.InstanceNumber = instanceNumber;
+	state.Runner.setCallback(&CKaiScriptRuntime::patrolCallback, &state);
+	return state;
+}
+
+bool CKaiScriptRuntime::startPatrol(CAIInstance &instance, SBinding &binding, uint64 nowTick)
+{
+	if (!binding.HasPatrol)
+		return false;
+	if (binding.PatrolRegistered)
+		return true;
+	SInstancePatrol &state = patrolState(instance);
+	for (size_t i = 0; i < binding.PatrolPlan.Points.size(); ++i)
+	{
+		const KAI_PATROL::SKaiPatrolPoint &point = binding.PatrolPlan.Points[i];
+		if (point.CellId != 0 && point.SpotId != KAI_FREEPOINT::KAI_FREEPOINT_FREE)
+			state.Spots.addSpot(point.CellId, point.SpotId);
+	}
+	binding.PatrolRegistered = true;
+	state.Runner.registerNpc(binding.GroupAlias, &binding.PatrolPlan, nowTick);
+	return true;
+}
+
+void CKaiScriptRuntime::stopPatrol(CAIInstance &instance, SBinding &binding, uint64 nowTick)
+{
+	if (!binding.PatrolRegistered)
+		return;
+	map<uint32, SInstancePatrol>::iterator it = _PatrolInstances.find(instance.getInstanceNumber());
+	if (it != _PatrolInstances.end())
+		it->second.Runner.unregisterNpc(binding.GroupAlias, nowTick, &it->second.Spots);
+	binding.PatrolRegistered = false;
+}
+
+void CKaiScriptRuntime::updatePatrol(CAIInstance &instance, uint64 nowTick)
+{
+	map<uint32, SInstancePatrol>::iterator it = _PatrolInstances.find(instance.getInstanceNumber());
+	if (it == _PatrolInstances.end())
+		return;
+	it->second.Runner.update(nowTick, &it->second.Spots);
+}
+
+void CKaiScriptRuntime::patrolArrive(CAIInstance &instance, SBinding &binding, uint64 nowTick)
+{
+	map<uint32, SInstancePatrol>::iterator it = _PatrolInstances.find(instance.getInstanceNumber());
+	if (it == _PatrolInstances.end())
+		return;
+	it->second.Runner.arrive(binding.GroupAlias, nowTick, &it->second.Spots);
+}
+
+void CKaiScriptRuntime::patrolCallback(void *context, uint32 alias, uint32 pointIndex, uint8 phase)
+{
+	SInstancePatrol *state = static_cast<SInstancePatrol*>(context);
+	if (state != NULL && state->Runtime != NULL)
+		state->Runtime->handlePatrolPhase(*state, alias, pointIndex, phase);
+}
+
+void CKaiScriptRuntime::handlePatrolPhase(SInstancePatrol &state, uint32 alias, uint32 pointIndex, uint8 phase)
+{
+	SBinding *binding = findBinding(state.InstanceNumber, alias);
+	if (binding == NULL)
+		return;
+	const char *phaseName = "unknown";
+	switch (phase)
+	{
+		case KAI_PATROL::KAI_PATROL_TRAVEL: phaseName = "travel"; break;
+		case KAI_PATROL::KAI_PATROL_WAIT_SPOT: phaseName = "wait_spot"; break;
+		case KAI_PATROL::KAI_PATROL_PAUSE: phaseName = "pause"; break;
+		case KAI_PATROL::KAI_PATROL_INTERRUPTED: phaseName = "interrupted"; break;
+		default: break;
+	}
+	uint32 cell = 0;
+	uint32 spot = 0;
+	if (pointIndex < binding->PatrolPlan.Points.size())
+	{
+		cell = binding->PatrolPlan.Points[pointIndex].CellId;
+		spot = binding->PatrolPlan.Points[pointIndex].SpotId;
+	}
+	nlinfo("KAI patrol: group '%s' (%u:%u) phase=%s point=%u cell=%u spot=%u",
+		binding->GroupName.c_str(), state.InstanceNumber, alias, phaseName, pointIndex, cell, spot);
+	CAIInstance *instance = CAIS::instance().getAIInstance(state.InstanceNumber);
+	if (instance == NULL)
+		return;
+	CGroupNpc *group = dynamic_cast<CGroupNpc*>(instance->findGroup(alias));
+	if (group == NULL)
+		return;
+	CSpawnGroupNpc *spawnGroup = group->getSpawnObj();
+	if (spawnGroup != NULL)
+	{
+		if (phase == KAI_PATROL::KAI_PATROL_TRAVEL && pointIndex < binding->PatrolRoute.size())
+			moveGroupTo(group, binding->PatrolRoute[pointIndex], 1.0);
+		else
+			spawnGroup->movingProfile().setAIProfile(new CGrpProfileIdle(spawnGroup));
+	}
+	group->setEvent(KAI_PATROL::KAI_USER_EVENT_PATROL);
+}
+
 SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, const string &path)
 {
 	SLoadResult result;
@@ -1037,6 +1250,7 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	const SKey key(instanceNumber, alias);
 	if (_Bindings.find(key) != _Bindings.end())
 	{
+		stopPatrol(instance, _Bindings[key], currentRyzomTick());
 		instance.kaiScheduleRunner().unregisterNpc(alias);
 		vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
 		instance.kaiAttractions().removeNpc(alias, currentRyzomTick(), dropped);
@@ -1081,6 +1295,8 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		applyRoutineSlot(binding, instance, nowTick);
 		refreshBreakPlan(binding, day);
 	}
+	if (configurePatrol(binding))
+		startPatrol(instance, binding, nowTick);
 
 	// the group may have spawned before the script was loaded: run the
 	// spawn handler now.

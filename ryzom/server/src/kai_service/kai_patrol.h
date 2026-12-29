@@ -67,6 +67,21 @@
  * Validation (parser rejects the whole file, error names file and line):
  *   - 1..KAI_PATROL_MAX_POINTS point lines
  *   - numeric fields within bounds
+ *
+ * Assignment table (KaiPatrolFile, NPC-60b): groups that walk a plan.
+ *
+ *   - blank lines and text from '#' to the end of the line are comments
+ *   - one line per patrolling group:
+ *
+ *         group ; planFile ; waypoint1,waypoint2,...
+ *
+ *     group      group alias (number) or group name
+ *     planFile   path of a plan file in the format above
+ *     route      comma-separated waypoint names (KaiWaypointsFile), one per
+ *                plan point in the same order
+ *
+ *   The file is rejected as a whole when a line is malformed, a group is
+ *   listed twice or the route is empty.
  */
 
 namespace KAI_PATROL
@@ -106,9 +121,23 @@ namespace KAI_PATROL
 		uint16 DwellJitterTicks; // plan-wide dwell shift bound, 0 = none
 	};
 
+	/// One row of the KaiPatrolFile assignment table (NPC-60b).
+	struct SKaiPatrolAssignment
+	{
+		std::string Target;  // group alias or group name
+		std::string PlanFile;
+		std::vector<std::string> Route; // waypoint names, one per plan point
+	};
+
 	/// Parse and validate a plan text. On failure `error` holds
 	/// "<source>:<line>: <message>" (or "line <line>: <message>" without source).
 	bool parsePlan(const std::string &text, const std::string &sourceName, SKaiPatrolPlan &out, std::string &error);
+
+	/// Parse and validate a KaiPatrolFile assignment table. On failure `error`
+	/// holds "<source>:<line>: <message>" (or "line <line>: <message>" without
+	/// source).
+	bool parseAssignments(const std::string &text, const std::string &sourceName,
+		std::vector<SKaiPatrolAssignment> &out, std::string &error);
 
 	/// Dwell ticks of a point for one NPC on one Ryzom day: DwellTicks shifted
 	/// by +- DwellJitterTicks from the day hash, at least 1 tick.
