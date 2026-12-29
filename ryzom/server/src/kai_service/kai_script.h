@@ -96,11 +96,11 @@ namespace KAI_SCRIPT
 		Plus, Minus, Star, Slash,
 
 		// Reserved words (section 6.1 of the spec).
-		KwNpc, KwRole, KwPost, KwSheet, KwRoutine, KwOn, KwFn,
+		KwNpc, KwRole, KwPost, KwSheet, KwRoutine, KwBehaviour, KwOn, KwFn,
 		KwReturn, KwIf, KwElse, KwWhile, KwFor, KwIn, KwBreak,
 		KwAnd, KwOr, KwNot, KwTrue, KwFalse,
 		KwSay, KwEmote, KwSitDown, KwStandUp, KwSpawn, KwDespawn,
-		KwWait, KwCancelWait,
+		KwWait, KwCancelWait, KwGo,
 		// Reserved word patterns: trigger_event_0..8, set_timer_t0..3.
 		TriggerEvent, SetTimer
 	};
@@ -191,6 +191,7 @@ namespace KAI_SCRIPT
 		SetTimer,       // Index 0..3, Value is the timer expression
 		Wait,           // Value is the duration expression (NPC-91)
 		CancelWait,     // ends the outstanding wait of the group (NPC-91)
+		Go,             // Targets[0] is the target behaviour name (NPC-92)
 		Break,
 		Return,
 		If,             // Value condition, Body, Else
@@ -305,8 +306,32 @@ namespace KAI_SCRIPT
 		SFunction() : Pos(), NamePos(), ReturnType(EValueType::Unknown), ReturnsValue(false) {}
 	};
 
-	/// Parsed file. Handlers and functions keep source order. analyzeScript
-	/// fills the annotations, File.VariableTypes and File.SourceName.
+	/// One named behaviour (NPC-92): the Gothic state shape with optional
+	/// entry, exit and repeating loop bodies. Every body has a source
+	/// position so diagnostics point at the part header.
+	struct SBehaviour
+	{
+		SPosition Pos;
+		SPosition NamePos;
+		std::string Name;
+		bool HasEnter;
+		SPosition EnterPos;
+		std::vector<SStmt> EnterBody;
+		bool HasLeave;
+		SPosition LeavePos;
+		std::vector<SStmt> LeaveBody;
+		bool HasEvery;
+		SPosition EveryPos;
+		SExpr EveryInterval;
+		std::vector<SStmt> EveryBody;
+
+		SBehaviour() : Pos(), NamePos(), HasEnter(false), EnterPos(), HasLeave(false),
+			LeavePos(), HasEvery(false), EveryPos() {}
+	};
+
+	/// Parsed file. Handlers, functions and behaviours keep source order.
+	/// analyzeScript fills the annotations, File.VariableTypes and
+	/// File.SourceName.
 	struct SScriptFile
 	{
 		bool HasNpc;
@@ -315,6 +340,7 @@ namespace KAI_SCRIPT
 		SRoutineSection Routine;
 		std::vector<SHandler> Handlers;
 		std::vector<SFunction> Functions;
+		std::vector<SBehaviour> Behaviours;
 		std::string SourceName;
 		std::map<std::string, EValueType> VariableTypes;
 

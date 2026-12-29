@@ -110,12 +110,14 @@ namespace
 		return string(buf);
 	}
 
+	const char *const KaiBehaviourCurrentVar = "__kai_behaviour_current";
+
 	class CKaiScriptCompiler
 	{
 	public:
 		CKaiScriptCompiler(const SScriptFile &file, vector<SDiagnostic> &diagnostics)
 			: _File(file), _Diagnostics(diagnostics), _Group(NULL), _Function(NULL),
-			  _Failed(false), _CurrentHandler(0), _CollectWaitSites(false)
+			  _Failed(false), _CurrentHandler(0), _CollectWaitSites(false), _BehaviourTimerSlot(-1)
 		{
 		}
 
@@ -138,7 +140,13 @@ namespace
 			compileFunctionFragments();
 			if (_Failed)
 				return false;
+			compileBehaviourFragments();
+			if (_Failed)
+				return false;
 			compileHandlers();
+			if (_Failed)
+				return false;
+			compileBehaviourTimerHandler();
 			if (_Failed)
 				return false;
 			return _Diagnostics.empty();
@@ -155,6 +163,15 @@ namespace
 		vector<size_t> _ReturnJumps;
 		vector<map<string, vector<SExpr> > > _ListScopes;
 		vector<vector<size_t> > _FunctionFragments;
+		// behaviour lowering (NPC-92): one enter and one leave callback
+		// fragment per behaviour, plus the shared timer for `every`.
+		struct SBehaviourFragments
+		{
+			vector<size_t> Enter;
+			vector<size_t> Leave;
+		};
+		vector<SBehaviourFragments> _BehaviourFragments;
+		int _BehaviourTimerSlot;
 		// wait lowering (NPC-91), see the wait lowering section: one user
 		// timer slot per handler with waits, one site per wait statement.
 		struct SWaitSite
@@ -736,6 +753,9 @@ namespace
 			case EStmtKind::CancelWait:
 				compileCancelWait(stmt);
 				return;
+			case EStmtKind::Go:
+				compileGo(stmt);
+				return;
 			case EStmtKind::Break:
 			{
 				if (_BreakJumps.empty())
@@ -961,6 +981,7 @@ namespace
 		{
 			_HandlerWaitSlot.clear();
 			_HandlerSites.clear();
+			_BehaviourTimerSlot = -1;
 			bool inUse[4] = { false, false, false, false };
 			for (size_t i = 0; i < _File.Handlers.size(); ++i)
 			{
@@ -974,6 +995,39 @@ namespace
 			{
 				// fn bodies inline into every handler block.
 				collectTimerUses(_File.Functions[i].Body, inUse);
+			}
+			bool hasEvery = false;
+			SPosition everyPos;
+			for (size_t i = 0; i < _File.Behaviours.size(); ++i)
+			{
+				const SBehaviour &behaviour = _File.Behaviours[i];
+				collectTimerUses(behaviour.EnterBody, inUse);
+				collectTimerUses(behaviour.LeaveBody, inUse);
+				collectTimerUses(behaviour.EveryBody, inUse);
+				if (behaviour.HasEvery && !hasEvery)
+				{
+					hasEvery = true;
+					everyPos = behaviour.EveryPos;
+				}
+			}
+			if (hasEvery)
+			{
+				uint32 slot = 4;
+				for (uint32 k = 0; k < 4; ++k)
+				{
+					if (!inUse[k])
+					{
+						slot = k;
+						break;
+					}
+				}
+				if (slot == 4)
+				{
+					error(everyPos, "no timer left for behaviour every");
+					return;
+				}
+				inUse[slot] = true;
+				_BehaviourTimerSlot = (int)slot;
 			}
 			for (size_t i = 0; i < _File.Handlers.size(); ++i)
 			{
@@ -1170,6 +1224,145 @@ namespace
 		}
 
 		// --------------------------------------------------------------
+		// behaviour lowering (NPC-92)
+		// --------------------------------------------------------------
+
+		// A behaviour is one state of the group. The current behaviour id lives
+		// in the compiler group variable `__kai_behaviour_current` (0 = none),
+		// the enter and leave bodies are registered callbacks called through
+		// CALL, and one shared user timer runs the `every` body of the current
+		// behaviour. This is the bytecode equivalent of the state action
+		// lowering described in the spec (section 5.12): `go` leaves the
+		// current state, switches the state variable and enters the target.
+
+		static string behaviourFuncName(const string &name, const char *part)
+		{
+			return "__kai_behaviour_" + name + "_" + part;
+		}
+
+		bool behaviourHasAnyLeave() const
+		{
+			for (size_t i = 0; i < _File.Behaviours.size(); ++i)
+			{
+				if (_File.Behaviours[i].HasLeave)
+					return true;
+			}
+			return false;
+		}
+
+		const SBehaviour *findBehaviour(const string &name) const
+		{
+			for (size_t i = 0; i < _File.Behaviours.size(); ++i)
+			{
+				if (_File.Behaviours[i].Name == name)
+					return &_File.Behaviours[i];
+			}
+			return NULL;
+		}
+
+		void emitBehaviourLeaveDispatch()
+		{
+			vector<size_t> doneJumps;
+			for (size_t i = 0; i < _File.Behaviours.size(); ++i)
+			{
+				const SBehaviour &behaviour = _File.Behaviours[i];
+				if (!behaviour.HasLeave)
+					continue;
+				emitVarRead(KaiBehaviourCurrentVar, EValueType::Num);
+				emitFloat((float)(i + 1));
+				emitOp(CScriptVM::EQ);
+				const size_t next = emitJump(CScriptVM::JE);
+				emitOp(CScriptVM::PUSH_THIS);
+				emitOp(CScriptVM::CALL);
+				emitWord(stringWord(behaviourFuncName(behaviour.Name, "leave")));
+				doneJumps.push_back(emitJump(CScriptVM::JUMP));
+				patchJump(next, _Code.size());
+			}
+			const size_t end = _Code.size();
+			for (size_t i = 0; i < doneJumps.size(); ++i)
+				patchJump(doneJumps[i], end);
+		}
+
+		void compileGo(const SStmt &stmt)
+		{
+			if (stmt.Targets.empty())
+			{
+				error(stmt.Pos, "go without a behaviour name");
+				return;
+			}
+			const SBehaviour *target = findBehaviour(stmt.Targets[0]);
+			if (!target)
+			{
+				const SPosition pos = stmt.TargetPositions.empty() ? stmt.Pos : stmt.TargetPositions[0];
+				error(pos, "unknown behaviour '" + stmt.Targets[0] + "'");
+				return;
+			}
+			if (_BehaviourTimerSlot >= 0)
+			{
+				emitFloat((float)_BehaviourTimerSlot);
+				compileVerb("timerDisable", "f", "");
+			}
+			if (behaviourHasAnyLeave())
+				emitBehaviourLeaveDispatch();
+			const uint32 targetId = (uint32)(target - &_File.Behaviours[0]) + 1;
+			emitFloat((float)targetId);
+			emitVarWrite(KaiBehaviourCurrentVar, EValueType::Num);
+			if (target->HasEnter)
+			{
+				emitOp(CScriptVM::PUSH_THIS);
+				emitOp(CScriptVM::CALL);
+				emitWord(stringWord(behaviourFuncName(target->Name, "enter")));
+			}
+			if (target->HasEvery && _BehaviourTimerSlot >= 0)
+			{
+				emitVarRead(KaiBehaviourCurrentVar, EValueType::Num);
+				emitFloat((float)targetId);
+				emitOp(CScriptVM::EQ);
+				const size_t skip = emitJump(CScriptVM::JE);
+				compileExpr(target->EveryInterval);
+				if (_Failed)
+					return;
+				emitFloat((float)_BehaviourTimerSlot);
+				compileVerb("setTimer", "ff", "");
+				patchJump(skip, _Code.size());
+			}
+		}
+
+		void compileBehaviourFragments()
+		{
+			_BehaviourFragments.clear();
+			_BehaviourFragments.resize(_File.Behaviours.size());
+			for (size_t i = 0; i < _File.Behaviours.size(); ++i)
+			{
+				const SBehaviour &behaviour = _File.Behaviours[i];
+				if (behaviour.HasEnter)
+				{
+					_Function = NULL;
+					_Code.clear();
+					_BreakJumps.clear();
+					_ReturnJumps.clear();
+					_ListScopes.clear();
+					compileBlock(behaviour.EnterBody);
+					if (_Failed)
+						return;
+					_BehaviourFragments[i].Enter.swap(_Code);
+				}
+				if (behaviour.HasLeave)
+				{
+					_Function = NULL;
+					_Code.clear();
+					_BreakJumps.clear();
+					_ReturnJumps.clear();
+					_ListScopes.clear();
+					compileBlock(behaviour.LeaveBody);
+					if (_Failed)
+						return;
+					_BehaviourFragments[i].Leave.swap(_Code);
+				}
+			}
+		}
+
+		// --------------------------------------------------------------
 		// Functions and handlers
 		// --------------------------------------------------------------
 
@@ -1236,6 +1429,39 @@ namespace
 			_Group->Handlers.push_back(compiled);
 		}
 
+		void appendPreambleFragment(vector<size_t> &head, const string &name,
+		                          const vector<size_t> &fragment)
+		{
+			head.push_back((size_t)CScriptVM::PUSH_THIS);
+			head.push_back((size_t)CScriptVM::FUNCTION);
+			head.push_back(stringWord(name));
+			head.push_back((size_t)CScriptVM::JUMP);
+			head.push_back(fragment.size() + 2);
+			head.insert(head.end(), fragment.begin(), fragment.end());
+			head.push_back((size_t)CScriptVM::EOP);
+		}
+
+		// Every compiled handler registers the file functions and the called
+		// behaviour callbacks before its body runs: CALL resolves through the
+		// context callback map.
+		vector<size_t> buildHandlerHead()
+		{
+			vector<size_t> head;
+			for (size_t f = 0; f < _File.Functions.size(); ++f)
+				appendPreambleFragment(head, _File.Functions[f].Name, _FunctionFragments[f]);
+			for (size_t b = 0; b < _File.Behaviours.size(); ++b)
+			{
+				const SBehaviour &behaviour = _File.Behaviours[b];
+				if (behaviour.HasEnter)
+					appendPreambleFragment(head, behaviourFuncName(behaviour.Name, "enter"),
+						_BehaviourFragments[b].Enter);
+				if (behaviour.HasLeave)
+					appendPreambleFragment(head, behaviourFuncName(behaviour.Name, "leave"),
+						_BehaviourFragments[b].Leave);
+			}
+			return head;
+		}
+
 		void compileHandlers()
 		{
 			for (size_t i = 0; i < _File.Handlers.size(); ++i)
@@ -1274,23 +1500,11 @@ namespace
 					}
 				}
 
-				// A handler block registers every fn of the file before its body
-				// runs: CALL resolves through the context callback map. The JUMP
-				// of a preamble skips the fragment and its EOP, the last one
-				// lands on the entry dispatch.
-				vector<size_t> head;
-				for (size_t f = 0; f < _File.Functions.size(); ++f)
-				{
-					const SFunction &fn = _File.Functions[f];
-					const vector<size_t> &fragment = _FunctionFragments[f];
-					head.push_back((size_t)CScriptVM::PUSH_THIS);
-					head.push_back((size_t)CScriptVM::FUNCTION);
-					head.push_back(stringWord(fn.Name));
-					head.push_back((size_t)CScriptVM::JUMP);
-					head.push_back(fragment.size() + 2);
-					head.insert(head.end(), fragment.begin(), fragment.end());
-					head.push_back((size_t)CScriptVM::EOP);
-				}
+				// A handler block registers every fn and behaviour callback of the
+				// file before its body runs: CALL resolves through the context
+				// callback map. The JUMP of a preamble skips the fragment and its
+				// EOP, the last one lands on the entry dispatch.
+				const vector<size_t> head = buildHandlerHead();
 
 				// Entry prefix: the dispatch chain jumps to the resume point
 				// of the armed wait, otherwise the body runs from its first
@@ -1359,6 +1573,68 @@ namespace
 					_Group->Handlers.push_back(compiled);
 				}
 			}
+		}
+
+		// NPC-92: one synthesized timer handler runs the `every` body of the
+		// current behaviour and re-arms its interval. The timer slot was
+		// allocated free of authored set_timer_tN uses, timer handlers and
+		// wait slots (allocateWaitSlots).
+		void compileBehaviourTimerHandler()
+		{
+			if (_BehaviourTimerSlot < 0)
+				return;
+			_Function = NULL;
+			_Code.clear();
+			_BreakJumps.clear();
+			_ReturnJumps.clear();
+			_ListScopes.clear();
+			vector<size_t> endJumps;
+			for (size_t i = 0; i < _File.Behaviours.size(); ++i)
+			{
+				const SBehaviour &behaviour = _File.Behaviours[i];
+				if (!behaviour.HasEvery)
+					continue;
+				const uint32 id = (uint32)i + 1;
+				emitVarRead(KaiBehaviourCurrentVar, EValueType::Num);
+				emitFloat((float)id);
+				emitOp(CScriptVM::EQ);
+				const size_t next = emitJump(CScriptVM::JE);
+				compileBlock(behaviour.EveryBody);
+				if (_Failed)
+					return;
+				// Re-arm only when the body did not switch to another behaviour.
+				emitVarRead(KaiBehaviourCurrentVar, EValueType::Num);
+				emitFloat((float)id);
+				emitOp(CScriptVM::EQ);
+				endJumps.push_back(emitJump(CScriptVM::JE));
+				compileExpr(behaviour.EveryInterval);
+				if (_Failed)
+					return;
+				emitFloat((float)_BehaviourTimerSlot);
+				compileVerb("setTimer", "ff", "");
+				endJumps.push_back(emitJump(CScriptVM::JUMP));
+				patchJump(next, _Code.size());
+			}
+			// No behaviour matched (none active): leave the timer disabled.
+			emitFloat((float)_BehaviourTimerSlot);
+			compileVerb("timerDisable", "f", "");
+			const size_t end = _Code.size();
+			for (size_t i = 0; i < endJumps.size(); ++i)
+				patchJump(endJumps[i], end);
+			emitOp(CScriptVM::EOP);
+			vector<size_t> body;
+			body.swap(_Code);
+			const string event = timerEventName((uint32)_BehaviourTimerSlot);
+			const vector<size_t> head = buildHandlerHead();
+			_Code.clear();
+			_Code.insert(_Code.end(), head.begin(), head.end());
+			_Code.insert(_Code.end(), body.begin(), body.end());
+			CSmartPtr<CByteCode> byteCode = new CByteCode(_File.SourceName + ":" + event);
+			byteCode->_opcodes = _Code;
+			SKaiCompiledHandler compiled;
+			compiled.Event = event;
+			compiled.Code = &(*byteCode);
+			_Group->Handlers.push_back(compiled);
 		}
 
 		static bool isCancelCauseEvent(const string &event)

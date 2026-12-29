@@ -382,6 +382,63 @@ fn hp_of(eid, scale)
 	EXPECT_EQ("*", function.Body[1].Value.Text);
 }
 
+// NPC-92: behaviour sections with on enter, on leave, every and go.
+TEST(KaiScript, ParsesBehavioursAndGo)
+{
+	const char *source = R"KAI(npc watcher
+  sheet s
+
+behaviour patrol
+  on enter
+    sit_down
+  every 10s
+    emote "smile"
+  on leave
+    stand_up
+
+behaviour watch
+  on enter: say "watching"
+
+on start_of_state
+  go patrol
+)KAI";
+	const SParseResult result = parseScript(source, "behaviours.kai");
+	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
+	const SScriptFile &file = result.File;
+	ASSERT_EQ(2u, file.Behaviours.size());
+
+	const SBehaviour &patrol = file.Behaviours[0];
+	EXPECT_EQ("patrol", patrol.Name);
+	EXPECT_TRUE(patrol.HasEnter);
+	ASSERT_EQ(1u, patrol.EnterBody.size());
+	EXPECT_EQ(EStmtKind::SitDown, patrol.EnterBody[0].Kind);
+	EXPECT_TRUE(patrol.HasLeave);
+	ASSERT_EQ(1u, patrol.LeaveBody.size());
+	EXPECT_EQ(EStmtKind::StandUp, patrol.LeaveBody[0].Kind);
+	EXPECT_TRUE(patrol.HasEvery);
+	EXPECT_EQ(EExprKind::Duration, patrol.EveryInterval.Kind);
+	EXPECT_DOUBLE_EQ(100.0, patrol.EveryInterval.Number);
+	ASSERT_EQ(1u, patrol.EveryBody.size());
+	EXPECT_EQ(EStmtKind::Emote, patrol.EveryBody[0].Kind);
+	EXPECT_EQ("smile", patrol.EveryBody[0].Value.Text);
+
+	const SBehaviour &watch = file.Behaviours[1];
+	EXPECT_EQ("watch", watch.Name);
+	EXPECT_TRUE(watch.HasEnter);
+	EXPECT_FALSE(watch.HasLeave);
+	EXPECT_FALSE(watch.HasEvery);
+	ASSERT_EQ(1u, watch.EnterBody.size());
+	EXPECT_EQ(EStmtKind::Say, watch.EnterBody[0].Kind);
+
+	ASSERT_EQ(1u, file.Handlers.size());
+	ASSERT_EQ(1u, file.Handlers[0].Body.size());
+	const SStmt &go = file.Handlers[0].Body[0];
+	EXPECT_EQ(EStmtKind::Go, go.Kind);
+	ASSERT_EQ(1u, go.Targets.size());
+	EXPECT_EQ("patrol", go.Targets[0]);
+	ASSERT_EQ(1u, go.TargetPositions.size());
+}
+
 namespace
 {
 	struct SExample
@@ -509,6 +566,33 @@ on user_event_0
     step = 3
     say "The candles are lit."
     emote "appreciate"
+)KAI" },
+		{ "7.8 behaviour", R"KAI(# gate_guard.kai
+# A guard with two named behaviours: patrol and watch the gate.
+npc gate_guard
+  role   guard
+  post   wp_gate
+  sheet  guard_gate
+
+behaviour patrol
+  on enter
+    emote "appreciate"
+  every 1m
+    say "All is quiet."
+  on leave
+    stand_up
+
+behaviour watch_gate
+  on enter
+    sit_down
+  on leave
+    stand_up
+
+on start_of_state
+  go patrol
+
+on user_event_9
+  go watch_gate
 )KAI" }
 	};
 }
@@ -571,6 +655,11 @@ TEST(KaiScript, SyntaxErrorsReportTheLine)
 	expectErrorOnLine("npc a\non start_of_state\n  x = wait\n", 3, "expected expression, got 'wait'");
 	expectErrorOnLine("npc a\non start_of_state\n  cancel_wait = 1\n", 3, "unexpected '=' at end of line");
 	expectErrorOnLine("npc a\non start_of_state\n  wait\n", 3, "expected expression, got end of line");
+	expectErrorOnLine("npc a\nbehaviour\n", 2, "expected behaviour name");
+	expectErrorOnLine("npc a\nbehaviour idle\n  on dance\n    sit_down\n", 3, "expected 'enter' or 'leave'");
+	expectErrorOnLine("npc a\nbehaviour idle\n  on enter\n    sit_down\n  on enter\n    stand_up\n", 5, "duplicate 'on enter'");
+	expectErrorOnLine("npc a\nbehaviour idle\n  every\n    sit_down\n", 3, "expected a duration after 'every'");
+	expectErrorOnLine("npc a\non start_of_state\n  go\n", 3, "expected behaviour name after 'go'");
 	expectErrorOnLine("npc a\non start_of_state\n  if 1 < 2 < 3: say \"x\"\n", 3, "comparison does not chain");
 	expectErrorOnLine("npc a\non start_of_state\n  if 1: while 0: say \"x\"\n", 3, "compound statement cannot follow ':'");
 	expectErrorOnLine("npc a\non start_of_state\n  say \"a\"\n  else: say \"b\"\n", 4, "'else' has no matching 'if' at this indentation");
@@ -873,6 +962,43 @@ on start_of_state
 	EXPECT_EQ(EValueType::Void, callStmt.Value.Type);
 }
 
+// NPC-92: behaviour names, go targets, every intervals and the part rules.
+TEST(KaiScriptSemantic, ChecksBehaviours)
+{
+	const char *validSource = R"KAI(npc walker
+  sheet s
+behaviour idle
+  on enter
+    sit_down
+  every 30s
+    stand_up
+  on leave
+    stand_up
+behaviour walk
+  on enter
+    spawn
+on start_of_state
+  go idle
+on user_event_0
+  if 1: go walk
+)KAI";
+	const SParseResult valid = parseAnalyzed(validSource, "behaviours.kai");
+	EXPECT_TRUE(valid.ok()) << firstDiagnosticText(valid);
+
+	expectSemanticError("npc a\nbehaviour idle\n  on enter\n    sit_down\non start_of_state\n  go missing\n", 6,
+		"unknown behaviour 'missing'");
+	expectSemanticError("npc a\nbehaviour idle\n  on leave\n    go idle\n", 4,
+		"'go' not allowed inside 'on leave'");
+	expectSemanticError("npc a\nbehaviour idle\n  on enter\n    wait 5s\n", 4,
+		"'wait' not allowed inside a behaviour");
+	expectSemanticError("npc a\nbehaviour idle\n  on enter\n    sit_down\nbehaviour idle\n  on enter\n    sit_down\n", 5,
+		"duplicate behaviour 'idle'");
+	expectSemanticError("npc a\nbehaviour idle\n  every \"x\"\n    sit_down\n", 3,
+		"every expects num, got str");
+	expectSemanticError("npc a\nbehaviour idle\n  every 0s\n    sit_down\n", 3,
+		"every duration must be positive");
+}
+
 namespace
 {
 	size_t testStringWord(const string &text)
@@ -947,6 +1073,53 @@ namespace
 		for (size_t i = 0; i < result.Diagnostics.size(); ++i)
 			all += result.Diagnostics[i].format() + "\n";
 		return all;
+	}
+
+	// NPC-92: one verb without arguments (sitDown, standUp, spawn).
+	void testNoArgVerb(vector<size_t> &code, const string &name)
+	{
+		testOp(code, AIVM::CScriptVM::PUSH_THIS);
+		testNative(code, name, "", "");
+	}
+
+	// The callback preamble entry the compiler emits for a fn or behaviour
+	// body: PUSH_THIS FUNCTION name JUMP (size+2) fragment EOP.
+	void testPreambleFragment(vector<size_t> &code, const string &name,
+		const vector<size_t> &fragment)
+	{
+		testOp(code, AIVM::CScriptVM::PUSH_THIS);
+		testOp(code, AIVM::CScriptVM::FUNCTION);
+		code.push_back(testStringWord(name));
+		testOp(code, AIVM::CScriptVM::JUMP);
+		code.push_back(fragment.size() + 2);
+		code.insert(code.end(), fragment.begin(), fragment.end());
+		testOp(code, AIVM::CScriptVM::EOP);
+	}
+
+	// The leave dispatch of a file with behaviours work and rest, both with
+	// an on leave body, as compileGo emits it.
+	void testBehaviourLeaveDispatch(vector<size_t> &code)
+	{
+		testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, "__kai_behaviour_current");
+		testFloat(code, 1.f);
+		testOp(code, AIVM::CScriptVM::EQ);
+		const size_t workSkip = testJump(code, AIVM::CScriptVM::JE);
+		testOp(code, AIVM::CScriptVM::PUSH_THIS);
+		testVar(code, AIVM::CScriptVM::CALL, "__kai_behaviour_work_leave");
+		const size_t workDone = testJump(code, AIVM::CScriptVM::JUMP);
+		const size_t restStart = code.size();
+		testPatch(code, workSkip, restStart);
+		testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, "__kai_behaviour_current");
+		testFloat(code, 2.f);
+		testOp(code, AIVM::CScriptVM::EQ);
+		const size_t restSkip = testJump(code, AIVM::CScriptVM::JE);
+		testOp(code, AIVM::CScriptVM::PUSH_THIS);
+		testVar(code, AIVM::CScriptVM::CALL, "__kai_behaviour_rest_leave");
+		const size_t restDone = testJump(code, AIVM::CScriptVM::JUMP);
+		const size_t end = code.size();
+		testPatch(code, workDone, end);
+		testPatch(code, restSkip, end);
+		testPatch(code, restDone, end);
 	}
 }
 
@@ -1330,6 +1503,183 @@ on start_of_state
 	const SKaiCompileResult compiled = compileScript(source, "idle.kai");
 	ASSERT_FALSE(compiled.ok());
 	EXPECT_NE(string::npos, compileDiagnosticText(compiled).find("'cancel_wait' without a 'wait' in the file"))
+		<< compileDiagnosticText(compiled);
+}
+
+// NPC-92: behaviours compile to enter/leave callbacks in the preamble, one
+// current-state variable and one shared every timer. Two sequential `go`
+// statements (`go rest` then `go work`) exercise the leave dispatch, the
+// enter call and the timer arm in order.
+TEST(KaiScriptCompile, BehavioursEnterLeaveEveryAndGoChain)
+{
+	const char *source = R"KAI(npc patrol
+  sheet s
+
+behaviour work
+  on enter
+    sit_down
+  on leave
+    stand_up
+  every 10s
+    sit_down
+
+behaviour rest
+  on enter
+    spawn
+  on leave
+    stand_up
+
+on start_of_state
+  go rest
+  go work
+)KAI";
+
+	SKaiCompiledGroup expected;
+	expected.Alias = "patrol";
+	expected.Role = "npc";
+	expected.HasSheet = true;
+	expected.Sheet = "s";
+
+	const string current = "__kai_behaviour_current";
+	vector<size_t> sitDown;
+	testNoArgVerb(sitDown, "sitDown");
+	vector<size_t> standUp;
+	testNoArgVerb(standUp, "standUp");
+	vector<size_t> spawn;
+	testNoArgVerb(spawn, "spawn");
+
+	// Every handler block registers the four behaviour callbacks in file
+	// order: work enter, work leave, rest enter, rest leave.
+	vector<size_t> head;
+	testPreambleFragment(head, "__kai_behaviour_work_enter", sitDown);
+	testPreambleFragment(head, "__kai_behaviour_work_leave", standUp);
+	testPreambleFragment(head, "__kai_behaviour_rest_enter", spawn);
+	testPreambleFragment(head, "__kai_behaviour_rest_leave", standUp);
+
+	vector<size_t> goBody;
+	// go rest: timer disable, leave dispatch, current = 2, rest enter.
+	testFloat(goBody, 0.f);
+	testOp(goBody, AIVM::CScriptVM::PUSH_THIS);
+	testNative(goBody, "timerDisable", "f", "");
+	testBehaviourLeaveDispatch(goBody);
+	testFloat(goBody, 2.f);
+	testVar(goBody, AIVM::CScriptVM::SET_VAR_VAL, current);
+	testOp(goBody, AIVM::CScriptVM::PUSH_THIS);
+	testVar(goBody, AIVM::CScriptVM::CALL, "__kai_behaviour_rest_enter");
+	// go work: timer disable, leave dispatch, current = 1, work enter, then
+	// arm the shared timer for work's every 10s (100 ticks) on slot 0.
+	testFloat(goBody, 0.f);
+	testOp(goBody, AIVM::CScriptVM::PUSH_THIS);
+	testNative(goBody, "timerDisable", "f", "");
+	testBehaviourLeaveDispatch(goBody);
+	testFloat(goBody, 1.f);
+	testVar(goBody, AIVM::CScriptVM::SET_VAR_VAL, current);
+	testOp(goBody, AIVM::CScriptVM::PUSH_THIS);
+	testVar(goBody, AIVM::CScriptVM::CALL, "__kai_behaviour_work_enter");
+	testVar(goBody, AIVM::CScriptVM::PUSH_VAR_VAL, current);
+	testFloat(goBody, 1.f);
+	testOp(goBody, AIVM::CScriptVM::EQ);
+	const size_t skipTimer = testJump(goBody, AIVM::CScriptVM::JE);
+	testFloat(goBody, 100.f);
+	testFloat(goBody, 0.f);
+	testOp(goBody, AIVM::CScriptVM::PUSH_THIS);
+	testNative(goBody, "setTimer", "ff", "");
+	testPatch(goBody, skipTimer, goBody.size());
+	testOp(goBody, AIVM::CScriptVM::EOP);
+
+	vector<size_t> startCode = head;
+	startCode.insert(startCode.end(), goBody.begin(), goBody.end());
+	SKaiCompiledHandler startHandler;
+	startHandler.Event = "start_of_state";
+	NLMISC::CSmartPtr<AIVM::CByteCode> startByteCode = new AIVM::CByteCode("behaviours.kai:start_of_state");
+	startByteCode->_opcodes = startCode;
+	startHandler.Code = &(*startByteCode);
+	expected.Handlers.push_back(startHandler);
+
+	// The synthesized timer handler runs the every body of the current
+	// behaviour and re-arms its interval, unless the body switched away.
+	vector<size_t> timerBody;
+	testVar(timerBody, AIVM::CScriptVM::PUSH_VAR_VAL, current);
+	testFloat(timerBody, 1.f);
+	testOp(timerBody, AIVM::CScriptVM::EQ);
+	const size_t nextBehaviour = testJump(timerBody, AIVM::CScriptVM::JE);
+	testOp(timerBody, AIVM::CScriptVM::PUSH_THIS);
+	testNative(timerBody, "sitDown", "", "");
+	testVar(timerBody, AIVM::CScriptVM::PUSH_VAR_VAL, current);
+	testFloat(timerBody, 1.f);
+	testOp(timerBody, AIVM::CScriptVM::EQ);
+	const size_t skipArm = testJump(timerBody, AIVM::CScriptVM::JE);
+	testFloat(timerBody, 100.f);
+	testFloat(timerBody, 0.f);
+	testOp(timerBody, AIVM::CScriptVM::PUSH_THIS);
+	testNative(timerBody, "setTimer", "ff", "");
+	const size_t jumpEnd = testJump(timerBody, AIVM::CScriptVM::JUMP);
+	testPatch(timerBody, nextBehaviour, timerBody.size());
+	testFloat(timerBody, 0.f);
+	testOp(timerBody, AIVM::CScriptVM::PUSH_THIS);
+	testNative(timerBody, "timerDisable", "f", "");
+	const size_t timerEnd = timerBody.size();
+	testPatch(timerBody, skipArm, timerEnd);
+	testPatch(timerBody, jumpEnd, timerEnd);
+	testOp(timerBody, AIVM::CScriptVM::EOP);
+
+	vector<size_t> timerCode = head;
+	timerCode.insert(timerCode.end(), timerBody.begin(), timerBody.end());
+	SKaiCompiledHandler timerHandler;
+	timerHandler.Event = "timer_t0_triggered";
+	NLMISC::CSmartPtr<AIVM::CByteCode> timerByteCode = new AIVM::CByteCode("behaviours.kai:timer_t0_triggered");
+	timerByteCode->_opcodes = timerCode;
+	timerHandler.Code = &(*timerByteCode);
+	expected.Handlers.push_back(timerHandler);
+
+	const SKaiCompileResult compiled = compileScript(source, "behaviours.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ(dumpCompiledGroup(expected), dumpCompiledGroup(compiled.Group));
+}
+
+// NPC-92: a file without behaviour sections has no behaviour variable, no
+// callback preamble and no synthesized timer handler.
+TEST(KaiScriptCompile, FileWithoutBehavioursStaysUnchanged)
+{
+	const char *source = R"KAI(npc plain
+  sheet s
+
+on start_of_state
+  sit_down
+)KAI";
+	const SKaiCompileResult compiled = compileScript(source, "plain.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	ASSERT_EQ(1u, compiled.Group.Handlers.size());
+	EXPECT_EQ("start_of_state", compiled.Group.Handlers[0].Event);
+	const string dumped = dumpCompiledGroup(compiled.Group);
+	EXPECT_EQ(string::npos, dumped.find("__kai_behaviour"));
+	EXPECT_EQ(string::npos, dumped.find("timer_t0_triggered"));
+
+	vector<size_t> expected;
+	testNoArgVerb(expected, "sitDown");
+	testOp(expected, AIVM::CScriptVM::EOP);
+	ASSERT_FALSE(compiled.Group.Handlers[0].Code.isNull());
+	EXPECT_EQ(expected, compiled.Group.Handlers[0].Code->_opcodes);
+}
+
+TEST(KaiScriptCompile, BehaviourEveryWithoutAFreeTimerFails)
+{
+	const char *source = R"KAI(npc busy
+  sheet s
+
+behaviour loop
+  every 1s
+    sit_down
+
+on start_of_state
+  set_timer_t0 1m
+  set_timer_t1 1m
+  set_timer_t2 1m
+  set_timer_t3 1m
+)KAI";
+	const SKaiCompileResult compiled = compileScript(source, "busy.kai");
+	ASSERT_FALSE(compiled.ok());
+	EXPECT_NE(string::npos, compileDiagnosticText(compiled).find("no timer left for behaviour every"))
 		<< compileDiagnosticText(compiled);
 }
 

@@ -418,8 +418,10 @@ namespace
 		SFnInfo *Function;
 		vector<map<string, SListBinding> > Scopes;
 		int LoopDepth;
+		bool InBehaviour;
+		bool InBehaviourLeave;
 
-		SContext() : Function(0), LoopDepth(0) {}
+		SContext() : Function(0), LoopDepth(0), InBehaviour(false), InBehaviourLeave(false) {}
 	};
 
 	struct SCallResult
@@ -445,7 +447,9 @@ namespace
 			collectFunctions();
 			checkNpc();
 			checkRoutine();
+			checkBehaviours();
 			analyzeHandlers();
+			analyzeBehaviours();
 
 			for (size_t i = 0; i < _Functions.size(); ++i)
 			{
@@ -475,6 +479,7 @@ namespace
 		map<string, EValueType> _Variables;
 		vector<SFnInfo> _Functions;
 		map<string, size_t> _FunctionIndex;
+		map<string, size_t> _BehaviourIndex;
 
 		void error(const SPosition &pos, const string &message)
 		{
@@ -594,6 +599,20 @@ namespace
 			}
 			if ((role == "giver" || role == "trainer") && !hasPost)
 				error(_File.Npc.Pos, "role '" + role + "' requires a 'post' property");
+		}
+
+		void checkBehaviours()
+		{
+			for (size_t i = 0; i < _File.Behaviours.size(); ++i)
+			{
+				const SBehaviour &behaviour = _File.Behaviours[i];
+				if (isPredeclaredName(behaviour.Name))
+					error(behaviour.NamePos, "behaviour name '" + behaviour.Name + "' conflicts with predeclared identifier '" + behaviour.Name + "'");
+				if (_BehaviourIndex.find(behaviour.Name) == _BehaviourIndex.end())
+					_BehaviourIndex[behaviour.Name] = i;
+				else
+					error(behaviour.NamePos, "duplicate behaviour '" + behaviour.Name + "'");
+			}
 		}
 
 		void checkRoutine()
@@ -1605,6 +1624,41 @@ namespace
 			}
 		}
 
+		void analyzeBehaviours()
+		{
+			for (size_t i = 0; i < _File.Behaviours.size(); ++i)
+			{
+				SBehaviour &behaviour = _File.Behaviours[i];
+				if (behaviour.HasEnter)
+				{
+					SContext ctx;
+					ctx.InBehaviour = true;
+					analyzeBlock(behaviour.EnterBody, ctx);
+				}
+				if (behaviour.HasLeave)
+				{
+					SContext ctx;
+					ctx.InBehaviour = true;
+					ctx.InBehaviourLeave = true;
+					analyzeBlock(behaviour.LeaveBody, ctx);
+				}
+				if (behaviour.HasEvery)
+				{
+					SContext ctx;
+					ctx.InBehaviour = true;
+					analyzeExpr(behaviour.EveryInterval, EValueType::Num, ctx);
+					if (behaviour.EveryInterval.Type != EValueType::Unknown
+						&& behaviour.EveryInterval.Type != EValueType::Num)
+						error(behaviour.EveryInterval.Pos, "every expects num, got "
+							+ string(typeName(behaviour.EveryInterval.Type)));
+					double constantInterval = 0;
+					if (evalConstant(behaviour.EveryInterval, constantInterval) && constantInterval <= 0.0)
+						error(behaviour.EveryInterval.Pos, "every duration must be positive");
+					analyzeBlock(behaviour.EveryBody, ctx);
+				}
+			}
+		}
+
 		void analyzeStmt(SStmt &stmt, SContext &ctx)
 		{
 			switch (stmt.Kind)
@@ -1633,12 +1687,24 @@ namespace
 			case EStmtKind::Wait:
 				if (ctx.Function)
 					error(stmt.Pos, "'wait' not allowed inside a function");
+				if (ctx.InBehaviour)
+					error(stmt.Pos, "'wait' not allowed inside a behaviour");
 				analyzeExpr(stmt.Value, EValueType::Num, ctx);
 				if (stmt.Value.Type != EValueType::Unknown && stmt.Value.Type != EValueType::Num)
 					error(stmt.Value.Pos, "wait expects num, got " + string(typeName(stmt.Value.Type)));
 				return;
 			case EStmtKind::CancelWait:
 				return;
+			case EStmtKind::Go:
+			{
+				if (ctx.InBehaviourLeave)
+					error(stmt.Pos, "'go' not allowed inside 'on leave'");
+				const SPosition pos = stmt.TargetPositions.empty() ? stmt.Pos : stmt.TargetPositions[0];
+				const string name = stmt.Targets.empty() ? string() : stmt.Targets[0];
+				if (_BehaviourIndex.find(name) == _BehaviourIndex.end())
+					error(pos, "unknown behaviour '" + name + "'");
+				return;
+			}
 			case EStmtKind::Break:
 				if (ctx.LoopDepth == 0)
 					error(stmt.Pos, "'break' outside a loop");

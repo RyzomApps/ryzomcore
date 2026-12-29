@@ -28,8 +28,9 @@ cfg table.
 
 Not in v1:
 
-- explicit states: there is no `state` section; handlers apply to the whole
-  state machine. State logic comes from the state machine's own events
+- explicit `state` sections: states are written as named `behaviour`
+  sections (section 5.12); there is no separate `state` section. Hooks
+  without a behaviour still come from the state machine's own events
   (`start_of_state`, `end_of_state`, `state_timeout`, ...) and from the KAI
   routine layer (`user_event_9`, section 5.5);
 - declarations, user types, closures, string interpolation, `print`/`log`
@@ -83,7 +84,8 @@ EBNF. `NEWLINE` ends a line; `INDENT` is the deeper indentation of a block
 ```
 file            = { section } EOF ;
 
-section         = npc_header | routine_section | handler | function ;
+section         = npc_header | routine_section | behaviour_section
+                | handler | function ;
 
 npc_header      = "npc" IDENT NEWLINE npc_block ;
 npc_block       = INDENT npc_property NEWLINE { npc_property NEWLINE } ;
@@ -104,6 +106,12 @@ slot_option     = "weight" "=" INT
 day_type        = "any" | "workday" | "festival" ;
 role_name       = "giver" | "trainer" | "merchant" | "guard" | "npc" ;
 
+behaviour_section = "behaviour" IDENT NEWLINE behaviour_block ;
+behaviour_block = INDENT behaviour_part NEWLINE { behaviour_part NEWLINE } ;
+behaviour_part  = "on" "enter" body
+                | "on" "leave" body
+                | "every" expr body ;
+
 handler         = "on" EVENT body ;
 function        = "fn" IDENT "(" [ IDENT { "," IDENT } ] ")" body ;
 
@@ -114,7 +122,7 @@ block           = INDENT statement NEWLINE
 
 statement       = simple_statement | compound_statement ;
 simple_statement = assignment | call | verb_stmt
-                 | "wait" expr | "cancel_wait"
+                 | "wait" expr | "cancel_wait" | "go" IDENT
                  | "break" | return_stmt ;
 compound_statement = if_stmt | while_stmt | for_stmt ;
 
@@ -188,9 +196,9 @@ binds to (the `npc_group` alias of the group, `KAI-FINDINGS.md` NPC-08). A
 file has exactly one `npc` header. Anything else (comment, blank line, header
 of another section) before it is a load error.
 
-Each further section starts at column 0 with `routine`, `on` or `fn` and may
-appear in any order. Handlers and functions are visible in the whole file,
-independent of order.
+Each further section starts at column 0 with `routine`, `behaviour`, `on` or
+`fn` and may appear in any order. Behaviours, handlers and functions are
+visible in the whole file, independent of order.
 
 ### 5.2 NPC properties
 
@@ -270,11 +278,15 @@ User events and timers:
 - `set_timer_tN <expr>` sets user timer N (0..3) to the expression value in
   game ticks (use a duration literal for readability); it fires
   `timer_tN_triggered`.
+- `every <duration>` in a behaviour (section 5.12) uses one user timer
+  shared by all behaviours of the file. The slot is reserved from the four
+  user timers first, before the wait slots; a file with no free slot is a
+  load error (`no timer left for behaviour every`).
 - `wait <duration>` (section 5.10) uses one of the four user timers
   reserved by the compiler. A slot used by a `set_timer_tN` statement, an
-  `on timer_tN_triggered` handler or the wait of another handler is
-  reserved; a file whose waits find no free slot is a load error
-  (`no timer left for wait`).
+  `on timer_tN_triggered` handler, the behaviour timer or the wait of
+  another handler is reserved; a file whose waits find no free slot is a
+  load error (`no timer left for wait`).
 - `timerDisable`, `timerSuspend`, `timerResume`, `timerAdd`,
   `timerIsEnabled`, `timerIsSuspended` (natives) stay available as ordinary
   calls.
@@ -478,7 +490,45 @@ no verb in v1 are listed in section 6.3; their behaviour is written with
 `modify_variable` is assignment, `multi_actions` is a block,
 `switch_actions` is `if`/`else`, `null_action` is an empty body.
 
-### 5.12 Diagnostics
+### 5.12 Behaviours
+
+A `behaviour <name>` section names a state of the group in the Gothic
+`ZS_*` shape. Names are unique per file and must not be a predeclared
+identifier or a keyword. A behaviour has at least one part; each part may
+appear at most once:
+
+- `on enter`: runs once when `go <name>` enters the behaviour.
+- `on leave`: runs once when a `go` leaves the behaviour.
+- `every <duration>`: repeats on a user timer while the behaviour is the
+  current one. `<duration>` is `num` (ticks, or a duration literal); a
+  constant interval must be positive. The timer is armed when the
+  behaviour is entered and re-armed after each run unless the body
+  switches to another behaviour.
+- `go <name>` enters a behaviour; it is allowed in handlers, functions,
+  `on enter` and `every`, and is a load error in `on leave` or with an
+  unknown target. It clears the current `every` timer, runs the `on leave`
+  of the current behaviour, stores the target as current, runs the
+  target's `on enter` and arms the target's `every` timer, if any.
+  Re-entering the current behaviour runs its `on leave` and `on enter`.
+- `wait` is not allowed inside a behaviour (section 5.10).
+- Behaviour bodies share the file's variables and functions with the
+  handlers. `return` outside a `fn` and `break` outside a loop stay load
+  errors.
+- A file without `behaviour` sections compiles exactly as before: no
+  behaviour variable, no behaviour callback preamble and no behaviour
+  timer handler.
+
+Lowering (no VM change): the current behaviour id lives in the compiler
+group variable `__kai_behaviour_current` (0 = none). Enter and leave bodies
+are compiled as callbacks registered in every handler preamble next to the
+`fn` callbacks (`__kai_behaviour_<name>_enter` / `_leave`), and one
+compiler-reserved user timer (`timer_t<slot>_triggered`) runs the `every`
+body of the current behaviour and re-arms its interval. The check of the
+current id after an `every` body keeps a nested `go` from re-arming the
+old timer. This is the bytecode equivalent of a `CStateMachine` state with
+`begin_state` / `punctual_state` / `set_state_timeout` / `condition_if`.
+
+### 5.13 Diagnostics
 
 Every error is reported at load as
 
@@ -514,16 +564,16 @@ Section 6.6 shows the commands that extract the lists.
 
 ### 6.1 Keywords (reserved words)
 
-27 words, from the grammar in section 4:
+29 words, from the grammar in section 4:
 
 ```
 npc      role     post     sheet
-routine
+routine  behaviour
 on       fn
 return   if       else     while    for      in       break
 and      or       not      true     false
 say      emote    sit_down stand_up spawn    despawn
-wait     cancel_wait
+wait     cancel_wait go
 ```
 
 Reserved word patterns, also keywords (13 words): `trigger_event_0` ..
@@ -542,6 +592,7 @@ activities  work eat chat wander look sleep
 roles       giver trainer merchant guard npc
 day types   any workday festival
 routine keys weight variant day p off
+behaviour   enter leave every
 verb word   immediately
 ```
 
@@ -635,8 +686,8 @@ v1 replaces the keywords `print`, `log` (call `info`, `warning`, `debug`),
 
 ## 7. Examples
 
-Six complete files. Every name, event, verb and signature in them exists in
-the tables of section 6; routine rows follow section 5.3.
+Eight complete files. Every name, event, verb and signature in them exists
+in the tables of section 6; routine rows follow section 5.3.
 
 ### 7.1 Schedule
 
@@ -842,6 +893,40 @@ on bot_begin_fight
 Shows: `wait` inside a conditional block (resume continues with the
 statements after it), `cancel_wait` semantics for `bot_begin_fight`.
 
+### 7.8 Behaviour
+
+```kai
+# gate_guard.kai
+# A guard with two named behaviours: patrol and watch the gate.
+npc gate_guard
+  role   guard
+  post   wp_gate
+  sheet  guard_gate
+
+behaviour patrol
+  on enter
+    emote "appreciate"
+  every 1m
+    say "All is quiet."
+  on leave
+    stand_up
+
+behaviour watch_gate
+  on enter
+    sit_down
+  on leave
+    stand_up
+
+on start_of_state
+  go patrol
+
+on user_event_9
+  go watch_gate
+```
+
+Shows: `on enter`, `on leave` and `every` bodies, the slot boundary event
+switching behaviour with `go`, and a behaviour without `every`.
+
 ## 8. Compile target
 
 What the v1 compiler produces from each section, in the existing structures:
@@ -854,6 +939,7 @@ What the v1 compiler produces from each section, in the existing structures:
 | expression / statement | bytecode of the existing VM opcodes (`JE`, `JUMP`, `SET_VAR_VAL`, `NATIVE_CALL`, ...) | `script_vm.h:239-302`, `script_vm.cpp` |
 | `routine` | `SKaiSchedule` (same rows and validation as the NPC-40 table) | `kai_schedule.h`, `kai_schedule.cpp` (`parseTable`) |
 | `npc` properties | KAI template fields: role/post/sheet (NPC-48 `kai_roles.*`) | `06 Routine Design.md` |
+| `behaviour` | group variable `__kai_behaviour_current`, enter/leave callback fragments in the handler preamble, one synthesized `timer_t<slot>_triggered` handler for `every` (section 5.12) | `kai_script_compile.cpp` (`compileBehaviourFragments`, `compileGo`, `compileBehaviourTimerHandler`) |
 
 Lowering notes for NPC-73:
 
@@ -885,6 +971,11 @@ Lowering notes for NPC-73:
   runs the cancel-all prefix instead of the dispatch on its own event (its
   wait timer still runs the dispatch); a file without such a handler gets a
   synthesized cancel-only handler.
+- `behaviour` (NPC-92) lowers to callbacks registered after the `fn`
+  callbacks in the handler preamble, one group variable for the current
+  behaviour id and one reserved user timer for all `every` bodies of the
+  file; `go` emits the leave dispatch, the id store, the enter call and
+  the timer arm. A file without behaviours emits none of these.
 - No new opcode, no VM change, no native change.
 
 ## 9. Regeneration

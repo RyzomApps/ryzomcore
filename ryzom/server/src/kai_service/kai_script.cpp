@@ -52,7 +52,7 @@ namespace
 		return isIdentifierStart(c) || isDigitChar(c);
 	}
 
-	/// The 27 reserved words of spec section 6.1.
+	/// The 29 reserved words of spec section 6.1.
 	ETokenKind keywordKind(const string &text)
 	{
 		if (text == "npc") return ETokenKind::KwNpc;
@@ -60,6 +60,7 @@ namespace
 		if (text == "post") return ETokenKind::KwPost;
 		if (text == "sheet") return ETokenKind::KwSheet;
 		if (text == "routine") return ETokenKind::KwRoutine;
+		if (text == "behaviour") return ETokenKind::KwBehaviour;
 		if (text == "on") return ETokenKind::KwOn;
 		if (text == "fn") return ETokenKind::KwFn;
 		if (text == "return") return ETokenKind::KwReturn;
@@ -82,6 +83,7 @@ namespace
 		if (text == "despawn") return ETokenKind::KwDespawn;
 		if (text == "wait") return ETokenKind::KwWait;
 		if (text == "cancel_wait") return ETokenKind::KwCancelWait;
+		if (text == "go") return ETokenKind::KwGo;
 		return ETokenKind::Identifier;
 	}
 
@@ -513,7 +515,7 @@ namespace
 				}
 				const ETokenKind kind = start.Kind;
 				const bool knownSection = kind == ETokenKind::KwNpc || kind == ETokenKind::KwRoutine
-					|| kind == ETokenKind::KwOn || kind == ETokenKind::KwFn;
+					|| kind == ETokenKind::KwBehaviour || kind == ETokenKind::KwOn || kind == ETokenKind::KwFn;
 				if (firstSection && knownSection && kind != ETokenKind::KwNpc)
 					addDiagnostic(start, "the first section must be npc <alias>");
 				firstSection = false;
@@ -553,6 +555,17 @@ namespace
 						recover(0);
 					}
 				}
+				else if (kind == ETokenKind::KwBehaviour)
+				{
+					try
+					{
+						parseBehaviour(file);
+					}
+					catch (const SParseError &)
+					{
+						recover(0);
+					}
+				}
 				else if (kind == ETokenKind::KwOn)
 				{
 					try
@@ -577,7 +590,7 @@ namespace
 				}
 				else
 				{
-					addDiagnostic(start, "expected section header (npc, routine, on, fn)");
+					addDiagnostic(start, "expected section header (npc, routine, behaviour, on, fn)");
 					recover(0);
 				}
 			}
@@ -986,6 +999,109 @@ namespace
 			expectEndOfLine();
 		}
 
+		void parseBehaviour(SScriptFile &file)
+		{
+			SBehaviour behaviour;
+			behaviour.Pos = posOf(peek());
+			advance(); // behaviour
+			const SToken &name = peek();
+			if (name.Kind != ETokenKind::Identifier)
+				fail(name, "expected behaviour name after 'behaviour'");
+			behaviour.Name = name.Text;
+			behaviour.NamePos = posOf(name);
+			advance();
+			expectEndOfLine();
+			skipNewlines();
+			if (atEnd() || indentOf(peek()) <= 0)
+			{
+				addDiagnostic(behaviour.Pos, "expected an indented block of behaviour parts");
+				return;
+			}
+			const uint32 blockIndent = indentOf(peek());
+			const size_t diagStart = _Diagnostics.size();
+			uint32 partCount = 0;
+			for (;;)
+			{
+				skipNewlines();
+				if (atEnd())
+					break;
+				const uint32 indent = indentOf(peek());
+				if (indent < blockIndent)
+					break;
+				if (indent > blockIndent)
+				{
+					addDiagnostic(peek(), "unexpected indentation");
+					recover(indent);
+					continue;
+				}
+				try
+				{
+					parseBehaviourPart(behaviour, blockIndent);
+					++partCount;
+				}
+				catch (const SParseError &)
+				{
+					recover(blockIndent);
+				}
+			}
+			if (partCount == 0 && _Diagnostics.size() == diagStart)
+				addDiagnostic(behaviour.Pos, "expected at least one behaviour part ('on enter', 'on leave', 'every')");
+			file.Behaviours.push_back(behaviour);
+		}
+
+		void parseBehaviourPart(SBehaviour &behaviour, uint32 partIndent)
+		{
+			const SToken &first = peek();
+			if (first.Kind == ETokenKind::KwOn)
+			{
+				const SPosition partPos = posOf(first);
+				advance();
+				const SToken &which = peek();
+				if (which.Kind != ETokenKind::Identifier
+					|| (which.Text != "enter" && which.Text != "leave"))
+					fail(which, "expected 'enter' or 'leave' after 'on' in behaviour '" + behaviour.Name + "'");
+				const bool enter = which.Text == "enter";
+				if (enter && behaviour.HasEnter)
+					fail(partPos, "duplicate 'on enter' in behaviour '" + behaviour.Name + "'");
+				if (!enter && behaviour.HasLeave)
+					fail(partPos, "duplicate 'on leave' in behaviour '" + behaviour.Name + "'");
+				advance();
+				vector<SStmt> body;
+				parseBody(partIndent, partPos, body);
+				if (enter)
+				{
+					behaviour.HasEnter = true;
+					behaviour.EnterPos = partPos;
+					behaviour.EnterBody = body;
+				}
+				else
+				{
+					behaviour.HasLeave = true;
+					behaviour.LeavePos = partPos;
+					behaviour.LeaveBody = body;
+				}
+				return;
+			}
+			if (first.Kind == ETokenKind::Identifier && first.Text == "every")
+			{
+				const SPosition partPos = posOf(first);
+				if (behaviour.HasEvery)
+					fail(first, "duplicate 'every' in behaviour '" + behaviour.Name + "'");
+				advance();
+				if (atLineEnd())
+					fail(peek(), "expected a duration after 'every'");
+				SExpr interval = parseExpression();
+				vector<SStmt> body;
+				parseBody(partIndent, partPos, body);
+				behaviour.HasEvery = true;
+				behaviour.EveryPos = partPos;
+				behaviour.EveryInterval = interval;
+				behaviour.EveryBody = body;
+				return;
+			}
+			fail(first, "expected 'on enter', 'on leave' or 'every' in behaviour '" + behaviour.Name + "'");
+		}
+
 		void parseHandler(SScriptFile &file)
 		{
 			SHandler handler;
@@ -1273,6 +1389,19 @@ namespace
 				stmt.Pos = posOf(first);
 				advance();
 				return;
+			case ETokenKind::KwGo:
+			{
+				stmt.Kind = EStmtKind::Go;
+				stmt.Pos = posOf(first);
+				advance();
+				const SToken &target = peek();
+				if (target.Kind != ETokenKind::Identifier)
+					fail(target, "expected behaviour name after 'go'");
+				stmt.Targets.push_back(target.Text);
+				stmt.TargetPositions.push_back(posOf(target));
+				advance();
+				return;
+			}
 			case ETokenKind::KwBreak:
 				stmt.Kind = EStmtKind::Break;
 				stmt.Pos = posOf(first);
