@@ -459,5 +459,16 @@ IF (WITH_TESTING)
             NeL::net
             NeL::georges
             NeL::ligo)
+
+    add_test_executable(ryzom_kai_planner_test
+            tests/kai_planner_test.cpp)
+    target_include_directories(ryzom_kai_planner_test
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${RZ_SERVER_SRC_DIR}
+            ${CMAKE_SOURCE_DIR}/ryzom/common/src)
+    target_link_libraries(ryzom_kai_planner_test
+            PRIVATE
+            NeL::misc)
 ENDIF ()
 

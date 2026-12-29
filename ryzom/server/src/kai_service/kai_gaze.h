@@ -47,6 +47,12 @@ namespace KAI_GAZE
 	/// Update the ambient look-at state of one NPC. Called every time the bot
 	/// update runs. playerControlled is false when a player steers the bot.
 	void updateNpc(CSpawnBotNpc &bot, bool playerControlled);
+
+	/// True when the NPC is free to be driven by KAI ambient code: not dead,
+	/// not moving or in a special mode, not fighting, chatting, stunned,
+	/// player-controlled or watched by an attraction script, and on a
+	/// stand-at-position profile. Shared with the needs planner (kai_planner).
+	bool isFree(CSpawnBotNpc &bot, bool playerControlled);
 }
 
 #endif // KAI_GAZE_H

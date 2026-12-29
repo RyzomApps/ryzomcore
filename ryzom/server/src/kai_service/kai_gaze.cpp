@@ -112,31 +112,6 @@ namespace
 			bot.setTheta(CAngle(current + (diff > 0.0 ? maxStepRadians : -maxStepRadians)));
 	}
 
-	bool isFree(CSpawnBotNpc &bot, bool playerControlled)
-	{
-		if (playerControlled || !bot.isAlive())
-			return false;
-		if (bot.getMode() != MBEHAV::NORMAL)
-			return false;
-		if (!bot.getActiveChats().empty() || bot.getNbActiveDynChats() > 0 || bot.isStuned())
-			return false;
-		CAIEntityPhysical *fightTarget = bot.getTarget();
-		if (fightTarget != NULL)
-			return false;
-		CAIInstance *instance = bot.getAIInstance();
-		if (instance == NULL)
-			return false;
-		if (bot.spawnGrp().activityProfile().getAIProfileType() == AITYPES::FIGHT_NORMAL)
-			return false;
-		if (KAI_RUNTIME::CKaiScriptRuntime::instance().isGroupWatching(instance->getInstanceNumber(),
-			bot.getPersistent().grp().getAlias()))
-			return false;
-		IAIProfile *profile = bot.getAIProfile();
-		if (profile != NULL && profile->getAIProfileType() != AITYPES::BOT_STAND_AT_POS)
-			return false;
-		return true;
-	}
-
 	bool isValidPlayerTarget(CSpawnBotNpc &bot, CAIEntityPhysical *target, double radius)
 	{
 		if (radius <= 0.0 || target == NULL)
@@ -354,6 +329,31 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 			turnToward(bot, state.BaseTheta.asRadians(), maxStep);
 		}
 	}
+}
+
+bool isFree(CSpawnBotNpc &bot, bool playerControlled)
+{
+	if (playerControlled || !bot.isAlive())
+		return false;
+	if (bot.getMode() != MBEHAV::NORMAL)
+		return false;
+	if (!bot.getActiveChats().empty() || bot.getNbActiveDynChats() > 0 || bot.isStuned())
+		return false;
+	CAIEntityPhysical *fightTarget = bot.getTarget();
+	if (fightTarget != NULL)
+		return false;
+	CAIInstance *instance = bot.getAIInstance();
+	if (instance == NULL)
+		return false;
+	if (bot.spawnGrp().activityProfile().getAIProfileType() == AITYPES::FIGHT_NORMAL)
+		return false;
+	if (KAI_RUNTIME::CKaiScriptRuntime::instance().isGroupWatching(instance->getInstanceNumber(),
+		bot.getPersistent().grp().getAlias()))
+		return false;
+	IAIProfile *profile = bot.getAIProfile();
+	if (profile != NULL && profile->getAIProfileType() != AITYPES::BOT_STAND_AT_POS)
+		return false;
+	return true;
 }
 
 } // namespace KAI_GAZE
