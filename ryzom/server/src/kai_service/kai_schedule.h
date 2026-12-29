@@ -358,6 +358,11 @@ namespace KAI_SCHEDULE
 	/// nowRyzomTick, slot).
 	bool nextJitteredBoundaryTick(const SKaiSchedule &schedule, uint32 alias, uint16 jitterMinutes, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute);
 
+	/// nextJitteredBoundaryTick with a caller-chosen jitter hash key and
+	/// stream (NPC-120): guards of one post pass the post id and
+	/// KAI_HASH_STREAM_RELIEF so both use the same shifted boundaries.
+	bool nextSharedJitteredBoundaryTick(const SKaiSchedule &schedule, uint32 jitterKey, uint16 jitterStream, uint16 jitterMinutes, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute);
+
 	// ------------------------------------------------------------------
 	// Batch staggering (NPC-52)
 	// ------------------------------------------------------------------
@@ -486,7 +491,11 @@ namespace KAI_SCHEDULE
 		/// districtId (NPC-69) groups the alias into a scheduling district
 		/// (hotzone id, 0 = none); registering into a backstage district
 		/// seeds its slot occupancy instead of a live wake-up.
-		void registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes = 0, uint16 staggerTicks = 0, uint32 districtId = 0);
+		/// jitterKey/jitterStream (NPC-120) select the hash inputs of the
+		/// jitter; jitterKey 0 uses the alias, stream defaults to
+		/// KAI_HASH_STREAM_JITTER. Guards of one post pass the post id and
+		/// KAI_HASH_STREAM_RELIEF so both share the same shifted boundaries.
+		void registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes = 0, uint16 staggerTicks = 0, uint32 districtId = 0, uint32 jitterKey = 0, uint16 jitterStream = KAI_HASH_STREAM_JITTER);
 		/// Remove an NPC; its heap entries are invalidated lazily.
 		void unregisterNpc(uint32 alias);
 		bool isRegistered(uint32 alias) const;
@@ -548,6 +557,8 @@ namespace KAI_SCHEDULE
 			uint64 WakeTick;
 			uint32 Generation;
 			uint16 Jitter;
+			uint32 JitterKey;    // NPC-120 hash key (0 = alias)
+			uint16 JitterStream; // NPC-120 hash stream
 			uint16 StaggerMask; // NPC-52 stagger mask, 0 = off
 			// Jittered wake set of BoundaryDay (NPC-47): cached per
 			// registration, so arming and re-arming inside one Ryzom day do
@@ -639,6 +650,10 @@ namespace KAI_SCHEDULE
 	/// bookkeeping (NPC-69), which needs the current slot at a tick without
 	/// walking the wake heap.
 	bool kaiSlotIndexAtTick(const SKaiSchedule &schedule, uint32 alias,
+		uint16 jitterMinutes, uint64 ryzomTick, size_t &slotIndex);
+	/// kaiSlotIndexAtTick with an explicit jitter hash key and stream
+	/// (NPC-120), matching nextSharedJitteredBoundaryTick.
+	bool kaiSlotIndexAtTickShared(const SKaiSchedule &schedule, uint32 jitterKey, uint16 jitterStream,
 		uint16 jitterMinutes, uint64 ryzomTick, size_t &slotIndex);
 
 	/// Variant of the slot (from, to) this NPC takes on this Ryzom day:
@@ -780,6 +795,10 @@ namespace KAI_SCHEDULE
 		/// pick from today's candidates. Defaults 0 keep the exact
 		/// NPC-44/45 behavior.
 		void setSlotJitter(uint16 jitterMinutes);
+		/// Shared relief jitter (NPC-120): windows shift by the post-keyed
+		/// KAI_HASH_STREAM_RELIEF shift, so both guards of one post derive the
+		/// same jittered windows. setSlotJitter resets to the per-alias stream.
+		void setSharedReliefJitter(uint32 postId, uint16 jitterMinutes);
 		void setAntiRepeatPercent(uint8 antiRepeatPercent);
 		uint16 slotJitter() const { return _SlotJitter; }
 		uint8 antiRepeatPercent() const { return _AntiRepeatPercent; }
@@ -838,6 +857,8 @@ namespace KAI_SCHEDULE
 		uint64 _LastTick;
 		uint32 _RyzomDay;
 		uint16 _SlotJitter;
+		uint32 _JitterKey;    // 0 = use _Alias
+		uint16 _JitterStream;
 		uint8 _AntiRepeatPercent;
 		uint8 _Role;
 		bool _AllowFree;

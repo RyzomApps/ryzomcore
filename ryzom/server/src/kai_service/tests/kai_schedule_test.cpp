@@ -2567,3 +2567,91 @@ TEST(KaiWorldState, FlagsAcrossRestart)
 	EXPECT_FALSE(afterSecond.isFlagSet("forge_closed"));
 	EXPECT_TRUE(afterSecond.isFlagSet("district_7_danger"));
 }
+
+TEST(KaiScheduleRunner, SharedReliefJitterKeepsGuardsTogether)
+{
+	// NPC-120: both guards of one post pass the post id and the relief stream,
+	// so their jittered boundaries and slot windows are identical.
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableDayVariation, "day_variation.sched", table, error)) << error;
+	const uint32 postId = 1;
+	const uint32 guardA = 112;
+	const uint32 guardB = 42;
+	const uint64 day3 = 3 * KAI_DAY_IN_TICKS;
+	const uint64 start = day3 + 700 * KAI_TICKS_PER_MINUTE;
+
+	// The shared shift uses the relief stream keyed by the post id and
+	// differs from the per-alias stream on the same day and slot (slot 2,
+	// 13:00-18:00: relief -9, alias 112 +5).
+	const sint16 sharedShift = kaiSlotJitterFor(postId, 3, 2, 10, KAI_HASH_STREAM_RELIEF);
+	EXPECT_EQ(sharedShift, (sint16)-9);
+	EXPECT_NE(sharedShift, kaiSlotJitter(guardA, 3, 2, 10));
+
+	std::vector<uint16> sharedSeq, sharedSeqB, aliasSeq;
+	uint64 fromShared = start, fromAlias = start;
+	for (int i = 0; i < 12; ++i)
+	{
+		uint64 wakeA = 0, wakeB = 0, wakeAlias = 0;
+		uint16 minA = 0, minB = 0, minAlias = 0;
+		ASSERT_TRUE(nextSharedJitteredBoundaryTick(table, postId, KAI_HASH_STREAM_RELIEF, 10, fromShared, wakeA, minA));
+		ASSERT_TRUE(nextSharedJitteredBoundaryTick(table, postId, KAI_HASH_STREAM_RELIEF, 10, fromShared, wakeB, minB));
+		EXPECT_EQ(wakeA, wakeB) << "index " << i;
+		EXPECT_EQ(minA, minB) << "index " << i;
+		sharedSeq.push_back(minA);
+		sharedSeqB.push_back(minB);
+		fromShared = wakeA;
+		ASSERT_TRUE(nextJitteredBoundaryTick(table, guardA, 10, fromAlias, wakeAlias, minAlias));
+		aliasSeq.push_back(minAlias);
+		fromAlias = wakeAlias;
+	}
+	EXPECT_EQ(sharedSeq, sharedSeqB);
+	EXPECT_NE(sharedSeq, aliasSeq);
+
+	// Runner registrations with the same post id share next wake ticks.
+	CKaiScheduleRunner runner;
+	runner.registerNpc(guardA, &table, start, 10, 0, 0, postId, KAI_HASH_STREAM_RELIEF);
+	runner.registerNpc(guardB, &table, start, 10, 0, 0, postId, KAI_HASH_STREAM_RELIEF);
+	EXPECT_EQ(runner.nextWakeTick(guardA), runner.nextWakeTick(guardB));
+	uint64 sharedWake = 0;
+	uint16 sharedMinute = 0;
+	ASSERT_TRUE(nextSharedJitteredBoundaryTick(table, postId, KAI_HASH_STREAM_RELIEF, 10, start, sharedWake, sharedMinute));
+	EXPECT_EQ(runner.nextWakeTick(guardA), sharedWake);
+
+	// Controllers with the shared relief jitter see the same jittered windows
+	// for both guard aliases at every probed minute of day 3 (overlapping
+	// windows resolve in table order, first match wins).
+	CKaiRoutineController a, b;
+	a.setSchedule(&table, guardA);
+	a.setSharedReliefJitter(postId, 10);
+	b.setSchedule(&table, guardB);
+	b.setSharedReliefJitter(postId, 10);
+	EXPECT_EQ(a.slotJitter(), (uint16)10);
+	const uint16 probe[] = { 355, 356, 714, 715, 716, 720, 770, 771, 775, 1071, 1085, 1197, 1205, 1317, 1319, 1377, 1379, 1437, 1438 };
+	for (size_t i = 0; i < sizeof(probe) / sizeof(probe[0]); ++i)
+	{
+		const uint64 tick = day3 + (uint64)probe[i] * KAI_TICKS_PER_MINUTE;
+		const CKaiRoutineController::EEvent ea = a.deriveFromTick(tick, KAI_DAY_WORKDAY);
+		const CKaiRoutineController::EEvent eb = b.deriveFromTick(tick, KAI_DAY_WORKDAY);
+		EXPECT_EQ(ea, eb) << "minute " << probe[i];
+		EXPECT_EQ(a.hasSlot(), b.hasSlot()) << "minute " << probe[i];
+		if (a.hasSlot() && b.hasSlot())
+		{
+			EXPECT_EQ(a.slot().RowIndex, b.slot().RowIndex) << "minute " << probe[i];
+			EXPECT_EQ(a.slot().From, b.slot().From) << "minute " << probe[i];
+			EXPECT_EQ(a.slot().To, b.slot().To) << "minute " << probe[i];
+		}
+	}
+	// Shared windows: 13:00-18:00 shifted -9 is 12:51-17:51 inside the
+	// 12:00-13:00 window end, 17:55 is the gap before 18:00-20:00 (+5),
+	// 18:05 enters again.
+	EXPECT_EQ(a.deriveFromTick(day3 + 1075 * KAI_TICKS_PER_MINUTE, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
+	EXPECT_EQ(a.deriveFromTick(day3 + 1085 * KAI_TICKS_PER_MINUTE, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+
+	// setSlotJitter returns to the per-alias stream.
+	a.setSlotJitter(10);
+	uint64 aliasWake = 0;
+	uint16 aliasMinute = 0;
+	ASSERT_TRUE(nextJitteredBoundaryTick(table, guardA, 10, start, aliasWake, aliasMinute));
+	EXPECT_NE(aliasWake, sharedWake);
+}

@@ -1079,14 +1079,14 @@ static bool firstBoundaryAfter(const std::vector<uint16> &boundaries, uint32 day
 // its jittered slot windows, 24:00 rolled to 0, sorted and unique. Empty
 // windows (opposite shift) contribute nothing. The slots come from the
 // compiled view, so the slot index is the array index (NPC-47).
-static void collectJitteredBoundaries(const KAI_SCHEDULE::SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay,
+static void collectJitteredBoundaries(const KAI_SCHEDULE::SKaiSchedule &schedule, uint32 jitterKey, uint16 jitterStream, uint32 ryzomDay,
                                       uint16 jitterMinutes, std::vector<uint16> &out)
 {
 	out.clear();
 	for (size_t s = 0; s < schedule.Slots.size(); ++s)
 	{
 		const KAI_SCHEDULE::SKaiCompiledSlot &slot = schedule.Slots[s];
-		const sint16 shift = KAI_SCHEDULE::kaiSlotJitter(alias, ryzomDay, (uint16)s, jitterMinutes);
+		const sint16 shift = KAI_SCHEDULE::kaiSlotJitterFor(jitterKey, ryzomDay, (uint16)s, jitterMinutes, jitterStream);
 		sint32 a = (sint32)slot.From + shift;
 		sint32 b = (sint32)slot.To + shift;
 		if (a < 0)
@@ -1104,6 +1104,11 @@ static void collectJitteredBoundaries(const KAI_SCHEDULE::SKaiSchedule &schedule
 
 bool nextJitteredBoundaryTick(const SKaiSchedule &schedule, uint32 alias, uint16 jitterMinutes, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute)
 {
+	return nextSharedJitteredBoundaryTick(schedule, alias, KAI_HASH_STREAM_JITTER, jitterMinutes, nowRyzomTick, wakeRyzomTick, boundaryMinute);
+}
+
+bool nextSharedJitteredBoundaryTick(const SKaiSchedule &schedule, uint32 jitterKey, uint16 jitterStream, uint16 jitterMinutes, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute)
+{
 	if (jitterMinutes == 0)
 		return nextBoundaryTick(schedule, nowRyzomTick, wakeRyzomTick, boundaryMinute);
 
@@ -1112,7 +1117,7 @@ bool nextJitteredBoundaryTick(const SKaiSchedule &schedule, uint32 alias, uint16
 	const uint32 ryzomDay = (uint32)(dayStart / KAI_DAY_IN_TICKS);
 
 	std::vector<uint16> boundaries;
-	collectJitteredBoundaries(schedule, alias, ryzomDay, jitterMinutes, boundaries);
+	collectJitteredBoundaries(schedule, jitterKey, jitterStream, ryzomDay, jitterMinutes, boundaries);
 	if (firstBoundaryAfter(boundaries, dayTick, boundaryMinute))
 	{
 		wakeRyzomTick = dayStart + (uint64)boundaryMinute * KAI_TICKS_PER_MINUTE;
@@ -1120,7 +1125,7 @@ bool nextJitteredBoundaryTick(const SKaiSchedule &schedule, uint32 alias, uint16
 	}
 	// No boundary left today: the first jittered boundary of the next day
 	// (its jitter value is computed from that day).
-	collectJitteredBoundaries(schedule, alias, ryzomDay + 1, jitterMinutes, boundaries);
+	collectJitteredBoundaries(schedule, jitterKey, jitterStream, ryzomDay + 1, jitterMinutes, boundaries);
 	if (boundaries.empty())
 		return false;
 	boundaryMinute = boundaries[0];
@@ -1133,6 +1138,11 @@ bool nextJitteredBoundaryTick(const SKaiSchedule &schedule, uint32 alias, uint16
 // backstage occupancy of an NPC matches the wake set it would have live.
 bool kaiSlotIndexAtTick(const SKaiSchedule &schedule, uint32 alias, uint16 jitterMinutes, uint64 ryzomTick, size_t &slotIndex)
 {
+	return kaiSlotIndexAtTickShared(schedule, alias, KAI_HASH_STREAM_JITTER, jitterMinutes, ryzomTick, slotIndex);
+}
+
+bool kaiSlotIndexAtTickShared(const SKaiSchedule &schedule, uint32 jitterKey, uint16 jitterStream, uint16 jitterMinutes, uint64 ryzomTick, size_t &slotIndex)
+{
 	slotIndex = 0;
 	const uint64 dayStart = (ryzomTick / KAI_DAY_IN_TICKS) * KAI_DAY_IN_TICKS;
 	const uint32 ryzomDay = (uint32)(dayStart / KAI_DAY_IN_TICKS);
@@ -1140,7 +1150,7 @@ bool kaiSlotIndexAtTick(const SKaiSchedule &schedule, uint32 alias, uint16 jitte
 	for (size_t s = 0; s < schedule.Slots.size(); ++s)
 	{
 		const SKaiCompiledSlot &slot = schedule.Slots[s];
-		const sint16 shift = kaiSlotJitter(alias, ryzomDay, (uint16)s, jitterMinutes);
+		const sint16 shift = kaiSlotJitterFor(jitterKey, ryzomDay, (uint16)s, jitterMinutes, jitterStream);
 		sint32 a = (sint32)slot.From + shift;
 		sint32 b = (sint32)slot.To + shift;
 		if (a < 0)
@@ -1239,9 +1249,10 @@ bool CKaiScheduleRunner::nextWakeFor(uint32 alias, SKaiRegistration &reg, uint64
 	const uint64 dayStart = (fromTick / KAI_DAY_IN_TICKS) * KAI_DAY_IN_TICKS;
 	const uint32 dayTick = (uint32)(fromTick - dayStart);
 	const uint32 ryzomDay = (uint32)(dayStart / KAI_DAY_IN_TICKS);
+	const uint32 jitterKey = reg.JitterKey != 0 ? reg.JitterKey : alias;
 	if (!reg.BoundariesValid || reg.BoundaryDay != ryzomDay)
 	{
-		collectJitteredBoundaries(*reg.Schedule, alias, ryzomDay, reg.Jitter, reg.Boundaries);
+		collectJitteredBoundaries(*reg.Schedule, jitterKey, reg.JitterStream, ryzomDay, reg.Jitter, reg.Boundaries);
 		reg.BoundaryDay = ryzomDay;
 		reg.BoundariesValid = true;
 	}
@@ -1253,7 +1264,7 @@ bool CKaiScheduleRunner::nextWakeFor(uint32 alias, SKaiRegistration &reg, uint64
 	// No boundary left today: the first jittered boundary of the next day
 	// (that day's set becomes the cache). An all-empty next day means no wake
 	// at all; invalidate the cache so the next call recomputes.
-	collectJitteredBoundaries(*reg.Schedule, alias, ryzomDay + 1, reg.Jitter, reg.Boundaries);
+	collectJitteredBoundaries(*reg.Schedule, jitterKey, reg.JitterStream, ryzomDay + 1, reg.Jitter, reg.Boundaries);
 	if (reg.Boundaries.empty())
 	{
 		reg.BoundariesValid = false;
@@ -1310,7 +1321,7 @@ void CKaiScheduleRunner::pushOffArrival(uint64 arrivalTick, uint32 alias, SKaiRe
 	push_heap(_Heap.begin(), _Heap.end(), SWakeLater());
 }
 
-void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes, uint16 staggerTicks, uint32 districtId)
+void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule, uint64 nowRyzomTick, uint16 jitterMinutes, uint16 staggerTicks, uint32 districtId, uint32 jitterKey, uint16 jitterStream)
 {
 	if (schedule == NULL)
 	{
@@ -1324,6 +1335,8 @@ void CKaiScheduleRunner::registerNpc(uint32 alias, const SKaiSchedule *schedule,
 	reg.Schedule = schedule;
 	reg.WakeTick = 0;
 	reg.Jitter = jitterMinutes > KAI_MAX_SLOT_JITTER ? KAI_MAX_SLOT_JITTER : jitterMinutes;
+	reg.JitterKey = jitterKey;
+	reg.JitterStream = jitterStream;
 	reg.StaggerMask = kaiBatchStaggerMask(staggerTicks);
 	reg.Boundaries.clear();
 	reg.BoundaryDay = 0;
@@ -1492,7 +1505,7 @@ bool CKaiScheduleRunner::update(uint64 nowRyzomTick, TTransitionCallback callbac
 void CKaiScheduleRunner::seedBackstage(uint32 alias, SKaiRegistration &reg, uint64 atTick)
 {
 	size_t slotIndex = 0;
-	if (!kaiSlotIndexAtTick(*reg.Schedule, alias, reg.Jitter, atTick, slotIndex))
+	if (!kaiSlotIndexAtTickShared(*reg.Schedule, reg.JitterKey != 0 ? reg.JitterKey : alias, reg.JitterStream, reg.Jitter, atTick, slotIndex))
 	{
 		reg.CurrentOffMode = KAI_OFF_NONE;
 		return;
@@ -1820,7 +1833,7 @@ SKaiRoutineSlot::SKaiRoutineSlot()
 }
 
 CKaiRoutineController::CKaiRoutineController()
-: _Schedule(NULL), _Alias(0), _Freepoints(NULL), _CellId(0), _HeldSpot(0), _LastTick(0), _RyzomDay(0), _SlotJitter(0), _AntiRepeatPercent(0), _Role(0), _AllowFree(false), _Interrupted(false), _Active(), _Plausibility(NULL)
+: _Schedule(NULL), _Alias(0), _Freepoints(NULL), _CellId(0), _HeldSpot(0), _LastTick(0), _RyzomDay(0), _SlotJitter(0), _JitterKey(0), _JitterStream(KAI_HASH_STREAM_JITTER), _AntiRepeatPercent(0), _Role(0), _AllowFree(false), _Interrupted(false), _Active(), _Plausibility(NULL)
 {
 }
 
@@ -1855,6 +1868,15 @@ void CKaiRoutineController::setFreepoints(KAI_FREEPOINT::CKaiFreepoints *freepoi
 void CKaiRoutineController::setSlotJitter(uint16 jitterMinutes)
 {
 	_SlotJitter = jitterMinutes > KAI_MAX_SLOT_JITTER ? KAI_MAX_SLOT_JITTER : jitterMinutes;
+	_JitterKey = 0;
+	_JitterStream = KAI_HASH_STREAM_JITTER;
+}
+
+void CKaiRoutineController::setSharedReliefJitter(uint32 postId, uint16 jitterMinutes)
+{
+	_SlotJitter = jitterMinutes > KAI_MAX_SLOT_JITTER ? KAI_MAX_SLOT_JITTER : jitterMinutes;
+	_JitterKey = postId;
+	_JitterStream = KAI_HASH_STREAM_RELIEF;
 }
 
 void CKaiRoutineController::setAntiRepeatPercent(uint8 antiRepeatPercent)
@@ -2004,7 +2026,7 @@ bool CKaiRoutineController::resolveSlotRow(uint16 minuteOfDay, uint8 dayType, si
 		for (size_t s = 0; s < _Schedule->Slots.size(); ++s)
 		{
 			const SKaiCompiledSlot &slot = _Schedule->Slots[s];
-			const sint16 shift = kaiSlotJitter(_Alias, _RyzomDay, (uint16)s, _SlotJitter);
+			const sint16 shift = kaiSlotJitterFor(_JitterKey != 0 ? _JitterKey : _Alias, _RyzomDay, (uint16)s, _SlotJitter, _JitterStream);
 			sint32 a = (sint32)slot.From + shift;
 			sint32 b = (sint32)slot.To + shift;
 			if (a < 0)
