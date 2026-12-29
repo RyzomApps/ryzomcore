@@ -269,6 +269,7 @@ IF (WITH_TESTING)
     add_test_executable(ryzom_kai_scene_test
             tests/kai_scene_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_scene.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
     target_include_directories(ryzom_kai_scene_test
             PRIVATE
@@ -327,7 +328,9 @@ IF (WITH_TESTING)
             NeL::misc)
     add_test_executable(ryzom_kai_ambient_test
             tests/kai_ambient_test.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_ambient.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_ambient.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote_runtime.cpp)
     target_include_directories(ryzom_kai_ambient_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
@@ -373,6 +376,7 @@ IF (WITH_TESTING)
             tests/kai_relations_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_relations.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_scene.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_gossip.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
     target_include_directories(ryzom_kai_relations_test
@@ -437,6 +441,8 @@ IF (WITH_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_world_state.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_ambient.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote_runtime.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/ai_script_data_manager.cpp)
     target_include_directories(ryzom_kai_nf_kai_test
             PRIVATE
