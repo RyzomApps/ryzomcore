@@ -1,0 +1,290 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  bierdosenhalter
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#include "stdpch.h"
+
+#include "kai_social.h"
+
+#include "ai.h"
+#include "ai_bot_npc.h"
+#include "ai_grp_npc.h"
+#include "ai_instance.h"
+#include "ai_player.h"
+#include "ai_vision.h"
+#include "kai_emote.h"
+#include "kai_emote_runtime.h"
+#include "kai_gaze.h"
+#include "kai_script_runtime.h"
+#include "persistent_spawnable.h"
+#include "time_interface.h"
+#include "server_share/r2_vision.h"
+
+#include "nel/misc/variable.h"
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <vector>
+
+using namespace std;
+using namespace NLMISC;
+
+CVariable<bool> KaiSocialEmotes("kai", "KaiSocialEmotes",
+	"KAI: free standing NPCs greet nearby players with catalog animations (default off, NPC-132).",
+	false, 0, true);
+CVariable<uint32> KaiSocialRadius("kai", "KaiSocialRadius",
+	"KAI: social greeting radius in metres (default 8, 0 = off, NPC-132).",
+	8, 0, true);
+CVariable<uint32> KaiSocialCooldownSeconds("kai", "KaiSocialCooldownSeconds",
+	"KAI: seconds between greetings of one NPC for one player (default 120, NPC-132).",
+	120, 0, true);
+CVariable<uint32> KaiSocialThinkIntervalTicks("kai", "KaiSocialThinkIntervalTicks",
+	"KAI: ticks between social greeting scans (default 10 = 1 s, NPC-132).",
+	10, 1, true);
+
+namespace KAI_SOCIAL
+{
+	namespace
+	{
+		struct SBotSocialState
+		{
+			uint32 NextThinkTick;
+			uint32 LastUpdateTick;
+			bool Initialized;
+
+			SBotSocialState()
+				: NextThinkTick(0)
+				, LastUpdateTick(0)
+				, Initialized(false)
+			{
+			}
+		};
+
+		struct SPlayerKey
+		{
+			uint32 InstanceNumber;
+			uint32 PlayerIndex;
+
+			SPlayerKey() : InstanceNumber(0), PlayerIndex(0) {}
+			SPlayerKey(uint32 instanceNumber, uint32 playerIndex)
+				: InstanceNumber(instanceNumber)
+				, PlayerIndex(playerIndex)
+			{
+			}
+
+			bool operator<(const SPlayerKey &other) const
+			{
+				if (InstanceNumber != other.InstanceNumber)
+					return InstanceNumber < other.InstanceNumber;
+				return PlayerIndex < other.PlayerIndex;
+			}
+		};
+
+		struct SPendingGreet
+		{
+			uint64 Tick;
+			SGreetCandidate Candidate;
+
+			SPendingGreet() : Tick(0) {}
+		};
+
+		CKaiSocialTracker Tracker;
+		std::map<TDataSetRow, SBotSocialState> BotStates;
+		// One pending candidate per (instance, player) for the current tick; the
+		// nearest NPC wins when two candidates share the key.
+		std::map<SPlayerKey, SPendingGreet> PendingGreets;
+
+		void removePendingForGroup(uint32 instanceNumber, uint32 groupAlias)
+		{
+			for (std::map<SPlayerKey, SPendingGreet>::iterator it = PendingGreets.begin(); it != PendingGreets.end(); )
+			{
+				if (it->second.Candidate.Key.InstanceNumber == instanceNumber
+					&& it->second.Candidate.Key.GroupAlias == groupAlias)
+					it = PendingGreets.erase(it);
+				else
+					++it;
+			}
+		}
+
+		void collectDuePending(uint64 nowTick, std::vector<SPendingGreet> &due)
+		{
+			due.clear();
+			for (std::map<SPlayerKey, SPendingGreet>::iterator it = PendingGreets.begin(); it != PendingGreets.end(); )
+			{
+				if (it->second.Tick < nowTick)
+				{
+					due.push_back(it->second);
+					it = PendingGreets.erase(it);
+				}
+				else
+				{
+					++it;
+				}
+			}
+		}
+
+		void sendPendingGreets(uint64 nowTick)
+		{
+			std::vector<SPendingGreet> due;
+			collectDuePending(nowTick, due);
+			if (due.empty())
+				return;
+			KAI_RUNTIME::CKaiScriptRuntime &runtime = KAI_RUNTIME::CKaiScriptRuntime::instance();
+			for (size_t i = 0; i < due.size(); ++i)
+			{
+				const SGreetCandidate &candidate = due[i].Candidate;
+				CAIInstance *instance = CAIS::instance().getAIInstance(candidate.Key.InstanceNumber);
+				CGroupNpc *group = instance != NULL
+					? dynamic_cast<CGroupNpc*>(instance->findGroup(candidate.Key.GroupAlias))
+					: NULL;
+				if (group == NULL || !group->isSpawned())
+					continue;
+				if (!runtime.isGroupFreeForSocial(candidate.Key.InstanceNumber, candidate.Key.GroupAlias))
+					continue;
+				if (runtime.isPlayerHostileToGroup(candidate.Key.InstanceNumber, candidate.Key.GroupAlias,
+					candidate.Key.PlayerIndex, KAI_RUNTIME::CKaiScriptRuntime::currentRyzomTick()))
+					continue;
+				const string *emote = KAI_EMOTE::pickEmote(KAI_EMOTE::GREET,
+					socialHash(candidate.Key.GroupAlias, candidate.Key.PlayerIndex, due[i].Tick), NULL);
+				if (emote == NULL)
+					continue;
+				if (!KAI_RUNTIME::sendGroupAnimationEmote(group, *emote, "social"))
+					continue;
+				Tracker.markGreeted(candidate.Key, nowTick);
+				nlinfo("KAI emote: group '%s' (%u:%u) social greet '%s' player=%u",
+					group->getName().c_str(), candidate.Key.InstanceNumber, candidate.Key.GroupAlias,
+					emote->c_str(), candidate.Key.PlayerIndex);
+			}
+		}
+
+		bool isValidSocialPlayer(CSpawnBotNpc &bot, CAIEntityPhysical *spawn, double radius)
+		{
+			if (spawn == NULL)
+				return false;
+			CBotPlayer *player = dynamic_cast<CBotPlayer*>(spawn);
+			if (player == NULL || !player->isAlive())
+				return false;
+			if (!R2_VISION::isEntityVisibleToPlayers(player->whoSeesMe()))
+				return false;
+			return CAIVector(bot.pos()).distTo(CAIVector(spawn->pos())) <= radius;
+		}
+	}
+
+	void clearState()
+	{
+		BotStates.clear();
+		Tracker.clear();
+		PendingGreets.clear();
+	}
+
+	void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
+	{
+		const TDataSetRow row = bot.dataSetRow();
+		if (!KaiSocialEmotes.get() || KaiSocialRadius.get() == 0)
+		{
+			if (!BotStates.empty() || Tracker.inRangeCount() != 0 || Tracker.lastGreetCount() != 0
+				|| !PendingGreets.empty())
+				clearState();
+			return;
+		}
+		if (!row.isValid())
+			return;
+
+		const uint32 now = CTimeInterface::gameCycle();
+		sendPendingGreets(now);
+
+		SBotSocialState &state = BotStates[row];
+		if (!state.Initialized)
+		{
+			state.Initialized = true;
+			state.LastUpdateTick = now;
+			const uint32 thinkTicks = std::max<uint32>(1, KaiSocialThinkIntervalTicks.get());
+			state.NextThinkTick = now + (bot.getPersistent().getAlias() % thinkTicks);
+		}
+		state.LastUpdateTick = now;
+
+		CAIInstance *instance = bot.getAIInstance();
+		if (instance == NULL)
+			return;
+		const uint32 alias = bot.getPersistent().grp().getAlias();
+		const uint32 instanceNumber = instance->getInstanceNumber();
+
+		const bool free = !playerControlled
+			&& bot.isAlive()
+			&& KAI_GAZE::isFree(bot, playerControlled)
+			&& KAI_RUNTIME::CKaiScriptRuntime::instance().isGroupFreeForSocial(instanceNumber, alias);
+		if (!free)
+		{
+			Tracker.retainNpcRange(instanceNumber, alias, std::set<uint32>(), now);
+			removePendingForGroup(instanceNumber, alias);
+			return;
+		}
+
+		const uint32 thinkTicks = std::max<uint32>(1, KaiSocialThinkIntervalTicks.get());
+		if (now < state.NextThinkTick)
+			return;
+		state.NextThinkTick = now + thinkTicks;
+
+		const uint32 radiusMetres = KaiSocialRadius.get();
+		const uint64 cooldownTicks = (uint64)KaiSocialCooldownSeconds.get() * 10;
+		const double radius = (double)radiusMetres;
+		const uint64 ryzomTick = KAI_RUNTIME::CKaiScriptRuntime::currentRyzomTick();
+		KAI_RUNTIME::CKaiScriptRuntime &runtime = KAI_RUNTIME::CKaiScriptRuntime::instance();
+
+		CAIVision<CPersistentOfPhysical> vision;
+		vision.updateBotsAndPlayers(instance, CAIVector(bot.pos()), radiusMetres, 0);
+
+		std::set<uint32> playersInRange;
+		std::vector<SGreetCandidate> candidates;
+		for (size_t i = 0; i < vision.players().size(); ++i)
+		{
+			CPersistentOfPhysical *persistence = vision.players()[i];
+			if (persistence == NULL)
+				continue;
+			CAIEntityPhysical *spawn = persistence->getSpawnObj();
+			if (!isValidSocialPlayer(bot, spawn, radius))
+				continue;
+			const uint32 playerIndex = (uint32)spawn->dataSetRow().getIndex();
+			if (playerIndex == 0)
+				continue;
+			playersInRange.insert(playerIndex);
+			const SPairKey key(instanceNumber, alias, playerIndex);
+			if (!Tracker.noteInRange(key, now, cooldownTicks))
+				continue;
+			if (runtime.isPlayerHostileToGroup(instanceNumber, alias, playerIndex, ryzomTick))
+				continue;
+			const double distance = CAIVector(bot.pos()).distTo(CAIVector(spawn->pos()));
+			candidates.push_back(SGreetCandidate(key, distance * distance));
+		}
+		Tracker.retainNpcRange(instanceNumber, alias, playersInRange, now);
+
+		std::vector<SGreetCandidate> winners;
+		chooseNearestPerPlayer(candidates, winners);
+		for (size_t i = 0; i < winners.size(); ++i)
+		{
+			const SPlayerKey playerKey(winners[i].Key.InstanceNumber, winners[i].Key.PlayerIndex);
+			std::map<SPlayerKey, SPendingGreet>::iterator it = PendingGreets.find(playerKey);
+			if (it != PendingGreets.end() && it->second.Tick == now
+				&& it->second.Candidate.DistanceSq <= winners[i].DistanceSq)
+				continue;
+			SPendingGreet pending;
+			pending.Tick = now;
+			pending.Candidate = winners[i];
+			PendingGreets[playerKey] = pending;
+		}
+		Tracker.prune(now, cooldownTicks);
+	}
+}

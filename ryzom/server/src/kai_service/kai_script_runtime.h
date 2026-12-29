@@ -35,6 +35,7 @@
 #include "kai_scene.h"
 #include "kai_gathering.h"
 #include "kai_danger.h"
+#include "kai_emote.h"
 
 #include <map>
 #include <memory>
@@ -116,6 +117,19 @@ class CStateInstance;
  *                           (default 25, NPC-86b)
  *   KaiDangerRefugeFile     refuge table path (empty = cower in place,
  *                           NPC-86b)
+ *   KaiDangerEmotes         play FEAR/RELIEF catalog animations for cowering
+ *                           civilians (default off, NPC-132)
+ *   KaiDangerEmoteIntervalSeconds  seconds between cower fear animations
+ *                           (default 15; 0 = one emotion per danger episode,
+ *                           NPC-132)
+ *   KaiSocialEmotes         free standing NPCs greet nearby players
+ *                           (default off, NPC-132)
+ *   KaiSocialRadius         social greeting radius in metres (default 8;
+ *                           0 = off, NPC-132)
+ *   KaiSocialCooldownSeconds  seconds between greetings of one NPC for one
+ *                           player (default 120, NPC-132)
+ *   KaiSocialThinkIntervalTicks  ticks between social scans (default 10 = 1 s,
+ *                           NPC-132)
  *   KaiSceneEmotes          play scene `emote;` catalog animations after the
  *                           say line (default off, NPC-130)
  *   KaiAmbientAnimations    play ambient `anim=` catalog animations after
@@ -491,6 +505,16 @@ namespace KAI_RUNTIME
 		/// attraction event (NPC-77): ambient gaze leaves it alone.
 		bool isGroupWatching(uint32 instanceNumber, uint32 groupAlias) const;
 
+		/// NPC-132: true when the bound group may play a passive social
+		/// greeting: routine slot is free-time or gap, not interrupted, and the
+		/// group is not watching, in a scene or in danger.
+		bool isGroupFreeForSocial(uint32 instanceNumber, uint32 groupAlias) const;
+
+		/// NPC-132: true when witness memory (NPC-131) is active and holds a
+		/// hostile score for the player; neutral when witness or gossip is off.
+		bool isPlayerHostileToGroup(uint32 instanceNumber, uint32 groupAlias,
+			uint32 playerIndex, uint64 nowTick);
+
 		/// Called by the script speech natives while a player interaction
 		/// event (player_target_npc / player_follow_npc) is running. Returns
 		/// false when the NPC is still in the click speech cooldown for the
@@ -596,6 +620,7 @@ namespace KAI_RUNTIME
 			bool PatrolRegistered;
 			uint32 SceneId; // NPC-68b: active scene id, 0 when not in a scene
 			uint32 DangerThreatAlias; // NPC-86b: fight source alias that made this NPC flee, 0 = none
+			uint64 NextDangerEmoteTick; // NPC-132: next cower fear animation tick, 0 = none
 			NLMISC::TStringId LastWaypointZone; // NPC-126: zone of the waypoint last sent to
 			bool HasRoadContinuation; // NPC-126: road path reached end zone, exact spot wander pending
 			bool RoadContinuationActive; // NPC-126: exact spot wander in progress
@@ -642,6 +667,7 @@ namespace KAI_RUNTIME
 				, PatrolRegistered(false)
 				, SceneId(0)
 				, DangerThreatAlias(0)
+				, NextDangerEmoteTick(0)
 				, LastWaypointZone(NULL)
 				, HasRoadContinuation(false)
 				, RoadContinuationActive(false)
@@ -747,6 +773,7 @@ namespace KAI_RUNTIME
 		void triggerDanger(CAIInstance &instance, CGroup &source, uint64 nowTick);
 		void arriveDanger(CAIInstance &instance, SBinding &binding, uint64 nowTick);
 		void releaseDangerForThreat(CAIInstance &instance, uint32 threatAlias, uint64 nowTick);
+		void sendDangerEmote(SBinding &binding, CGroup *group, bool fear, uint64 nowTick);
 
 		// Hot reload wiring (NPC-75b).
 		KAI_HOT_RELOAD::CKaiHotReload _HotReload;

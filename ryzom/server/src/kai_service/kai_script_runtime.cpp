@@ -215,6 +215,15 @@ CVariable<string> KaiDangerRefugeFile("kai", "KaiDangerRefugeFile",
 	"KAI: refuge table file from;refuge;zone for the civilian danger response (empty = cower in place, NPC-86b).",
 	"", 0, true);
 
+// Danger emotions (NPC-132): cowering civilians play FEAR catalog animations,
+// released civilians play RELIEF once. Off by default.
+CVariable<bool> KaiDangerEmotes("kai", "KaiDangerEmotes",
+	"KAI: cowering civilians play FEAR animations and released civilians play RELIEF (default off, NPC-132).",
+	false, 0, true);
+CVariable<uint32> KaiDangerEmoteIntervalSeconds("kai", "KaiDangerEmoteIntervalSeconds",
+	"KAI: seconds between cower fear animations (default 15; 0 = one emotion per danger episode, NPC-132).",
+	15, 0, true);
+
 namespace KAI_RUNTIME
 {
 
@@ -1094,6 +1103,7 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 		if (event == KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_NONE || !danger->inDanger(binding.GroupAlias))
 			continue;
 		binding.DangerThreatAlias = source.getAlias();
+		binding.NextDangerEmoteTick = 0;
 		binding.HasApplied = false;
 		binding.LastRow = 0;
 		binding.PendingSit = false;
@@ -1123,6 +1133,10 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 		nlinfo("KAI danger: group '%s' (%u:%u) has no refuge target, cowers in place at fight source %u tick %llu",
 			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, source.getAlias(),
 			(unsigned long long)nowTick);
+		sendDangerEmote(binding, npc, true, nowTick);
+		const uint32 interval = KaiDangerEmoteIntervalSeconds.get();
+		if (KaiDangerEmotes.get() && interval > 0)
+			binding.NextDangerEmoteTick = nowTick + (uint64)interval * 10;
 	}
 }
 
@@ -1139,6 +1153,10 @@ void CKaiScriptRuntime::arriveDanger(CAIInstance &instance, SBinding &binding, u
 	nlinfo("KAI danger: group '%s' (%u:%u) reached refuge '%s' and cowers at tick %llu",
 		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
 		danger->refugeOf(binding.GroupAlias).c_str(), (unsigned long long)nowTick);
+	sendDangerEmote(binding, npc, true, nowTick);
+	const uint32 interval = KaiDangerEmoteIntervalSeconds.get();
+	if (KaiDangerEmotes.get() && interval > 0)
+		binding.NextDangerEmoteTick = nowTick + (uint64)interval * 10;
 }
 
 void CKaiScriptRuntime::releaseDangerForThreat(CAIInstance &instance, uint32 threatAlias, uint64 nowTick)
@@ -1166,6 +1184,9 @@ void CKaiScriptRuntime::releaseDangerForThreat(CAIInstance &instance, uint32 thr
 		}
 		danger->fightEnd(binding.GroupAlias, minute, dayType, nowTick);
 		binding.DangerThreatAlias = 0;
+		binding.NextDangerEmoteTick = 0;
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+		sendDangerEmote(binding, npc, false, nowTick);
 		binding.HasApplied = true;
 		binding.LastRow = (size_t)-1;
 		binding.PendingSit = false;
@@ -1178,6 +1199,26 @@ void CKaiScriptRuntime::releaseDangerForThreat(CAIInstance &instance, uint32 thr
 			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, threatAlias,
 			minute / 60, minute % 60, (unsigned long long)nowTick);
 	}
+}
+
+void CKaiScriptRuntime::sendDangerEmote(SBinding &binding, CGroup *group, bool fear, uint64 nowTick)
+{
+	if (!KaiDangerEmotes.get() || group == NULL)
+		return;
+	const uint32 hash = (uint32)binding.GroupAlias * 2654435761u ^ (uint32)(nowTick & 0xFFFFFFFFu);
+	const string *emote = KAI_EMOTE::pickEmote(fear ? KAI_EMOTE::FEAR : KAI_EMOTE::RELIEF, hash, NULL);
+	if (emote == NULL)
+		return;
+	if (!KAI_RUNTIME::sendGroupAnimationEmote(group, *emote, "danger"))
+		return;
+	if (fear)
+		nlinfo("KAI emote: group '%s' (%u:%u) danger fear '%s' state=cower tick=%llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, emote->c_str(),
+			(unsigned long long)nowTick);
+	else
+		nlinfo("KAI emote: group '%s' (%u:%u) danger relief '%s' tick=%llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, emote->c_str(),
+			(unsigned long long)nowTick);
 }
 
 void CKaiScriptRuntime::ensureWaypoints()
@@ -1768,7 +1809,21 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 		if (binding.SceneId != 0)
 			continue; // the routine is suspended while the NPC is in a scene
 		if (danger != NULL && danger->inDanger(binding.GroupAlias))
+		{
+			// NPC-132: repeat the cower fear animation at the configured interval
+			// while the civilian stays cowering; 0 = one emotion per episode.
+			if (KaiDangerEmotes.get()
+				&& danger->dangerState(binding.GroupAlias) == KAI_DANGER::KAI_DANGER_COWERING
+				&& binding.NextDangerEmoteTick != 0
+				&& nowRyzomTick >= binding.NextDangerEmoteTick)
+			{
+				CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+				sendDangerEmote(binding, npc, true, nowRyzomTick);
+				const uint32 interval = KaiDangerEmoteIntervalSeconds.get();
+				binding.NextDangerEmoteTick = interval > 0 ? nowRyzomTick + (uint64)interval * 10 : 0;
+			}
 			continue; // the routine is suspended while the civilian flees or cowers
+		}
 		applyBreakWindow(binding, instance, nowRyzomTick);
 	}
 }
@@ -1966,6 +2021,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		if (danger != NULL && danger->inDanger(group->getAlias()))
 			danger->despawn(group->getAlias(), nowTick);
 		binding.DangerThreatAlias = 0;
+		binding.NextDangerEmoteTick = 0;
 		releaseDangerForThreat(*instance, group->getAlias(), nowTick);
 	}
 	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
@@ -2105,6 +2161,38 @@ bool CKaiScriptRuntime::isGroupWatching(uint32 instanceNumber, uint32 groupAlias
 {
 	const SBinding *binding = findBinding(instanceNumber, groupAlias);
 	return binding != NULL && binding->Watching;
+}
+
+bool CKaiScriptRuntime::isGroupFreeForSocial(uint32 instanceNumber, uint32 groupAlias) const
+{
+	const SBinding *binding = findBinding(instanceNumber, groupAlias);
+	if (binding == NULL)
+		return false;
+	if (binding->Watching || binding->SceneId != 0 || binding->DangerThreatAlias != 0)
+		return false;
+	map<uint32, KAI_DANGER::CKaiDangerResponses>::const_iterator dangerIt = _Dangers.find(instanceNumber);
+	if (dangerIt != _Dangers.end() && dangerIt->second.inDanger(groupAlias))
+		return false;
+	if (!binding->Controller.hasSlot())
+		return true;
+	if (binding->Controller.isInterrupted())
+		return false;
+	const KAI_SCHEDULE::SKaiSlotRow *row = binding->Controller.slot().Row;
+	if (row == NULL)
+		return true;
+	return KAI_ATTRACTION::isFreeTimeActivity(row->Activity);
+}
+
+bool CKaiScriptRuntime::isPlayerHostileToGroup(uint32 instanceNumber, uint32 groupAlias,
+	uint32 playerIndex, uint64 nowTick)
+{
+	if (!KaiWitnessEnabled.get() || !KaiGossipEnabled.get())
+		return false;
+	SBinding *binding = findBinding(instanceNumber, groupAlias);
+	if (binding == NULL)
+		return false;
+	const sint32 score = KAI_WITNESS::witnessScoreOf(binding->Gossip, playerIndex, nowTick);
+	return KAI_WITNESS::hostile(score);
 }
 
 bool CKaiScriptRuntime::consumeInteractionSpeech(CStateInstance *stateInstance)

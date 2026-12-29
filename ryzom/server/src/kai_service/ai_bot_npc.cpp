@@ -33,6 +33,7 @@
 #include "dyn_grp_inline.h"
 #include "kai_gaze.h"
 #include "kai_planner.h"
+#include "kai_social.h"
 
 using namespace MULTI_LINE_FORMATER;
 
@@ -155,6 +156,7 @@ void CSpawnBotNpc::processEvent(CCombatInterface::CEvent const& event)
 	if (!getActiveChats().empty() || getNbActiveDynChats() > 0 || isStuned())
 	{
 		KAI_GAZE::updateNpc(*this, _PlayerController != NULL);
+		KAI_SOCIAL::updateNpc(*this, _PlayerController != NULL);
 		return;
 	}
 
@@ -200,6 +202,7 @@ void CSpawnBotNpc::processEvent(CCombatInterface::CEvent const& event)
 
 	KAI_GAZE::updateNpc(*this, _PlayerController != NULL);
 	KAI_PLANNER::updateNpc(*this, _PlayerController != NULL);
+	KAI_SOCIAL::updateNpc(*this, _PlayerController != NULL);
 }
 
 void CSpawnBotNpc::setFacing(CAngle theta)

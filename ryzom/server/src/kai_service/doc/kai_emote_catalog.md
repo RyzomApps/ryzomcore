@@ -122,3 +122,21 @@ say;It was. The caravans brought fresh tool steel.
 `anim=` is optional and may appear anywhere among the condition tokens, at
 most once per row. `emote;<name>` must be followed by its `say;` line in the
 same scene. Invalid or repeated names reject the file with `file:line`.
+
+## 7. Runtime reactions (NPC-132)
+
+Passive social greeting, CVars default off: `KaiSocialEmotes` (master switch),
+`KaiSocialRadius` (8 m, 0 = off), `KaiSocialCooldownSeconds` (120) and
+`KaiSocialThinkIntervalTicks` (10 ticks = 1 s). Free standing NPCs in a
+free-time activity (`chat`, `look`, `wander`) or gap greet a player entering
+range once with a `KAI_EMOTE::GREET` name via `sendGroupAnimationEmote(...,
+"social")`; staying in range never repeats, leaving and re-entering does after
+the cooldown, hostile witness scores are skipped and the nearest NPC wins per
+player in one scan tick. Works independently of `KaiGazeEnabled`.
+
+Danger fear and relief, CVars default off: `KaiDangerEmotes` (master switch)
+and `KaiDangerEmoteIntervalSeconds` (15, 0 = one emotion per episode). A
+cowering civilian (NPC-86b danger response) plays a `KAI_EMOTE::FEAR` name on
+trigger/arrival and repeats it at the interval while cowering; when the fight
+source ends it plays one `KAI_EMOTE::RELIEF` name before the routine resumes.
+Logs `KAI emote: group '...' ... danger fear/relief '...'`.
