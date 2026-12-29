@@ -394,6 +394,14 @@ namespace
 		SPosition Pos;
 	};
 
+	struct SLocalBinding
+	{
+		string Name;
+		EValueType Type;
+		SPosition Pos;
+		string Storage; // compiler variable slot, __kai_l_<n>
+	};
+
 	struct SFnInfo
 	{
 		SFunction *Fn;
@@ -417,6 +425,7 @@ namespace
 	{
 		SFnInfo *Function;
 		vector<map<string, SListBinding> > Scopes;
+		vector<map<string, SLocalBinding> > Locals;
 		int LoopDepth;
 		bool InBehaviour;
 		bool InBehaviourLeave;
@@ -438,7 +447,7 @@ namespace
 	{
 	public:
 		CAnalyzer(SScriptFile &file, vector<SDiagnostic> &diagnostics)
-			: _File(file), _Diagnostics(diagnostics), _ErrorCount(0)
+			: _File(file), _Diagnostics(diagnostics), _ErrorCount(0), _LocalCount(0)
 		{
 		}
 
@@ -476,6 +485,7 @@ namespace
 		SScriptFile &_File;
 		vector<SDiagnostic> &_Diagnostics;
 		int _ErrorCount;
+		size_t _LocalCount;
 		map<string, EValueType> _Variables;
 		vector<SFnInfo> _Functions;
 		map<string, size_t> _FunctionIndex;
@@ -642,12 +652,15 @@ namespace
 		void pushScope(SContext &ctx)
 		{
 			ctx.Scopes.push_back(map<string, SListBinding>());
+			ctx.Locals.push_back(map<string, SLocalBinding>());
 		}
 
 		void popScope(SContext &ctx)
 		{
 			if (!ctx.Scopes.empty())
 				ctx.Scopes.pop_back();
+			if (!ctx.Locals.empty())
+				ctx.Locals.pop_back();
 		}
 
 		const SListBinding *findList(const SContext &ctx, const string &name) const
@@ -656,6 +669,30 @@ namespace
 			{
 				const map<string, SListBinding> &scope = ctx.Scopes[i - 1];
 				map<string, SListBinding>::const_iterator found = scope.find(name);
+				if (found != scope.end())
+					return &found->second;
+			}
+			return 0;
+		}
+
+		SLocalBinding *findLocal(SContext &ctx, const string &name) const
+		{
+			for (size_t i = ctx.Locals.size(); i > 0; --i)
+			{
+				map<string, SLocalBinding> &scope = ctx.Locals[i - 1];
+				map<string, SLocalBinding>::iterator found = scope.find(name);
+				if (found != scope.end())
+					return &found->second;
+			}
+			return 0;
+		}
+
+		const SLocalBinding *findLocal(const SContext &ctx, const string &name) const
+		{
+			for (size_t i = ctx.Locals.size(); i > 0; --i)
+			{
+				const map<string, SLocalBinding> &scope = ctx.Locals[i - 1];
+				map<string, SLocalBinding>::const_iterator found = scope.find(name);
 				if (found != scope.end())
 					return &found->second;
 			}
@@ -689,6 +726,9 @@ namespace
 			{
 				if (isPredeclaredName(expr.Text))
 					return EValueType::Ctx;
+				const SLocalBinding *local = findLocal(ctx, expr.Text);
+				if (local)
+					return local->Type;
 				const int param = findParam(ctx.Function, expr.Text);
 				if (param >= 0)
 					return ctx.Function->ParamTypes[param];
@@ -952,6 +992,7 @@ namespace
 			SCallResult result;
 			call.Type = EValueType::Unknown;
 			call.Signature.clear();
+			call.ContextLocalStorage.clear();
 			call.IsUserFunction = false;
 			call.OutTypes.clear();
 
@@ -960,10 +1001,17 @@ namespace
 				const string &contextName = call.Context;
 				if (!isPredeclaredName(contextName))
 				{
+					const SLocalBinding *local = findLocal(ctx, contextName);
 					const int param = findParam(ctx.Function, contextName);
 					EValueType contextType = EValueType::Unknown;
 					bool found = false;
-					if (param >= 0)
+					if (local)
+					{
+						contextType = local->Type;
+						found = true;
+						call.ContextLocalStorage = local->Storage;
+					}
+					else if (param >= 0)
 					{
 						contextType = ctx.Function->ParamTypes[param];
 						found = true;
@@ -1059,7 +1107,7 @@ namespace
 			if (!list)
 			{
 				const bool knownOther = isPredeclaredName(name) || findParam(ctx.Function, name) >= 0
-					|| _Variables.find(name) != _Variables.end();
+					|| findLocal(ctx, name) != 0 || _Variables.find(name) != _Variables.end();
 				if (knownOther)
 					error(expr.Pos, "'" + name + "' is not a list");
 				else
@@ -1210,6 +1258,13 @@ namespace
 					expr.Type = EValueType::Ctx;
 					return;
 				}
+				const SLocalBinding *local = findLocal(ctx, expr.Text);
+				if (local)
+				{
+					expr.Type = local->Type;
+					expr.LocalStorage = local->Storage;
+					return;
+				}
 				const int param = findParam(ctx.Function, expr.Text);
 				if (param >= 0)
 				{
@@ -1269,6 +1324,9 @@ namespace
 		{
 			if (isPredeclaredName(name) || findList(ctx, name))
 				return EValueType::Unknown;
+			const SLocalBinding *local = findLocal(ctx, name);
+			if (local)
+				return local->Type;
 			const int param = findParam(ctx.Function, name);
 			if (param >= 0)
 				return ctx.Function->ParamTypes[param];
@@ -1278,17 +1336,25 @@ namespace
 			return EValueType::Unknown;
 		}
 
-		void assignSimpleTarget(const string &name, const SPosition &pos, EValueType valueType, SContext &ctx)
+		string assignSimpleTarget(const string &name, const SPosition &pos, EValueType valueType, SContext &ctx)
 		{
 			if (isPredeclaredName(name))
 			{
 				error(pos, "cannot assign to '" + name + "'");
-				return;
+				return string();
 			}
 			if (findList(ctx, name))
 			{
 				error(pos, "variable '" + name + "' conflicts with list '" + name + "'");
-				return;
+				return string();
+			}
+			SLocalBinding *local = findLocal(ctx, name);
+			if (local)
+			{
+				if (valueType != EValueType::Unknown && local->Type != EValueType::Unknown && valueType != local->Type)
+					error(pos, "cannot assign " + string(typeName(valueType)) + " to local variable '" + name
+						+ "' of type " + typeName(local->Type));
+				return local->Storage;
 			}
 			const int param = findParam(ctx.Function, name);
 			if (param >= 0)
@@ -1297,23 +1363,24 @@ namespace
 				if (valueType != EValueType::Unknown && paramType != EValueType::Unknown && valueType != paramType)
 					error(pos, "cannot assign " + string(typeName(valueType)) + " to parameter '" + name
 						+ "' of type " + typeName(paramType));
-				return;
+				return string();
 			}
 			map<string, EValueType>::iterator variable = _Variables.find(name);
 			if (variable == _Variables.end())
 			{
 				_Variables[name] = valueType;
-				return;
+				return string();
 			}
 			if (variable->second == EValueType::Unknown)
 			{
 				if (valueType != EValueType::Unknown)
 					variable->second = valueType;
-				return;
+				return string();
 			}
 			if (valueType != EValueType::Unknown && variable->second != valueType)
 				error(pos, "cannot assign " + string(typeName(valueType)) + " to variable '" + name
 					+ "' of type " + typeName(variable->second));
+			return string();
 		}
 
 		void analyzeListBinding(SStmt &stmt, SContext &ctx)
@@ -1330,6 +1397,11 @@ namespace
 			if (isPredeclaredName(name))
 			{
 				error(pos, "list name '" + name + "' conflicts with predeclared identifier '" + name + "'");
+				conflict = true;
+			}
+			else if (findLocal(ctx, name))
+			{
+				error(pos, "list name '" + name + "' conflicts with local variable '" + name + "'");
 				conflict = true;
 			}
 			else if (findParam(ctx.Function, name) >= 0 || _Variables.find(name) != _Variables.end())
@@ -1364,6 +1436,54 @@ namespace
 			}
 		}
 
+		void analyzeLocal(SStmt &stmt, SContext &ctx)
+		{
+			if (stmt.Targets.size() != 1 || stmt.Op != "=")
+			{
+				error(stmt.Pos, "a local declaration needs a single target and '='");
+				analyzeExpr(stmt.Value, EValueType::Unknown, ctx);
+				return;
+			}
+			const string &name = stmt.Targets[0];
+			const SPosition &pos = stmt.TargetPositions[0];
+			bool conflict = false;
+			if (isPredeclaredName(name))
+			{
+				error(pos, "local name '" + name + "' conflicts with predeclared identifier '" + name + "'");
+				conflict = true;
+			}
+			else if (findLocal(ctx, name))
+			{
+				error(pos, "local name '" + name + "' conflicts with another local '" + name + "'");
+				conflict = true;
+			}
+			else if (findList(ctx, name))
+			{
+				error(pos, "local name '" + name + "' conflicts with list '" + name + "'");
+				conflict = true;
+			}
+			else if (nativeTable().ByName.find(name) != nativeTable().ByName.end())
+			{
+				error(pos, "local name '" + name + "' conflicts with native '" + name + "'");
+				conflict = true;
+			}
+			else if (_FunctionIndex.find(name) != _FunctionIndex.end())
+			{
+				error(pos, "local name '" + name + "' conflicts with function '" + name + "'");
+				conflict = true;
+			}
+			analyzeExpr(stmt.Value, EValueType::Unknown, ctx);
+			if (conflict || ctx.Locals.empty())
+				return;
+			SLocalBinding local;
+			local.Name = name;
+			local.Type = stmt.Value.Type;
+			local.Pos = stmt.Pos;
+			local.Storage = "__kai_l_" + numberText(_LocalCount++);
+			ctx.Locals.back()[name] = local;
+			stmt.TargetLocalStorages.assign(1, local.Storage);
+		}
+
 		void analyzeAssign(SStmt &stmt, SContext &ctx)
 		{
 			if (stmt.Value.Kind == EExprKind::List)
@@ -1382,10 +1502,11 @@ namespace
 					return;
 				}
 				const SCallResult result = analyzeCallExpr(stmt.Value, (int)stmt.Targets.size(), EValueType::Unknown, ctx);
+				stmt.TargetLocalStorages.assign(stmt.Targets.size(), string());
 				for (size_t i = 0; i < stmt.Targets.size(); ++i)
 				{
 					const EValueType type = i < result.OutTypes.size() ? result.OutTypes[i] : EValueType::Unknown;
-					assignSimpleTarget(stmt.Targets[i], stmt.TargetPositions[i], type, ctx);
+					stmt.TargetLocalStorages[i] = assignSimpleTarget(stmt.Targets[i], stmt.TargetPositions[i], type, ctx);
 				}
 				return;
 			}
@@ -1393,10 +1514,11 @@ namespace
 				return;
 			const string &name = stmt.Targets[0];
 			const SPosition &pos = stmt.TargetPositions[0];
+			stmt.TargetLocalStorages.assign(stmt.Targets.size(), string());
 			if (stmt.Op == "=")
 			{
 				analyzeExpr(stmt.Value, expectedTargetType(name, ctx), ctx);
-				assignSimpleTarget(name, pos, stmt.Value.Type, ctx);
+				stmt.TargetLocalStorages[0] = assignSimpleTarget(name, pos, stmt.Value.Type, ctx);
 				return;
 			}
 
@@ -1408,8 +1530,14 @@ namespace
 				error(pos, "variable '" + name + "' conflicts with list '" + name + "'");
 			else
 			{
+				SLocalBinding *local = findLocal(ctx, name);
 				const int param = findParam(ctx.Function, name);
-				if (param >= 0)
+				if (local)
+				{
+					targetType = local->Type;
+					stmt.TargetLocalStorages[0] = local->Storage;
+				}
+				else if (param >= 0)
 					targetType = ctx.Function->ParamTypes[param];
 				else
 				{
@@ -1525,6 +1653,7 @@ namespace
 				{
 					const bool knownOther = isPredeclaredName(stmt.Value.Text)
 						|| findParam(ctx.Function, stmt.Value.Text) >= 0
+						|| findLocal(ctx, stmt.Value.Text) != 0
 						|| _Variables.find(stmt.Value.Text) != _Variables.end();
 					if (knownOther)
 						error(stmt.Value.Pos, "'" + stmt.Value.Text + "' is not a list");
@@ -1554,8 +1683,16 @@ namespace
 					error(pos, "variable '" + name + "' conflicts with list '" + name + "'");
 				else
 				{
+					SLocalBinding *local = findLocal(ctx, name);
 					const int param = findParam(ctx.Function, name);
-					if (param >= 0)
+					if (local)
+					{
+						if (elementType != EValueType::Unknown && local->Type != EValueType::Unknown && elementType != local->Type)
+							error(pos, "cannot assign " + string(typeName(elementType)) + " to local variable '" + name
+								+ "' of type " + typeName(local->Type));
+						stmt.TargetLocalStorages.assign(1, local->Storage);
+					}
+					else if (param >= 0)
 					{
 						const EValueType paramType = ctx.Function->ParamTypes[param];
 						if (elementType != EValueType::Unknown && paramType != EValueType::Unknown && elementType != paramType)
@@ -1665,6 +1802,9 @@ namespace
 			{
 			case EStmtKind::Assign:
 				analyzeAssign(stmt, ctx);
+				return;
+			case EStmtKind::Local:
+				analyzeLocal(stmt, ctx);
 				return;
 			case EStmtKind::Call:
 				analyzeCallExpr(stmt.Value, 0, EValueType::Unknown, ctx);

@@ -121,7 +121,7 @@ block           = INDENT statement NEWLINE
                   { statement NEWLINE } ;
 
 statement       = simple_statement | compound_statement ;
-simple_statement = assignment | call | verb_stmt
+simple_statement = assignment | local_decl | call | verb_stmt
                  | "wait" expr | "cancel_wait" | "go" IDENT
                  | "break" | return_stmt ;
 compound_statement = if_stmt | while_stmt | for_stmt ;
@@ -130,6 +130,7 @@ if_stmt         = "if" expr body [ "else" body ] ;
 while_stmt      = "while" expr body ;
 for_stmt        = "for" IDENT "in" ( IDENT | list_literal ) body ;
 return_stmt     = "return" [ expr ] ;
+local_decl      = "local" IDENT "=" expr ;
 
 assignment      = target assign_op ( expr | list_literal ) ;
 assign_op       = "=" | "+=" | "-=" | "*=" | "/=" ;
@@ -337,6 +338,22 @@ variable gets its type at its first assignment in file order; a read before
 that assignment, or an assignment of another type later, is a load error.
 A variable name may be used in handlers and functions alike (one group, one
 flat namespace of variables).
+
+A local variable is declared with `local name = <expr>` in a block (a
+handler, function or behaviour body, or any nested indented block). It is
+visible only to the statements after the declaration in that block and in
+nested blocks; it is not visible before the declaration and not after the
+block ends. Its type is the type of the initializer expression, and later
+assignments must match that type. The declaration is an ordinary statement:
+the local is initialized each time it runs. A local name may shadow a
+parameter or a file-level variable of the same name; inside the local's
+scope reads and assignments use the local, and the parameter or group
+variable is visible again after the block ends. It must not shadow another
+local in the same or an enclosing block, a visible list, a keyword, a
+native, a `fn` or a predeclared identifier. Locals lower to compiler-
+reserved slots (`__kai_l_<n>`); reads and assignments inside their scope use
+the slot instead of the group variable of that name, and the local is not
+saved across restarts.
 
 Predeclared identifiers:
 
@@ -564,13 +581,13 @@ Section 6.6 shows the commands that extract the lists.
 
 ### 6.1 Keywords (reserved words)
 
-29 words, from the grammar in section 4:
+30 words, from the grammar in section 4:
 
 ```
 npc      role     post     sheet
 routine  behaviour
 on       fn
-return   if       else     while    for      in       break
+return   if       else     while    for      local    in       break
 and      or       not      true     false
 say      emote    sit_down stand_up spawn    despawn
 wait     cancel_wait go
@@ -751,7 +768,7 @@ npc guard_gate
   sheet  guard_gate
 
 fn hp_of(eid)
-  hp = getPlayerStat(eid, "Hp")
+  local hp = getPlayerStat(eid, "Hp")
   return hp
 
 on player_target_npc
@@ -766,9 +783,9 @@ on bot_begin_fight
     if hp_of(eid) < 25: emote "smile"
 ```
 
-Shows: `fn` with a parameter (`eid` gets type `str` from all call sites) and
-a return value (`num`), a block-form `if`, reuse of one variable across
-handlers.
+Shows: `fn` with a parameter (`eid` gets type `str` from all call sites), a
+block-scoped `local` variable, a return value (`num`), a block-form `if`,
+reuse of one variable across handlers.
 
 ### 7.4 List
 
@@ -976,6 +993,13 @@ Lowering notes for NPC-73:
   behaviour id and one reserved user timer for all `every` bodies of the
   file; `go` emits the leave dispatch, the id store, the enter call and
   the timer arm. A file without behaviours emits none of these.
+- `local` (NPC-106) uses one compiler-reserved slot `__kai_l_<n>` per
+  declaration. Inside the local's scope, reads and assignments emit that
+  slot instead of the source name; outside the scope the parameter, group
+  variable or enclosing scope is visible again. The slot is rewritten each
+  time the declaration statement runs (per loop iteration, handler entry or
+  function call); recursion is rejected, so one static slot per declaration
+  is enough.
 - No new opcode, no VM change, no native change.
 
 ## 9. Regeneration

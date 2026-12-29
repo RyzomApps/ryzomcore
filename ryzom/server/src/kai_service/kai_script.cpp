@@ -52,7 +52,7 @@ namespace
 		return isIdentifierStart(c) || isDigitChar(c);
 	}
 
-	/// The 29 reserved words of spec section 6.1.
+	/// The 30 reserved words of spec section 6.1.
 	ETokenKind keywordKind(const string &text)
 	{
 		if (text == "npc") return ETokenKind::KwNpc;
@@ -68,6 +68,7 @@ namespace
 		if (text == "else") return ETokenKind::KwElse;
 		if (text == "while") return ETokenKind::KwWhile;
 		if (text == "for") return ETokenKind::KwFor;
+		if (text == "local") return ETokenKind::KwLocal;
 		if (text == "in") return ETokenKind::KwIn;
 		if (text == "break") return ETokenKind::KwBreak;
 		if (text == "and") return ETokenKind::KwAnd;
@@ -1389,6 +1390,27 @@ namespace
 				stmt.Pos = posOf(first);
 				advance();
 				return;
+			case ETokenKind::KwLocal:
+			{
+				stmt.Kind = EStmtKind::Local;
+				stmt.Pos = posOf(first);
+				advance();
+				const SToken &name = peek();
+				if (name.Kind != ETokenKind::Identifier)
+					fail(name, "expected local variable name after 'local'");
+				stmt.Targets.push_back(name.Text);
+				stmt.TargetPositions.push_back(posOf(name));
+				advance();
+				if (peek().Kind != ETokenKind::Assign)
+					fail(peek(), "expected '=' after local variable name");
+				stmt.Op = "=";
+				advance();
+				if (atLineEnd())
+					fail(peek(), "expected expression after '='");
+				stmt.Value = parseExpression();
+				stmt.HasValue = true;
+				return;
+			}
 			case ETokenKind::KwGo:
 			{
 				stmt.Kind = EStmtKind::Go;

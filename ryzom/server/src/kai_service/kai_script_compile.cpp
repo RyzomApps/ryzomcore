@@ -416,8 +416,14 @@ namespace
 			emitWord(stringWord(outParams));
 		}
 
-		void emitCallContext(const string &context)
+		void emitCallContext(const string &context, const string &localStorage)
 		{
+			if (!localStorage.empty())
+			{
+				emitOp(CScriptVM::PUSH_CTX_VAR_VAL);
+				emitWord(stringWord(localStorage));
+				return;
+			}
 			if (context.empty() || context == "this")
 			{
 				emitOp(CScriptVM::PUSH_THIS);
@@ -465,6 +471,13 @@ namespace
 			if (param >= 0 && _Function)
 				return paramStorage(*_Function, (size_t)param);
 			return name;
+		}
+
+		string stmtTargetStorage(const SStmt &stmt, size_t index) const
+		{
+			if (index < stmt.TargetLocalStorages.size() && !stmt.TargetLocalStorages[index].empty())
+				return stmt.TargetLocalStorages[index];
+			return targetStorage(stmt.Targets[index]);
 		}
 
 		void pushListScope()
@@ -542,6 +555,11 @@ namespace
 				{
 					emitOp(CScriptVM::PUSH_GROUP);
 					emitWord(stringWord(expr.Text));
+					return;
+				}
+				if (!expr.LocalStorage.empty())
+				{
+					emitVarRead(expr.LocalStorage, expr.Type);
 					return;
 				}
 				emitVarRead(targetStorage(expr.Text), expr.Type);
@@ -667,7 +685,7 @@ namespace
 					const EValueType paramType = i < fn->ParamTypes.size() ? fn->ParamTypes[i] : call.Operands[i].Type;
 					emitVarWrite(paramStorage(*fn, i), paramType);
 				}
-				emitCallContext(call.Context);
+				emitCallContext(call.Context, call.ContextLocalStorage);
 				emitOp(CScriptVM::CALL);
 				emitWord(stringWord(call.Text));
 				if (wantResult && fn->ReturnsValue)
@@ -681,7 +699,7 @@ namespace
 				if (_Failed)
 					return;
 			}
-			emitCallContext(call.Context);
+			emitCallContext(call.Context, call.ContextLocalStorage);
 			string inParams;
 			string outParams;
 			if (!splitSignature(call, inParams, outParams))
@@ -705,6 +723,9 @@ namespace
 			switch (stmt.Kind)
 			{
 			case EStmtKind::Assign:
+				compileAssign(stmt);
+				return;
+			case EStmtKind::Local:
 				compileAssign(stmt);
 				return;
 			case EStmtKind::Call:
@@ -799,6 +820,20 @@ namespace
 
 		void compileAssign(const SStmt &stmt)
 		{
+			if (stmt.Kind == EStmtKind::Local)
+			{
+				if (stmt.Targets.size() != 1 || stmt.TargetLocalStorages.size() != 1
+					|| stmt.TargetLocalStorages[0].empty())
+				{
+					error(stmt.Pos, "invalid local declaration");
+					return;
+				}
+				compileExpr(stmt.Value);
+				if (_Failed)
+					return;
+				emitVarWrite(stmt.TargetLocalStorages[0], stmt.Value.Type);
+				return;
+			}
 			if (stmt.Value.Kind == EExprKind::List)
 			{
 				if (stmt.Targets.size() != 1 || _ListScopes.empty())
@@ -817,13 +852,13 @@ namespace
 				for (size_t i = 0; i < stmt.Targets.size(); ++i)
 				{
 					EValueType type = i < stmt.Value.OutTypes.size() ? stmt.Value.OutTypes[i] : EValueType::Num;
-					emitVarWrite(targetStorage(stmt.Targets[i]), type);
+					emitVarWrite(stmtTargetStorage(stmt, i), type);
 				}
 				return;
 			}
 			if (stmt.Targets.empty())
 				return;
-			const string storage = targetStorage(stmt.Targets[0]);
+			const string storage = stmtTargetStorage(stmt, 0);
 			if (stmt.Op == "=")
 			{
 				compileExpr(stmt.Value);
@@ -934,7 +969,7 @@ namespace
 				return;
 			}
 
-			const string loopStorage = targetStorage(stmt.Targets[0]);
+			const string loopStorage = stmtTargetStorage(stmt, 0);
 			_BreakJumps.push_back(vector<size_t>());
 			for (size_t i = 0; i < elements->size(); ++i)
 			{

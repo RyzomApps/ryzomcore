@@ -97,7 +97,7 @@ namespace KAI_SCRIPT
 
 		// Reserved words (section 6.1 of the spec).
 		KwNpc, KwRole, KwPost, KwSheet, KwRoutine, KwBehaviour, KwOn, KwFn,
-		KwReturn, KwIf, KwElse, KwWhile, KwFor, KwIn, KwBreak,
+		KwReturn, KwIf, KwElse, KwWhile, KwFor, KwLocal, KwIn, KwBreak,
 		KwAnd, KwOr, KwNot, KwTrue, KwFalse,
 		KwSay, KwEmote, KwSitDown, KwStandUp, KwSpawn, KwDespawn,
 		KwWait, KwCancelWait, KwGo,
@@ -162,11 +162,13 @@ namespace KAI_SCRIPT
 		double Number;          // Number value, duration ticks, boolean 0/1, index
 		std::string Text;       // Identifier name, string value, operator, call name
 		std::string Context;    // Call context of `ctx.call(...)`, empty otherwise
+		std::string ContextLocalStorage; // Compiler slot when the call context is a local (NPC-106)
 		std::vector<SExpr> Operands;
 
 		// Filled by analyzeScript (NPC-72):
 		EValueType Type;        // resolved type; List holds the element type
 		std::string Signature;  // resolved native signature of a Call, e.g. getAggroListSize_f_f
+		std::string LocalStorage; // Compiler slot of a local variable read (NPC-106)
 		bool IsUserFunction;    // Call resolved to a fn of the file
 		bool IsListReference;   // Identifier naming a list binding
 		std::vector<EValueType> OutTypes; // Call results: 1 for a value, k for a tuple, 0 for none
@@ -180,6 +182,7 @@ namespace KAI_SCRIPT
 	enum class EStmtKind : uint8
 	{
 		Assign,         // Targets[0] Op= Value; Value is a List for a list binding
+		Local,          // Targets[0] = Value; local block-scoped variable (NPC-106)
 		Call,           // Value is the Call expression
 		Say,
 		Emote,
@@ -205,6 +208,7 @@ namespace KAI_SCRIPT
 		SPosition Pos;
 		std::vector<std::string> Targets;
 		std::vector<SPosition> TargetPositions;
+		std::vector<std::string> TargetLocalStorages; // Per target: compiler slot of a local, empty otherwise (NPC-106)
 		std::string Op;             // Assignment operator: =, +=, -=, *=, /=
 		SExpr Value;
 		bool HasValue;

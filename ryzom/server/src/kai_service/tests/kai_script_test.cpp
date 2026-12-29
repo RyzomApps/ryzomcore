@@ -491,7 +491,7 @@ npc guard_gate
   sheet  guard_gate
 
 fn hp_of(eid)
-  hp = getPlayerStat(eid, "Hp")
+  local hp = getPlayerStat(eid, "Hp")
   return hp
 
 on player_target_npc
@@ -922,6 +922,181 @@ on start_of_state
 	EXPECT_TRUE(loweredResult.ok()) << firstDiagnosticText(loweredResult);
 }
 
+TEST(KaiScriptSemantic, ChecksLocals)
+{
+	const char *validSource = R"KAI(npc local_scope
+  sheet s
+
+fn first_step(seed)
+  local i = 0
+  i += 1
+  return i + seed
+
+fn second_step(seed)
+  local i = 100
+  local seed = "shadow"
+  return i
+
+on start_of_state
+  x = 1
+  if x > 0:
+    local x = "inner"
+    say x
+  y = x + 1
+  local choice = 0
+  for choice in [1, 2]:
+    local doubled = choice * 2
+    if 1:
+      local again = doubled + 1
+      choice += again
+  local group = context()
+  group.despawn(0)
+  say "done"
+
+on player_target_npc
+  a = first_step(1)
+  b = second_step(2)
+  if a > b:
+    say "first"
+)KAI";
+	const SParseResult valid = parseAnalyzed(validSource, "locals.kai");
+	ASSERT_TRUE(valid.ok()) << firstDiagnosticText(valid);
+	const SScriptFile &file = valid.File;
+
+	ASSERT_EQ(2u, file.Functions.size());
+	const SFunction &first = file.Functions[0];
+	ASSERT_EQ(3u, first.Body.size());
+	const SStmt &firstI = first.Body[0];
+	ASSERT_EQ(EStmtKind::Local, firstI.Kind);
+	EXPECT_EQ("i", firstI.Targets[0]);
+	EXPECT_EQ(EValueType::Num, firstI.Value.Type);
+	ASSERT_EQ(1u, firstI.TargetLocalStorages.size());
+	EXPECT_EQ(0u, firstI.TargetLocalStorages[0].find("__kai_l_"));
+	const SStmt &firstIncrement = first.Body[1];
+	ASSERT_EQ(EStmtKind::Assign, firstIncrement.Kind);
+	EXPECT_EQ("+=", firstIncrement.Op);
+	ASSERT_EQ(1u, firstIncrement.TargetLocalStorages.size());
+	EXPECT_EQ(firstI.TargetLocalStorages[0], firstIncrement.TargetLocalStorages[0]);
+	const SStmt &firstReturn = first.Body[2];
+	ASSERT_EQ(EStmtKind::Return, firstReturn.Kind);
+	ASSERT_EQ(EExprKind::Binary, firstReturn.Value.Kind);
+	ASSERT_EQ(2u, firstReturn.Value.Operands.size());
+	EXPECT_EQ(firstI.TargetLocalStorages[0], firstReturn.Value.Operands[0].LocalStorage);
+	EXPECT_EQ("seed", firstReturn.Value.Operands[1].Text);
+	EXPECT_TRUE(firstReturn.Value.Operands[1].LocalStorage.empty());
+
+	const SFunction &second = file.Functions[1];
+	ASSERT_EQ(3u, second.Body.size());
+	const SStmt &secondI = second.Body[0];
+	ASSERT_EQ(EStmtKind::Local, secondI.Kind);
+	EXPECT_EQ("i", secondI.Targets[0]);
+	ASSERT_EQ(1u, secondI.TargetLocalStorages.size());
+	EXPECT_EQ(0u, secondI.TargetLocalStorages[0].find("__kai_l_"));
+	EXPECT_NE(firstI.TargetLocalStorages[0], secondI.TargetLocalStorages[0]);
+	const SStmt &secondSeed = second.Body[1];
+	ASSERT_EQ(EStmtKind::Local, secondSeed.Kind);
+	EXPECT_EQ("seed", secondSeed.Targets[0]);
+	EXPECT_EQ(EValueType::Str, secondSeed.Value.Type);
+	EXPECT_FALSE(secondSeed.TargetLocalStorages[0].empty());
+	EXPECT_NE(secondI.TargetLocalStorages[0], secondSeed.TargetLocalStorages[0]);
+	const SStmt &secondReturn = second.Body[2];
+	ASSERT_EQ(EStmtKind::Return, secondReturn.Kind);
+	EXPECT_EQ(EExprKind::Identifier, secondReturn.Value.Kind);
+	EXPECT_EQ(secondI.TargetLocalStorages[0], secondReturn.Value.LocalStorage);
+
+	ASSERT_EQ(2u, file.Handlers.size());
+	const vector<SStmt> &body = file.Handlers[0].Body;
+	ASSERT_EQ(8u, body.size());
+	const SStmt &globalX = body[0];
+	ASSERT_EQ(EStmtKind::Assign, globalX.Kind);
+	EXPECT_TRUE(globalX.TargetLocalStorages[0].empty());
+	ASSERT_EQ(EStmtKind::If, body[1].Kind);
+	ASSERT_EQ(2u, body[1].Body.size());
+	const SStmt &shadowX = body[1].Body[0];
+	ASSERT_EQ(EStmtKind::Local, shadowX.Kind);
+	EXPECT_EQ("x", shadowX.Targets[0]);
+	EXPECT_EQ(EValueType::Str, shadowX.Value.Type);
+	ASSERT_EQ(1u, shadowX.TargetLocalStorages.size());
+	EXPECT_FALSE(shadowX.TargetLocalStorages[0].empty());
+	const SStmt &sayX = body[1].Body[1];
+	ASSERT_EQ(EStmtKind::Say, sayX.Kind);
+	EXPECT_EQ(EExprKind::Identifier, sayX.Value.Kind);
+	EXPECT_EQ(shadowX.TargetLocalStorages[0], sayX.Value.LocalStorage);
+	const SStmt &afterShadow = body[2];
+	ASSERT_EQ(EStmtKind::Assign, afterShadow.Kind);
+	EXPECT_TRUE(afterShadow.TargetLocalStorages[0].empty());
+	ASSERT_EQ(EExprKind::Binary, afterShadow.Value.Kind);
+	ASSERT_EQ(2u, afterShadow.Value.Operands.size());
+	const SExpr &groupX = afterShadow.Value.Operands[0];
+	EXPECT_EQ("x", groupX.Text);
+	EXPECT_TRUE(groupX.LocalStorage.empty());
+	EXPECT_EQ(EValueType::Num, groupX.Type);
+
+	const SStmt &choice = body[3];
+	ASSERT_EQ(EStmtKind::Local, choice.Kind);
+	const SStmt &loop = body[4];
+	ASSERT_EQ(EStmtKind::For, loop.Kind);
+	ASSERT_EQ(1u, loop.TargetLocalStorages.size());
+	EXPECT_EQ(choice.TargetLocalStorages[0], loop.TargetLocalStorages[0]);
+	ASSERT_EQ(EStmtKind::Local, loop.Body[0].Kind);
+
+	const SStmt &group = body[5];
+	ASSERT_EQ(EStmtKind::Local, group.Kind);
+	EXPECT_EQ(EValueType::Ctx, group.Value.Type);
+	const SStmt &despawn = body[6];
+	ASSERT_EQ(EStmtKind::Call, despawn.Kind);
+	EXPECT_EQ("group", despawn.Value.Context);
+	EXPECT_EQ(group.TargetLocalStorages[0], despawn.Value.ContextLocalStorage);
+
+	const vector<SStmt> &targetBody = file.Handlers[1].Body;
+	ASSERT_EQ(4u, targetBody.size());
+	ASSERT_EQ(EStmtKind::Assign, targetBody[0].Kind);
+	EXPECT_TRUE(targetBody[0].TargetLocalStorages[0].empty());
+	EXPECT_EQ(EValueType::Num, targetBody[0].Value.Type);
+	ASSERT_EQ(EStmtKind::Assign, targetBody[1].Kind);
+	EXPECT_TRUE(targetBody[1].TargetLocalStorages[0].empty());
+	EXPECT_EQ(EValueType::Num, targetBody[1].Value.Type);
+
+	// Locals and parameters are not group variables; a shadowed group
+	// variable keeps its own type.
+	EXPECT_EQ(EValueType::Num, variableType(file, "x"));
+	EXPECT_EQ(EValueType::Num, variableType(file, "y"));
+	EXPECT_EQ(EValueType::Num, variableType(file, "a"));
+	EXPECT_EQ(EValueType::Num, variableType(file, "b"));
+	EXPECT_EQ(EValueType::Unknown, variableType(file, "i"));
+	EXPECT_EQ(EValueType::Unknown, variableType(file, "seed"));
+	EXPECT_EQ(EValueType::Unknown, variableType(file, "choice"));
+
+	expectSemanticError("npc a\non start_of_state\n  local = 1\n", 3,
+		"expected local variable name after 'local'");
+	expectSemanticError("npc a\non start_of_state\n  local x\n", 3,
+		"expected '=' after local variable name");
+	expectSemanticError("npc a\non start_of_state\n  local x =\n", 3,
+		"expected expression after '='");
+	expectSemanticError("npc a\non start_of_state\n  say x\n  local x = 1\n", 3,
+		"variable 'x' is read before its first assignment");
+	expectSemanticError("npc a\non start_of_state\n  if 1:\n    local x = 1\n  say x\n", 5,
+		"variable 'x' is read before its first assignment");
+	expectSemanticError("npc a\non start_of_state\n  local x = 1\n  local x = 2\n", 4,
+		"local name 'x' conflicts with another local 'x'");
+	expectSemanticError("npc a\non start_of_state\n  local x = 1\n  if 1:\n    local x = 2\n", 5,
+		"local name 'x' conflicts with another local 'x'");
+	expectSemanticError("npc a\non start_of_state\n  names = [\"a\"]\n  local names = 1\n", 4,
+		"local name 'names' conflicts with list 'names'");
+	expectSemanticError("npc a\non start_of_state\n  local names = 1\n  names = [\"a\"]\n", 4,
+		"list name 'names' conflicts with local variable 'names'");
+	expectSemanticError("npc a\non start_of_state\n  local info = 1\n", 3,
+		"local name 'info' conflicts with native 'info'");
+	expectSemanticError("npc a\non start_of_state\n  local this = 1\n", 3,
+		"local name 'this' conflicts with predeclared identifier 'this'");
+	expectSemanticError("npc a\non start_of_state\n  local x = 1\n  x = \"s\"\n", 4,
+		"cannot assign str to local variable 'x' of type num");
+	expectSemanticError("npc a\non start_of_state\n  local s = \"a\"\n  s += \"b\"\n", 4,
+		"requires a num variable, 's' is str");
+	expectSemanticError("npc a\non start_of_state\n  local n = \"a\"\n  for n in [1, 2]:\n    say \"x\"\n", 4,
+		"cannot assign num to local variable 'n' of type str");
+}
+
 TEST(KaiScriptSemantic, ChecksFunctions)
 {
 	expectSemanticError("npc a\nfn f()\n  return 1\nfn f()\n  return 2\non start_of_state\n  say \"x\"\n", 4,
@@ -1218,6 +1393,47 @@ on start_of_state
 	const SKaiCompileResult compiled = compileScript(source, "hand.kai");
 	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
 	EXPECT_EQ(dumpCompiledGroup(expected), dumpCompiledGroup(compiled.Group));
+}
+
+TEST(KaiScriptCompile, LocalsUsePrivateStorage)
+{
+	const char *source = R"KAI(npc scoped
+  sheet s
+
+on start_of_state
+  local x = 1
+  x += 2
+  if x > 0:
+    local y = "ok"
+    say y
+)KAI";
+
+	vector<size_t> code;
+	testFloat(code, 1.f);
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "__kai_l_0");
+	testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, "__kai_l_0");
+	testFloat(code, 2.f);
+	testOp(code, AIVM::CScriptVM::ADD);
+	testVar(code, AIVM::CScriptVM::SET_VAR_VAL, "__kai_l_0");
+	testVar(code, AIVM::CScriptVM::PUSH_VAR_VAL, "__kai_l_0");
+	testFloat(code, 0.f);
+	testOp(code, AIVM::CScriptVM::SUP);
+	const size_t falseJump = testJump(code, AIVM::CScriptVM::JE);
+	testString(code, "ok");
+	testVar(code, AIVM::CScriptVM::SET_STR_VAR_VAL, "__kai_l_1");
+	testVar(code, AIVM::CScriptVM::PUSH_STR_VAR_VAL, "__kai_l_1");
+	testString(code, "say");
+	testOp(code, AIVM::CScriptVM::PUSH_THIS);
+	testNative(code, "npcSay", "ss", "");
+	testPatch(code, falseJump, code.size());
+	testOp(code, AIVM::CScriptVM::EOP);
+
+	const SKaiCompileResult compiled = compileScript(source, "locals.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	ASSERT_EQ(1u, compiled.Group.Handlers.size());
+	EXPECT_EQ("start_of_state", compiled.Group.Handlers[0].Event);
+	ASSERT_FALSE(compiled.Group.Handlers[0].Code.isNull());
+	EXPECT_EQ(code, compiled.Group.Handlers[0].Code->_opcodes);
 }
 
 TEST(KaiScriptCompile, FunctionsListsAndLoops)
