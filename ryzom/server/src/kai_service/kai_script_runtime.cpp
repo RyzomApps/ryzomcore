@@ -588,7 +588,8 @@ bool CKaiScriptRuntime::loadWaypoints(const string &path, string &error)
 	if (!readTextFile(path, text, error))
 		return false;
 
-	const CKaiInstanceWaypointZoneResolver resolver(firstWaypointInstance());
+	CAIInstance *zoneInstance = firstWaypointInstance();
+	const CKaiInstanceWaypointZoneResolver resolver(zoneInstance);
 	const SWaypointParseResult parsed = parseWaypointTable(path, text, resolver, _Waypoints, _WaypointOrder);
 	if (!parsed.Ok)
 	{
@@ -599,8 +600,16 @@ bool CKaiScriptRuntime::loadWaypoints(const string &path, string &error)
 	}
 	if (!parsed.OutsideZoneNames.empty())
 	{
-		nlwarning("KAI runtime: %u waypoint(s) outside every zone load with ZoneId 0, first '%s'",
-			(uint32)parsed.OutsideZoneNames.size(), parsed.OutsideZoneNames[0].c_str());
+		if (zoneInstance != NULL && !zoneInstance->zoneList.empty())
+		{
+			nlwarning("KAI runtime: %u waypoint(s) outside every zone load with ZoneId 0, first '%s'",
+				(uint32)parsed.OutsideZoneNames.size(), parsed.OutsideZoneNames[0].c_str());
+		}
+		else
+		{
+			nlinfo("KAI runtime: %u waypoint(s) load without a zone (no NPC zones loaded), first '%s'",
+				(uint32)parsed.OutsideZoneNames.size(), parsed.OutsideZoneNames[0].c_str());
+		}
 	}
 
 	nlinfo("KAI runtime: loaded %u waypoints from '%s'", (uint32)_Waypoints.size(), path.c_str());
