@@ -130,6 +130,18 @@ namespace KAI_RUNTIME
 		/// Per-tick instance hook for anchored role break windows.
 		void updateInstance(CAIInstance &instance, uint64 nowRyzomTick);
 
+		/// True while the group is away from its routine watching an
+		/// attraction event (NPC-77): ambient gaze leaves it alone.
+		bool isGroupWatching(uint32 instanceNumber, uint32 groupAlias) const;
+
+		/// Called by the script speech natives while a player interaction
+		/// event (player_target_npc / player_follow_npc) is running. Returns
+		/// false when the NPC is still in the click speech cooldown for the
+		/// player of the current interaction. The cooldown is decided once
+		/// when the interaction starts, so all lines of one dialogue play
+		/// together and repeated clicks stay quiet.
+		bool consumeInteractionSpeech(CStateInstance *stateInstance);
+
 	private:
 		struct SKey
 		{
@@ -147,6 +159,28 @@ namespace KAI_RUNTIME
 				if (InstanceNumber != other.InstanceNumber)
 					return InstanceNumber < other.InstanceNumber;
 				return GroupAlias < other.GroupAlias;
+			}
+		};
+
+		struct SInteractionKey
+		{
+			uint32 InstanceNumber;
+			uint32 GroupAlias;
+			uint32 PlayerIndex;
+
+			SInteractionKey() : InstanceNumber(0), GroupAlias(0), PlayerIndex(0) {}
+			SInteractionKey(uint32 instanceNumber, uint32 groupAlias, uint32 playerIndex)
+				: InstanceNumber(instanceNumber), GroupAlias(groupAlias), PlayerIndex(playerIndex)
+			{
+			}
+
+			bool operator<(const SInteractionKey &other) const
+			{
+				if (InstanceNumber != other.InstanceNumber)
+					return InstanceNumber < other.InstanceNumber;
+				if (GroupAlias != other.GroupAlias)
+					return GroupAlias < other.GroupAlias;
+				return PlayerIndex < other.PlayerIndex;
 			}
 		};
 
@@ -185,6 +219,10 @@ namespace KAI_RUNTIME
 
 		std::map<SKey, SBinding> _Bindings;
 		std::map<std::string, SWaypoint> _Waypoints;
+		std::map<SInteractionKey, uint32> _InteractionSpeechTicks;
+		SInteractionKey _CurrentInteraction;
+		bool _InteractionSpeechActive;
+		bool _InteractionSpeechAllowed;
 		bool _WaypointsLoaded;
 
 		CKaiScriptRuntime();

@@ -1,0 +1,359 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#include "stdpch.h"
+
+#include "kai_gaze.h"
+
+#include "ai.h"
+#include "ai_bot_npc.h"
+#include "ai_grp_npc.h"
+#include "ai_instance.h"
+#include "ai_player.h"
+#include "ai_vision.h"
+#include "kai_script_runtime.h"
+#include "persistent_spawnable.h"
+#include "time_interface.h"
+#include "server_share/r2_vision.h"
+
+#include "nel/misc/variable.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+
+using namespace std;
+using namespace NLMISC;
+
+CVariable<bool> KaiGazeEnabled("kai", "KaiGazeEnabled",
+	"KAI: idle NPCs look at nearby players and NPCs (default off).",
+	false, 0, true);
+CVariable<uint32> KaiGazePlayerRadius("kai", "KaiGazePlayerRadius",
+	"KAI: look-at radius for players in metres (0 = off).",
+	10, 0, true);
+CVariable<uint32> KaiGazeNpcRadius("kai", "KaiGazeNpcRadius",
+	"KAI: look-at radius for other NPCs in metres (0 = off).",
+	6, 0, true);
+CVariable<uint32> KaiGazeThinkIntervalTicks("kai", "KaiGazeThinkIntervalTicks",
+	"KAI: ticks between look-at target scans (10 ticks = 1 s).",
+	10, 1, true);
+CVariable<uint32> KaiGazeTurnDegreesPerSecond("kai", "KaiGazeTurnDegreesPerSecond",
+	"KAI: body turn rate toward a look-at target in degrees per second.",
+	120, 0, true);
+
+namespace
+{
+	struct SBotGazeState
+	{
+		TDataSetRow TargetRow;
+		CAngle BaseTheta;
+		CAngle DesiredTheta;
+		uint32 NextThinkTick;
+		uint32 LastUpdateTick;
+		bool HasTarget;
+		bool Returning;
+		bool Initialized;
+
+		SBotGazeState()
+			: NextThinkTick(0)
+			, LastUpdateTick(0)
+			, HasTarget(false)
+			, Returning(false)
+			, Initialized(false)
+		{
+		}
+	};
+
+	std::map<TDataSetRow, SBotGazeState> GazeStates;
+
+	double distanceBetween(CSpawnBotNpc &bot, CAIEntityPhysical *target)
+	{
+		return CAIVector(bot.pos()).distTo(CAIVector(target->pos()));
+	}
+
+	CAngle angleToTarget(CSpawnBotNpc &bot, CAIEntityPhysical *target)
+	{
+		return CAIVector(bot.pos()).angleTo(CAIVector(target->pos()));
+	}
+
+	void clearGazeTarget(CSpawnBotNpc &bot, SBotGazeState &state, bool returnToBase)
+	{
+		if (state.HasTarget)
+		{
+			CAIEntityPhysical *current = bot.getVisualTarget();
+			if (current != NULL && current->dataSetRow() == state.TargetRow)
+				bot.setVisualTarget(NULL);
+			state.TargetRow = TDataSetRow();
+		}
+		state.HasTarget = false;
+		state.Returning = returnToBase;
+	}
+
+	void turnToward(CSpawnBotNpc &bot, double desiredRadians, double maxStepRadians)
+	{
+		const double current = bot.theta().asRadians();
+		const double diff = computeShortestAngle(current, desiredRadians);
+		if (fabs(diff) <= maxStepRadians)
+			bot.setTheta(CAngle(desiredRadians));
+		else
+			bot.setTheta(CAngle(current + (diff > 0.0 ? maxStepRadians : -maxStepRadians)));
+	}
+
+	bool isFree(CSpawnBotNpc &bot, bool playerControlled)
+	{
+		if (playerControlled || !bot.isAlive())
+			return false;
+		if (bot.getMode() != MBEHAV::NORMAL)
+			return false;
+		if (!bot.getActiveChats().empty() || bot.getNbActiveDynChats() > 0 || bot.isStuned())
+			return false;
+		CAIEntityPhysical *fightTarget = bot.getTarget();
+		if (fightTarget != NULL)
+			return false;
+		CAIInstance *instance = bot.getAIInstance();
+		if (instance == NULL)
+			return false;
+		if (bot.spawnGrp().activityProfile().getAIProfileType() == AITYPES::FIGHT_NORMAL)
+			return false;
+		if (KAI_RUNTIME::CKaiScriptRuntime::instance().isGroupWatching(instance->getInstanceNumber(),
+			bot.getPersistent().grp().getAlias()))
+			return false;
+		IAIProfile *profile = bot.getAIProfile();
+		if (profile != NULL && profile->getAIProfileType() != AITYPES::BOT_STAND_AT_POS)
+			return false;
+		return true;
+	}
+
+	bool isValidPlayerTarget(CSpawnBotNpc &bot, CAIEntityPhysical *target, double radius)
+	{
+		if (radius <= 0.0 || target == NULL)
+			return false;
+		CBotPlayer *player = dynamic_cast<CBotPlayer*>(target);
+		if (player == NULL || !player->isAlive())
+			return false;
+		if (!R2_VISION::isEntityVisibleToPlayers(player->whoSeesMe()))
+			return false;
+		return distanceBetween(bot, target) <= radius;
+	}
+
+	bool isValidNpcTarget(CSpawnBotNpc &bot, CAIEntityPhysical *target, double radius)
+	{
+		if (radius <= 0.0 || target == NULL)
+			return false;
+		CSpawnBotNpc *other = dynamic_cast<CSpawnBotNpc*>(target);
+		if (other == NULL || other == &bot || !other->isAlive())
+			return false;
+		return distanceBetween(bot, target) <= radius;
+	}
+
+	CAIEntityPhysical *findNearestPlayer(CSpawnBotNpc &bot, CAIVision<CPersistentOfPhysical> &vision, double radius)
+	{
+		if (radius <= 0.0)
+			return NULL;
+		CAIEntityPhysical *best = NULL;
+		double bestDist = radius;
+		for (size_t i = 0; i < vision.players().size(); ++i)
+		{
+			CPersistentOfPhysical *persistence = vision.players()[i];
+			if (persistence == NULL)
+				continue;
+			CAIEntityPhysical *spawn = persistence->getSpawnObj();
+			if (!isValidPlayerTarget(bot, spawn, radius))
+				continue;
+			const double dist = distanceBetween(bot, spawn);
+			if (best == NULL || dist < bestDist)
+			{
+				best = spawn;
+				bestDist = dist;
+			}
+		}
+		return best;
+	}
+
+	CAIEntityPhysical *findNearestNpc(CSpawnBotNpc &bot, CAIVision<CPersistentOfPhysical> &vision, double radius)
+	{
+		if (radius <= 0.0)
+			return NULL;
+		CAIEntityPhysical *best = NULL;
+		double bestDist = radius;
+		for (size_t i = 0; i < vision.bots().size(); ++i)
+		{
+			CPersistentOfPhysical *persistence = vision.bots()[i];
+			if (persistence == NULL)
+				continue;
+			CAIEntityPhysical *spawn = persistence->getSpawnObj();
+			if (spawn == NULL || dynamic_cast<CSpawnBotNpc*>(spawn) == NULL)
+				continue;
+			if (spawn == &bot || !isValidNpcTarget(bot, spawn, radius))
+				continue;
+			const double dist = distanceBetween(bot, spawn);
+			if (best == NULL || dist < bestDist)
+			{
+				best = spawn;
+				bestDist = dist;
+			}
+		}
+		return best;
+	}
+
+	CAIEntityPhysical *findTarget(CSpawnBotNpc &bot, CAIVision<CPersistentOfPhysical> &vision,
+		CAIEntityPhysical *currentTarget, double playerRadius, double npcRadius)
+	{
+		if (currentTarget != NULL)
+		{
+			if (dynamic_cast<CBotPlayer*>(currentTarget) != NULL)
+			{
+				if (isValidPlayerTarget(bot, currentTarget, playerRadius * 1.15))
+					return currentTarget;
+			}
+			else if (dynamic_cast<CSpawnBotNpc*>(currentTarget) != NULL)
+			{
+				if (isValidNpcTarget(bot, currentTarget, npcRadius * 1.15))
+				{
+					CAIEntityPhysical *player = findNearestPlayer(bot, vision, playerRadius);
+					if (player != NULL)
+						return player;
+					return currentTarget;
+				}
+			}
+		}
+		CAIEntityPhysical *player = findNearestPlayer(bot, vision, playerRadius);
+		if (player != NULL)
+			return player;
+		return findNearestNpc(bot, vision, npcRadius);
+	}
+}
+
+namespace KAI_GAZE
+{
+
+void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
+{
+	const TDataSetRow row = bot.dataSetRow();
+	if (!KaiGazeEnabled.get())
+	{
+		std::map<TDataSetRow, SBotGazeState>::iterator it = GazeStates.find(row);
+		if (it != GazeStates.end())
+			clearGazeTarget(bot, it->second, false);
+		return;
+	}
+	if (!row.isValid())
+		return;
+
+	SBotGazeState &state = GazeStates[row];
+	const uint32 now = CTimeInterface::gameCycle();
+	if (!state.Initialized)
+	{
+		state.Initialized = true;
+		state.LastUpdateTick = now;
+		const uint32 thinkTicks = std::max<uint32>(1, KaiGazeThinkIntervalTicks.get());
+		state.NextThinkTick = now + (bot.getPersistent().getAlias() % thinkTicks);
+	}
+	uint32 dt = 1;
+	if (now > state.LastUpdateTick)
+		dt = now - state.LastUpdateTick;
+	state.LastUpdateTick = now;
+
+	if (!isFree(bot, playerControlled))
+	{
+		clearGazeTarget(bot, state, false);
+		return;
+	}
+
+	const uint32 thinkTicks = std::max<uint32>(1, KaiGazeThinkIntervalTicks.get());
+	if (now >= state.NextThinkTick)
+	{
+		state.NextThinkTick = now + thinkTicks;
+		const double playerRadius = (double)KaiGazePlayerRadius.get();
+		const double npcRadius = (double)KaiGazeNpcRadius.get();
+		CAIVision<CPersistentOfPhysical> vision;
+		vision.updateBotsAndPlayers(bot.getAIInstance(), CAIVector(bot.pos()),
+			KaiGazePlayerRadius.get(), KaiGazeNpcRadius.get());
+
+		CAIEntityPhysical *current = NULL;
+		if (state.HasTarget)
+			current = CAIS::instance().getEntityPhysical(state.TargetRow);
+		CAIEntityPhysical *chosen = findTarget(bot, vision, current, playerRadius, npcRadius);
+		if (chosen != NULL)
+		{
+			if (!state.HasTarget)
+			{
+				if (!state.Returning)
+					state.BaseTheta = bot.theta();
+				state.TargetRow = chosen->dataSetRow();
+				state.HasTarget = true;
+				state.Returning = false;
+			}
+			else if (state.TargetRow != chosen->dataSetRow())
+			{
+				state.TargetRow = chosen->dataSetRow();
+			}
+			state.DesiredTheta = angleToTarget(bot, chosen);
+			bot.setVisualTarget(chosen);
+		}
+		else if (state.HasTarget)
+		{
+			clearGazeTarget(bot, state, true);
+		}
+	}
+
+	if (state.HasTarget)
+	{
+		CAIEntityPhysical *target = CAIS::instance().getEntityPhysical(state.TargetRow);
+		if (target == NULL || !target->isAlive())
+		{
+			clearGazeTarget(bot, state, true);
+		}
+		else
+		{
+			const bool targetIsPlayer = dynamic_cast<CBotPlayer*>(target) != NULL;
+			const double maxRadius = (targetIsPlayer ? (double)KaiGazePlayerRadius.get() : (double)KaiGazeNpcRadius.get()) * 1.25;
+			if (maxRadius <= 0.0 || distanceBetween(bot, target) > maxRadius)
+			{
+				clearGazeTarget(bot, state, true);
+			}
+			else
+			{
+				state.DesiredTheta = angleToTarget(bot, target);
+				// Keep the visual target if an arrival profile changed it.
+				bot.setVisualTarget(target);
+			}
+		}
+	}
+
+	const uint32 clampedDt = dt > 2 ? 2 : dt;
+	const double maxStep = (double)KaiGazeTurnDegreesPerSecond.get() * (NLMISC::Pi / 180.0) * ((double)clampedDt / 10.0);
+	if (state.HasTarget)
+	{
+		if (maxStep > 0.0)
+			turnToward(bot, state.DesiredTheta.asRadians(), maxStep);
+	}
+	else if (state.Returning)
+	{
+		const double diff = computeShortestAngle(bot.theta().asRadians(), state.BaseTheta.asRadians());
+		if (fabs(diff) <= 0.02)
+		{
+			bot.setTheta(state.BaseTheta);
+			state.Returning = false;
+		}
+		else if (maxStep > 0.0)
+		{
+			turnToward(bot, state.BaseTheta.asRadians(), maxStep);
+		}
+	}
+}
+
+} // namespace KAI_GAZE

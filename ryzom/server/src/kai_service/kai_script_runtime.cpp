@@ -23,6 +23,7 @@
 #include "ai_bot_npc.h"
 #include "ai_grp_npc.h"
 #include "ai_logic_action.h"
+#include "ai_player.h"
 #include "ai_profile_npc.h"
 #include "continent.h"
 #include "kai_stat.h"
@@ -41,6 +42,8 @@
 
 using namespace std;
 using namespace NLMISC;
+
+extern NLMISC::CRefPtr<CBotPlayer> TempPlayer;
 
 // Waypoint table for routine rows. Empty (default): scripts load, but no
 // routine destination can be resolved.
@@ -62,6 +65,12 @@ CVariable<uint32> KaiRoutineJitterMinutes("kai", "KaiRoutineJitterMinutes",
 // Anti-repeat percentage for KAI routine variant picks.
 CVariable<uint32> KaiRoutineAntiRepeatPercent("kai", "KaiRoutineAntiRepeatPercent",
 	"Routine anti-repeat percentage, 0..100 (0 = off).",
+	0, 0, true);
+
+// Seconds before the same NPC speaks to the same player again after a click
+// interaction (player_target_npc / player_follow_npc). 0 = off.
+CVariable<uint32> KaiInteractionSpeechCooldownSeconds("kai", "KaiInteractionSpeechCooldownSeconds",
+	"KAI: seconds between click speech lines of one NPC for one player (0 = off).",
 	0, 0, true);
 
 // Viewer attraction points (NPC-77). Automatic fight events stay off until
@@ -202,7 +211,9 @@ static KAI_ATTRACTION::SKaiAttractionParams makeAttractionParams(uint32 radius, 
 }
 
 CKaiScriptRuntime::CKaiScriptRuntime()
-: _WaypointsLoaded(false)
+: _InteractionSpeechActive(false)
+, _InteractionSpeechAllowed(false)
+, _WaypointsLoaded(false)
 {
 }
 
@@ -575,6 +586,47 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 			applyMealOutfit(npc, true);
 	}
 
+	const bool interactionEvent = (eventName == "player_target_npc" || eventName == "player_follow_npc");
+	const bool previousInteractionActive = _InteractionSpeechActive;
+	const bool previousInteractionAllowed = _InteractionSpeechAllowed;
+	const SInteractionKey previousInteraction = _CurrentInteraction;
+	if (interactionEvent)
+	{
+		_InteractionSpeechActive = false;
+		_InteractionSpeechAllowed = true;
+		if (TempPlayer != NULL)
+		{
+			_InteractionSpeechActive = true;
+			_CurrentInteraction = SInteractionKey(instance->getInstanceNumber(), group->getAlias(),
+				(uint32)TempPlayer->dataSetRow().getIndex());
+			const uint32 cooldownTicks = KaiInteractionSpeechCooldownSeconds.get() * 10;
+			if (cooldownTicks > 0)
+			{
+				const uint32 now = CTimeInterface::gameCycle();
+				std::map<SInteractionKey, uint32>::iterator it = _InteractionSpeechTicks.find(_CurrentInteraction);
+				if (it != _InteractionSpeechTicks.end() && (uint32)(now - it->second) < cooldownTicks)
+				{
+					_InteractionSpeechAllowed = false;
+				}
+				else
+				{
+					_InteractionSpeechTicks[_CurrentInteraction] = now;
+					if (_InteractionSpeechTicks.size() > 4096)
+					{
+						for (std::map<SInteractionKey, uint32>::iterator old = _InteractionSpeechTicks.begin();
+							old != _InteractionSpeechTicks.end(); )
+						{
+							if ((uint32)(now - old->second) >= cooldownTicks)
+								old = _InteractionSpeechTicks.erase(old);
+							else
+								++old;
+						}
+					}
+				}
+			}
+		}
+	}
+
 	for (size_t i = 0; i < binding.Group.Handlers.size(); ++i)
 	{
 		const KAI_SCRIPT::SKaiCompiledHandler &handler = binding.Group.Handlers[i];
@@ -582,6 +634,35 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 			continue;
 		stateInstance->interpretCode(NULL, handler.Code);
 	}
+
+	if (interactionEvent)
+	{
+		_InteractionSpeechActive = previousInteractionActive;
+		_InteractionSpeechAllowed = previousInteractionAllowed;
+		_CurrentInteraction = previousInteraction;
+	}
+}
+
+bool CKaiScriptRuntime::isGroupWatching(uint32 instanceNumber, uint32 groupAlias) const
+{
+	std::map<SKey, SBinding>::const_iterator it = _Bindings.find(SKey(instanceNumber, groupAlias));
+	return it != _Bindings.end() && it->second.Watching;
+}
+
+bool CKaiScriptRuntime::consumeInteractionSpeech(CStateInstance *stateInstance)
+{
+	if (!_InteractionSpeechActive || stateInstance == NULL)
+		return true;
+	CGroup *group = stateInstance->getGroup();
+	if (group == NULL)
+		return true;
+	CAIInstance *instance = group->getAIInstance();
+	if (instance == NULL)
+		return true;
+	if (instance->getInstanceNumber() != _CurrentInteraction.InstanceNumber
+		|| group->getAlias() != _CurrentInteraction.GroupAlias)
+		return true;
+	return _InteractionSpeechAllowed;
 }
 
 CKaiScriptRuntime::SBinding *CKaiScriptRuntime::findBinding(uint32 instanceNumber, uint32 alias)

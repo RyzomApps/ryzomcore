@@ -1,0 +1,52 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  Jan BOON (Kaetemi) <jan.boon@kaetemi.be>
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#ifndef KAI_GAZE_H
+#define KAI_GAZE_H
+
+class CSpawnBotNpc;
+
+/*
+ * KAI ambient gaze
+ * ================
+ *
+ * Idle KAI NPCs turn smoothly to look at a nearby player, or at a nearby NPC
+ * when no player is in range. The body heading is rotated and the visual
+ * target is set so the client head tracking follows the same target. When the
+ * target leaves, the NPC turns back to the heading it had before it started
+ * looking.
+ *
+ * Only free, standing NPCs take part: sitting/resting/eating/sleeping, moving,
+ * fighting, chatting, stunned, player-controlled and watching-attraction NPCs
+ * keep their own orientation. The caller in CSpawnBotNpc::update passes
+ * whether a player currently controls the bot.
+ *
+ * All tuning lives in CVars in the "kai" group:
+ *   KaiGazeEnabled                 master switch (default off)
+ *   KaiGazePlayerRadius            player look-at radius in metres
+ *   KaiGazeNpcRadius               NPC look-at radius in metres
+ *   KaiGazeThinkIntervalTicks      ticks between target scans (10 = 1 s)
+ *   KaiGazeTurnDegreesPerSecond    body turn rate toward the target
+ */
+
+namespace KAI_GAZE
+{
+	/// Update the ambient look-at state of one NPC. Called every time the bot
+	/// update runs. playerControlled is false when a player steers the bot.
+	void updateNpc(CSpawnBotNpc &bot, bool playerControlled);
+}
+
+#endif // KAI_GAZE_H

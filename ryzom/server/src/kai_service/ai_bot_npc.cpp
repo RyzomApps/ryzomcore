@@ -32,6 +32,7 @@
 
 #include "ais_user_models.h"
 #include "dyn_grp_inline.h"
+#include "kai_gaze.h"
 #include "ring_scenario_guard.h"
 
 using namespace MULTI_LINE_FORMATER;
@@ -152,12 +153,11 @@ void CSpawnBotNpc::processEvent(CCombatInterface::CEvent const& event)
 	
 	// Bot chat and dyn chat override AI profile unless fighting
 	// The directing adjustment is done client-slide (each player sees the NPC facing him)
-	if (!getActiveChats().empty())
+	if (!getActiveChats().empty() || getNbActiveDynChats() > 0 || isStuned())
+	{
+		KAI_GAZE::updateNpc(*this, _PlayerController != NULL);
 		return;
-	if (getNbActiveDynChats() > 0)
-		return;
-	if (isStuned())
-		return;
+	}
 
 	// position before profile update
 	CAIPos const startPos = CAIPos(pos());
@@ -220,6 +220,7 @@ void CSpawnBotNpc::processEvent(CCombatInterface::CEvent const& event)
 		}
 	}
 
+	KAI_GAZE::updateNpc(*this, _PlayerController != NULL);
 }
 
 void CSpawnBotNpc::setFacing(CAngle theta)

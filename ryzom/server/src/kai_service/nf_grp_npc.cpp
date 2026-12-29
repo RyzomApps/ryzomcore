@@ -22,6 +22,7 @@
 #include "script_compiler.h"
 
 #include "ai_grp_npc.h"
+#include "kai_script_runtime.h"
 #include "group_profile.h"
 #include "ai_generic_fight.h"
 #include "server_share/msg_brick_service.h"
@@ -2256,6 +2257,8 @@ void npcSay_css_(CStateInstance* entity, CScriptStack& stack)
 	string text = (string)stack.top(); stack.pop();	
 	string botname = (string)stack.top(); stack.pop();	
 	CGroupNpc* const group = dynamic_cast<CGroupNpc*>( (IScriptContext*)stack.top() ); stack.pop();	
+	if (!KAI_RUNTIME::CKaiScriptRuntime::instance().consumeInteractionSpeech(entity))
+		return;
 		
 	CSpawnBot* spawnBot = getSpawnBotFromGroupByName(group, botname);
 
@@ -2286,6 +2289,8 @@ void npcSay_ss_(CStateInstance* entity, CScriptStack& stack)
 {
 	std::string sMode = (std::string)stack.top(); stack.pop();
 	std::string text = (std::string)stack.top(); stack.pop();
+	if (!KAI_RUNTIME::CKaiScriptRuntime::instance().consumeInteractionSpeech(entity))
+		return;
 
 	CChatGroup::TGroupType mode = CChatGroup::say;
 	mode = CChatGroup::stringToGroupType(sMode);
