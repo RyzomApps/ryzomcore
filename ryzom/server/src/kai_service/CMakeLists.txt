@@ -376,5 +376,24 @@ IF (WITH_TESTING)
             PRIVATE
             Ryzom::gameshare
             NeL::misc)
+
+    add_test_executable(ryzom_kai_band_test
+            tests/kai_band_test.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_band.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_patrol.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
+    target_include_directories(ryzom_kai_band_test
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${RZ_SERVER_SRC_DIR}
+            ${CMAKE_SOURCE_DIR}/ryzom/common/src)
+    target_link_libraries(ryzom_kai_band_test
+            PRIVATE
+            Ryzom::aishare
+            Ryzom::gameshare
+            NeL::misc
+            NeL::net
+            NeL::ligo)
 ENDIF ()
 
