@@ -208,3 +208,157 @@ TEST(KaiRelief, NoArrivalMaxWaitKeepsOutgoingAndCounts)
 	EXPECT_TRUE(events.empty());
 	EXPECT_EQ(spots.ownerOf(100, 2, 3060), (uint32)31);
 }
+
+TEST(KaiRelief, FullDayTwoGuardsFourSwapsLateAndMissing)
+{
+	// NPC-121: one full Ryzom day with two guards alternating every 6 h:
+	// four swaps at 06:00, 12:00, 18:00 and 24:00, the 12:00 one late
+	// inside maxWait, then a missing relief at the next 06:00 where the
+	// outgoing guard keeps the post. The post spot is never free.
+	CKaiFreepoints spots;
+	CKaiReliefPosts relief;
+	const uint32 postId = 1;
+	const uint32 cell = 100;
+	const uint32 spot = 1;
+	const uint32 guardA = 11;
+	const uint32 guardB = 22;
+	const uint32 maxWait = 200;
+	const uint32 lease = 2 * KAI_SCHEDULE::KAI_DAY_IN_TICKS;
+	ASSERT_TRUE(spots.addSpot(cell, spot));
+	ASSERT_TRUE(relief.addPost(postId, cell, spot, maxWait));
+	ASSERT_EQ(spots.claim(cell, spot, guardA, 0, 5 * KAI_SCHEDULE::KAI_DAY_IN_TICKS, 300), KAI_CLAIM_OK);
+
+	const uint64 boundaries[4] = {
+		(uint64)360 * KAI_SCHEDULE::KAI_TICKS_PER_MINUTE,
+		(uint64)720 * KAI_SCHEDULE::KAI_TICKS_PER_MINUTE,
+		(uint64)1080 * KAI_SCHEDULE::KAI_TICKS_PER_MINUTE,
+		(uint64)1440 * KAI_SCHEDULE::KAI_TICKS_PER_MINUTE
+	};
+	std::vector<SReliefEvent> events;
+	uint32 expectedHolder = guardA;
+	for (uint32 i = 0; i < 4; ++i)
+	{
+		const uint64 boundary = boundaries[i];
+		const uint32 outgoing = expectedHolder;
+		const uint32 incoming = (outgoing == guardA) ? guardB : guardA;
+		ASSERT_TRUE(relief.beginRelief(postId, outgoing, incoming, boundary, boundary - 200, spots)) << "shift " << i;
+		const bool late = (i == 1);
+		const uint64 arrivalTick = late ? boundary + 50 : boundary - 100;
+		const EReliefEvent arrival = relief.arrive(incoming, arrivalTick);
+		EXPECT_EQ(arrival, late ? KAI_RELIEF_LATE_ARRIVED : KAI_RELIEF_ARRIVED) << "shift " << i;
+		EXPECT_EQ(spots.ownerOf(cell, spot, arrivalTick), outgoing) << "shift " << i;
+		if (!late)
+		{
+			EXPECT_EQ(relief.update(boundary - 25, spots, &events, lease), (uint32)0) << "shift " << i;
+			EXPECT_EQ(relief.state(postId), KAI_RELIEF_INCOMING_WAITING) << "shift " << i;
+			EXPECT_EQ(spots.ownerOf(cell, spot, boundary - 1), outgoing) << "shift " << i;
+		}
+		events.clear();
+		EXPECT_EQ(relief.update(arrivalTick, spots, &events, lease), (uint32)1) << "shift " << i;
+		ASSERT_EQ(events.size(), (size_t)1) << "shift " << i;
+		EXPECT_EQ(events[0].Event, late ? KAI_RELIEF_LATE_SWAPPED : KAI_RELIEF_SWAPPED) << "shift " << i;
+		EXPECT_EQ(events[0].Outgoing, outgoing) << "shift " << i;
+		EXPECT_EQ(events[0].Incoming, incoming) << "shift " << i;
+		EXPECT_EQ(events[0].Late, late) << "shift " << i;
+		EXPECT_EQ(spots.ownerOf(cell, spot, arrivalTick), incoming) << "shift " << i;
+		EXPECT_TRUE(spots.isHeldBy(cell, spot, incoming, arrivalTick)) << "shift " << i;
+		EXPECT_FALSE(spots.release(cell, spot, outgoing, arrivalTick, 0)) << "shift " << i;
+		EXPECT_EQ(relief.state(postId), KAI_RELIEF_COVERED) << "shift " << i;
+		EXPECT_EQ(relief.holder(postId), incoming) << "shift " << i;
+		expectedHolder = incoming;
+	}
+	EXPECT_EQ(relief.swaps(postId), (uint32)4);
+	EXPECT_EQ(relief.lateIncoming(postId), (uint32)1);
+	EXPECT_EQ(relief.maxWaitExpired(postId), (uint32)0);
+	EXPECT_EQ(expectedHolder, guardA); // four swaps end with guard A again
+	EXPECT_EQ(spots.ownerOf(cell, spot, boundaries[3]), guardA);
+
+	// Missing relief at 06:00 next day: guard B never arrives, guard A keeps
+	// the post through maxWait; counters record the missed relief.
+	const uint64 missingBoundary = (uint64)1800 * KAI_SCHEDULE::KAI_TICKS_PER_MINUTE; // day 1 06:00
+	ASSERT_TRUE(relief.beginRelief(postId, guardA, guardB, missingBoundary, missingBoundary - 200, spots));
+	EXPECT_EQ(relief.update(missingBoundary - 25, spots, &events, lease), (uint32)0);
+	EXPECT_EQ(relief.state(postId), KAI_RELIEF_COVERED);
+	events.clear();
+	EXPECT_EQ(relief.update(missingBoundary + maxWait, spots, &events, lease), (uint32)1);
+	ASSERT_EQ(events.size(), (size_t)1);
+	EXPECT_EQ(events[0].Event, KAI_RELIEF_MAX_WAIT);
+	EXPECT_EQ(events[0].Outgoing, guardA);
+	EXPECT_EQ(events[0].Incoming, guardB);
+	EXPECT_EQ(relief.state(postId), KAI_RELIEF_COVERED);
+	EXPECT_EQ(relief.holder(postId), guardA);
+	EXPECT_EQ(relief.lateIncoming(postId), (uint32)2);
+	EXPECT_EQ(relief.maxWaitExpired(postId), (uint32)1);
+	EXPECT_EQ(relief.swaps(postId), (uint32)4);
+	EXPECT_EQ(spots.ownerOf(cell, spot, missingBoundary + maxWait), guardA);
+	EXPECT_TRUE(spots.isHeldBy(cell, spot, guardA, missingBoundary + maxWait));
+	EXPECT_EQ(relief.swapsTotal(), (uint32)4);
+	EXPECT_EQ(relief.lateIncomingTotal(), (uint32)2);
+	EXPECT_EQ(relief.maxWaitExpiredTotal(), (uint32)1);
+}
+
+TEST(KaiRelief, Bench200PostsThreeDays)
+{
+	// NPC-121 bench: 200 posts, two guards each, four swaps per day for
+	// three days = 2400 handovers through transfers. Time guard < 2 s.
+	const uint32 postCount = 200;
+	const uint32 days = 3;
+	const uint32 swapsPerDay = 4;
+	const uint64 dayTicks = KAI_SCHEDULE::KAI_DAY_IN_TICKS;
+	const uint32 lease = 4 * KAI_SCHEDULE::KAI_DAY_IN_TICKS;
+
+	CKaiFreepoints spots;
+	CKaiReliefPosts relief;
+	std::vector<uint32> holder(postCount, 0);
+	std::vector<uint32> other(postCount, 0);
+	for (uint32 p = 0; p < postCount; ++p)
+	{
+		const uint32 postId = p + 1;
+		const uint32 cell = 1000 + p;
+		const uint32 a = 10000 + p * 2;
+		const uint32 b = a + 1;
+		ASSERT_TRUE(spots.addSpot(cell, 1));
+		ASSERT_TRUE(relief.addPost(postId, cell, 1, 200));
+		ASSERT_EQ(spots.claim(cell, 1, a, 0, lease, 300), KAI_CLAIM_OK);
+		holder[p] = a;
+		other[p] = b;
+	}
+
+	std::vector<SReliefEvent> events;
+	uint32 expectedSwaps = 0;
+	const uint64 start = NLMISC::CTime::getPerformanceTime();
+	for (uint32 d = 0; d < days; ++d)
+	{
+		for (uint32 s = 0; s < swapsPerDay; ++s)
+		{
+			const uint64 boundary = (uint64)d * dayTicks + (uint64)(s + 1) * 360 * KAI_SCHEDULE::KAI_TICKS_PER_MINUTE;
+			for (uint32 p = 0; p < postCount; ++p)
+			{
+				const uint32 postId = p + 1;
+				const uint32 outgoing = holder[p];
+				const uint32 incoming = other[p];
+				ASSERT_TRUE(relief.beginRelief(postId, outgoing, incoming, boundary, boundary - 200, spots));
+				ASSERT_EQ(relief.arrive(incoming, boundary - 100), KAI_RELIEF_ARRIVED);
+			}
+			events.clear();
+			EXPECT_EQ(relief.update(boundary - 25, spots, &events, lease), (uint32)0);
+			events.clear();
+			const uint32 swapped = relief.update(boundary, spots, &events, lease);
+			ASSERT_EQ(swapped, postCount);
+			ASSERT_EQ(events.size(), (size_t)postCount);
+			for (uint32 p = 0; p < postCount; ++p)
+			{
+				const uint32 next = other[p];
+				holder[p] = next;
+				other[p] = (next == 10000 + p * 2) ? (10001 + p * 2) : (10000 + p * 2);
+			}
+			expectedSwaps += postCount;
+		}
+	}
+	const double seconds = NLMISC::CTime::ticksToSecond(NLMISC::CTime::getPerformanceTime() - start);
+	EXPECT_EQ(expectedSwaps, (uint32)(postCount * days * swapsPerDay));
+	EXPECT_EQ(relief.swapsTotal(), expectedSwaps);
+	EXPECT_EQ(relief.lateIncomingTotal(), (uint32)0);
+	EXPECT_EQ(relief.maxWaitExpiredTotal(), (uint32)0);
+	EXPECT_LT(seconds, 2.0);
+}
