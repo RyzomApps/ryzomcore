@@ -566,7 +566,7 @@ on user_event_0
   if step == 2:
     step = 3
     say "The candles are lit."
-    emote "appreciate"
+    emote "thank"
 )KAI" },
 		{ "7.8 behaviour", R"KAI(# gate_guard.kai
 # A guard with two named behaviours: patrol and watch the gate.
@@ -577,7 +577,7 @@ npc gate_guard
 
 behaviour patrol
   on enter
-    emote "appreciate"
+    emote "alert"
   every 1m
     say "All is quiet."
   on leave
@@ -1109,6 +1109,34 @@ on start_of_state
 )KAI";
 	const SParseResult loweredResult = parseAnalyzed(lowered, "lowered.kai");
 	EXPECT_TRUE(loweredResult.ok()) << firstDiagnosticText(loweredResult);
+}
+
+TEST(KaiScriptSemantic, ChecksEmoteNames)
+{
+	// NPC-129: a literal emote name must be a real client emote animation
+	// (doc/kai_emote_catalog.md). Dynamic values are checked at runtime in emote_s_.
+	expectSemanticError("npc a\non start_of_state\n  emote \"appreciate\"\n", 3,
+		"unknown emote 'appreciate' (not a client emote animation, see doc/kai_emote_catalog.md)");
+	expectSemanticError("npc a\non start_of_state\n  emote \"firework_01\"\n", 3,
+		"unknown emote 'firework_01' (not a client emote animation, see doc/kai_emote_catalog.md)");
+
+	const char *valid = R"KAI(npc a
+on start_of_state
+  emote "smile"
+  emote "agree"
+  emote "thank"
+)KAI";
+	const SParseResult ok = parseAnalyzed(valid, "emotes.kai");
+	EXPECT_TRUE(ok.ok()) << firstDiagnosticText(ok);
+
+	// A str variable or expression is legal: the runtime gate covers it.
+	const char *dynamic = R"KAI(npc a
+on start_of_state
+  name = "smile"
+  emote name
+)KAI";
+	const SParseResult dyn = parseAnalyzed(dynamic, "emote_dynamic.kai");
+	EXPECT_TRUE(dyn.ok()) << firstDiagnosticText(dyn);
 }
 
 TEST(KaiScriptSemantic, ChecksConstants)
@@ -2651,7 +2679,7 @@ on player_target_npc
   else:           emote "smile"
 
 fn on_task_done(tasks)
-  if tasks >= 3:  emote "appreciate"
+  if tasks >= 3:  emote "thank"
 )KAI";
 }
 

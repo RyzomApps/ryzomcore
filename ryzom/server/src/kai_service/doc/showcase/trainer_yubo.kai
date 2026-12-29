@@ -22,4 +22,4 @@ on player_target_npc
   else:           emote "smile"
 
 fn on_task_done(tasks)
-  if tasks >= 3:  emote "appreciate"
+  if tasks >= 3:  emote "thank"

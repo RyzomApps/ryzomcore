@@ -583,7 +583,7 @@ section 6.3) lowered to the existing natives:
 | statement | existing action | lowered native call | signature |
 |---|---|---|---|
 | `say <expr>` | `say` / `npc_say` | `npcSay(<expr>, "say")` | `npcSay_ss_` |
-| `emote <expr>` | `emot` | `emote(<expr>)` | `emote_s_` |
+| `emote <expr>` | `emot` | `emote(<expr>)`, literal name from the emote catalog | `emote_s_` |
 | `sit_down` | `sit_down` | `sitDown()` | `sitDown__` |
 | `stand_up` | `stand_up` | `standUp()` | `standUp__` |
 | `spawn` | `spawn` | `spawn()` | `spawn__` |
@@ -598,7 +598,15 @@ The verb words are reserved keywords (section 6.1), so a variable cannot be
 named `say` or `spawn`.
 
 `<expr>` in `say` and `emote` must be `str`; `<expr>` in `set_timer_tN` must
-be `num` (ticks, or a duration literal). The action-table names that have
+be `num` (ticks, or a duration literal). A `str` literal in `emote` must name a
+client emote animation the group can actually start: the 79 names of
+`doc/kai_emote_catalog.md` (`kai_emote.h`). An unknown literal is a load error
+(`unknown emote '<name>' ...`); a variable or expression is checked when the
+statement runs, where `emote_s_` logs `emote_s_: unknown emote '<name>', in
+group '<name>'` and sends nothing. A dynamic name only works if the group's
+animation set carries the state, so a script should stay inside the same 79
+names.
+The action-table names that have
 no verb in v1 are listed in section 6.3; their behaviour is written with
 `if`/`else`, assignment, function calls and handlers instead. In particular
 `code` is the handler body itself, `condition_if`/`if_else` are `if`/`else`,
@@ -1030,7 +1038,7 @@ on user_event_0
   if step == 2:
     step = 3
     say "The candles are lit."
-    emote "appreciate"
+    emote "agree"
 ```
 
 Shows: a small chain over `start_of_state`, `player_arrived_trigger_zone`,
@@ -1066,7 +1074,7 @@ on user_event_0
   if step == 2:
     step = 3
     say "The candles are lit."
-    emote "appreciate"
+    emote "agree"
 
 on bot_begin_fight
   say "Leave the shrine!"
@@ -1087,7 +1095,7 @@ npc gate_guard
 
 behaviour patrol
   on enter
-    emote "appreciate"
+    emote "firm"
   every 1m
     say "All is quiet."
   on leave

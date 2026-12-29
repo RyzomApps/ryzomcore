@@ -23,6 +23,7 @@
 
 #include "ai_grp_npc.h"
 #include "kai_script_runtime.h"
+#include "kai_emote.h"
 #include "group_profile.h"
 #include "ai_generic_fight.h"
 #include "server_share/msg_brick_service.h"
@@ -2355,6 +2356,22 @@ void emote_s_(CStateInstance* entity, CScriptStack& stack)
 	// Is the emote valid
 	uint32 emoteId = CAIS::instance().getEmotNumber(emoteName);
 	if (emoteId == std::numeric_limits<uint32>::max())
+		return;
+
+	// KAI-clone: CAIS::getEmotNumber also resolves names that have no playable
+	// emote animation (the firework FX states, FBT, breakdance); the EGS
+	// refuses them in cbClientSendEmote. Only the names of
+	// doc/kai_emote_catalog.md may be sent here.
+	if (!KAI_EMOTE::isValidEmote(emoteName))
+	{
+		CGroup *grp = entity->getGroup();
+		nlwarning("emote_s_: unknown emote '%s', in group '%s'", emoteName.c_str(),
+			grp ? grp->getName().c_str() : "?");
+		return;
+	}
+
+	// KAI-clone: suppress emotes during a KAI interaction whose speech is not allowed
+	if (!KAI_RUNTIME::CKaiScriptRuntime::instance().consumeInteractionSpeech(entity))
 		return;
 
 	// Get the behaviour Id

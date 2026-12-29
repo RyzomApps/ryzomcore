@@ -24,6 +24,7 @@
 // are reported only for files without errors and never fail the load.
 
 #include "stdpch.h"
+#include "kai_emote.h"
 #include "kai_script.h"
 #include "kai_schedule.h"
 
@@ -2106,6 +2107,11 @@ namespace
 				analyzeExpr(stmt.Value, EValueType::Str, ctx);
 				if (stmt.Value.Type != EValueType::Unknown && stmt.Value.Type != EValueType::Str)
 					error(stmt.Value.Pos, "emote expects str, got " + string(typeName(stmt.Value.Type)));
+				// NPC-129: a literal emote name must be a real client emote
+				// animation. Dynamic values are checked at runtime in emote_s_.
+				else if (stmt.Value.Kind == EExprKind::String && !KAI_EMOTE::isValidEmote(stmt.Value.Text))
+					error(stmt.Value.Pos, "unknown emote '" + stmt.Value.Text +
+						"' (not a client emote animation, see doc/kai_emote_catalog.md)");
 				return;
 			case EStmtKind::SetTimer:
 				analyzeExpr(stmt.Value, EValueType::Num, ctx);
