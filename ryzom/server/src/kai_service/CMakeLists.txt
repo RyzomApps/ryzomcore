@@ -378,6 +378,18 @@ IF (WITH_TESTING)
             Ryzom::gameshare
             NeL::misc)
 
+    add_test_executable(ryzom_kai_emote_test
+            tests/kai_emote_test.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote.cpp)
+    target_include_directories(ryzom_kai_emote_test
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${RZ_SERVER_SRC_DIR}
+            ${CMAKE_SOURCE_DIR}/ryzom/common/src)
+    target_link_libraries(ryzom_kai_emote_test
+            PRIVATE
+            NeL::misc)
+
     add_test_executable(ryzom_kai_band_test
             tests/kai_band_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_band.cpp

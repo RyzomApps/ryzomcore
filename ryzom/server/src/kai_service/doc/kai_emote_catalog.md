@@ -1,0 +1,93 @@
+# KAI emote animation catalog
+
+Package NPC-129. One list of the emote animations a KAI NPC can actually play,
+the situation defaults the global layer picks from, and the names KAI rejects.
+Code: `kai_emote.h/.cpp`. Validation: `kai_script_semantic.cpp` (load time) and
+`emote_s_` in `nf_grp_npc.cpp` (runtime).
+
+## 1. Sources of truth
+
+Leveldesign classic-next-2 (read only):
+
+* `game_element/emotes/list.emot`: 111 names.
+* `game_element/anim/anim_set/homin/fy_hom_emots_a__.animation_set`: the
+  animation states a homin NPC can play.
+
+A name is a KAI emote when it is in `list.emot` **and** has a character
+animation state in the animation set. 79 names qualify.
+
+## 2. Excluded names
+
+| Name | Reason |
+|---|---|
+| `firework_01` .. `firework_30` | item/FX behaviours. Their state in the animation set only carries a particle effect (`fx` / `PSName`), no character animation, and EGS rejects them in `cbClientSendEmote` (`client_messages.cpp`). |
+| `FBT` | beta test animation (`FY_HOM_Emote_BETA_testeur.anim`). |
+| `breakdance` | listed in `list.emot`, but it has no state in `fy_hom_emots_a__.animation_set`, so there is nothing to play. |
+
+30 + 1 + 1 excluded out of 111 leaves 79 valid names.
+
+## 3. Valid names (79)
+
+`afk`, `agree`, `alert`, `angry`, `apologize`, `applaud`,
+`ashamed_disgusted_desillusioned_loathing_pitying`, `blush`, `bow`,
+`brave_great`, `burp`, `bye`, `calm`, `cheer`,
+`cold_contemptuous_disdainful_haughty_megalomaniac_obnoxious`, `cry`,
+`curious`, `dance`, `disagree`, `discreet_hardsilence`, `doubtful`, `dramatic`,
+`drunk`, `exercise`, `fearful_insecure_nervous_panic_scared`, `firm`,
+`follow`, `forgive`, `gesture`, `giggle`, `go_away`, `guilty`, `heroic`,
+`hungry`, `impatient`, `indifferent_neutral_noclue_resigned`, `interested`,
+`kiss`, `kneel`, `laugh`, `lol`, `none`, `over`, `petulant`, `playful`,
+`point`, `pointback`, `pointleft`, `pointright`, `pompous`, `praying`,
+`puzzled_thoughtful_troubled`, `relaxed`, `relieved_sigh`, `revengeful_spitful`,
+`rice`, `righteous`, `roar`, `sad`, `serious`, `shifty`, `shocked`, `silly`,
+`sincerely`, `sleepy_yawn_tired`, `smack`, `smile`, `squeamish`, `surprised`,
+`suspicious`, `thank`, `thirsty`, `unhappy`, `unwilling`, `victory`, `wait`,
+`wave`, `wicked`, `youandme`
+
+Exact lowercase spelling, case sensitive. `appreciate` was never a client
+emote animation; the KAI showcase scripts used it before this catalog existed
+and now use a valid name.
+
+## 4. Situations (global layer)
+
+A KAI feature that wants a mood rather than one animation asks for a situation
+(`KAI_EMOTE::HOSTILE`) and `pickEmote()` returns one name of its default list:
+index `randValue % list size`, skipping the previous pick while the list has
+another entry, so repeated picks do not repeat the same animation.
+
+| Situation | Default emotes, in pick order |
+|---|---|
+| `GREET` | smile, wave, bow, agree, thank, bye |
+| `HOSTILE` | gesture, wicked, go_away, angry, point, suspicious |
+| `ALERT` | alert, point, firm, serious |
+| `FEAR` | fearful_insecure_nervous_panic_scared, cry, unhappy, kneel |
+| `RELIEF` | relieved_sigh, smile, calm |
+| `POINT` | point, pointleft, pointright, pointback, alert |
+| `CHEER` | applaud, cheer, laugh, lol, giggle |
+| `DANCE` | dance, playful, silly, cheer, giggle |
+| `TRAIN` | exercise, firm, serious, alert |
+| `WIN` | heroic, victory, brave_great, cheer, applaud |
+| `GRIEF` | cry, sad, kneel, praying, unhappy |
+| `DRUNK` | drunk, burp, smack, silly, laugh |
+| `EAT` | hungry, smack, thank |
+| `SLEEP` | sleepy_yawn_tired, afk |
+| `RELAX` | relaxed, relieved_sigh, calm, sleepy_yawn_tired |
+| `CHAT` | smile, laugh, giggle, playful, curious, puzzled_thoughtful_troubled, surprised, suspicious, shifty, calm, serious, doubtful |
+| `INTERACT` | agree, disagree, wait, impatient, point, pointleft, pointright, pointback, thank, apologize, forgive, blush, go_away, follow, youandme |
+
+Every entry of every list is a name of section 3.
+
+## 5. Local scripts
+
+The situation lists are only the default layer for global KAI features. A local
+`.kai` script names its animation explicitly with `emote "name"` and may use
+**any** name of section 3, not just the situation defaults. Unknown names fail:
+
+* at load, when the verb holds a string literal: `unknown emote '<name>' (not a
+  client emote animation, see doc/kai_emote_catalog.md)`;
+* at runtime, when the name comes from a variable or a function result:
+  `emote_s_` logs `KAI emote: group '<name>' (<mp>:<id>) unknown animation emote
+  '<name>'` once per call and plays nothing.
+
+Dynamic expressions (`emote str`, `emote nameOf(...)`) stay loadable: their
+value is only known at runtime, where the same catalog check applies.
