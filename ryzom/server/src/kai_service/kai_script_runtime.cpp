@@ -28,6 +28,7 @@
 #include "continent.h"
 #include "kai_roads.h"
 #include "kai_stat.h"
+#include "kai_world_state.h"
 #include "script_compiler.h"
 #include "state_instance.h"
 #include "time_interface.h"
@@ -264,6 +265,7 @@ CKaiScriptRuntime::CKaiScriptRuntime()
 , _BudgetReady(false)
 , _BudgetFirstTask(false)
 , _PatrolAssignmentsLoaded(false)
+	, _WorldStateLogged(false)
 {
 }
 
@@ -382,6 +384,7 @@ void CKaiScriptRuntime::clear()
 	_PatrolInstances.clear();
 	_PatrolAssignments.clear();
 	_PatrolAssignmentsLoaded = false;
+	_WorldStateLogged = false;
 	_Reactions.clear();
 }
 
@@ -1006,6 +1009,22 @@ void CKaiScriptRuntime::handleAttractionEvent(CAIInstance &instance, CGroup &gro
 	}
 }
 
+void CKaiScriptRuntime::logWorldStateFlags()
+{
+	if (_WorldStateLogged)
+		return;
+	_WorldStateLogged = true;
+	vector<pair<string, string> > flags;
+	CKaiWorldState::instance().listFlags(flags);
+	nlinfo("KAI world state: read %u flags from set '%s' before schedule tables load",
+		(uint32)flags.size(), CKaiWorldState::FLAG_SET);
+	for (size_t i = 0; i < flags.size(); ++i)
+	{
+		nlinfo("KAI world state: flag '%s' value='%s'",
+			flags[i].first.c_str(), flags[i].second.c_str());
+	}
+}
+
 void CKaiScriptRuntime::ensurePatrolAssignments()
 {
 	if (_PatrolAssignmentsLoaded)
@@ -1287,6 +1306,7 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	// table; populate it before any handler can run.
 	AICOMP::CCompiler::getInstance();
 	ensureWaypoints();
+	logWorldStateFlags();
 
 	CGroupNpc *npcGroup = dynamic_cast<CGroupNpc*>(&group);
 	if (!npcGroup)
@@ -1310,7 +1330,7 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		return result;
 	}
 
-	const KAI_SCRIPT::SKaiCompileResult compiled = KAI_SCRIPT::compileScript(source, path);
+	const KAI_SCRIPT::SKaiCompileResult compiled = KAI_SCRIPT::compileScript(source, path, &CKaiWorldState::instance());
 	result.Diagnostics = compiled.Diagnostics;
 	if (!compiled.ok())
 	{

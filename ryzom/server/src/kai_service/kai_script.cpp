@@ -882,6 +882,35 @@ namespace
 			}
 		}
 
+		string parseGateFlagName()
+		{
+			const SToken &first = peek();
+			const bool firstOk = first.Kind == ETokenKind::Identifier || first.Kind == ETokenKind::Number;
+			if (!firstOk)
+				fail(first, "expected a world state flag name");
+			string name = first.Text;
+			uint32 endColumn = first.Column + (uint32)first.Text.size();
+			advance();
+			while (!atLineEnd() && peek().Line == first.Line && peek().Column == endColumn
+				&& (peek().Kind == ETokenKind::Identifier || peek().Kind == ETokenKind::Number
+					|| peek().Kind == ETokenKind::Minus || peek().Kind == ETokenKind::Dot))
+			{
+				name += peek().Text;
+				endColumn += (uint32)peek().Text.size();
+				advance();
+			}
+			bool valid = !name.empty() && name.size() <= 64;
+			for (size_t i = 0; valid && i < name.size(); ++i)
+			{
+				const char c = name[i];
+				valid = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+					|| c == '_' || c == '.' || c == '-';
+			}
+			if (!valid)
+				fail(first, "invalid flag name '" + name + "' ([A-Za-z0-9_.-], max 64 chars, no ':')");
+			return name;
+		}
+
 		void parseRoutineRow(SRoutineRow &row)
 		{
 			row.Pos = posOf(peek());
@@ -939,7 +968,7 @@ namespace
 			while (!atLineEnd())
 			{
 				const SToken &keyToken = peek();
-				if (keyToken.Kind != ETokenKind::Identifier)
+				if (keyToken.Kind != ETokenKind::Identifier && keyToken.Kind != ETokenKind::KwIf)
 					fail(keyToken, "expected a slot option or end of line");
 				const string key = keyToken.Text;
 				advance();
@@ -991,6 +1020,25 @@ namespace
 						fail(value, "expected off mode 'walk', 'stay', 'patrol' or 'none'");
 					row.Off = value.Text;
 					advance();
+				}
+				else if (key == "if" || key == "unless")
+				{
+					const SPosition pos = posOf(peek());
+					const string flag = parseGateFlagName();
+					if (key == "if")
+					{
+						if (!row.IfFlag.empty())
+							fail(keyToken, "duplicate option 'if'");
+						row.IfFlag = flag;
+						row.IfPos = pos;
+					}
+					else
+					{
+						if (!row.UnlessFlag.empty())
+							fail(keyToken, "duplicate option 'unless'");
+						row.UnlessFlag = flag;
+						row.UnlessPos = pos;
+					}
 				}
 				else
 				{

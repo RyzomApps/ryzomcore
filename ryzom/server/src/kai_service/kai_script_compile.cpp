@@ -115,9 +115,11 @@ namespace
 	class CKaiScriptCompiler
 	{
 	public:
-		CKaiScriptCompiler(const SScriptFile &file, vector<SDiagnostic> &diagnostics)
+		CKaiScriptCompiler(const SScriptFile &file, vector<SDiagnostic> &diagnostics,
+			const KAI_SCHEDULE::IKaiWorldFlagSource *worldFlags)
 			: _File(file), _Diagnostics(diagnostics), _Group(NULL), _Function(NULL),
-			  _Failed(false), _CurrentHandler(0), _CollectWaitSites(false), _BehaviourTimerSlot(-1)
+			  _Failed(false), _CurrentHandler(0), _CollectWaitSites(false), _BehaviourTimerSlot(-1),
+			  _WorldFlags(worldFlags)
 		{
 		}
 
@@ -155,6 +157,7 @@ namespace
 	private:
 		const SScriptFile &_File;
 		vector<SDiagnostic> &_Diagnostics;
+		const KAI_SCHEDULE::IKaiWorldFlagSource *_WorldFlags;
 		SKaiCompiledGroup *_Group;
 		const SFunction *_Function;
 		bool _Failed;
@@ -249,12 +252,16 @@ namespace
 					line += ";p=" + formatProbability(row.P);
 				if (!row.Off.empty())
 					line += ";off=" + row.Off;
+				if (!row.IfFlag.empty())
+					line += ";if=" + row.IfFlag;
+				if (!row.UnlessFlag.empty())
+					line += ";unless=" + row.UnlessFlag;
 				table += line + "\n";
 			}
 
 			KAI_SCHEDULE::SKaiSchedule schedule;
 			string errorText;
-			if (!KAI_SCHEDULE::parseTable(table, "", schedule, errorText))
+			if (!KAI_SCHEDULE::parseTable(table, "", schedule, errorText, _WorldFlags))
 			{
 				// The schedule loader formats errors as "line <n>: <message>"
 				// for a nameless source. Map the table line back to the script
@@ -1849,7 +1856,8 @@ namespace
 
 namespace KAI_SCRIPT
 {
-	SKaiCompileResult compileScript(const string &source, const string &fileName)
+	SKaiCompileResult compileScript(const string &source, const string &fileName,
+		const KAI_SCHEDULE::IKaiWorldFlagSource *worldFlags)
 	{
 		SKaiCompileResult result;
 		const SParseResult parsed = parseScript(source, fileName);
@@ -1863,7 +1871,7 @@ namespace KAI_SCRIPT
 			file.SourceName = fileName;
 		if (!analyzeScript(file, result.Diagnostics))
 			return result;
-		CKaiScriptCompiler compiler(file, result.Diagnostics);
+		CKaiScriptCompiler compiler(file, result.Diagnostics, worldFlags);
 		compiler.compile(result.Group);
 		return result;
 	}

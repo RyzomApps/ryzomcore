@@ -89,6 +89,12 @@ class CStateInstance;
  *                           (default off, NPC-61b); help fires user event 5
  *                           on neighbour groups
  *
+ * World state wiring (NPC-62b): the existing persistent variable set `kai`
+ * (`kai:<flag>`) is read through CKaiWorldState at startup before the first
+ * schedule table loads; CKaiWorldState is passed to the routine table loader
+ * as IKaiWorldFlagSource, so `if=`/`unless=` rows gate slots. Flag changes
+ * are logged by CKaiWorldState.
+ *
  * Patrol wiring (NPC-60b): with KaiPatrolFile set, a group matched by name
  * or alias gets its NPC-60 plan and waypoint route. Phase callbacks move the
  * group (TRAVEL) or park it (PAUSE/WAIT_SPOT/INTERRUPTED) and fire user event
@@ -351,6 +357,8 @@ namespace KAI_RUNTIME
 		std::vector<KAI_PATROL::SKaiPatrolAssignment> _PatrolAssignments;
 		std::map<uint32, SInstancePatrol> _PatrolInstances;
 		bool _PatrolAssignmentsLoaded;
+		bool _WorldStateLogged;
+		void logWorldStateFlags();
 
 		// Reaction wiring (NPC-61b): one reaction gate per instance.
 		std::map<uint32, KAI_REACTION::CKaiReactions> _Reactions;

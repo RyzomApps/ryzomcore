@@ -231,6 +231,8 @@ table format"), in script syntax:
 | `day=any\|workday\|festival` | `day` | default `any` |
 | `p=NUMBER` | `p` | 0..1, default 1 |
 | `off=walk\|stay\|patrol\|none` | `off` | offscreen mode in a backstage district (NPC-99), default `walk` |
+| `if=FLAG` | `if` | world state gate (NPC-62): row only when flag is set |
+| `unless=FLAG` | `unless` | world state gate (NPC-62): row only when flag is not set |
 
 - Duplicate `(from, to, variant)` on day masks that share a day type is a
   load error, as in the table loader. `variant` without `variant=` is the
@@ -253,6 +255,10 @@ table format"), in script syntax:
   and `walk` moves it to the waypoint at an estimated arrival tick derived
   from the route length (bounded to the slot). An unknown value is rejected
   at the option's script position.
+- `if=` / `unless=` are evaluated once at load time through the world state
+  flag source (the persistent `kai` variable set at service start); a failed
+  gate drops the row, and a gated row without a flag source is a load error.
+  Flag names follow `[A-Za-z0-9_.-]`, max 64 chars, no `:`.
 
 ### 5.4 Handlers
 

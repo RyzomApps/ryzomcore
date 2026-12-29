@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <set>
 
 using namespace KAI_SCRIPT;
 using namespace KAI_SCHEDULE;
@@ -1523,6 +1524,65 @@ routine
 	EXPECT_FLOAT_EQ(0.5f, compiled.Group.Schedule.Rows[1].Probability);
 	EXPECT_EQ("wp_a", compiled.Group.Schedule.waypointName(compiled.Group.Schedule.Rows[0].Waypoint));
 	EXPECT_EQ("wp_b", compiled.Group.Schedule.waypointName(compiled.Group.Schedule.Rows[1].Waypoint));
+}
+
+namespace
+{
+	struct SStubWorldFlags : public KAI_SCHEDULE::IKaiWorldFlagSource
+	{
+		std::set<std::string> Flags;
+		virtual bool isFlagSet(const std::string &flagName) const NL_OVERRIDE
+		{
+			return Flags.count(flagName) != 0;
+		}
+	};
+}
+
+TEST(KaiScript, RoutineWorldStateGateOptions)
+{
+	const char *source = R"KAI(routine
+  08:00-12:00 work wp_forge matis unless=forge_closed
+  08:00-12:00 work wp_quarry matis if=forge_closed
+  12:00-13:00 eat wp_fire matis if=shop-7.closed
+)KAI";
+	const SParseResult result = parseScript(source, "gates.kai");
+	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
+	ASSERT_EQ(result.File.Routine.Rows.size(), (size_t)3);
+	EXPECT_EQ(result.File.Routine.Rows[0].UnlessFlag, "forge_closed");
+	EXPECT_TRUE(result.File.Routine.Rows[0].IfFlag.empty());
+	EXPECT_EQ(result.File.Routine.Rows[1].IfFlag, "forge_closed");
+	EXPECT_EQ(result.File.Routine.Rows[2].IfFlag, "shop-7.closed");
+}
+
+TEST(KaiScriptCompile, RoutineWorldStateGates)
+{
+	const char *source = R"KAI(routine
+  08:00-12:00 work wp_forge matis unless=forge_closed
+  08:00-12:00 work wp_quarry matis if=forge_closed
+  12:00-13:00 eat wp_fire matis
+)KAI";
+	// Without a flag source the gated rows cannot be evaluated: load error.
+	{
+		const SKaiCompileResult compiled = compileScript(source, "gates.kai");
+		EXPECT_FALSE(compiled.ok());
+	}
+	// Flag unset: forge row kept, quarry row dropped.
+	{
+		SStubWorldFlags flags;
+		const SKaiCompileResult compiled = compileScript(source, "gates.kai", &flags);
+		ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+		ASSERT_EQ(compiled.Group.Schedule.rowCount(), (size_t)2);
+		EXPECT_EQ(compiled.Group.Schedule.waypointName(compiled.Group.Schedule.Rows[0].Waypoint), "wp_forge");
+	}
+	// Flag set (after a restart): quarry row kept, forge row dropped.
+	{
+		SStubWorldFlags flags;
+		flags.Flags.insert("forge_closed");
+		const SKaiCompileResult compiled = compileScript(source, "gates.kai", &flags);
+		ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+		ASSERT_EQ(compiled.Group.Schedule.rowCount(), (size_t)2);
+		EXPECT_EQ(compiled.Group.Schedule.waypointName(compiled.Group.Schedule.Rows[0].Waypoint), "wp_quarry");
+	}
 }
 
 TEST(KaiScriptCompile, RoutineErrorMapsToScriptRow)

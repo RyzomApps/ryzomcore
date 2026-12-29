@@ -83,6 +83,7 @@ bool CKaiWorldState::setFlag(const string &flagName, float value)
 		return false;
 	}
 	manager()->setVar(string(FLAG_SET) + ":" + flagName, value);
+	nlinfo("KAI world state: flag '%s' set to %g", flagName.c_str(), (double)value);
 	return true;
 }
 
@@ -94,6 +95,7 @@ bool CKaiWorldState::clearFlag(const string &flagName)
 		return false;
 	}
 	manager()->deleteVar(string(FLAG_SET) + ":" + flagName);
+	nlinfo("KAI world state: flag '%s' cleared", flagName.c_str());
 	return true;
 }
 

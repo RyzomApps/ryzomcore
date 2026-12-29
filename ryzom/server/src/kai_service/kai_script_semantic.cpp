@@ -22,6 +22,7 @@
 
 #include "stdpch.h"
 #include "kai_script.h"
+#include "kai_schedule.h"
 
 #include <algorithm>
 #include <cctype>
@@ -642,6 +643,10 @@ namespace
 					error(row.Pos, "waypoint name exceeds 64 characters");
 				if (row.Zone != "-" && row.Zone.size() > 64)
 					error(row.Pos, "zone name exceeds 64 characters");
+				if (!row.IfFlag.empty() && !KAI_SCHEDULE::validFlagName(row.IfFlag))
+					error(row.IfPos, "invalid flag name '" + row.IfFlag + "' ([A-Za-z0-9_.-], max 64 chars, no ':')");
+				if (!row.UnlessFlag.empty() && !KAI_SCHEDULE::validFlagName(row.UnlessFlag))
+					error(row.UnlessPos, "invalid flag name '" + row.UnlessFlag + "' ([A-Za-z0-9_.-], max 64 chars, no ':')");
 			}
 		}
 

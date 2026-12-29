@@ -85,7 +85,10 @@ namespace KAI_SCRIPT
 	/// keep their file:line:col diagnostics; routine errors from the
 	/// schedule loader are reported at the script routine row position.
 	/// A file with errors is rejected as a whole.
-	SKaiCompileResult compileScript(const std::string &source, const std::string &fileName);
+	/// worldFlags evaluates `if=` / `unless=` row gates of the routine table
+	/// (NPC-62); NULL keeps the loader's default (gated rows are load errors).
+	SKaiCompileResult compileScript(const std::string &source, const std::string &fileName,
+		const KAI_SCHEDULE::IKaiWorldFlagSource *worldFlags = NULL);
 
 	/// Deterministic text dump of a compiled group: properties, routine
 	/// rows and decoded handler bytecode (opcode names, strings, floats and
