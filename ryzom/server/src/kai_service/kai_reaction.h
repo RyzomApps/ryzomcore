@@ -39,9 +39,10 @@
  *   follow:     player target/follow events on the NPC's group
  *   zone entry: trigger-zone entry (engine zone event on the group)
  *   help:       bot_begin_fight -> the manager returns the neighbour
- *               aliases the integrator should fire `helpEventId` (a
- *               trigger_event slot, 0..8, integrator picks the slot) on;
- *               help is gated by a per-NPC cooldown
+ *               aliases the integrator should fire the reaction user event
+ *               on; user event slot 5 (`user_event_5`) is reserved for
+ *               reactions/help (NPC-61b); help is gated by a per-NPC
+ *               cooldown
  *
  * All gates return KAI_REACT_NONE while the pair/NPC cooldown is active,
  * so an integrator that re-fires events every tick stays quiet.
@@ -56,6 +57,9 @@ namespace KAI_REACTION
 
 	// Cooldown between call-for-help bursts of one NPC (30 s).
 	const uint32 KAI_CALL_FOR_HELP_COOLDOWN_TICKS = 300;
+
+	// User event slot fired on neighbour groups by a help call (NPC-61b).
+	const uint8 KAI_USER_EVENT_REACTION = 5;
 
 	// Fame bands for the greet line choice (queryEgs fame of the player's
 	// faction towards the NPC's faction).

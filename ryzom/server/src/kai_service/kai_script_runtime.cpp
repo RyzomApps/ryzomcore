@@ -58,6 +58,12 @@ CVariable<string> KaiPatrolFile("kai", "KaiPatrolFile",
 	"KAI: patrol assignment table (group;planFile;route), empty = patrol off (NPC-60b).",
 	"", 0, true);
 
+// Reaction wiring (NPC-61b): off by default, so scripts and click speech
+// behave exactly as before the wiring.
+CVariable<bool> KaiReactionsEnabled("kai", "KaiReactionsEnabled",
+	"KAI: gate player target/follow/zone reactions and help calls (NPC-61b).",
+	false, 0, true);
+
 // Item sheet held while a KAI NPC sits at a routine eat slot; weapons and hat
 // are hidden for the meal. Empty (default): meal outfit off.
 CVariable<string> KaiMealLadleSheet("kai", "KaiMealLadleSheet",
@@ -376,6 +382,7 @@ void CKaiScriptRuntime::clear()
 	_PatrolInstances.clear();
 	_PatrolAssignments.clear();
 	_PatrolAssignmentsLoaded = false;
+	_Reactions.clear();
 }
 
 void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres)
@@ -653,6 +660,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	if (arrival && binding.PatrolRegistered)
 		patrolArrive(*instance, binding, nowTick);
 
+	bool suppressHandlers = false;
+	handleReactionEvent(*instance, *group, eventName, nowTick, suppressHandlers);
 	const bool interactionEvent = (eventName == "player_target_npc" || eventName == "player_follow_npc");
 	const bool previousInteractionActive = _InteractionSpeechActive;
 	const bool previousInteractionAllowed = _InteractionSpeechAllowed;
@@ -694,12 +703,15 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		}
 	}
 
-	for (size_t i = 0; i < binding.Group.Handlers.size(); ++i)
+	if (!suppressHandlers)
 	{
-		const KAI_SCRIPT::SKaiCompiledHandler &handler = binding.Group.Handlers[i];
-		if (handler.Event != eventName || handler.Code.isNull())
-			continue;
-		stateInstance->interpretCode(NULL, handler.Code);
+		for (size_t i = 0; i < binding.Group.Handlers.size(); ++i)
+		{
+			const KAI_SCRIPT::SKaiCompiledHandler &handler = binding.Group.Handlers[i];
+			if (handler.Event != eventName || handler.Code.isNull())
+				continue;
+			stateInstance->interpretCode(NULL, handler.Code);
+		}
 	}
 
 	if (interactionEvent)
@@ -1146,6 +1158,88 @@ void CKaiScriptRuntime::patrolCallback(void *context, uint32 alias, uint32 point
 		state->Runtime->handlePatrolPhase(*state, alias, pointIndex, phase);
 }
 
+KAI_REACTION::CKaiReactions &CKaiScriptRuntime::reactionsFor(uint32 instanceNumber)
+{
+	return _Reactions[instanceNumber];
+}
+
+void CKaiScriptRuntime::handleReactionEvent(CAIInstance &instance, CGroup &group, const string &eventName, uint64 nowTick, bool &suppressHandlers)
+{
+	if (!KaiReactionsEnabled.get())
+		return;
+	const uint32 alias = group.getAlias();
+	KAI_REACTION::CKaiReactions &reactions = reactionsFor(instance.getInstanceNumber());
+	if (!reactions.isRegistered(alias))
+		return;
+	const uint64 playerId = TempPlayer != NULL ? (uint64)TempPlayer->dataSetRow().getIndex() : 0;
+	if (eventName == "player_target_npc" && playerId != 0)
+	{
+		// queryEgs results are asynchronous; where no result is available the
+		// neutral fame band (0) is used for the greet line choice.
+		const sint32 fame = 0;
+		const bool factionMatched = false;
+		const KAI_REACTION::SKaiReaction greet = reactions.greet(alias, playerId, fame, factionMatched, nowTick);
+		if (greet.Kind != KAI_REACTION::KAI_REACT_NONE)
+		{
+			nlinfo("KAI reaction: group '%s' (%u:%u) kind=greet player=" NL64U " line=%u",
+				group.getName().c_str(), instance.getInstanceNumber(), alias, playerId, (uint32)greet.LineIndex);
+		}
+		const KAI_REACTION::SKaiReaction target = reactions.playerTarget(alias, playerId, nowTick);
+		if (target.Kind == KAI_REACTION::KAI_REACT_NONE)
+			suppressHandlers = true;
+		else
+		{
+			nlinfo("KAI reaction: group '%s' (%u:%u) kind=target player=" NL64U,
+				group.getName().c_str(), instance.getInstanceNumber(), alias, playerId);
+		}
+		return;
+	}
+	if (eventName == "player_follow_npc" && playerId != 0)
+	{
+		const KAI_REACTION::SKaiReaction follow = reactions.playerFollow(alias, playerId, nowTick);
+		if (follow.Kind == KAI_REACTION::KAI_REACT_NONE)
+			suppressHandlers = true;
+		else
+		{
+			nlinfo("KAI reaction: group '%s' (%u:%u) kind=follow player=" NL64U,
+				group.getName().c_str(), instance.getInstanceNumber(), alias, playerId);
+		}
+		return;
+	}
+	if (eventName == "player_arrived_trigger_zone")
+	{
+		const KAI_REACTION::SKaiReaction zone = reactions.zoneEnter(alias, playerId, nowTick);
+		if (zone.Kind != KAI_REACTION::KAI_REACT_NONE)
+		{
+			nlinfo("KAI reaction: group '%s' (%u:%u) kind=zone_enter player=" NL64U,
+				group.getName().c_str(), instance.getInstanceNumber(), alias, playerId);
+		}
+		return;
+	}
+	if (eventName == "bot_begin_fight")
+	{
+		vector<uint32> neighbours;
+		for (map<SKey, SBinding>::const_iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+		{
+			if (it->second.InstanceNumber != instance.getInstanceNumber() || it->second.GroupAlias == alias)
+				continue;
+			neighbours.push_back(it->second.GroupAlias);
+		}
+		vector<uint32> out;
+		if (reactions.callForHelp(alias, neighbours, out, nowTick))
+		{
+			nlinfo("KAI reaction: group '%s' (%u:%u) kind=call_for_help neighbours=%u",
+				group.getName().c_str(), instance.getInstanceNumber(), alias, (uint32)out.size());
+			for (size_t i = 0; i < out.size(); ++i)
+			{
+				CGroupNpc *neighbour = dynamic_cast<CGroupNpc*>(instance.findGroup(out[i]));
+				if (neighbour != NULL)
+					neighbour->setEvent(KAI_REACTION::KAI_USER_EVENT_REACTION);
+			}
+		}
+	}
+}
+
 void CKaiScriptRuntime::handlePatrolPhase(SInstancePatrol &state, uint32 alias, uint32 pointIndex, uint8 phase)
 {
 	SBinding *binding = findBinding(state.InstanceNumber, alias);
@@ -1250,6 +1344,7 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	const SKey key(instanceNumber, alias);
 	if (_Bindings.find(key) != _Bindings.end())
 	{
+		reactionsFor(instanceNumber).unregisterNpc(alias);
 		stopPatrol(instance, _Bindings[key], currentRyzomTick());
 		instance.kaiScheduleRunner().unregisterNpc(alias);
 		vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
@@ -1263,6 +1358,7 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	binding.GroupName = npcGroup->getName();
 	binding.FilePath = path;
 	binding.Group = compiled.Group;
+	reactionsFor(instanceNumber).registerNpc(alias);
 
 	if (compiled.Group.Alias != npcGroup->getName() && compiled.Group.Alias != toString(alias))
 	{

@@ -25,6 +25,7 @@
 #include "kai_attraction.h"
 #include "kai_budget.h"
 #include "kai_patrol.h"
+#include "kai_reaction.h"
 
 #include <map>
 #include <string>
@@ -84,6 +85,9 @@ class CStateInstance;
  *                           budget queue (default 0 = off, NPC-58b)
  *   KaiPatrolFile           patrol assignment table path (empty = off,
  *                           NPC-60b); each row names group;plan;route
+ *   KaiReactionsEnabled     gate player target/follow/zone/help reactions
+ *                           (default off, NPC-61b); help fires user event 5
+ *                           on neighbour groups
  *
  * Patrol wiring (NPC-60b): with KaiPatrolFile set, a group matched by name
  * or alias gets its NPC-60 plan and waypoint route. Phase callbacks move the
@@ -347,6 +351,10 @@ namespace KAI_RUNTIME
 		std::vector<KAI_PATROL::SKaiPatrolAssignment> _PatrolAssignments;
 		std::map<uint32, SInstancePatrol> _PatrolInstances;
 		bool _PatrolAssignmentsLoaded;
+
+		// Reaction wiring (NPC-61b): one reaction gate per instance.
+		std::map<uint32, KAI_REACTION::CKaiReactions> _Reactions;
+		KAI_REACTION::CKaiReactions &reactionsFor(uint32 instanceNumber);
 		bool loadPatrolAssignments(std::string &error);
 		void ensurePatrolAssignments();
 		bool configurePatrol(SBinding &binding);
@@ -355,8 +363,9 @@ namespace KAI_RUNTIME
 		SInstancePatrol &patrolState(CAIInstance &instance);
 		void updatePatrol(CAIInstance &instance, uint64 nowTick);
 		void patrolArrive(CAIInstance &instance, SBinding &binding, uint64 nowTick);
-		static void patrolCallback(void *context, uint32 alias, uint32 pointIndex, uint8 phase);
+		static		void patrolCallback(void *context, uint32 alias, uint32 pointIndex, uint8 phase);
 		void handlePatrolPhase(SInstancePatrol &state, uint32 alias, uint32 pointIndex, uint8 phase);
+		void handleReactionEvent(CAIInstance &instance, CGroup &group, const std::string &eventName, uint64 nowTick, bool &suppressHandlers);
 
 		CKaiScriptRuntime();
 
