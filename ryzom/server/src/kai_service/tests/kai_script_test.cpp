@@ -594,6 +594,26 @@ on start_of_state
 
 on user_event_9
   go watch_gate
+)KAI" },
+		{ "7.9 constants", R"KAI(# shrine_rules.kai
+# File-level constants: a message, a threshold, a delay and a boolean.
+const GREETING = "The shrine is closed."
+const LOW_HP = 25
+const HOLD = 10m
+const STRICT = true
+
+npc shrine_keeper
+  role   giver
+  post   wp_shrine
+  sheet  yubo_keeper
+
+on player_target_npc
+  eid = getCurrentPlayerEid()
+  if getPlayerStat(eid, "Hp") < LOW_HP and STRICT:
+    say GREETING
+    wait HOLD
+  else:
+    emote "smile"
 )KAI" }
 	};
 }
@@ -679,6 +699,52 @@ TEST(KaiScript, SyntaxErrorsReportTheLine)
 	// Mixed indentation: spaces and tabs in one line, then tabs and spaces in a file.
 	expectErrorOnLine("npc a\n \trole npc\n", 2, "mixed spaces and tabs in indentation");
 	expectErrorOnLine("npc a\n\trole npc\n  sheet yubo\n", 3, "mixed spaces and tabs in indentation");
+}
+
+TEST(KaiScript, ParsesFileLevelConstants)
+{
+	const char *source = R"KAI(const LIMIT = 25
+const GREETING = "hello"
+const DELAY = 10m
+const STRICT = true
+npc a
+const RATIO = 0.5
+on start_of_state
+  say GREETING
+)KAI";
+	const SParseResult result = parseScript(source, "consts.kai");
+	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
+	const SScriptFile &file = result.File;
+	ASSERT_EQ(5u, file.Consts.size());
+	EXPECT_EQ("LIMIT", file.Consts[0].Name);
+	EXPECT_EQ(2u, file.Consts[0].Pos.Line);
+	EXPECT_EQ(EExprKind::Number, file.Consts[0].Value.Kind);
+	EXPECT_EQ(25.0, file.Consts[0].Value.Number);
+	EXPECT_EQ(EValueType::Num, file.Consts[0].Value.Type);
+	EXPECT_EQ("GREETING", file.Consts[1].Name);
+	EXPECT_EQ(EExprKind::String, file.Consts[1].Value.Kind);
+	EXPECT_EQ("hello", file.Consts[1].Value.Text);
+	EXPECT_EQ(EValueType::Str, file.Consts[1].Value.Type);
+	EXPECT_EQ("DELAY", file.Consts[2].Name);
+	EXPECT_EQ(EExprKind::Duration, file.Consts[2].Value.Kind);
+	EXPECT_EQ(6000.0, file.Consts[2].Value.Number);
+	EXPECT_EQ(EExprKind::Boolean, file.Consts[3].Value.Kind);
+	EXPECT_EQ(1.0, file.Consts[3].Value.Number);
+	EXPECT_EQ(EExprKind::Number, file.Consts[4].Value.Kind);
+	EXPECT_EQ(0.5, file.Consts[4].Value.Number);
+	ASSERT_TRUE(file.HasNpc);
+
+	expectErrorOnLine("const LIMIT = 25\nconst LIMIT = 1\nnpc a\n", 2, "duplicate const name 'LIMIT'");
+	expectErrorOnLine("const LIMIT = name\nnpc a\n", 1,
+		"const value must be a number, duration, string or boolean literal");
+	expectErrorOnLine("const LIMIT = 1 + 2\nnpc a\n", 1, "unexpected '+' at end of line");
+	expectErrorOnLine("const LIMIT 25\nnpc a\n", 1, "expected '=' after const name 'LIMIT'");
+	expectErrorOnLine("const = 25\nnpc a\n", 1, "expected const name after 'const'");
+	// A const line is not a section: the first section must still be npc.
+	expectErrorOnLine("const LIMIT = 25\nfn f()\n  return 1\n", 2, "the first section must be npc");
+	expectErrorOnLine("const LIMIT = 25\n", 1, "expected npc section header");
+	// `const` is a reserved word, never a variable name.
+	expectErrorOnLine("npc a\non start_of_state\n  const = 1\n", 3, "expected statement");
 }
 
 namespace
@@ -921,6 +987,63 @@ on start_of_state
 )KAI";
 	const SParseResult loweredResult = parseAnalyzed(lowered, "lowered.kai");
 	EXPECT_TRUE(loweredResult.ok()) << firstDiagnosticText(loweredResult);
+}
+
+TEST(KaiScriptSemantic, ChecksConstants)
+{
+	const char *valid = R"KAI(const LIMIT = 25
+const GREETING = "hello"
+const WAIT = 10m
+const STRICT = true
+npc a
+
+on start_of_state
+  if LIMIT > 1: say GREETING
+  say GREETING + "!"
+  set_timer_t0 WAIT
+  if STRICT: say "strict"
+)KAI";
+	const SParseResult ok = parseAnalyzed(valid, "consts.kai");
+	ASSERT_TRUE(ok.ok()) << firstDiagnosticText(ok);
+	const vector<SStmt> &body = ok.File.Handlers[0].Body;
+	ASSERT_EQ(4u, body.size());
+	// LIMIT > 1: the identifier read resolves to num (const LIMIT).
+	ASSERT_EQ(EStmtKind::If, body[0].Kind);
+	ASSERT_EQ(EExprKind::Binary, body[0].Value.Kind);
+	EXPECT_EQ(EExprKind::Identifier, body[0].Value.Operands[0].Kind);
+	EXPECT_EQ(EValueType::Num, body[0].Value.Operands[0].Type);
+	// say GREETING: const read resolves to str.
+	ASSERT_EQ(EStmtKind::Say, body[0].Body[0].Kind);
+	EXPECT_EQ(EValueType::Str, body[0].Body[0].Value.Type);
+	// set_timer_t0 WAIT: duration const resolves to num.
+	ASSERT_EQ(EStmtKind::SetTimer, body[2].Kind);
+	EXPECT_EQ(EValueType::Num, body[2].Value.Type);
+
+	// A later assignment to a const name is a load error.
+	expectSemanticError("const LIMIT = 25\nnpc a\non start_of_state\n  LIMIT = 3\n", 4,
+		"cannot assign to const 'LIMIT'");
+	expectSemanticError("const LIMIT = 25\nnpc a\non start_of_state\n  LIMIT += 1\n", 4,
+		"cannot assign to const 'LIMIT'");
+	expectSemanticError("const LIMIT = 25\nnpc a\non start_of_state\n  for LIMIT in [1, 2]: say \"x\"\n", 4,
+		"cannot assign to const 'LIMIT'");
+	// Name conflicts with functions, parameters, locals and list bindings.
+	expectSemanticError("const LIMIT = 25\nfn LIMIT()\n  return 1\nnpc a\non start_of_state\n  x = LIMIT()\n", 2,
+		"function 'LIMIT' conflicts with const 'LIMIT'");
+	expectSemanticError("const LIMIT = 25\nfn f(LIMIT)\n  return LIMIT\nnpc a\non start_of_state\n  x = f(1)\n", 2,
+		"parameter 'LIMIT' conflicts with const 'LIMIT'");
+	expectSemanticError("const LIMIT = 25\nnpc a\non start_of_state\n  local LIMIT = 1\n  say \"x\"\n", 4,
+		"local name 'LIMIT' conflicts with const 'LIMIT'");
+	expectSemanticError("const LIMIT = 25\nnpc a\non start_of_state\n  LIMIT = [1, 2]\n  say \"x\"\n", 4,
+		"list name 'LIMIT' conflicts with const 'LIMIT'");
+	// A misspelled const name stays the read-before-assignment load error.
+	expectSemanticError("const LIMIT = 25\nnpc a\non start_of_state\n  say LIMITT\n", 4,
+		"variable 'LIMITT' is read before its first assignment");
+	// The const type is enforced like any other value.
+	expectSemanticError("const NAME = \"x\"\nnpc a\non start_of_state\n  wait NAME\n", 4,
+		"wait expects num, got str");
+	// A const in a constant while condition is still caught as an endless loop.
+	expectSemanticError("const FOREVER = 1\nnpc a\non start_of_state\n  while FOREVER: say \"x\"\n", 4,
+		"while with a constant non-zero condition has no 'break'");
 }
 
 TEST(KaiScriptSemantic, ChecksLocals)
@@ -1394,6 +1517,36 @@ on start_of_state
 	const SKaiCompileResult compiled = compileScript(source, "hand.kai");
 	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
 	EXPECT_EQ(dumpCompiledGroup(expected), dumpCompiledGroup(compiled.Group));
+}
+
+TEST(KaiScriptCompile, ConstantsLowerToLiterals)
+{
+	const char *withConst = R"KAI(const LIMIT = 25
+const GREETING = "hello"
+const WAIT = 10m
+const STRICT = true
+
+npc anchors
+
+on start_of_state
+  if LIMIT > 1: say GREETING
+  if STRICT: say "strict"
+  set_timer_t0 WAIT
+)KAI";
+	const char *withLiterals = R"KAI(npc anchors
+
+on start_of_state
+  if 25 > 1: say "hello"
+  if true: say "strict"
+  set_timer_t0 10m
+)KAI";
+	const SKaiCompileResult constResult = compileScript(withConst, "consts.kai");
+	ASSERT_TRUE(constResult.ok()) << compileDiagnosticText(constResult);
+	const SKaiCompileResult literalResult = compileScript(withLiterals, "consts.kai");
+	ASSERT_TRUE(literalResult.ok()) << compileDiagnosticText(literalResult);
+	// The dump covers the bytecode: equality with the literal version proves
+	// each const read lowered to the literal and no const variable was created.
+	EXPECT_EQ(dumpCompiledGroup(literalResult.Group), dumpCompiledGroup(constResult.Group));
 }
 
 TEST(KaiScriptCompile, LocalsUsePrivateStorage)

@@ -52,7 +52,7 @@ namespace
 		return isIdentifierStart(c) || isDigitChar(c);
 	}
 
-	/// The 30 reserved words of spec section 6.1.
+	/// The 31 reserved words of spec section 6.1.
 	ETokenKind keywordKind(const string &text)
 	{
 		if (text == "npc") return ETokenKind::KwNpc;
@@ -85,6 +85,7 @@ namespace
 		if (text == "wait") return ETokenKind::KwWait;
 		if (text == "cancel_wait") return ETokenKind::KwCancelWait;
 		if (text == "go") return ETokenKind::KwGo;
+		if (text == "const") return ETokenKind::KwConst;
 		return ETokenKind::Identifier;
 	}
 
@@ -519,7 +520,9 @@ namespace
 					|| kind == ETokenKind::KwBehaviour || kind == ETokenKind::KwOn || kind == ETokenKind::KwFn;
 				if (firstSection && knownSection && kind != ETokenKind::KwNpc)
 					addDiagnostic(start, "the first section must be npc <alias>");
-				firstSection = false;
+				// A const line is not a section: it does not clear firstSection.
+				if (kind != ETokenKind::KwConst)
+					firstSection = false;
 				if (kind == ETokenKind::KwNpc)
 				{
 					if (seenNpc)
@@ -589,12 +592,29 @@ namespace
 						recover(0);
 					}
 				}
+				else if (kind == ETokenKind::KwConst)
+				{
+					// A const line is not a section: the "first section must be
+					// npc" rule stays untouched (NPC-107).
+					try
+					{
+						parseConst(file);
+					}
+					catch (const SParseError &)
+					{
+						recover(0);
+					}
+				}
 				else
 				{
 					addDiagnostic(start, "expected section header (npc, routine, behaviour, on, fn)");
 					recover(0);
 				}
 			}
+			// firstSection is still true only when the file had const lines
+			// but no section at all: a file without npc is a load error.
+			if (firstSection)
+				addDiagnostic(SPosition(1, 1), "expected npc section header");
 			return file;
 		}
 
@@ -750,6 +770,63 @@ namespace
 		// ------------------------------------------------------------------
 		// Sections
 		// ------------------------------------------------------------------
+
+		// One `const NAME = <literal>` line (NPC-107). Values are literals only:
+		// number, duration, string or boolean; a bool is a num value 1 or 0.
+		void parseConst(SScriptFile &file)
+		{
+			SConstDecl decl;
+			decl.Pos = posOf(peek());
+			advance(); // const
+			const SToken &name = peek();
+			if (name.Kind != ETokenKind::Identifier)
+				fail(name, "expected const name after 'const'");
+			decl.Name = name.Text;
+			advance();
+			if (peek().Kind != ETokenKind::Assign)
+				fail(peek(), "expected '=' after const name '" + decl.Name + "'");
+			advance();
+			const SToken &value = peek();
+			SExpr expr;
+			if (value.Kind == ETokenKind::Number)
+			{
+				expr.Kind = EExprKind::Number;
+				expr.Number = value.Number;
+				expr.Type = EValueType::Num;
+			}
+			else if (value.Kind == ETokenKind::Duration)
+			{
+				expr.Kind = EExprKind::Duration;
+				expr.Number = value.Number;
+				expr.Type = EValueType::Num;
+			}
+			else if (value.Kind == ETokenKind::String)
+			{
+				expr.Kind = EExprKind::String;
+				expr.Text = value.Text;
+				expr.Type = EValueType::Str;
+			}
+			else if (value.Kind == ETokenKind::KwTrue || value.Kind == ETokenKind::KwFalse)
+			{
+				expr.Kind = EExprKind::Boolean;
+				expr.Number = value.Kind == ETokenKind::KwTrue ? 1 : 0;
+				expr.Type = EValueType::Num;
+			}
+			else
+			{
+				fail(value, "const value must be a number, duration, string or boolean literal");
+			}
+			expr.Pos = posOf(value);
+			advance();
+			expectEndOfLine();
+			for (size_t i = 0; i < file.Consts.size(); ++i)
+			{
+				if (file.Consts[i].Name == decl.Name)
+					fail(name, "duplicate const name '" + decl.Name + "'");
+			}
+			decl.Value = std::move(expr);
+			file.Consts.push_back(std::move(decl));
+		}
 
 		void parseNpc(SScriptFile &file)
 		{

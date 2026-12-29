@@ -100,7 +100,7 @@ namespace KAI_SCRIPT
 		KwReturn, KwIf, KwElse, KwWhile, KwFor, KwLocal, KwIn, KwBreak,
 		KwAnd, KwOr, KwNot, KwTrue, KwFalse,
 		KwSay, KwEmote, KwSitDown, KwStandUp, KwSpawn, KwDespawn,
-		KwWait, KwCancelWait, KwGo,
+		KwWait, KwCancelWait, KwGo, KwConst,
 		// Reserved word patterns: trigger_event_0..8, set_timer_t0..3.
 		TriggerEvent, SetTimer
 	};
@@ -337,6 +337,18 @@ namespace KAI_SCRIPT
 			LeavePos(), HasEvery(false), EveryPos() {}
 	};
 
+	/// One file-level constant (NPC-107): `const NAME = <number, duration,
+	/// string or boolean literal>`. The value expression is the literal
+	/// itself, Type already set by the parser.
+	struct SConstDecl
+	{
+		SPosition Pos;
+		std::string Name;
+		SExpr Value;
+
+		SConstDecl() : Pos() {}
+	};
+
 	/// Parsed file. Handlers, functions and behaviours keep source order.
 	/// analyzeScript fills the annotations, File.VariableTypes and
 	/// File.SourceName.
@@ -349,6 +361,7 @@ namespace KAI_SCRIPT
 		std::vector<SHandler> Handlers;
 		std::vector<SFunction> Functions;
 		std::vector<SBehaviour> Behaviours;
+		std::vector<SConstDecl> Consts;
 		std::string SourceName;
 		std::map<std::string, EValueType> VariableTypes;
 

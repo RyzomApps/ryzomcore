@@ -533,6 +533,17 @@ namespace
 			return NULL;
 		}
 
+		// File-level constants (NPC-107): reads lower to the literal.
+		const SConstDecl *findConst(const string &name) const
+		{
+			for (size_t i = 0; i < _File.Consts.size(); ++i)
+			{
+				if (_File.Consts[i].Name == name)
+					return &_File.Consts[i];
+			}
+			return NULL;
+		}
+
 		// --------------------------------------------------------------
 		// Expressions and statements
 		// --------------------------------------------------------------
@@ -553,6 +564,11 @@ namespace
 				return;
 			case EExprKind::Identifier:
 			{
+				if (const SConstDecl *constant = findConst(expr.Text))
+				{
+					compileExpr(constant->Value);
+					return;
+				}
 				if (expr.Text == "this")
 				{
 					emitOp(CScriptVM::PUSH_THIS);

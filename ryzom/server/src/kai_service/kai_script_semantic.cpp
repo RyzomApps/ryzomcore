@@ -462,6 +462,7 @@ namespace
 
 		bool run()
 		{
+			collectConsts();
 			collectFunctions();
 			checkNpc();
 			checkRoutine();
@@ -496,6 +497,8 @@ namespace
 		int _ErrorCount;
 		size_t _LocalCount;
 		map<string, EValueType> _Variables;
+		map<string, EValueType> _Consts;
+		map<string, double> _ConstNumbers;
 		vector<SFnInfo> _Functions;
 		map<string, size_t> _FunctionIndex;
 		map<string, size_t> _BehaviourIndex;
@@ -527,6 +530,24 @@ namespace
 				collectStmtCalls(stmt.Else[i], out);
 		}
 
+		// File-level constants (NPC-107): the parser guarantees unique names
+		// and literal values; register the type and reject reserved names.
+		void collectConsts()
+		{
+			const SNativeTable &table = nativeTable();
+			for (size_t i = 0; i < _File.Consts.size(); ++i)
+			{
+				const SConstDecl &decl = _File.Consts[i];
+				if (isPredeclaredName(decl.Name))
+					error(decl.Pos, "const name '" + decl.Name + "' conflicts with predeclared identifier '" + decl.Name + "'");
+				if (table.ByName.find(decl.Name) != table.ByName.end())
+					error(decl.Pos, "const name '" + decl.Name + "' conflicts with native '" + decl.Name + "'");
+				_Consts[decl.Name] = decl.Value.Type;
+				if (decl.Value.Type == EValueType::Num)
+					_ConstNumbers[decl.Name] = decl.Value.Number;
+			}
+		}
+
 		void collectFunctions()
 		{
 			for (size_t i = 0; i < _File.Functions.size(); ++i)
@@ -555,6 +576,8 @@ namespace
 					error(fn.Fn->NamePos, "function '" + fn.Name + "' conflicts with native '" + fn.Name + "'");
 				if (isPredeclaredName(fn.Name))
 					error(fn.Fn->NamePos, "function '" + fn.Name + "' conflicts with predeclared identifier '" + fn.Name + "'");
+				if (_Consts.find(fn.Name) != _Consts.end())
+					error(fn.Fn->NamePos, "function '" + fn.Name + "' conflicts with const '" + fn.Name + "'");
 
 				set<string> seenParams;
 				for (size_t p = 0; p < fn.Fn->Params.size(); ++p)
@@ -565,6 +588,8 @@ namespace
 					seenParams.insert(param.Name);
 					if (isPredeclaredName(param.Name))
 						error(param.Pos, "parameter '" + param.Name + "' conflicts with predeclared identifier '" + param.Name + "'");
+					if (_Consts.find(param.Name) != _Consts.end())
+						error(param.Pos, "parameter '" + param.Name + "' conflicts with const '" + param.Name + "'");
 				}
 			}
 
@@ -748,6 +773,9 @@ namespace
 				map<string, EValueType>::const_iterator found = _Variables.find(expr.Text);
 				if (found != _Variables.end())
 					return found->second;
+				map<string, EValueType>::const_iterator constant = _Consts.find(expr.Text);
+				if (constant != _Consts.end())
+					return constant->second;
 				return EValueType::Unknown;
 			}
 			case EExprKind::Index:
@@ -1120,7 +1148,8 @@ namespace
 			if (!list)
 			{
 				const bool knownOther = isPredeclaredName(name) || findParam(ctx.Function, name) >= 0
-					|| findLocal(ctx, name) != 0 || _Variables.find(name) != _Variables.end();
+					|| findLocal(ctx, name) != 0 || _Variables.find(name) != _Variables.end()
+					|| _Consts.find(name) != _Consts.end();
 				if (knownOther)
 					error(expr.Pos, "'" + name + "' is not a list");
 				else
@@ -1290,6 +1319,12 @@ namespace
 					expr.Type = variable->second;
 					return;
 				}
+				map<string, EValueType>::const_iterator constant = _Consts.find(expr.Text);
+				if (constant != _Consts.end())
+				{
+					expr.Type = constant->second;
+					return;
+				}
 				const SListBinding *list = findList(ctx, expr.Text);
 				if (list)
 				{
@@ -1337,6 +1372,9 @@ namespace
 		{
 			if (isPredeclaredName(name) || findList(ctx, name))
 				return EValueType::Unknown;
+			map<string, EValueType>::const_iterator constant = _Consts.find(name);
+			if (constant != _Consts.end())
+				return constant->second;
 			const SLocalBinding *local = findLocal(ctx, name);
 			if (local)
 				return local->Type;
@@ -1354,6 +1392,11 @@ namespace
 			if (isPredeclaredName(name))
 			{
 				error(pos, "cannot assign to '" + name + "'");
+				return string();
+			}
+			if (_Consts.find(name) != _Consts.end())
+			{
+				error(pos, "cannot assign to const '" + name + "'");
 				return string();
 			}
 			if (findList(ctx, name))
@@ -1422,6 +1465,11 @@ namespace
 				error(pos, "list name '" + name + "' conflicts with variable '" + name + "'");
 				conflict = true;
 			}
+			else if (_Consts.find(name) != _Consts.end())
+			{
+				error(pos, "list name '" + name + "' conflicts with const '" + name + "'");
+				conflict = true;
+			}
 			else if (nativeTable().ByName.find(name) != nativeTable().ByName.end())
 			{
 				error(pos, "list name '" + name + "' conflicts with native '" + name + "'");
@@ -1473,6 +1521,11 @@ namespace
 			else if (findList(ctx, name))
 			{
 				error(pos, "local name '" + name + "' conflicts with list '" + name + "'");
+				conflict = true;
+			}
+			else if (_Consts.find(name) != _Consts.end())
+			{
+				error(pos, "local name '" + name + "' conflicts with const '" + name + "'");
 				conflict = true;
 			}
 			else if (nativeTable().ByName.find(name) != nativeTable().ByName.end())
@@ -1539,6 +1592,8 @@ namespace
 			EValueType targetType = EValueType::Unknown;
 			if (isPredeclaredName(name))
 				error(pos, "cannot assign to '" + name + "'");
+			else if (_Consts.find(name) != _Consts.end())
+				error(pos, "cannot assign to const '" + name + "'");
 			else if (findList(ctx, name))
 				error(pos, "variable '" + name + "' conflicts with list '" + name + "'");
 			else
@@ -1607,6 +1662,14 @@ namespace
 			case EExprKind::Boolean:
 				value = expr.Number;
 				return true;
+			case EExprKind::Identifier:
+			{
+				map<string, double>::const_iterator constant = _ConstNumbers.find(expr.Text);
+				if (constant == _ConstNumbers.end())
+					return false;
+				value = constant->second;
+				return true;
+			}
 			case EExprKind::Unary:
 			{
 				if (expr.Operands.size() != 1)
@@ -1667,7 +1730,8 @@ namespace
 					const bool knownOther = isPredeclaredName(stmt.Value.Text)
 						|| findParam(ctx.Function, stmt.Value.Text) >= 0
 						|| findLocal(ctx, stmt.Value.Text) != 0
-						|| _Variables.find(stmt.Value.Text) != _Variables.end();
+						|| _Variables.find(stmt.Value.Text) != _Variables.end()
+						|| _Consts.find(stmt.Value.Text) != _Consts.end();
 					if (knownOther)
 						error(stmt.Value.Pos, "'" + stmt.Value.Text + "' is not a list");
 					else
@@ -1692,6 +1756,8 @@ namespace
 				const SPosition &pos = stmt.TargetPositions[0];
 				if (isPredeclaredName(name))
 					error(pos, "cannot assign to '" + name + "'");
+				else if (_Consts.find(name) != _Consts.end())
+					error(pos, "cannot assign to const '" + name + "'");
 				else if (findList(ctx, name))
 					error(pos, "variable '" + name + "' conflicts with list '" + name + "'");
 				else

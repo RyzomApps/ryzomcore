@@ -33,7 +33,8 @@ Not in v1:
   without a behaviour still come from the state machine's own events
   (`start_of_state`, `end_of_state`, `state_timeout`, ...) and from the KAI
   routine layer (`user_event_9`, section 5.5);
-- declarations, user types, closures, string interpolation, `print`/`log`
+- declarations other than file-level `const` (section 5.7), user types,
+  closures, string interpolation, `print`/`log`
   (use the `info`, `warning`, `debug` natives), old sigils (`$`, `@`),
   `&&`/`||` (write `and`/`or`), `++`/`--` (write `+= 1`);
 - runtime lists: a list literal is a compile-time constant (section 5.8);
@@ -82,7 +83,10 @@ EBNF. `NEWLINE` ends a line; `INDENT` is the deeper indentation of a block
 `list` are explained below the grammar.
 
 ```
-file            = { section } EOF ;
+file            = { const_decl | section } EOF ;
+
+const_decl      = "const" IDENT "=" const_value ;
+const_value     = NUMBER | DURATION | STRING | "true" | "false" ;
 
 section         = npc_header | routine_section | behaviour_section
                 | handler | function ;
@@ -176,6 +180,8 @@ const_item      = [ "-" ] ( NUMBER | DURATION )
   token and reserves its slot automatically (section 5.4).
 - `INT`: a `NUMBER` with no fractional part in the places the grammar says
   `INT` (`variant`, `weight`, `postfix` index).
+- A `const_decl` is a file-level line at column 0; it is not a section
+  (section 5.1) and may appear before `npc` or between any sections.
 - A `comparison` does not chain: `a < b < c` is a syntax error, parenthesise.
 - `and`, `or`, `not` return and take `num` values (1 true, 0 false) and do
   not short-circuit; both operands are evaluated (VM `AND`/`OR`/`NOT`,
@@ -195,11 +201,17 @@ const_item      = [ "-" ] ( NUMBER | DURATION )
 The first section is `npc <alias>`; `<alias>` is the group alias the script
 binds to (the `npc_group` alias of the group, `KAI-FINDINGS.md` NPC-08). A
 file has exactly one `npc` header. Anything else (comment, blank line, header
-of another section) before it is a load error.
+of another section) before it is a load error, except a `const` line
+(section 5.7) which is not a section.
 
 Each further section starts at column 0 with `routine`, `behaviour`, `on` or
 `fn` and may appear in any order. Behaviours, handlers and functions are
 visible in the whole file, independent of order.
+
+`const NAME = <literal>` lines (section 5.7) start at column 0 as well and
+may appear before `npc` or between any sections. A const line is not a
+section: the first section must still be `npc`, and a file without a `npc`
+header is a load error.
 
 ### 5.2 NPC properties
 
@@ -310,9 +322,10 @@ restart) with the existing persistence natives `dataSetVar`, `dataGetVar`,
 ### 5.6 Functions
 
 - `fn name(a, b)` declares a user function at file level. `name` must be
-  unique in the file, must not be a keyword, a native name or a predeclared
-  identifier. A parameter name must not appear twice. A parameter shadows a
-  variable of the same name inside the function body.
+  unique in the file, must not be a keyword, a native name, a predeclared
+  identifier or a `const` name. A parameter name must not appear twice or
+  match a `const` name. A parameter shadows a variable of the same name
+  inside the function body.
 - Parameters are passed by value. A parameter has no declared type: its
   type (`num`, `str`, `ctx`) is the type of the argument at every call site
   in the file. All call sites of one parameter must agree; a parameter with
@@ -345,6 +358,16 @@ that assignment, or an assignment of another type later, is a load error.
 A variable name may be used in handlers and functions alike (one group, one
 flat namespace of variables).
 
+A file-level constant is declared on its own line at column 0 with
+`const NAME = <literal>`: a number, duration, string or `true`/`false`
+(booleans are `num` 1/0; a duration counts as `num`). Const names are unique
+in the file, visible in every expression of every section and resolved at
+compile time: each read is replaced by the literal. A const name must not
+collide with a variable, a local, a parameter, a list, a `fn`, a native or
+a predeclared identifier. Assigning to a const name (a plain or compound
+assignment, a `for` target) is a load error, and a misspelled name is the
+existing read-before-assignment load error.
+
 A local variable is declared with `local name = <expr>` in a block (a
 handler, function or behaviour body, or any nested indented block). It is
 visible only to the statements after the declaration in that block and in
@@ -356,8 +379,8 @@ parameter or a file-level variable of the same name; inside the local's
 scope reads and assignments use the local, and the parameter or group
 variable is visible again after the block ends. It must not shadow another
 local in the same or an enclosing block, a visible list, a keyword, a
-native, a `fn` or a predeclared identifier. Locals lower to compiler-
-reserved slots (`__kai_l_<n>`); reads and assignments inside their scope use
+native, a `fn`, a `const` or a predeclared identifier. Locals lower to
+compiler-reserved slots (`__kai_l_<n>`); reads and assignments inside their scope use
 the slot instead of the group variable of that name, and the local is not
 saved across restarts.
 
@@ -378,7 +401,8 @@ context variable: the player of a `player_target_npc` event is read with
 A list literal is a compile-time constant, not a runtime value:
 
 - A list binding is the statement `name = [ ... ]` with one target name;
-  `name` must not collide with a keyword, a native, a `fn` or a variable.
+  `name` must not collide with a keyword, a native, a `fn`, a variable or a
+  `const`.
   The list is visible to the statements after it in the same block and in
   nested blocks.
 - Elements are literals: `NUMBER` (with optional unary `-`), `DURATION`,
@@ -587,7 +611,7 @@ Section 6.6 shows the commands that extract the lists.
 
 ### 6.1 Keywords (reserved words)
 
-30 words, from the grammar in section 4:
+31 words, from the grammar in section 4:
 
 ```
 npc      role     post     sheet
@@ -596,7 +620,7 @@ on       fn
 return   if       else     while    for      local    in       break
 and      or       not      true     false
 say      emote    sit_down stand_up spawn    despawn
-wait     cancel_wait go
+wait     cancel_wait go     const
 ```
 
 Reserved word patterns, also keywords (13 words): `trigger_event_0` ..
@@ -724,7 +748,7 @@ v1 replaces the keywords `print`, `log` (call `info`, `warning`, `debug`),
 
 ## 7. Examples
 
-Eight complete files. Every name, event, verb and signature in them exists
+Nine complete files. Every name, event, verb and signature in them exists
 in the tables of section 6; routine rows follow section 5.3.
 
 ### 7.1 Schedule
@@ -965,6 +989,34 @@ on user_event_9
 Shows: `on enter`, `on leave` and `every` bodies, the slot boundary event
 switching behaviour with `go`, and a behaviour without `every`.
 
+### 7.9 Constants
+
+```kai
+# shrine_rules.kai
+# File-level constants: a message, a threshold, a delay and a boolean.
+const GREETING = "The shrine is closed."
+const LOW_HP = 25
+const HOLD = 10m
+const STRICT = true
+
+npc shrine_keeper
+  role   giver
+  post   wp_shrine
+  sheet  yubo_keeper
+
+on player_target_npc
+  eid = getCurrentPlayerEid()
+  if getPlayerStat(eid, "Hp") < LOW_HP and STRICT:
+    say GREETING
+    wait HOLD
+  else:
+    emote "smile"
+```
+
+Shows: file-level `const` lines before `npc` (number, string, duration,
+boolean), the names used in an `if` comparison, in `say` and as a `wait`
+duration; each read is the literal at compile time.
+
 ## 8. Compile target
 
 What the v1 compiler produces from each section, in the existing structures:
@@ -1021,6 +1073,8 @@ Lowering notes for NPC-73:
   time the declaration statement runs (per loop iteration, handler entry or
   function call); recursion is rejected, so one static slot per declaration
   is enough.
+- `const` (NPC-107) has no runtime storage: a read of a const name compiles
+  to the literal value at the point of use.
 - No new opcode, no VM change, no native change.
 
 ## 9. Regeneration
