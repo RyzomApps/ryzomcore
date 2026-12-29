@@ -46,6 +46,21 @@ string lineError(const string &sourceName, size_t lineNumber, const string &mess
 	return sourceName + ":" + toString(lineNumber) + ": " + message;
 }
 
+bool validWaypointName(const string &name)
+{
+	if (name.empty() || name.size() > 64)
+		return false;
+	for (size_t i = 0; i < name.size(); ++i)
+	{
+		const char c = name[i];
+		const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+			|| (c >= '0' && c <= '9') || c == '_' || c == '.' || c == ':' || c == '-';
+		if (!ok)
+			return false;
+	}
+	return true;
+}
+
 bool parseUIntField(const string &field, uint64 &out, uint64 max)
 {
 	if (field.empty())
@@ -183,13 +198,24 @@ bool parseGatheringTable(const string &text, const string &file, vector<SKaiGath
 			ok = false;
 			break;
 		}
-		if (!parseUIntField(trimField(fields[5]), value, (uint64)0xFFFF))
+		const string waypointField = trimField(fields[5]);
+		uint64 waypointNumber = 0;
+		const bool numericWaypoint = parseUIntField(waypointField, waypointNumber, (uint64)0xFFFFFFFF);
+		if (numericWaypoint && waypointNumber <= (uint64)0xFFFF)
 		{
-			error = lineError(file, lineNumber, "waypoint must be 0..65535");
+			row.Waypoint = (uint16)waypointNumber;
+		}
+		else if (!numericWaypoint && validWaypointName(waypointField))
+		{
+			row.Waypoint = 0;
+			row.WaypointName = waypointField;
+		}
+		else
+		{
+			error = lineError(file, lineNumber, "waypoint must be 0..65535 or a waypoint name ([A-Za-z0-9_.:-], max 64 chars)");
 			ok = false;
 			break;
 		}
-		row.Waypoint = (uint16)value;
 		if (!parseUIntField(trimField(fields[6]), value, (uint64)KAI_ATTRACTION::KAI_ATTRACTION_MAX_CAPACITY) || value == 0)
 		{
 			error = lineError(file, lineNumber, "capacity must be 1..16");
@@ -314,9 +340,17 @@ void CKaiGatherings::update(uint64 nowTick, uint16 minuteOfDay, uint8 dayType, c
 				continue;
 			double x = 0.0;
 			double y = 0.0;
-			if (_Resolver == NULL || !_Resolver(row.Waypoint, x, y))
+			bool resolved = false;
+			if (!row.WaypointName.empty())
+				resolved = _NameResolver != NULL && _NameResolver(row.WaypointName, x, y);
+			else
+				resolved = _Resolver != NULL && _Resolver(row.Waypoint, x, y);
+			if (!resolved)
 			{
-				nlwarning("KAI gathering: event %u waypoint %u has no coordinates", row.Id, row.Waypoint);
+				if (!row.WaypointName.empty())
+					nlwarning("KAI gathering: event %u waypoint '%s' has no coordinates", row.Id, row.WaypointName.c_str());
+				else
+					nlwarning("KAI gathering: event %u waypoint %u has no coordinates", row.Id, row.Waypoint);
 				continue;
 			}
 			KAI_ATTRACTION::SKaiAttractionParams params;
@@ -327,11 +361,22 @@ void CKaiGatherings::update(uint64 nowTick, uint16 minuteOfDay, uint8 dayType, c
 			params.WatchTicks = row.WatchTicks;
 			params.CooldownTicks = row.CooldownTicks;
 			params.AssignIntervalTicks = row.AssignIntervalTicks;
-			manager.startEvent(row.Id, x, y, params, nowTick);
+			if (manager.startEvent(row.Id, x, y, params, nowTick))
+			{
+				if (!row.WaypointName.empty())
+					nlinfo("KAI gathering: event %u starts at %02u:%02u waypoint '%s' (%f,%f) capacity %u",
+						row.Id, minuteOfDay / 60, minuteOfDay % 60, row.WaypointName.c_str(), x, y, row.Capacity);
+				else
+					nlinfo("KAI gathering: event %u starts at %02u:%02u waypoint %u (%f,%f) capacity %u",
+						row.Id, minuteOfDay / 60, minuteOfDay % 60, row.Waypoint, x, y, row.Capacity);
+			}
 			continue;
 		}
 		if (manager.hasEvent(row.Id))
-			manager.endEvent(row.Id, nowTick, released);
+		{
+			if (manager.endEvent(row.Id, nowTick, released))
+				nlinfo("KAI gathering: event %u ends at %02u:%02u", row.Id, minuteOfDay / 60, minuteOfDay % 60);
+		}
 	}
 }
 

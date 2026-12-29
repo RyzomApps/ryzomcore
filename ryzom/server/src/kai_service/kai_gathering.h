@@ -41,7 +41,10 @@
  *         [<radius>;<standRadius>;<watchTicks>;<cooldownTicks>;<assignTicks>]
  *
  * dayType: any, workday or festival. start < end, minutes 0..1439,
- * capacity 1..16. The optional fields default to the NPC-77 constants.
+ * capacity 1..16. `<waypoint>` is either a numeric waypoint id (0..65535)
+ * or a shared waypoint name from the runtime table (`[A-Za-z0-9_.:-]`, max
+ * 64 chars), so gatherings can happen at the POIs every NPC can use.
+ * The optional fields default to the NPC-77 constants.
  * The event lasts from startMinute to endMinute; an event started late
  * (spawn mid-window) lasts until the window end. Waypoint coordinates come
  * from the integrator resolver; a waypoint without coordinates skips the
@@ -64,7 +67,8 @@ namespace KAI_GATHERING
 		uint8 DayType; // EGatheringDayType mask
 		uint16 StartMinute;
 		uint16 EndMinute;
-		uint16 Waypoint;
+		uint16 Waypoint;      // numeric waypoint id (0 for a named waypoint)
+		std::string WaypointName; // shared waypoint name (empty for numeric)
 		uint32 Capacity;
 		double Radius;
 		double StandRadius;
@@ -77,6 +81,10 @@ namespace KAI_GATHERING
 	/// waypoint has no coordinates.
 	typedef bool (*WaypointCoords)(uint16 waypoint, double &x, double &y);
 
+	/// Resolve a named timetable waypoint to world coordinates. False when
+	/// the name has no coordinates.
+	typedef bool (*WaypointNameCoords)(const std::string &waypoint, double &x, double &y);
+
 	/// Parse a timetable file. Whole-file reject with `file:line:` errors.
 	bool parseGatheringTable(const std::string &text, const std::string &file, std::vector<SKaiGatheringRow> &rows, std::string &error);
 
@@ -88,9 +96,10 @@ namespace KAI_GATHERING
 	class CKaiGatherings
 	{
 	public:
-		CKaiGatherings() : _Resolver(NULL) {}
+		CKaiGatherings() : _Resolver(NULL), _NameResolver(NULL) {}
 
 		void setResolver(WaypointCoords resolver) { _Resolver = resolver; }
+		void setNameResolver(WaypointNameCoords resolver) { _NameResolver = resolver; }
 
 		/// Drive the table at a schedule boundary or per tick (idempotent):
 		/// start events whose window contains minuteOfDay for dayType, end
@@ -100,6 +109,7 @@ namespace KAI_GATHERING
 
 	private:
 		WaypointCoords _Resolver;
+		WaypointNameCoords _NameResolver;
 	};
 
 } // namespace KAI_GATHERING

@@ -411,7 +411,10 @@ CKaiScriptRuntime::CKaiScriptRuntime()
 , _WorldStateLogged(false)
 , _ChainsLoaded(false)
 , _ScenesLoaded(false)
+, _GatheringsLogged(false)
 {
+	_Gatherings.setResolver(&CKaiScriptRuntime::gatheringWaypointCoords);
+	_Gatherings.setNameResolver(&CKaiScriptRuntime::gatheringWaypointNameCoords);
 }
 
 CKaiScriptRuntime &CKaiScriptRuntime::instance()
@@ -523,6 +526,26 @@ bool CKaiScriptRuntime::resolveWaypoint(uint16 id, const string &name, SWaypoint
 	if (indexed == NULL)
 		return false;
 	out = *indexed;
+	return true;
+}
+
+bool CKaiScriptRuntime::gatheringWaypointCoords(uint16 waypoint, double &x, double &y)
+{
+	SWaypoint spot;
+	if (!instance().resolveWaypoint(waypoint, "", spot))
+		return false;
+	x = spot.X;
+	y = spot.Y;
+	return true;
+}
+
+bool CKaiScriptRuntime::gatheringWaypointNameCoords(const string &waypoint, double &x, double &y)
+{
+	SWaypoint spot;
+	if (!instance().resolveWaypoint(0, waypoint, spot))
+		return false;
+	x = spot.X;
+	y = spot.Y;
 	return true;
 }
 
@@ -812,6 +835,24 @@ void CKaiScriptRuntime::applySceneBeat(CAIInstance &instance, const KAI_SCENE::S
 	}
 }
 
+void CKaiScriptRuntime::updateGatherings(CAIInstance &instance, uint64 nowTick)
+{
+	const vector<KAI_GATHERING::SKaiGatheringRow> &table = KAI_GATHERING::sharedTable();
+	if (!_GatheringsLogged)
+	{
+		_GatheringsLogged = true;
+		nlinfo("KAI gathering: timetable %u events (NPC-85b)", (uint32)table.size());
+	}
+	if (table.empty())
+		return;
+	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+	const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+	vector<KAI_ATTRACTION::SKaiAttractionRelease> released;
+	_Gatherings.update(nowTick, minute, dayType, table, instance.kaiAttractions(), released);
+	processAttractionReleases(instance, nowTick, released);
+}
+
 void CKaiScriptRuntime::ensureWaypoints()
 {
 	if (_WaypointsLoaded)
@@ -857,6 +898,7 @@ void CKaiScriptRuntime::clear()
 	_EventChains.clear();
 	_ChainDefs.clear();
 	_ChainsLoaded = false;
+	_GatheringsLogged = false;
 	_LastGossipExchangeTick.clear();
 }
 
@@ -1235,6 +1277,7 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 	if (!binding)
 		return;
 	const uint64 nowTick = currentRyzomTick();
+	updateGatherings(instance, nowTick);
 	if (binding->SceneId != 0)
 		abortScene(instance, binding->SceneId, nowTick, true, "slot change");
 	if (binding->Watching)

@@ -31,6 +31,7 @@
 #include "kai_gossip.h"
 #include "kai_hot_reload.h"
 #include "kai_scene.h"
+#include "kai_gathering.h"
 
 #include <map>
 #include <string>
@@ -151,6 +152,12 @@ class CStateInstance;
  * and sends the line as say chat, END resumes the routine slot valid at
  * that minute; a fight or a slot change aborts the scene (points released
  * into grace). User event slot 7 fires on participants (KAI_SCENE::KAI_USER_EVENT_SCENE).
+ *
+ * Gathering wiring (NPC-85b): the KaiGatheringFile timetable (owned by
+ * kai_gathering.*, empty = off) is shared by all instances and updated at
+ * each schedule boundary with the waypoint resolver; ended events release
+ * their viewers through processAttractionReleases. A gathering row's
+ * waypoint is either a numeric id or a shared waypoint name.
  */
 
 namespace KAI_RUNTIME
@@ -447,6 +454,12 @@ namespace KAI_RUNTIME
 		void applySceneBeat(CAIInstance &instance, const KAI_SCENE::SKaiSceneBeat &event, uint64 nowTick);
 		static void sceneCallback(const KAI_SCENE::SKaiSceneBeat &event);
 
+		// Gathering wiring (NPC-85b).
+		KAI_GATHERING::CKaiGatherings _Gatherings;
+		bool _GatheringsLogged;
+		void updateGatherings(CAIInstance &instance, uint64 nowTick);
+		static bool gatheringWaypointCoords(uint16 waypoint, double &x, double &y);
+		static bool gatheringWaypointNameCoords(const std::string &waypoint, double &x, double &y);
 		bool resolveWaypoint(uint16 id, const std::string &name, SWaypoint &out);
 
 		// Hot reload wiring (NPC-75b).
