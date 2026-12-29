@@ -293,8 +293,14 @@ KAI_SCHEDULE::CKaiRoutineController::EEvent CKaiDangerResponses::fightBegin(uint
 	if (_Table != NULL)
 		_Table->findRefuge(fromWaypoint, zone, npc.Refuge); // "" when no row matches
 
+	const KAI_SCHEDULE::CKaiRoutineController::EEvent event = npc.Controller->interrupt(nowTick);
+	if (event == KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_NONE)
+	{
+		npc.Refuge.clear();
+		return event;
+	}
 	npc.State = KAI_DANGER_FLEEING;
-	return npc.Controller->interrupt(nowTick);
+	return event;
 }
 
 void CKaiDangerResponses::arrival(uint32 alias, uint64)

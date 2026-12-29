@@ -32,6 +32,7 @@
 #include "kai_hot_reload.h"
 #include "kai_scene.h"
 #include "kai_gathering.h"
+#include "kai_danger.h"
 
 #include <map>
 #include <string>
@@ -96,6 +97,12 @@ class CStateInstance;
  *                           on neighbour groups
  *   KaiGuardPostsEnabled    guards leave the post on a fight and return
  *                           after group_attack_end (default off, NPC-64b)
+ *   KaiDangerEnabled        civilians flee from a nearby fight and cower
+ *                           (default off, NPC-86b)
+ *   KaiDangerRadius         civilian danger response radius in metres
+ *                           (default 25, NPC-86b)
+ *   KaiDangerRefugeFile     refuge table path (empty = cower in place,
+ *                           NPC-86b)
  *
  * World state wiring (NPC-62b): the existing persistent variable set `kai`
  * (`kai:<flag>`) is read through CKaiWorldState at startup before the first
@@ -158,6 +165,16 @@ class CStateInstance;
  * each schedule boundary with the waypoint resolver; ended events release
  * their viewers through processAttractionReleases. A gathering row's
  * waypoint is either a numeric id or a shared waypoint name.
+ *
+ * Danger wiring (NPC-86b): with KaiDangerEnabled set (default off) every
+ * civilian binding (role npc or merchant) registers one CKaiDangerResponses
+ * per instance; KaiDangerRefugeFile supplies the from;refuge;zone table. A
+ * fight start on a bound NPC makes calm civilians within KaiDangerRadius
+ * metres interrupt their routine and walk to refugeOf (cowering in place
+ * without a refuge row); destination_reached calls arrival and
+ * group_attack_end releases every civilian tied to that fight source and
+ * resumes the slot valid at release. Attraction viewers stay put via
+ * setAttractionViewer. Guards, givers and trainers are not registered.
  */
 
 namespace KAI_RUNTIME
@@ -371,6 +388,7 @@ namespace KAI_RUNTIME
 			bool HasPatrol;
 			bool PatrolRegistered;
 			uint32 SceneId; // NPC-68b: active scene id, 0 when not in a scene
+			uint32 DangerThreatAlias; // NPC-86b: fight source alias that made this NPC flee, 0 = none
 			KAI_PATROL::SKaiPatrolPlan PatrolPlan;
 			std::vector<SWaypoint> PatrolRoute;
 			KAI_GOSSIP::CKaiGossip Gossip; // NPC-67b: per-NPC digest persisted in the kai_gossip set
@@ -390,6 +408,7 @@ namespace KAI_RUNTIME
 				, HasPatrol(false)
 				, PatrolRegistered(false)
 				, SceneId(0)
+				, DangerThreatAlias(0)
 			{
 			}
 		};
@@ -461,6 +480,18 @@ namespace KAI_RUNTIME
 		static bool gatheringWaypointCoords(uint16 waypoint, double &x, double &y);
 		static bool gatheringWaypointNameCoords(const std::string &waypoint, double &x, double &y);
 		bool resolveWaypoint(uint16 id, const std::string &name, SWaypoint &out);
+
+		// Danger wiring (NPC-86b): per-instance civilian danger responses.
+		std::map<uint32, KAI_DANGER::CKaiDangerResponses> _Dangers;
+		KAI_DANGER::CKaiRefugeTable _DangerRefugeTable;
+		bool _DangerLoaded;
+		bool _DangerLogged;
+		void ensureDangerLoaded();
+		KAI_DANGER::CKaiDangerResponses &dangerFor(uint32 instanceNumber);
+		KAI_DANGER::CKaiDangerResponses *findDanger(uint32 instanceNumber);
+		void triggerDanger(CAIInstance &instance, CGroup &source, uint64 nowTick);
+		void arriveDanger(CAIInstance &instance, SBinding &binding, uint64 nowTick);
+		void releaseDangerForThreat(CAIInstance &instance, uint32 threatAlias, uint64 nowTick);
 
 		// Hot reload wiring (NPC-75b).
 		KAI_HOT_RELOAD::CKaiHotReload _HotReload;

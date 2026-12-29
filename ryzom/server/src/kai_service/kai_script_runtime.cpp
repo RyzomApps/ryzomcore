@@ -165,6 +165,17 @@ CVariable<string> KaiSceneFile("kai", "KaiSceneFile",
 	"KAI: NPC-to-NPC scene definition file (empty = scenes off, NPC-68b).",
 	"", 0, true);
 
+// Danger wiring (NPC-86b): civilians flee from a nearby fight; off by default.
+CVariable<bool> KaiDangerEnabled("kai", "KaiDangerEnabled",
+	"KAI: civilians flee to a refuge while a fight is nearby (NPC-86b). Off by default.",
+	false, 0, true);
+CVariable<uint32> KaiDangerRadius("kai", "KaiDangerRadius",
+	"KAI: radius in metres for the civilian danger response (0 = default 25, NPC-86b).",
+	25, 0, true);
+CVariable<string> KaiDangerRefugeFile("kai", "KaiDangerRefugeFile",
+	"KAI: refuge table file from;refuge;zone for the civilian danger response (empty = cower in place, NPC-86b).",
+	"", 0, true);
+
 namespace KAI_RUNTIME
 {
 
@@ -412,6 +423,8 @@ CKaiScriptRuntime::CKaiScriptRuntime()
 , _ChainsLoaded(false)
 , _ScenesLoaded(false)
 , _GatheringsLogged(false)
+, _DangerLoaded(false)
+, _DangerLogged(false)
 {
 	_Gatherings.setResolver(&CKaiScriptRuntime::gatheringWaypointCoords);
 	_Gatherings.setNameResolver(&CKaiScriptRuntime::gatheringWaypointNameCoords);
@@ -872,6 +885,191 @@ void CKaiScriptRuntime::updateGatherings(CAIInstance &instance, uint64 nowTick)
 	processAttractionReleases(instance, nowTick, released);
 }
 
+void CKaiScriptRuntime::ensureDangerLoaded()
+{
+	if (_DangerLoaded)
+		return;
+	_DangerLoaded = true;
+	const string path = trimField(KaiDangerRefugeFile.get());
+	if (path.empty())
+	{
+		nlinfo("KAI danger: KaiDangerRefugeFile empty, no refuge targets (NPC-86b)");
+		return;
+	}
+	string text;
+	string error;
+	if (!readTextFile(path, text, error))
+	{
+		nlwarning("KAI danger: refuge table rejected: %s", error.c_str());
+		return;
+	}
+	if (!KAI_DANGER::parseRefugeTable(text, path, _DangerRefugeTable, error))
+	{
+		nlwarning("KAI danger: refuge table rejected: %s", error.c_str());
+		return;
+	}
+	nlinfo("KAI danger: loaded %u refuge rows from '%s' (NPC-86b)",
+		(uint32)_DangerRefugeTable.rowCount(), path.c_str());
+}
+
+KAI_DANGER::CKaiDangerResponses &CKaiScriptRuntime::dangerFor(uint32 instanceNumber)
+{
+	ensureDangerLoaded();
+	map<uint32, KAI_DANGER::CKaiDangerResponses>::iterator it = _Dangers.find(instanceNumber);
+	if (it != _Dangers.end())
+		return it->second;
+	KAI_DANGER::CKaiDangerResponses &danger = _Dangers[instanceNumber];
+	danger.setEnabled(KaiDangerEnabled.get());
+	danger.setRefugeTable(_DangerRefugeTable.empty() ? NULL : &_DangerRefugeTable);
+	if (!_DangerLogged)
+	{
+		_DangerLogged = true;
+		const uint32 radius = KaiDangerRadius.get() == 0 ? 25u : KaiDangerRadius.get();
+		nlinfo("KAI danger: wiring %s, radius %u m, %u refuge rows (NPC-86b)",
+			KaiDangerEnabled.get() ? "on" : "off", radius, (uint32)_DangerRefugeTable.rowCount());
+	}
+	return danger;
+}
+
+KAI_DANGER::CKaiDangerResponses *CKaiScriptRuntime::findDanger(uint32 instanceNumber)
+{
+	map<uint32, KAI_DANGER::CKaiDangerResponses>::iterator it = _Dangers.find(instanceNumber);
+	if (it == _Dangers.end())
+		return NULL;
+	return &it->second;
+}
+
+void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uint64 nowTick)
+{
+	if (!KaiDangerEnabled.get())
+		return;
+	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
+	if (danger == NULL)
+		return;
+	CGroupNpc *sourceNpc = dynamic_cast<CGroupNpc*>(&source);
+	CSpawnGroupNpc *sourceSpawn = sourceNpc != NULL ? sourceNpc->getSpawnObj() : NULL;
+	if (sourceSpawn == NULL)
+		return;
+	CAIVector sourcePos;
+	if (!sourceSpawn->calcCenterPos(sourcePos))
+		return;
+	const double sx = sourcePos.x().asDouble();
+	const double sy = sourcePos.y().asDouble();
+	const double radius = KaiDangerRadius.get() == 0 ? 25.0 : (double)KaiDangerRadius.get();
+	const double radiusSq = radius * radius;
+	ensureWaypoints();
+
+	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+	{
+		SBinding &binding = it->second;
+		if (binding.InstanceNumber != instance.getInstanceNumber())
+			continue;
+		if (!danger->isRegistered(binding.GroupAlias))
+			continue;
+		if (danger->inDanger(binding.GroupAlias))
+			continue;
+		if (binding.Watching || binding.SceneId != 0)
+			continue;
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+		CSpawnGroupNpc *spawn = npc != NULL ? npc->getSpawnObj() : NULL;
+		if (spawn == NULL)
+			continue;
+		CAIVector pos;
+		if (!spawn->calcCenterPos(pos))
+			continue;
+		const double dx = pos.x().asDouble() - sx;
+		const double dy = pos.y().asDouble() - sy;
+		if (dx * dx + dy * dy > radiusSq)
+			continue;
+		const KAI_SCHEDULE::CKaiRoutineController::EEvent event = danger->fightBegin(binding.GroupAlias, nowTick);
+		if (event == KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_NONE || !danger->inDanger(binding.GroupAlias))
+			continue;
+		binding.DangerThreatAlias = source.getAlias();
+		binding.HasApplied = false;
+		binding.LastRow = 0;
+		binding.PendingSit = false;
+		binding.PendingPosture = KAI_POSTURE_NORMAL;
+		binding.BreakAway = false;
+		applyMealOutfit(npc, false);
+		CAILogicActionSitDownHelper::standUp(npc);
+		if (binding.PatrolRegistered)
+			stopPatrol(instance, binding, nowTick);
+		const string &refuge = danger->refugeOf(binding.GroupAlias);
+		if (!refuge.empty())
+		{
+			const SWaypoint *spot = findWaypoint(refuge);
+			if (spot != NULL)
+			{
+				moveGroupTo(npc, *spot, 1.0);
+				nlinfo("KAI danger: group '%s' (%u:%u) flees fight source %u to refuge '%s' (%f,%f) tick %llu",
+					binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, source.getAlias(),
+					refuge.c_str(), spot->X, spot->Y, (unsigned long long)nowTick);
+				continue;
+			}
+			nlwarning("KAI danger: group '%s' (%u:%u) refuge waypoint '%s' not found, cowering in place",
+				binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, refuge.c_str());
+		}
+		danger->arrival(binding.GroupAlias, nowTick);
+		spawn->movingProfile().setAIProfile(new CGrpProfileIdle(spawn));
+		nlinfo("KAI danger: group '%s' (%u:%u) has no refuge target, cowers in place at fight source %u tick %llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, source.getAlias(),
+			(unsigned long long)nowTick);
+	}
+}
+
+void CKaiScriptRuntime::arriveDanger(CAIInstance &instance, SBinding &binding, uint64 nowTick)
+{
+	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
+	if (danger == NULL || danger->dangerState(binding.GroupAlias) != KAI_DANGER::KAI_DANGER_FLEEING)
+		return;
+	danger->arrival(binding.GroupAlias, nowTick);
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+	CSpawnGroupNpc *spawn = npc != NULL ? npc->getSpawnObj() : NULL;
+	if (spawn != NULL)
+		spawn->movingProfile().setAIProfile(new CGrpProfileIdle(spawn));
+	nlinfo("KAI danger: group '%s' (%u:%u) reached refuge '%s' and cowers at tick %llu",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
+		danger->refugeOf(binding.GroupAlias).c_str(), (unsigned long long)nowTick);
+}
+
+void CKaiScriptRuntime::releaseDangerForThreat(CAIInstance &instance, uint32 threatAlias, uint64 nowTick)
+{
+	if (threatAlias == 0)
+		return;
+	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
+	if (danger == NULL)
+		return;
+	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+	const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
+	{
+		SBinding &binding = it->second;
+		if (binding.InstanceNumber != instance.getInstanceNumber())
+			continue;
+		if (binding.DangerThreatAlias != threatAlias)
+			continue;
+		if (!danger->inDanger(binding.GroupAlias))
+		{
+			binding.DangerThreatAlias = 0;
+			continue;
+		}
+		danger->fightEnd(binding.GroupAlias, minute, dayType, nowTick);
+		binding.DangerThreatAlias = 0;
+		binding.HasApplied = true;
+		binding.LastRow = (size_t)-1;
+		binding.PendingSit = false;
+		binding.PendingPosture = KAI_POSTURE_NORMAL;
+		binding.BreakAway = false;
+		applyRoutineSlot(binding, instance, nowTick);
+		if (binding.HasPatrol)
+			startPatrol(instance, binding, nowTick);
+		nlinfo("KAI danger: group '%s' (%u:%u) resumes routine after fight source %u ended at %02u:%02u tick %llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, threatAlias,
+			minute / 60, minute % 60, (unsigned long long)nowTick);
+	}
+}
+
 void CKaiScriptRuntime::ensureWaypoints()
 {
 	if (_WaypointsLoaded)
@@ -918,6 +1116,10 @@ void CKaiScriptRuntime::clear()
 	_ChainDefs.clear();
 	_ChainsLoaded = false;
 	_GatheringsLogged = false;
+	_Dangers.clear();
+	_DangerRefugeTable = KAI_DANGER::CKaiRefugeTable();
+	_DangerLoaded = false;
+	_DangerLogged = false;
 	_LastGossipExchangeTick.clear();
 }
 
@@ -1231,6 +1433,7 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	updatePatrol(instance, nowRyzomTick);
 	updateChains(instance, nowRyzomTick);
 	updateGossip(instance, nowRyzomTick);
+	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
 	for (map<SKey, SBinding>::iterator it = _Bindings.begin(); it != _Bindings.end(); ++it)
 	{
 		if (it->second.InstanceNumber != instance.getInstanceNumber())
@@ -1239,6 +1442,8 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 			continue; // the routine is suspended while the NPC watches
 		if (it->second.SceneId != 0)
 			continue; // the routine is suspended while the NPC is in a scene
+		if (danger != NULL && danger->inDanger(it->second.GroupAlias))
+			continue; // the routine is suspended while the civilian flees or cowers
 		applyBreakWindow(it->second, instance, nowRyzomTick);
 	}
 }
@@ -1329,6 +1534,16 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 			return;
 		}
 	}
+	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
+	if (danger != NULL && danger->isRegistered(groupAlias))
+	{
+		if (danger->inDanger(groupAlias))
+			return;
+		danger->onBoundary(groupAlias, minute, dayType, nowTick);
+		applyRoutineSlot(*binding, instance, nowTick);
+		tryStartScenes(instance, nowTick);
+		return;
+	}
 	binding->Controller.onBoundary(minute, dayType, nowTick);
 	applyRoutineSlot(*binding, instance, nowTick);
 	tryStartScenes(instance, nowTick);
@@ -1350,6 +1565,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 
 	SBinding &binding = it->second;
 	const uint64 nowTick = currentRyzomTick();
+	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance->getInstanceNumber());
 	if (binding.SceneId != 0)
 	{
 		if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
@@ -1401,12 +1617,22 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 				group->getName().c_str(), instance->getInstanceNumber(), group->getAlias());
 		}
 	}
+	if (eventName == "group_attack_end")
+		releaseDangerForThreat(*instance, group->getAlias(), nowTick);
+	if (eventName == "group_despawned")
+	{
+		if (danger != NULL && danger->inDanger(group->getAlias()))
+			danger->despawn(group->getAlias(), nowTick);
+		binding.DangerThreatAlias = 0;
+		releaseDangerForThreat(*instance, group->getAlias(), nowTick);
+	}
 	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
 	{
 		// Fighting interrupts a meal: restore hat and weapons.
 		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(group);
 		if (npc != NULL)
 			applyMealOutfit(npc, false);
+		triggerDanger(*instance, *group, nowTick);
 	}
 	handleAttractionEvent(*instance, *group, eventName, nowTick);
 	if (eventName == "group_spawned" && !binding.Watching && binding.SceneId == 0)
@@ -1425,6 +1651,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	}
 	const bool arrival = (eventName == "destination_reached" || eventName == "destination_reached_first"
 		|| eventName == "destination_reached_all");
+	if (arrival && danger != NULL)
+		arriveDanger(*instance, binding, nowTick);
 	if (arrival && binding.PendingSit)
 	{
 		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(group);
@@ -1689,6 +1917,11 @@ void CKaiScriptRuntime::processAttractionAssignments(CAIInstance &instance, uint
 		binding->Controller.interrupt(nowTick);
 		binding->Watching = true;
 		binding->WatchingEventId = assignment.EventId;
+		{
+			KAI_DANGER::CKaiDangerResponses *danger = findDanger(binding->InstanceNumber);
+			if (danger != NULL)
+				danger->setAttractionViewer(binding->GroupAlias, true);
+		}
 		binding->HasApplied = false;
 		binding->LastRow = 0;
 		binding->PendingSit = false;
@@ -1713,6 +1946,11 @@ void CKaiScriptRuntime::processAttractionReleases(CAIInstance &instance, uint64 
 
 		binding->Watching = false;
 		binding->WatchingEventId = 0;
+		{
+			KAI_DANGER::CKaiDangerResponses *danger = findDanger(binding->InstanceNumber);
+			if (danger != NULL)
+				danger->setAttractionViewer(binding->GroupAlias, false);
+		}
 
 		const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
 		const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
@@ -1752,6 +1990,11 @@ void CKaiScriptRuntime::handleAttractionEvent(CAIInstance &instance, CGroup &gro
 			attractions.removeNpc(group.getAlias(), nowTick, dropped);
 			binding->Watching = false;
 			binding->WatchingEventId = 0;
+			{
+				KAI_DANGER::CKaiDangerResponses *danger = findDanger(binding->InstanceNumber);
+				if (danger != NULL)
+					danger->setAttractionViewer(binding->GroupAlias, false);
+			}
 			binding->Controller.stop(nowTick);
 			binding->HasApplied = false;
 			binding->LastRow = 0;
@@ -2388,6 +2631,11 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		if (_Bindings[key].SceneId != 0)
 			abortScene(instance, _Bindings[key].SceneId, currentRyzomTick(), true, "rebind");
 		reactionsFor(instanceNumber).unregisterNpc(alias);
+		{
+			KAI_DANGER::CKaiDangerResponses *oldDanger = findDanger(instanceNumber);
+			if (oldDanger != NULL)
+				oldDanger->unregisterNpc(alias);
+		}
 		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
 		if (guardIt != _GuardPosts.end())
 			guardIt->second.unregisterGuard(alias);
@@ -2410,6 +2658,8 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		loadGossip(binding);
 	}
 	reactionsFor(instanceNumber).registerNpc(alias);
+	if (role == KAI_ROLES::KAI_ROLE_NPC || role == KAI_ROLES::KAI_ROLE_MERCHANT)
+		dangerFor(instanceNumber).registerNpc(alias, &binding.Controller, role);
 
 	if (compiled.Group.Alias != npcGroup->getName() && compiled.Group.Alias != toString(alias))
 	{
