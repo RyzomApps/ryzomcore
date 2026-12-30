@@ -488,6 +488,22 @@ namespace KAI_RUNTIME
 		/// Remove all bindings (service release / tests).
 		void clear();
 
+		/// AUDIT-153: group teardown hook, called from ~CGroupNpc. A group can
+		/// be destroyed without ever firing a despawn event: the leveldesign
+		/// file reload path (CAISActions::closeFile deletes the alias), the
+		/// bad-instance removal (CAIS::warnBadInstanceMsgImp) and the service
+		/// release all destroy the group object. Drops the script binding of
+		/// the group and everything the runtime keys by (instance, alias), so a
+		/// later alias or instance number cannot inherit the state of the dead
+		/// group. Groups without a KAI script are ignored.
+		void forgetGroup(CAIInstance &instance, uint32 groupAlias);
+
+		/// AUDIT-153: instance teardown hook, called from ~CAIInstance.
+		/// createAIInstance accepts a freed instance number again, so a new
+		/// instance would take over the module state of the dead one; nothing
+		/// keyed by the instance number alone may outlive its instance.
+		void forgetInstance(CAIInstance &instance);
+
 		/// True when at least one group is bound to this script runtime.
 		size_t bindingCount() const { return _BindingIndex.size(); }
 
@@ -913,6 +929,9 @@ namespace KAI_RUNTIME
 		void indexBinding(const SKey &key, uint32 bindingIndex);
 		void unindexBinding(uint32 instanceNumber, uint32 alias);
 		void eraseBindingAt(uint32 bindingIndex);
+		// AUDIT-153: the unregister sequence of one binding, shared by the
+		// rebind path of bindScript and the teardown hooks.
+		void releaseBinding(CAIInstance &instance, uint32 bindingIndex, bool resumeRoutine, const char *reason);
 		const std::vector<uint32> *instanceBindingIndices(uint32 instanceNumber) const;
 
 		// NPC-77 viewer attraction points.

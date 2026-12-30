@@ -21,6 +21,7 @@
 #include "ai_grp_npc.h"
 #include "ai_mgr_npc.h"
 #include "kai_update_class.h"
+#include "kai_script_runtime.h"
 #include "ai_bot_npc.h"
 #include "game_share/base_types.h"
 #include "npc_description_msg.h"
@@ -427,6 +428,17 @@ CGroupNpc::~CGroupNpc()
 	}
 	
 	_PSIChilds.clear();
+
+	// AUDIT-153: the group object is gone. The despawn above fired the
+	// group_despawned handlers while the binding was still there; now drop the
+	// binding itself, because a destruction through the alias delete of
+	// CAISActions::closeFile, the bad-instance removal of
+	// CAIS::warnBadInstanceMsgImp or the service release never rebinds, and the
+	// runtime state keyed by this (instance, alias) would be inherited by a
+	// later alias or instance number.
+	CAIInstance *const ai = getAIInstance();
+	if (ai != NULL)
+		KAI_RUNTIME::CKaiScriptRuntime::instance().forgetGroup(*ai, getAlias());
 }
 
 std::string CGroupNpc::getOneLineInfoString() const

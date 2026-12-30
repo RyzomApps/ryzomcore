@@ -60,6 +60,12 @@ CAIInstance::~CAIInstance()
 
 	// delete continents
 	_Continents.clear();
+
+	// AUDIT-153: the instance number goes back to the pool (CAIS::createAIInstance
+	// only rejects numbers that are still in use), so nothing the kai runtime keys
+	// by the instance number alone may outlive this instance. The groups are
+	// already gone: their destructors dropped their bindings.
+	KAI_RUNTIME::CKaiScriptRuntime::instance().forgetInstance(*this);
 }
 
 static bool zoneHaveError = false;

@@ -2613,6 +2613,76 @@ void CKaiScriptRuntime::eraseBindingAt(uint32 bindingIndex)
 	// stable blocks and a vector erase would move the binding references.
 }
 
+// AUDIT-153: unregister one binding completely. bindScript runs it before it
+// replaces a binding, forgetGroup runs it when the group object is destroyed.
+// Persisted state (saved variables of NPC-109, gossip digest of NPC-67b) is
+// keyed by (instance, alias) and stays: it belongs to the AI script data
+// manager store, and a rebind must find it.
+void CKaiScriptRuntime::releaseBinding(CAIInstance &instance, uint32 bindingIndex, bool resumeRoutine, const char *reason)
+{
+	if (bindingIndex >= _Bindings.size())
+		return;
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	const uint32 alias = _Bindings[bindingIndex].GroupAlias;
+	if (_Bindings[bindingIndex].SceneId != 0)
+		abortScene(instance, _Bindings[bindingIndex].SceneId, currentRyzomTick(), resumeRoutine, reason);
+	// find, not reactionsFor: teardown must not create a gate that was never used.
+	map<uint32, KAI_REACTION::CKaiReactions>::iterator reactionIt = _Reactions.find(instanceNumber);
+	if (reactionIt != _Reactions.end())
+		reactionIt->second.unregisterNpc(alias);
+	{
+		KAI_DANGER::CKaiDangerResponses *oldDanger = findDanger(instanceNumber);
+		if (oldDanger != NULL)
+			oldDanger->unregisterNpc(alias);
+	}
+	map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
+	if (guardIt != _GuardPosts.end())
+		guardIt->second.unregisterGuard(alias);
+	stopPatrol(instance, _Bindings[bindingIndex], currentRyzomTick());
+	instance.kaiScheduleRunner().unregisterNpc(alias);
+	vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
+	instance.kaiAttractions().removeNpc(alias, currentRyzomTick(), dropped);
+	// AUDIT-150: the chatter registration came in with the binding, so it
+	// leaves with it.
+	instance.kaiAmbient().detachNpc(alias);
+	_HotReload.unwatchGroup(instanceNumber, alias);
+	eraseBindingAt(bindingIndex);
+}
+
+void CKaiScriptRuntime::forgetGroup(CAIInstance &instance, uint32 groupAlias)
+{
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	const SKey key(instanceNumber, groupAlias);
+	unordered_map<SKey, uint32, SKeyHash>::iterator it = _BindingIndex.find(key);
+	if (it == _BindingIndex.end())
+		return; // the group never had a KAI script
+	const uint32 bindingIndex = it->second;
+	const string groupName = _Bindings[bindingIndex].GroupName;
+	// The group is dying: no routine resume, the scene and patrol state of the
+	// instance simply loses its participant.
+	releaseBinding(instance, bindingIndex, false, "group destroyed");
+	nlinfo("KAI script: group '%s' (%u:%u) unbound, the group was destroyed (AUDIT-153)",
+		groupName.c_str(), instanceNumber, groupAlias);
+}
+
+void CKaiScriptRuntime::forgetInstance(CAIInstance &instance)
+{
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	_HotReload.unwatchInstance(instanceNumber);
+	// The bindings of the instance are already gone here: ~CAIInstance clears
+	// _Managers, the smart pointer container deletes the managers, ~CManager
+	// deletes its groups and their destructors drop their bindings. What nothing
+	// ever drops is the state keyed by the instance number alone.
+	_InstanceBindings.erase(instanceNumber);
+	_PatrolInstances.erase(instanceNumber);
+	_Reactions.erase(instanceNumber);
+	_GuardPosts.erase(instanceNumber);
+	_SceneInstances.erase(instanceNumber);
+	_EventChains.erase(instanceNumber);
+	_Dangers.erase(instanceNumber);
+	_LastGossipExchangeTick.erase(instanceNumber);
+}
+
 void CKaiScriptRuntime::updateAttractions(CAIInstance &instance, uint64 nowRyzomTick)
 {
 	if (KaiBudgetWiring > 0)
@@ -3657,26 +3727,7 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	const SKey key(instanceNumber, alias);
 	unordered_map<SKey, uint32, SKeyHash>::iterator existing = _BindingIndex.find(key);
 	if (existing != _BindingIndex.end())
-	{
-		const uint32 oldIndex = existing->second;
-		if (_Bindings[oldIndex].SceneId != 0)
-			abortScene(instance, _Bindings[oldIndex].SceneId, currentRyzomTick(), true, "rebind");
-		reactionsFor(instanceNumber).unregisterNpc(alias);
-		{
-			KAI_DANGER::CKaiDangerResponses *oldDanger = findDanger(instanceNumber);
-			if (oldDanger != NULL)
-				oldDanger->unregisterNpc(alias);
-		}
-		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
-		if (guardIt != _GuardPosts.end())
-			guardIt->second.unregisterGuard(alias);
-		stopPatrol(instance, _Bindings[oldIndex], currentRyzomTick());
-		instance.kaiScheduleRunner().unregisterNpc(alias);
-		vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
-		instance.kaiAttractions().removeNpc(alias, currentRyzomTick(), dropped);
-		instance.kaiAmbient().detachNpc(alias);
-		eraseBindingAt(oldIndex);
-	}
+		releaseBinding(instance, existing->second, true, "rebind");
 
 	SStableBinding *stable = allocateStableBinding();
 	_Bindings.emplace_back(*stable);
