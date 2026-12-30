@@ -363,5 +363,5 @@ bool CKaiService::update (void)
 /*-----------------------------------------------------------------*\
 						NLNET_SERVICE_MAIN
 \*-----------------------------------------------------------------*/
-NLNET_SERVICE_MAIN (CKaiService, "KAI", "kai_service", 0, EmptyCallbackArray, "", "")
+NLNET_SERVICE_MAIN (CKaiService, "AIS", "kai_service", 0, EmptyCallbackArray, "", "")
 
