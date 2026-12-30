@@ -268,6 +268,11 @@ static CKaiScriptRuntime *GSceneRuntimeContext = NULL;
 static uint32 GSceneInstanceContext = 0;
 static uint64 GSceneTickContext = 0;
 
+// Relations name lookup has no context pointer in the pure relations module
+// (NPC-102b); the runtime sets this around the helper calls on the service
+// thread so relationGroupName can resolve the alias in the right instance.
+static uint32 GRelationsInstanceContext = 0;
+
 static string trimField(const string &text)
 {
 	const size_t begin = text.find_first_not_of(" \t\r\n");
@@ -547,6 +552,7 @@ CKaiScriptRuntime::CKaiScriptRuntime()
 , _WorldStateLogged(false)
 , _ChainsLoaded(false)
 , _ScenesLoaded(false)
+, _RelationsLoaded(false)
 , _GatheringsLogged(false)
 , _DangerLoaded(false)
 , _DangerLogged(false)
@@ -736,6 +742,94 @@ void CKaiScriptRuntime::ensureScenesLoaded()
 	nlinfo("KAI scene: loaded %u scenes from '%s' (NPC-68b)", (uint32)_SceneDefs.size(), path.c_str());
 }
 
+void CKaiScriptRuntime::ensureRelationsLoaded()
+{
+	if (_RelationsLoaded)
+		return;
+	_RelationsLoaded = true;
+	const string path = trimField(KAI_RELATIONS::KaiRelationsFile.get());
+	if (path.empty())
+	{
+		nlinfo("KAI relations: KaiRelationsFile empty, relations off (NPC-102b)");
+		return;
+	}
+	string text;
+	string error;
+	if (!readTextFile(path, text, error))
+	{
+		nlwarning("KAI relations: relation file rejected: %s", error.c_str());
+		return;
+	}
+	if (!_Relations.load(text, path, error))
+	{
+		nlwarning("KAI relations: relation file rejected: %s", error.c_str());
+		_Relations.clear();
+		return;
+	}
+	nlinfo("KAI relations: loaded %u rows from '%s' (NPC-102b)", (uint32)_Relations.rowCount(), path.c_str());
+}
+
+const char *CKaiScriptRuntime::relationGroupName(uint32 alias)
+{
+	if (GRelationsInstanceContext == 0)
+		return NULL;
+	const SBinding *binding = instance().findBinding(GRelationsInstanceContext, alias);
+	if (binding == NULL)
+		return NULL;
+	return binding->GroupName.c_str();
+}
+
+// Scene start preference rank of a def's best participant pair, same scale
+// as the relations module (NPC-102): Friend 4, Family 3, Colleague 2,
+// Neutral 1, Rival 0.
+static int relationSceneRank(KAI_RELATIONS::ERelation relation)
+{
+	switch (relation)
+	{
+	case KAI_RELATIONS::Friend:
+		return 4;
+	case KAI_RELATIONS::Family:
+		return 3;
+	case KAI_RELATIONS::Colleague:
+		return 2;
+	case KAI_RELATIONS::Rival:
+		return 0;
+	default:
+		return 1;
+	}
+}
+
+void CKaiScriptRuntime::buildSceneDefOrder(SInstanceScenes &state)
+{
+	state.SceneDefOrder.clear();
+	for (size_t i = 0; i < _SceneDefs.size(); ++i)
+		state.SceneDefOrder.push_back((uint32)i);
+	if (_Relations.empty())
+		return;
+	GRelationsInstanceContext = state.InstanceNumber;
+	vector<int> ranks(_SceneDefs.size(), 1);
+	for (size_t i = 0; i < _SceneDefs.size(); ++i)
+	{
+		const KAI_SCENE::SKaiSceneDef &def = _SceneDefs[i];
+		int best = 1;
+		for (size_t a = 0; a < def.Participants.size(); ++a)
+		{
+			for (size_t b = a + 1; b < def.Participants.size(); ++b)
+			{
+				const int rank = relationSceneRank(_Relations.relationAlias(def.Participants[a], def.Participants[b], &CKaiScriptRuntime::relationGroupName));
+				if (rank > best)
+					best = rank;
+			}
+		}
+		ranks[i] = best;
+	}
+	stable_sort(state.SceneDefOrder.begin(), state.SceneDefOrder.end(), [&ranks](uint32 lhs, uint32 rhs)
+	{
+		return ranks[lhs] > ranks[rhs];
+	});
+	GRelationsInstanceContext = 0;
+}
+
 CKaiScriptRuntime::SInstanceScenes &CKaiScriptRuntime::scenesFor(CAIInstance &instance)
 {
 	const uint32 instanceNumber = instance.getInstanceNumber();
@@ -749,6 +843,7 @@ CKaiScriptRuntime::SInstanceScenes &CKaiScriptRuntime::scenesFor(CAIInstance &in
 	{
 		const KAI_SCENE::SKaiSceneDef &def = _SceneDefs[i];
 		state.Scenes.addScene(def);
+		state.SceneDefOrder.push_back((uint32)i);
 		for (size_t p = 0; p < def.Points.size(); ++p)
 			state.Spots.addSpot(0, KAI_SCENE::pointSpotId(def, p));
 	}
@@ -785,12 +880,19 @@ void CKaiScriptRuntime::tryStartScenes(CAIInstance &instance, uint64 nowTick)
 	ensureScenesLoaded();
 	if (_SceneDefs.empty())
 		return;
+	ensureRelationsLoaded();
 	const uint32 instanceNumber = instance.getInstanceNumber();
 	SInstanceScenes &state = scenesFor(instance);
-	for (size_t i = 0; i < _SceneDefs.size(); ++i)
+	if (!_Relations.empty() && !state.SceneDefOrderRanked)
 	{
-		const KAI_SCENE::SKaiSceneDef &def = _SceneDefs[i];
-		const uint32 sceneId = (uint32)i + 1;
+		buildSceneDefOrder(state);
+		state.SceneDefOrderRanked = true;
+	}
+	for (size_t o = 0; o < state.SceneDefOrder.size(); ++o)
+	{
+		const uint32 defIndex = state.SceneDefOrder[o];
+		const KAI_SCENE::SKaiSceneDef &def = _SceneDefs[defIndex];
+		const uint32 sceneId = defIndex + 1;
 		if (state.Scenes.isActive(sceneId))
 			continue;
 		if (def.Points.size() != def.Participants.size())
@@ -1386,6 +1488,8 @@ void CKaiScriptRuntime::clear()
 	_DangerRefugeTable = KAI_DANGER::CKaiRefugeTable();
 	_DangerLoaded = false;
 	_DangerLogged = false;
+	_Relations.clear();
+	_RelationsLoaded = false;
 	_LastGossipExchangeTick.clear();
 	_HostileEmoteTicks.clear();
 	_WitnessDisabledLogged = false;
@@ -1428,8 +1532,13 @@ void CKaiScriptRuntime::saveGossip(const SBinding &binding) const
 
 void CKaiScriptRuntime::exchangeGossip(SBinding &a, SBinding &b, uint64 nowTick)
 {
-	const vector<KAI_GOSSIP::SGossipEntry> rumorsFromA = a.Gossip.collectRumors(nowTick);
-	const vector<KAI_GOSSIP::SGossipEntry> rumorsFromB = b.Gossip.collectRumors(nowTick);
+	// Relations wiring (NPC-102b): a friend pair re-sorts the rumors by
+	// strength; every other pair keeps the digest order (empty table too).
+	ensureRelationsLoaded();
+	GRelationsInstanceContext = a.InstanceNumber;
+	const vector<KAI_GOSSIP::SGossipEntry> rumorsFromA = _Relations.rumorsForPartner(a.Gossip, a.GroupAlias, b.GroupAlias, nowTick, &CKaiScriptRuntime::relationGroupName);
+	const vector<KAI_GOSSIP::SGossipEntry> rumorsFromB = _Relations.rumorsForPartner(b.Gossip, b.GroupAlias, a.GroupAlias, nowTick, &CKaiScriptRuntime::relationGroupName);
+	GRelationsInstanceContext = 0;
 	const uint32 appliedToB = b.Gossip.applyRumors(rumorsFromA, nowTick);
 	const uint32 appliedToA = a.Gossip.applyRumors(rumorsFromB, nowTick);
 	if (appliedToB != 0)

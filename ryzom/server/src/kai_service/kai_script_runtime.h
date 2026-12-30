@@ -785,18 +785,29 @@ namespace KAI_RUNTIME
 			KAI_SCENE::CKaiScenes Scenes;
 			KAI_FREEPOINT::CKaiFreepoints Spots;
 			std::vector<uint32> SceneDefOrder; // NPC-102b: def indices in start order
-			SInstanceScenes() : Runtime(NULL), InstanceNumber(0) {}
+			bool SceneDefOrderRanked;         // NPC-102b: order sorted by relations once
+			SInstanceScenes() : Runtime(NULL), InstanceNumber(0), SceneDefOrderRanked(false) {}
 		};
 		std::vector<KAI_SCENE::SKaiSceneDef> _SceneDefs;
 		bool _ScenesLoaded;
 		std::map<uint32, SInstanceScenes> _SceneInstances;
 		void ensureScenesLoaded();
+		void buildSceneDefOrder(SInstanceScenes &state);
 		SInstanceScenes &scenesFor(CAIInstance &instance);
 		void updateScenes(CAIInstance &instance, uint64 nowTick);
 		void tryStartScenes(CAIInstance &instance, uint64 nowTick);
 		void abortScene(CAIInstance &instance, uint32 sceneId, uint64 nowTick, bool resumeRoutine, const char *reason);
 		void applySceneBeat(CAIInstance &instance, const KAI_SCENE::SKaiSceneBeat &event, uint64 nowTick);
 		static void sceneCallback(const KAI_SCENE::SKaiSceneBeat &event);
+
+		// Relations wiring (NPC-102b): relation table behind scene pairing and
+		// gossip. An empty table leaves both at their old behaviour.
+		KAI_RELATIONS::CKaiRelations _Relations;
+		bool _RelationsLoaded;
+		void ensureRelationsLoaded();
+		// Alias -> group name over the bindings of the instance the relation
+		// helper is currently resolving for (GRelationsInstanceContext).
+		static const char *relationGroupName(uint32 alias);
 
 		// Gathering wiring (NPC-85b).
 		KAI_GATHERING::CKaiGatherings _Gatherings;
