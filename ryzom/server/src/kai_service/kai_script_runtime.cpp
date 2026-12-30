@@ -219,6 +219,14 @@ CVariable<string> KaiEventChainFile("kai", "KaiEventChainFile",
 CVariable<string> KaiEventChainGroup("kai", "KaiEventChainGroup",
 	"KAI: target group name or alias for event chain user events (empty = all bound groups).",
 	"", 0, true);
+// AUDIT-144 OPT-B / R2: detecting an external chain variable write (script
+// dataSetVar, kaiSetVar, the persistent-var restore) needs one persistent-var
+// read per VAR trigger rule per instance. 0 (default) keeps the poll on every
+// tick; a nonzero value polls on that interval instead, which delays such a
+// write by at most that many seconds. Chain timers stay per tick either way.
+CVariable<uint32> KaiChainVarPollIntervalSeconds("kai", "KaiChainVarPollIntervalSeconds",
+	"KAI: seconds between event chain variable polls (0 = poll every tick, NPC-63b).",
+	0, 0, true);
 
 // Scene wiring (NPC-68b): scene definition file, empty = off.
 CVariable<string> KaiSceneFile("kai", "KaiSceneFile",
@@ -3023,25 +3031,36 @@ void CKaiScriptRuntime::updateChains(CAIInstance &instance, uint64 nowTick)
 		return;
 	SInstanceChains &state = it->second;
 	// Script dataSetVar writes go straight into the persistence; detect the
-	// changed chain variables and forward them as variableChanged rules.
+	// changed chain variables and forward them as variableChanged rules. The
+	// detection reads one persistent variable per VAR trigger rule, so with
+	// KaiChainVarPollIntervalSeconds set it runs on that interval instead of on
+	// every tick (AUDIT-144 OPT-B / R2). A variable a chain itself writes with
+	// setVariable is forwarded immediately and does not wait for the poll.
+	const uint32 pollSeconds = KaiChainVarPollIntervalSeconds.get();
+	const bool pollVars = (pollSeconds == 0) || (nowTick >= state.NextVarPollTick);
+	if (pollVars)
+		state.NextVarPollTick = nowTick + (uint64)pollSeconds * 10;
 	for (map<uint32, SChainRuntime>::iterator c = state.Chains.begin(); c != state.Chains.end(); ++c)
 	{
 		SChainRuntime &runtimeChain = c->second;
 		if (runtimeChain.Id == 0)
 			continue;
-		for (size_t r = 0; r < runtimeChain.Def.Rules.size(); ++r)
+		if (pollVars)
 		{
-			const KAI_EVENT_CHAIN::SKaiChainRule &rule = runtimeChain.Def.Rules[r];
-			if (rule.Trigger != KAI_EVENT_CHAIN::KAI_CHAIN_TRIGGER_VAR)
-				continue;
-			const string current = state.Runner.variableValue(runtimeChain.Id, rule.TriggerVar);
-			map<string, string>::iterator seen = runtimeChain.LastVars.find(rule.TriggerVar);
-			if (seen == runtimeChain.LastVars.end())
-				runtimeChain.LastVars[rule.TriggerVar] = current;
-			else if (seen->second != current)
+			for (size_t r = 0; r < runtimeChain.Def.Rules.size(); ++r)
 			{
-				seen->second = current;
-				state.Runner.variableChanged(runtimeChain.Id, rule.TriggerVar, nowTick);
+				const KAI_EVENT_CHAIN::SKaiChainRule &rule = runtimeChain.Def.Rules[r];
+				if (rule.Trigger != KAI_EVENT_CHAIN::KAI_CHAIN_TRIGGER_VAR)
+					continue;
+				const string current = state.Runner.variableValue(runtimeChain.Id, rule.TriggerVar);
+				map<string, string>::iterator seen = runtimeChain.LastVars.find(rule.TriggerVar);
+				if (seen == runtimeChain.LastVars.end())
+					runtimeChain.LastVars[rule.TriggerVar] = current;
+				else if (seen->second != current)
+				{
+					seen->second = current;
+					state.Runner.variableChanged(runtimeChain.Id, rule.TriggerVar, nowTick);
+				}
 			}
 		}
 		state.Runner.update(nowTick);

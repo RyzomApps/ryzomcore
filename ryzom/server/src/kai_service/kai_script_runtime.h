@@ -866,7 +866,10 @@ namespace KAI_RUNTIME
 			uint32 InstanceNumber;
 			KAI_EVENT_CHAIN::CKaiEventChains Runner;
 			std::map<uint32, SChainRuntime> Chains;
-			SInstanceChains() : Runtime(NULL), InstanceNumber(0) {}
+			// Next tick the external chain variables are polled on
+			// (KaiChainVarPollIntervalSeconds, 0 = every tick).
+			uint64 NextVarPollTick;
+			SInstanceChains() : Runtime(NULL), InstanceNumber(0), NextVarPollTick(0) {}
 		};
 		std::vector<KAI_EVENT_CHAIN::SKaiRegionChain> _ChainDefs;
 		bool _ChainsLoaded;
