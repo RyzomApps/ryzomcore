@@ -93,10 +93,13 @@ namespace KAI_SOCIAL
 	/// at ~10 Hz (NPC-53/56), the rate CTimeInterface::gameCycle reports.
 	const uint32 KAI_SOCIAL_TICKS_PER_SECOND = 10;
 
-	/// Ticks an NPC row may go without a retainNpcRange call before prune drops
-	/// it with everything it remembers. It covers an NPC that stopped calling
-	/// the hook (despawn, group handed back to the AIS); a live NPC refreshes
-	/// its own row on every scan and every busy update, so it never goes stale.
+	/// Floor of the age an NPC row may reach before prune drops it with
+	/// everything it remembers. It covers an NPC that stopped calling the hook
+	/// (despawn, group handed back to the AIS). A live NPC refreshes its own
+	/// row on every scan and every busy update; the free scans are spaced by
+	/// the KaiSocialThinkIntervalTicks CVar, which has no maximum, so the
+	/// runtime passes prune a threshold derived from that interval (AUDIT-167)
+	/// and this constant is only the floor for short intervals.
 	const uint64 KAI_SOCIAL_NPC_STALE_TICKS = 600;
 
 	/// Tracks in-range NPC/player pairs and the per-pair greeting cooldown.
@@ -177,12 +180,14 @@ namespace KAI_SOCIAL
 		/// Bounded memory: drop the rows of NPCs that stopped being scanned. The
 		/// entries of a scanned NPC are kept fresh and pruned by its own
 		/// retainNpcRange, so this sweep only walks the NPC rows and needs no
-		/// size cap.
-		void prune(uint64 nowTick)
+		/// size cap. staleTicks is the row age a live NPC must stay under; the
+		/// runtime derives it from KaiSocialThinkIntervalTicks (AUDIT-167) so a
+		/// configured long scan interval never voids the greet cooldowns.
+		void prune(uint64 nowTick, uint64 staleTicks = KAI_SOCIAL_NPC_STALE_TICKS)
 		{
 			for (std::map<TNpcKey, SNpcState>::iterator it = _Npcs.begin(); it != _Npcs.end(); )
 			{
-				if (it->second.LastVisitTick + KAI_SOCIAL_NPC_STALE_TICKS <= nowTick)
+				if (it->second.LastVisitTick + staleTicks <= nowTick)
 					it = _Npcs.erase(it);
 				else
 					++it;

@@ -172,7 +172,14 @@ namespace KAI_SOCIAL
 			HousekeepingDoneForTick = true;
 			HousekeepingTick = now;
 			sendPendingGreets(now);
-			Tracker.prune(now);
+			// AUDIT-167: the free scans spaced by KaiSocialThinkIntervalTicks are
+			// a live NPC's only row refresh outside busy updates, and the CVar has
+			// no maximum, so the prune threshold must outlive three scan
+			// intervals; otherwise a configured long interval drops live rows and
+			// voids the per-pair greet cooldowns.
+			const uint64 staleTicks = std::max<uint64>(KAI_SOCIAL_NPC_STALE_TICKS,
+				3ull * std::max<uint32>(1, KaiSocialThinkIntervalTicks.get()));
+			Tracker.prune(now, staleTicks);
 		}
 
 		bool isValidSocialPlayer(CSpawnBotNpc &bot, CAIEntityPhysical *spawn, double radius)
