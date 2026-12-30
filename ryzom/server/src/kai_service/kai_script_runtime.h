@@ -644,6 +644,9 @@ namespace KAI_RUNTIME
 			KAI_SCRIPT::SKaiCompiledGroup &Group;
 			KAI_SCHEDULE::CKaiRoutineController &Controller;
 			KAI_PATROL::SKaiPatrolPlan &PatrolPlan;
+			// AUDIT-154: the stable slot these references bind to, so
+			// eraseBindingAt can hand it back to the free list.
+			SStableBinding *Stable;
 			uint32 InstanceNumber;
 			uint32 GroupAlias;
 			std::string GroupName;
@@ -705,6 +708,7 @@ namespace KAI_RUNTIME
 				: Group(stable.Group)
 				, Controller(stable.Controller)
 				, PatrolPlan(stable.PatrolPlan)
+				, Stable(&stable)
 				, InstanceNumber(0)
 				, GroupAlias(0)
 				, HasApplied(false)
@@ -751,6 +755,11 @@ namespace KAI_RUNTIME
 		size_t _StableBindingCount;
 		SStableBinding *allocateStableBinding();
 		void clearStableBindings();
+		// AUDIT-154: eraseBindingAt hands the stable slot and the binding index
+		// to these free lists, allocateStableBinding and constructBinding take
+		// them back. Bind/despawn churn reuses both instead of growing forever.
+		std::vector<SStableBinding *> _FreeStableSlots;
+		std::vector<uint32> _FreeBindingIndices;
 		std::vector<SBinding> _Bindings;
 		std::unordered_map<SKey, uint32, SKeyHash> _BindingIndex;
 		// NPC-113: per-instance binding index in alias order (the old map
@@ -929,6 +938,8 @@ namespace KAI_RUNTIME
 		void indexBinding(const SKey &key, uint32 bindingIndex);
 		void unindexBinding(uint32 instanceNumber, uint32 alias);
 		void eraseBindingAt(uint32 bindingIndex);
+		// AUDIT-154: new binding appended at the end, or rebuilt in a freed slot.
+		uint32 constructBinding(SStableBinding &stable);
 		// AUDIT-153: the unregister sequence of one binding, shared by the
 		// rebind path of bindScript and the teardown hooks.
 		void releaseBinding(CAIInstance &instance, uint32 bindingIndex, bool resumeRoutine, const char *reason);

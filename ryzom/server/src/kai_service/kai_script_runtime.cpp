@@ -54,6 +54,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <new>
 #include <sstream>
 
 using namespace std;
@@ -1498,6 +1499,7 @@ void CKaiScriptRuntime::clear()
 	_InstanceBindings.clear();
 	_BindingIndex.clear();
 	_Bindings.clear();
+	_FreeBindingIndices.clear(); // AUDIT-154: the freed indices belong to them
 	clearStableBindings();
 	_Waypoints.clear();
 	_WaypointOrder.clear();
@@ -2587,6 +2589,13 @@ void CKaiScriptRuntime::unindexBinding(uint32 instanceNumber, uint32 alias)
 
 CKaiScriptRuntime::SStableBinding *CKaiScriptRuntime::allocateStableBinding()
 {
+	// AUDIT-154: a released slot comes back from the free list.
+	if (!_FreeStableSlots.empty())
+	{
+		SStableBinding *slot = _FreeStableSlots.back();
+		_FreeStableSlots.pop_back();
+		return slot;
+	}
 	if (_StableBindingCount % KAI_STABLE_BINDING_BLOCK_SIZE == 0)
 		_StableBindingBlocks.push_back(std::unique_ptr<SStableBinding[]>(new SStableBinding[KAI_STABLE_BINDING_BLOCK_SIZE]));
 	const size_t block = _StableBindingCount / KAI_STABLE_BINDING_BLOCK_SIZE;
@@ -2599,6 +2608,30 @@ void CKaiScriptRuntime::clearStableBindings()
 {
 	_StableBindingBlocks.clear();
 	_StableBindingCount = 0;
+	_FreeStableSlots.clear(); // AUDIT-154: the freed slots belong to these blocks
+}
+
+// AUDIT-154: append a new binding, or rebuild a freed slot in place. The
+// rebuild destroys the released entry and reconstructs it in its own storage,
+// so indices never shift and every index below _Bindings.size() stays a live
+// object (the key index, the per-instance lists and clear() rely on that).
+uint32 CKaiScriptRuntime::constructBinding(SStableBinding &stable)
+{
+	if (!_FreeBindingIndices.empty())
+	{
+		const uint32 index = _FreeBindingIndices.back();
+		_FreeBindingIndices.pop_back();
+		_Bindings[index].~SBinding();
+		new (&_Bindings[index]) SBinding(stable);
+		// AUDIT-154: the new tenant must not inherit the routine state of the
+		// slot. setSchedule(NULL) clears schedule, slot, interrupt flag and
+		// alias; bindScript re-attaches the schedule when the script has one.
+		stable.Controller.setSchedule(NULL, 0);
+		stable.PatrolPlan = KAI_PATROL::SKaiPatrolPlan();
+		return index;
+	}
+	_Bindings.emplace_back(stable);
+	return (uint32)_Bindings.size() - 1;
 }
 
 void CKaiScriptRuntime::eraseBindingAt(uint32 bindingIndex)
@@ -2609,8 +2642,13 @@ void CKaiScriptRuntime::eraseBindingAt(uint32 bindingIndex)
 	const SKey key(binding.InstanceNumber, binding.GroupAlias);
 	unindexBinding(key.InstanceNumber, key.GroupAlias);
 	_BindingIndex.erase(key);
-	// Entries keep their index: external registrations hold pointers into the
-	// stable blocks and a vector erase would move the binding references.
+	// AUDIT-154: entries keep their index (external registrations hold
+	// pointers into the stable blocks, and the per-instance lists and the key
+	// index hold binding indices). The entry stays constructed and the stable
+	// slot keeps its payload until constructBinding reuses them, so code that
+	// still holds references to a just-released binding reads valid memory.
+	_FreeStableSlots.push_back(binding.Stable);
+	_FreeBindingIndices.push_back(bindingIndex);
 }
 
 // AUDIT-153: unregister one binding completely. bindScript runs it before it
@@ -3730,9 +3768,8 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		releaseBinding(instance, existing->second, true, "rebind");
 
 	SStableBinding *stable = allocateStableBinding();
-	_Bindings.emplace_back(*stable);
-	const uint32 bindingIndex = (uint32)_Bindings.size() - 1;
-	SBinding &binding = _Bindings.back();
+	const uint32 bindingIndex = constructBinding(*stable);
+	SBinding &binding = _Bindings[bindingIndex];
 	binding.InstanceNumber = instanceNumber;
 	binding.GroupAlias = alias;
 	_BindingIndex[key] = bindingIndex;
