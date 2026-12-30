@@ -43,11 +43,16 @@ static char const* stateName(CSpawnGroupFauna::TState s)
 }
 
 
-// helper : get a fauna xyr zone from a base zone or a zone reference
+// helper : get a fauna xyr zone from a base zone or a zone reference.
+// Returns NULL when the zone is not a fauna place; callers must check, the
+// old nlassert is inert in a FINAL_VERSION build.
 static inline const CFaunaGenericPlace *getFaunaGenericPlace(const CAIPlace *place)
 {
 	const CFaunaGenericPlace *faunaPlace = dynamic_cast<const CFaunaGenericPlace *>(place);
-	nlassert(faunaPlace);
+	if (faunaPlace == NULL)
+	{
+		nlwarning("getFaunaGenericPlace: zone %s is not a fauna place", place ? place->getName().c_str() : "NULL");
+	}
 	return faunaPlace;
 }
 
@@ -90,15 +95,32 @@ CSpawnGroupFauna::CSpawnGroupFauna(CPersistent<CSpawnGroup>& owner, RYAI_MAP_CRU
 		for (uint k  = 0; k < getPersistent().places().size(); ++k)
 		{
 			const CFaunaGenericPlace *place = getFaunaGenericPlace(getPersistent().places()[k]);
+			if (!place)
+			{
+				continue;
+			}
 			minIndex = std::min((sint) place->getIndex(), minIndex);
 		}
 		for (uint k  = 0; k < getPersistent().places().size(); ++k)
 		{
 			const CFaunaGenericPlace *place = getFaunaGenericPlace(getPersistent().places()[k]);
+			if (!place)
+			{
+				continue;
+			}
 			if ((sint) place->getIndex() == minIndex)
 			{
 				candidates.push_back(k);
 			}
+		}
+		if (candidates.empty())
+		{
+			// no usable place at all: keep the group despawned and idle
+			nlwarning("No spawn place found for fauna group %s, staying despawned", getPersistent().getName().c_str());
+			_TargetPlace = NULL;
+			_CenterPos = CAIVector(0, 0, 0);
+			setMustDespawnBots(false);
+			return;
 		}
 		spawnPlace = (sint) candidates[rand() % candidates.size()];
 		//nlwarning("No spawn place found for group %s, using place with smallest index", getPersistent().getName().c_str());
@@ -217,6 +239,10 @@ void CSpawnGroupFauna::update()
 
 	++AISStat::GrpTotalUpdCtr;
 	++AISStat::GrpFaunaUpdCtr;
+
+	// a group with no usable place stays idle; its scripts must not run
+	if (!_TargetPlace)
+		return;
 
 	getPersistent().updateStateInstance();
 
@@ -1122,6 +1148,10 @@ sint CGrpFauna::getNextPlace(const CFaunaGenericPlace *startPlace, CAIPlaceXYRFa
 		for (uint k = 0; k < _Places.size(); ++k)
 		{
 			const CFaunaGenericPlace *place = getFaunaGenericPlace(_Places[k]);
+			if (!place)
+			{
+				continue;
+			}
 			if (place->getFlag(wantedFlag))
 			{
 				if (place->getActive())
@@ -1144,6 +1174,10 @@ sint CGrpFauna::getNextPlace(const CFaunaGenericPlace *startPlace, CAIPlaceXYRFa
 			for (uint k  = 0; k < _Places.size(); ++k)
 			{
 				const CFaunaGenericPlace *place = getFaunaGenericPlace(_Places[k]);
+				if (!place)
+				{
+					continue;
+				}
 				firstIndex = std::min(firstIndex, (sint) place->getIndex());
 				if (place->getIndex() < minIndex && place->getIndex() > startPlace->getIndex())
 				{
@@ -1154,6 +1188,10 @@ sint CGrpFauna::getNextPlace(const CFaunaGenericPlace *startPlace, CAIPlaceXYRFa
 			for (uint k  = 0; k < _Places.size(); ++k)
 			{
 				const CFaunaGenericPlace *place = getFaunaGenericPlace(_Places[k]);
+				if (!place)
+				{
+					continue;
+				}
 				if ((sint) place->getIndex() == minIndex)
 				{
 					if (place->getActive())
@@ -1171,6 +1209,10 @@ sint CGrpFauna::getNextPlace(const CFaunaGenericPlace *startPlace, CAIPlaceXYRFa
 		for (uint k  = 0; k < _Places.size(); ++k)
 		{
 			const CFaunaGenericPlace *place = getFaunaGenericPlace(_Places[k]);
+			if (!place)
+			{
+				continue;
+			}
 			if (place != startPlace && place->getFlag(wantedFlag))
 			{
 				// if this place is reachable from current place arcs ...
@@ -1205,6 +1247,10 @@ sint CGrpFauna::getNextPlace(const CFaunaGenericPlace *startPlace, CAIPlaceXYRFa
 bool CGrpFauna::checkArcs(const CAIPlace &startPlace) const
 {
 	const CFaunaGenericPlace *startPlaceGeneric = getFaunaGenericPlace(&startPlace);
+	if (!startPlaceGeneric)
+	{
+		return false;
+	}
 	// TODO nico : this function has a lot of similarities with CGrpFauna::getNextPlace
 	// adding  a getArcs function would be nice
 	sint minIndex = INT_MAX;
@@ -1214,6 +1260,10 @@ bool CGrpFauna::checkArcs(const CAIPlace &startPlace) const
 		for (uint k  = 0; k < _Places.size(); ++k)
 		{
 			const CFaunaGenericPlace *place = getFaunaGenericPlace(_Places[k]);
+			if (!place)
+			{
+				continue;
+			}
 			firstIndex = std::min(firstIndex, (sint) place->getIndex());
 			if (place->getIndex() < minIndex && place->getIndex() > startPlaceGeneric->getIndex())
 			{
@@ -1224,6 +1274,10 @@ bool CGrpFauna::checkArcs(const CAIPlace &startPlace) const
 		for (uint k  = 0; k < _Places.size(); ++k)
 		{
 			const CFaunaGenericPlace *place = getFaunaGenericPlace(_Places[k]);
+			if (!place)
+			{
+				continue;
+			}
 			if ((sint) place->getIndex() == minIndex)
 			{
 				RYAI_MAP_CRUNCH::CCompatibleResult res;
@@ -1236,6 +1290,10 @@ bool CGrpFauna::checkArcs(const CAIPlace &startPlace) const
 	for (uint k  = 0; k < _Places.size(); ++k)
 	{
 		const CFaunaGenericPlace *place = getFaunaGenericPlace(_Places[k]);
+		if (!place)
+		{
+			continue;
+		}
 		if (place != startPlaceGeneric)
 		{
 			if (std::find(startPlaceGeneric->getArcs().begin(), startPlaceGeneric->getArcs().end(), place->getIndex()) != startPlaceGeneric->getArcs().end())
@@ -1252,13 +1310,18 @@ bool CGrpFauna::checkArcs(const CAIPlace &startPlace) const
 
 void CSpawnGroupFauna::setPlace(int placeIndex)
 {
-	const CFaunaGenericPlace *place = getFaunaGenericPlace(getPersistent().places()[placeIndex]);
-	//nlwarning("Going to place %s with index %d", getPersistent().places()[placeIndex]->getName().c_str(), place->getIndex());
-
-	if ((int) getPersistent().places().size() <= placeIndex)
+	if (placeIndex < 0 || placeIndex >= (int) getPersistent().places().size())
 	{
-		nlwarning("Bad place index for fauna group %s", getPersistent().getName().c_str());
+		nlwarning("Bad place index %d for fauna group %s", placeIndex, getPersistent().getName().c_str());
+		return;
 	}
+	const CFaunaGenericPlace *place = getFaunaGenericPlace(getPersistent().places()[placeIndex]);
+	if (!place)
+	{
+		nlwarning("Place %s of fauna group %s is not a fauna place", getPersistent().places()[placeIndex]->getName().c_str(), getPersistent().getName().c_str());
+		return;
+	}
+	//nlwarning("Going to place %s with index %d", getPersistent().places()[placeIndex]->getName().c_str(), place->getIndex());
 
 	// const CFaunaGenericPlace *faunaPlace = getFaunaGenericPlace(getPersistent().places()[placeIndex]);
 	// nlwarning("Group %s : Chosing place %s (%d) with graph index %d", getPersistent().getName().c_str(), faunaPlace->getName().c_str(), placeIndex, (int) faunaPlace->getIndex());
