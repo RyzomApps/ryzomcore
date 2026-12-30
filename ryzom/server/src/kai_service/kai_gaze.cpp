@@ -382,8 +382,17 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 		}
 	}
 
-	const uint32 clampedDt = dt > 2 ? 2 : dt;
-	const double maxStep = (double)KaiGazeTurnDegreesPerSecond.get() * (NLMISC::Pi / 180.0) * ((double)clampedDt / 10.0);
+	// The step has to cover the real gap between two gaze updates. The caller
+	// CSpawnGroupNpc::update() runs the bot update at its update trigger (10
+	// ticks while the group has players around, 30 while it has none) and the
+	// update-class mask throttles it further. Clamping the gap to 2 ticks,
+	// below that cadence, divided the configured rate by the update interval:
+	// 120 deg/s turned at 24 deg/s for a group in vision and at 8 deg/s for a
+	// far group (AUDIT-163). The bound only cuts gaps the scheduler cannot
+	// produce; turnToward already snaps when the step covers the angle.
+	const uint32 clampedDt = std::min(dt, KAI_GAZE::KAI_GAZE_MAX_TURN_GAP_TICKS);
+	const double maxStep = (double)KaiGazeTurnDegreesPerSecond.get() * (NLMISC::Pi / 180.0)
+		* ((double)clampedDt / (double)KAI_GAZE::KAI_GAZE_TICKS_PER_SECOND);
 	const bool bodyTurnAllowed = (now >= state.BodyTurnAllowedTick) && !isWanderingRoutine(bot);
 	if (state.HasTarget)
 	{

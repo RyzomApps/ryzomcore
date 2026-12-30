@@ -46,7 +46,10 @@ class CSpawnBotNpc;
  *   KaiGazePlayerRadius            player look-at radius in metres
  *   KaiGazeNpcRadius               NPC look-at radius in metres
  *   KaiGazeThinkIntervalTicks      ticks between target scans (10 = 1 s)
- *   KaiGazeTurnDegreesPerSecond    body turn rate toward the target
+ *   KaiGazeTurnDegreesPerSecond    body turn rate toward the target, in
+ *                                  degrees per game second over the real gap
+ *                                  between two bot updates (1 s for a group
+ *                                  with players around)
  *   KaiGazeBodyTurnDelayTicks      still time before the body turns (20 = 2 s,
  *                                  0 = turn immediately; wander slots stay head-only)
  *   KaiGazeReacquireCooldownSeconds seconds before the same NPC looks again
@@ -57,6 +60,13 @@ namespace KAI_GAZE
 {
 	// Ryzom runs one tick per 0.1 s: seconds x 10 = ticks.
 	const uint32 KAI_GAZE_TICKS_PER_SECOND = 10;
+
+	/// The slowest gap between two bot updates of the caller: the far update
+	/// trigger of CSpawnGroupNpc::update() (30 ticks) on the slowest KAI
+	/// update class (mask 31: every 32nd tick). The body turn step is bounded
+	/// by it, so a gap the scheduler never produces is not paid back as one
+	/// rotation step (AUDIT-163).
+	const uint32 KAI_GAZE_MAX_TURN_GAP_TICKS = 32;
 
 	/// Update the ambient look-at state of one NPC. Called every time the bot
 	/// update runs. playerControlled is false when a player steers the bot.
