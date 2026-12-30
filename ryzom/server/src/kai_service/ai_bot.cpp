@@ -20,6 +20,7 @@
 #include "stdpch.h"
 #include "ai_bot.h"
 #include "kai_gaze.h"
+#include "kai_planner.h"
 #include "visual_properties_interface.h"
 #include "server_share/msg_brick_service.h"
 
@@ -76,6 +77,9 @@ void CSpawnBot::despawned()
 	// state has to go with it. Bots come and go with every script reload, dynamic
 	// scenario and killed NPC, and the state map would keep one entry for each.
 	KAI_GAZE::forgetNpc(*this);
+	// KAI needs planner: same state map, same reason. The dataset row of this
+	// bot goes to the next spawned NPC, which must not inherit its planner.
+	KAI_PLANNER::forgetNpc(*this);
 }
 
 void CSpawnBot::updateProfile(uint ticks)

@@ -47,7 +47,7 @@ CVariable<std::string> KaiPlannerGroups("kai", "KaiPlannerGroups",
 	"", 0, true);
 CVariable<bool> KaiPlannerLogDecisions("kai", "KaiPlannerLogDecisions",
 	"KAI: log planner action decisions with nlwarning.",
-	true, 0, true);
+	false, 0, true);
 
 namespace
 {
@@ -64,10 +64,10 @@ namespace
 		}
 	};
 
-	/// One planner per NPC, keyed like the gaze states. Entries are dropped
-	/// when the CVar switch is turned off; despawned rows simply stop being
-	/// looked up (no stale-entry problem: the map is small and rows are not
-	/// reused while a bot lives).
+	/// One planner per NPC, keyed like the gaze states. Entries go when the
+	/// CVar switch is turned off and when the bot despawns (forgetNpc): a
+	/// dataset row is handed to the next spawned NPC, so an entry left behind
+	/// would give that NPC the needs and think stagger of the one that died.
 	std::map<TDataSetRow, SPlannerNpcState> PlannerStates;
 
 	// KaiPlannerGroups allowlist, re-parsed only when the CVar text changed
@@ -183,6 +183,13 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 	if (KaiPlannerLogDecisions.get() && action != ActionStandIdle && (!wasBusy || action != previous))
 		nlwarning("KAI planner: group %u NPC starts action '%s' (score %.4f)",
 			groupAlias, ActionTable[action].Name, state.Planner.scoreOf(action));
+}
+
+void forgetNpc(CSpawnBot &bot)
+{
+	const std::map<TDataSetRow, SPlannerNpcState>::iterator it = PlannerStates.find(bot.dataSetRow());
+	if (it != PlannerStates.end())
+		PlannerStates.erase(it);
 }
 
 } // namespace KAI_PLANNER

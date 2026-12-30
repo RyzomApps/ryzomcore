@@ -21,6 +21,7 @@
 
 #include <algorithm>
 
+class CSpawnBot;
 class CSpawnBotNpc;
 
 /*
@@ -268,6 +269,11 @@ namespace KAI_PLANNER
 	/// gaze free gate. playerControlled is false when no player steers the
 	/// bot.
 	void updateNpc(CSpawnBotNpc &bot, bool playerControlled);
+
+	/// Drop the planner state of a bot that left its group for good, called
+	/// from the despawn hook of CSpawnBot. A dataset row is given to the next
+	/// spawned NPC, so its state has to go with the bot that used it.
+	void forgetNpc(CSpawnBot &bot);
 }
 
 #endif // KAI_PLANNER_H
