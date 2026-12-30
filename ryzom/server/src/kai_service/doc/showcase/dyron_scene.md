@@ -30,6 +30,22 @@ a read-only source, the authored data lives here.
   Side.md`, `04 Phase 3 - Own NPC Subset.md`): KAI and AIS run in one instance
   and only the groups KAI bound get a routine.
 
+## Scene gating
+
+`data/kai_dyron_scenes.txt` uses the optional per-scene directives `day;` and
+`window;` beside `scene;`, `point;`, `npc;`, `emote;` and `say;`:
+
+- `day;any|workday|festival`: day type the scene may start on (default `any`).
+- `window;HH:MM;HH:MM`: daily start window in Ryzom time; start is inclusive,
+  end is exclusive (`00:00`..`23:59`, start before end; no overnight windows).
+
+`sceneAllowedAt` in `kai_scene.cpp` checks both before the runtime claims points
+or starts a scene. Invalid directives reject the whole file with `file:line:`.
+The Dyron scenes use windows and day types to keep shared NPCs and POIs out of
+overlapping scenes; align a scene's window with the participants' free-time
+routine rows when adding or retiming it. `kai_scene.h` holds the full scene
+file format.
+
 ## Loading
 
 1. Set `kai.KaiWaypointsFile` to `doc/showcase/kai_waypoints_dyron.txt` in the

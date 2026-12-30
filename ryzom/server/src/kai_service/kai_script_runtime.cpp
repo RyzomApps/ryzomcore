@@ -910,6 +910,8 @@ void CKaiScriptRuntime::tryStartScenes(CAIInstance &instance, uint64 nowTick)
 			continue;
 		if (def.Points.size() != def.Participants.size())
 			continue;
+		if (!KAI_SCENE::sceneAllowedAt(def, nowTick))
+			continue;
 
 		bool free = true;
 		for (size_t p = 0; p < def.Participants.size(); ++p)

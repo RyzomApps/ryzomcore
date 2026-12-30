@@ -34,6 +34,12 @@ namespace
 		Events.push_back(event);
 	}
 
+	uint64 tickAt(uint32 day, uint16 minute)
+	{
+		return (uint64)day * KAI_SCHEDULE::KAI_DAY_IN_TICKS
+			+ (uint64)minute * KAI_SCHEDULE::KAI_TICKS_PER_MINUTE;
+	}
+
 	const char *ScenesTwo =
 		"# comment\n"
 		"scene;market;1200\n"
@@ -290,4 +296,137 @@ TEST(KaiScene, PairCooldownBlocksRepeatScenes)
 	EXPECT_FALSE(manager.startScene(market, 100, &spots, 3399, collect));
 	manager.clear();
 	EXPECT_EQ(manager.sceneCount(), (size_t)0);
+}
+
+TEST(KaiScene, ParseDayAndWindowDirectives)
+{
+	std::vector<SKaiSceneDef> scenes;
+	std::string error;
+	const char *text =
+		"scene;festival;600\n"
+		"day; festival\n"
+		"window; 18:00 ; 22:00 \n"
+		"point;1\n"
+		"point;2\n"
+		"npc;10\n"
+		"npc;11\n"
+		"say;x\n"
+		"scene;plain\n"
+		"point;1\n"
+		"point;2\n"
+		"npc;10\n"
+		"npc;11\n"
+		"say;y\n";
+	ASSERT_TRUE(parseScenes(text, "scenes.txt", scenes, error)) << error;
+	ASSERT_EQ(scenes.size(), (size_t)2);
+	EXPECT_EQ(scenes[0].DayMask, (uint8)KAI_SCHEDULE::KAI_DAY_FESTIVAL);
+	EXPECT_EQ(scenes[0].WindowStart, (uint16)(18 * 60));
+	EXPECT_EQ(scenes[0].WindowEnd, (uint16)(22 * 60));
+	EXPECT_EQ(scenes[1].DayMask, (uint8)KAI_SCENE_DEFAULT_DAY_MASK);
+	EXPECT_EQ(scenes[1].DayMask, (uint8)KAI_SCHEDULE::KAI_DAY_ANY);
+	EXPECT_EQ(scenes[1].WindowStart, (uint16)KAI_SCENE_DEFAULT_WINDOW_START);
+	EXPECT_EQ(scenes[1].WindowEnd, (uint16)KAI_SCENE_DEFAULT_WINDOW_END);
+	EXPECT_EQ(scenes[1].WindowEnd, (uint16)KAI_SCHEDULE::KAI_MINUTES_PER_DAY);
+
+	// Explicit workday and any masks parse.
+	ASSERT_TRUE(parseScenes("scene;a\nday;workday\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error)) << error;
+	EXPECT_EQ(scenes[0].DayMask, (uint8)KAI_SCHEDULE::KAI_DAY_WORKDAY);
+	ASSERT_TRUE(parseScenes("scene;a\nday;any\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error)) << error;
+	EXPECT_EQ(scenes[0].DayMask, (uint8)KAI_SCHEDULE::KAI_DAY_ANY);
+
+	// Latest accepted end minute is 23:59.
+	ASSERT_TRUE(parseScenes("scene;a\nwindow;23:00;23:59\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error)) << error;
+	EXPECT_EQ(scenes[0].WindowStart, (uint16)(23 * 60));
+	EXPECT_EQ(scenes[0].WindowEnd, (uint16)(23 * 60 + 59));
+
+	// Unknown or empty day.
+	EXPECT_FALSE(parseScenes("scene;a\nday;holiday\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("scenes.txt:2:"), std::string::npos);
+	EXPECT_NE(error.find("invalid scene day 'holiday'"), std::string::npos);
+	EXPECT_FALSE(parseScenes("scene;a\nday;\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("invalid scene day ''"), std::string::npos);
+
+	// Bad clock format (hour 24, minute 60, one-digit hour).
+	EXPECT_FALSE(parseScenes("scene;a\nwindow;24:00;01:00\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("expected window;HH:MM;HH:MM (00:00..23:59)"), std::string::npos);
+	EXPECT_FALSE(parseScenes("scene;a\nwindow;12:60;13:00\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("expected window;HH:MM;HH:MM (00:00..23:59)"), std::string::npos);
+	EXPECT_FALSE(parseScenes("scene;a\nwindow;7:00;18:00\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("expected window;HH:MM;HH:MM (00:00..23:59)"), std::string::npos);
+	EXPECT_FALSE(parseScenes("scene;a\nwindow;18:00\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("expected window;HH:MM;HH:MM"), std::string::npos);
+
+	// Empty or reversed windows are rejected; no overnight windows.
+	EXPECT_FALSE(parseScenes("scene;a\nwindow;18:00;18:00\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("scene window start must be before its end"), std::string::npos);
+	EXPECT_FALSE(parseScenes("scene;a\nwindow;22:00;06:00\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("scene window start must be before its end"), std::string::npos);
+}
+
+TEST(KaiScene, SceneAllowedAtDayAndWindow)
+{
+	std::vector<SKaiSceneDef> scenes;
+	std::string error;
+	const char *text =
+		"scene;festival_fire;3000\n"
+		"day;festival\n"
+		"window;18:00;22:00\n"
+		"point;1\n"
+		"point;2\n"
+		"npc;10\n"
+		"npc;11\n"
+		"say;x\n"
+		"scene;workday_sweep;3000\n"
+		"day;workday\n"
+		"window;06:00;18:00\n"
+		"point;1\n"
+		"point;2\n"
+		"npc;10\n"
+		"npc;11\n"
+		"say;y\n"
+		"scene;always;3000\n"
+		"point;1\n"
+		"point;2\n"
+		"npc;10\n"
+		"npc;11\n"
+		"say;z\n"
+		"scene;late;3000\n"
+		"window;23:00;23:59\n"
+		"point;1\n"
+		"point;2\n"
+		"npc;10\n"
+		"npc;11\n"
+		"say;w\n";
+	ASSERT_TRUE(parseScenes(text, "scenes.txt", scenes, error)) << error;
+	ASSERT_EQ(scenes.size(), (size_t)4);
+
+	const uint32 workday = 0;
+	const uint32 festival = KAI_SCHEDULE::KAI_DEFAULT_FESTIVAL_WEEKDAY;
+	ASSERT_EQ(KAI_SCHEDULE::kaiDayTypeFromRyzomDay(workday), (uint8)KAI_SCHEDULE::KAI_DAY_WORKDAY);
+	ASSERT_EQ(KAI_SCHEDULE::kaiDayTypeFromRyzomDay(festival), (uint8)KAI_SCHEDULE::KAI_DAY_FESTIVAL);
+	const uint64 lastTick = (uint64)KAI_SCHEDULE::KAI_TICKS_PER_MINUTE - 1;
+
+	// Festival-only scene, 18:00 inclusive to 22:00 exclusive.
+	EXPECT_TRUE(sceneAllowedAt(scenes[0], tickAt(festival, 18 * 60)));
+	EXPECT_TRUE(sceneAllowedAt(scenes[0], tickAt(festival, 21 * 60 + 59) + lastTick));
+	EXPECT_FALSE(sceneAllowedAt(scenes[0], tickAt(festival, 17 * 60 + 59) + lastTick));
+	EXPECT_FALSE(sceneAllowedAt(scenes[0], tickAt(festival, 22 * 60)));
+	EXPECT_FALSE(sceneAllowedAt(scenes[0], tickAt(workday, 19 * 60)));
+
+	// Workday-only scene, 06:00 inclusive to 18:00 exclusive.
+	EXPECT_TRUE(sceneAllowedAt(scenes[1], tickAt(workday, 6 * 60)));
+	EXPECT_TRUE(sceneAllowedAt(scenes[1], tickAt(workday, 17 * 60 + 59) + lastTick));
+	EXPECT_FALSE(sceneAllowedAt(scenes[1], tickAt(workday, 5 * 60 + 59) + lastTick));
+	EXPECT_FALSE(sceneAllowedAt(scenes[1], tickAt(workday, 18 * 60)));
+	EXPECT_FALSE(sceneAllowedAt(scenes[1], tickAt(festival, 12 * 60)));
+
+	// Defaults: any day type, all day.
+	EXPECT_TRUE(sceneAllowedAt(scenes[2], tickAt(workday, 0)));
+	EXPECT_TRUE(sceneAllowedAt(scenes[2], tickAt(festival, 23 * 60 + 59) + lastTick));
+	EXPECT_TRUE(sceneAllowedAt(scenes[2], tickAt(festival + 1, 0)));
+
+	// Window end 23:59 still ends before the last minute of the day.
+	EXPECT_TRUE(sceneAllowedAt(scenes[3], tickAt(workday, 23 * 60)));
+	EXPECT_TRUE(sceneAllowedAt(scenes[3], tickAt(workday, 23 * 60 + 58) + lastTick));
+	EXPECT_FALSE(sceneAllowedAt(scenes[3], tickAt(workday, 23 * 60 + 59)));
 }

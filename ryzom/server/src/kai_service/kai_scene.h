@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "kai_freepoint.h"
+#include "kai_schedule.h"
 
 /*
  * KAI NPC-to-NPC scenes (NPC-68)
@@ -48,10 +49,17 @@
  * Scene definition file (whole file rejected on any error, `file:line:`):
  *
  *   scene;<name>;<cooldownTicks>   starts a scene, 0..10000 ticks
+ *   day;<any|workday|festival>     optional start day type (default any)
+ *   window;<HH:MM>;<HH:MM>         optional start window (default whole day),
+ *                                  start inclusive, end exclusive, start < end
  *   point;<waypointId>|<name>      one per participant (2..3 points)
  *   npc;<alias>                    participants (2..3)
  *   emote;<name>                   optional (NPC-130), attaches to the next say
  *   say;<text>                     lines (1..8), spoken in order
+ *
+ * `day;` and `window;` restrict when a scene may start. They keep shared
+ * participants from competing for several scenes over the same free-time
+ * hours (and keep festival-only scenes off workdays).
  *
  * An `emote;` directive must be immediately followed by a `say;` line in the
  * same scene; the name must be a catalog animation (doc/kai_emote_catalog.md).
@@ -70,6 +78,11 @@
 
 namespace KAI_SCENE
 {
+
+	// Day mask and daily start window defaults (all day, any day type).
+	const uint8 KAI_SCENE_DEFAULT_DAY_MASK = KAI_SCHEDULE::KAI_DAY_ANY;
+	const uint16 KAI_SCENE_DEFAULT_WINDOW_START = 0;
+	const uint16 KAI_SCENE_DEFAULT_WINDOW_END = KAI_SCHEDULE::KAI_MINUTES_PER_DAY;
 
 	// One beat every 10 s.
 	const uint32 KAI_SCENE_BEAT_TICKS = 100;
@@ -119,6 +132,17 @@ namespace KAI_SCENE
 		std::vector<std::string> Lines;
 		std::vector<std::string> Emotes; // NPC-130: parallel to Lines, empty = none
 		uint32 CooldownTicks;
+		uint8 DayMask;       // KAI_SCHEDULE day mask; default any day type
+		uint16 WindowStart;  // minute of day, inclusive
+		uint16 WindowEnd;    // minute of day, exclusive (1440 = midnight)
+
+		SKaiSceneDef()
+			: CooldownTicks(0)
+			, DayMask(KAI_SCENE_DEFAULT_DAY_MASK)
+			, WindowStart(KAI_SCENE_DEFAULT_WINDOW_START)
+			, WindowEnd(KAI_SCENE_DEFAULT_WINDOW_END)
+		{
+		}
 	};
 
 	/// Freepoint spot id of point `index`: the numeric id, or a stable hash
@@ -142,6 +166,10 @@ namespace KAI_SCENE
 	/// Parse a scene definition file. Whole-file reject with `file:line:`
 	/// errors. Returns the definitions in file order.
 	bool parseScenes(const std::string &text, const std::string &file, std::vector<SKaiSceneDef> &scenes, std::string &error);
+
+	/// True when the scene definition's day type and daily window allow a
+	/// start at nowTick (the runtime checks this before claiming points).
+	bool sceneAllowedAt(const SKaiSceneDef &def, uint64 nowTick);
 
 	class CKaiScenes
 	{

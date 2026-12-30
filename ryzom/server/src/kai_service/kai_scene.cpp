@@ -60,6 +60,21 @@ bool parseUInt(const std::string &text, uint64 &out)
 	return true;
 }
 
+// Clock parse "HH:MM" (00:00..23:59) to minute of day.
+bool parseClock(const std::string &text, uint16 &minute)
+{
+	if (text.size() != 5 || text[2] != ':')
+		return false;
+	uint64 hour = 0;
+	uint64 mins = 0;
+	if (!parseUInt(text.substr(0, 2), hour) || !parseUInt(text.substr(3, 2), mins))
+		return false;
+	if (hour > 23 || mins > 59)
+		return false;
+	minute = (uint16)(hour * 60 + mins);
+	return true;
+}
+
 std::string trim(const std::string &line)
 {
 	size_t begin = 0;
@@ -184,6 +199,55 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 			def->PointNames.push_back(numeric ? std::string() : pointField);
 			continue;
 		}
+		if (line.compare(0, 4, "day;") == 0)
+		{
+			if (!splitFields(line, 2, fields))
+			{
+				error = file + ":" + toString(lineNumber) + ": expected day;any|workday|festival";
+				ok = false;
+				break;
+			}
+			const std::string day = trim(fields[1]);
+			if (day == "any")
+				def->DayMask = KAI_SCHEDULE::KAI_DAY_ANY;
+			else if (day == "workday")
+				def->DayMask = KAI_SCHEDULE::KAI_DAY_WORKDAY;
+			else if (day == "festival")
+				def->DayMask = KAI_SCHEDULE::KAI_DAY_FESTIVAL;
+			else
+			{
+				error = file + ":" + toString(lineNumber) + ": invalid scene day '" + day + "' (expected any, workday or festival)";
+				ok = false;
+				break;
+			}
+			continue;
+		}
+		if (line.compare(0, 7, "window;") == 0)
+		{
+			if (!splitFields(line, 3, fields))
+			{
+				error = file + ":" + toString(lineNumber) + ": expected window;HH:MM;HH:MM";
+				ok = false;
+				break;
+			}
+			uint16 start = 0;
+			uint16 end = 0;
+			if (!parseClock(trim(fields[1]), start) || !parseClock(trim(fields[2]), end))
+			{
+				error = file + ":" + toString(lineNumber) + ": expected window;HH:MM;HH:MM (00:00..23:59)";
+				ok = false;
+				break;
+			}
+			if (start >= end)
+			{
+				error = file + ":" + toString(lineNumber) + ": scene window start must be before its end";
+				ok = false;
+				break;
+			}
+			def->WindowStart = start;
+			def->WindowEnd = end;
+			continue;
+		}
 		if (line.compare(0, 4, "npc;") == 0)
 		{
 			if (!splitFields(line, 2, fields))
@@ -295,6 +359,16 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 		scenes.push_back(defs[i]);
 	}
 	return true;
+}
+
+bool sceneAllowedAt(const SKaiSceneDef &def, uint64 nowTick)
+{
+	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+	if (!KAI_SCHEDULE::dayMaskMatches(def.DayMask, dayType))
+		return false;
+	const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+	return minute >= def.WindowStart && minute < def.WindowEnd;
 }
 
 uint32 CKaiScenes::addScene(const SKaiSceneDef &def)
