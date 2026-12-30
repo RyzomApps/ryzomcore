@@ -30,7 +30,6 @@ std::string CKnapsackSolver::toString(Algorithm a)
 {
 	switch (a)
 	{
-	case Optimal:				return "Optimal";
 	case FullAddCheck:			return "FullAddCheck";
 	case AddCheck:				return "AddCheck";
 	case FastAddCheck:			return "FastAddCheck";
@@ -45,7 +44,6 @@ std::string CKnapsackSolver::toString(Algorithm a)
 
 CKnapsackSolver::Algorithm CKnapsackSolver::fromString(std::string const& a)
 {
-	if (a=="Optimal")				return Optimal;
 	if (a=="FullAddCheck")			return FullAddCheck;
 	if (a=="AddCheck")				return AddCheck;
 	if (a=="FastAddCheck")			return FastAddCheck;
@@ -74,52 +72,7 @@ void CKnapsackSolver::optimize(float wMax, Algorithm algorithm)
 	default:
 	case FastSingleReplace:		optimizeFastSingleReplace();		break;
 	case VeryFastSingleReplace:	optimizeVeryFastSingleReplace();	break;
-	case Optimal:				optimizeOptimal();					break;
 	case TakeAll:				optimizeTakeAll();					break;
-	}
-}
-
-/// Algorithm is taken from http://eleves.ensmp.fr/P00/00rouaul/sacados/sacados_swp.html
-/// This algorithm complexity is O(N^2)
-void CKnapsackSolver::optimizeOptimal()
-{
-	H_AUTO(CKnapsackSolver_optimizeOptimal);
-	// :FIXME: Not thread safe
-	// Allocate temporary solution
-	bool* take = new bool[size()];
-	for (size_t i=0; i<size(); ++i)
-		take[i] = false;
-	// Run the optimization recursion
-	optimizeOptimalRec((int)size()-1, _WMax, 0, take);
-	// Delete temporary solution
-	delete [] take;
-}
-
-/// @param i take[j] for j>i are already determined by the recursion
-/// @param w Free weight to fill
-/// @param v Sum of the taken values (ie all value(j) where take[j] is true and j > i)
-/// @param take Current examined partial solution
-void CKnapsackSolver::optimizeOptimalRec(int i, float w, float v, bool* take)
-{
-	nlassert(i>=-1);
-	if (i==-1)
-	{
-		if (v > _VBest)
-		{
-			_WBest = _WMax - w;
-			_VBest = v;
-			std::copy(take, take+size(), _Take);
-		}
-	}
-	else
-	{
-		take[i] = false;
-		optimizeOptimalRec(i-1, w, v, take);
-		if (weight(i) <= w)
-		{
-			take[i] = true;
-			optimizeOptimalRec(i - 1, w - weight(i), v + value(i), take);
-		}
 	}
 }
 

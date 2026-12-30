@@ -217,7 +217,6 @@ NLMISC_COMMAND(targeterChoiceAlgorithm,"Set algorithm used to select targeters",
 		{
 			log.displayNL("Possible algorithms are:");
 			CKnapsackSolver::Algorithm algorithms[] = {
-				CKnapsackSolver::Optimal,
 					//				CKnapsackSolver::FullAddCheck,
 					//				CKnapsackSolver::AddCheck,
 					CKnapsackSolver::FastAddCheck,

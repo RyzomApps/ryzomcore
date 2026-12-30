@@ -42,7 +42,6 @@ public:
 	enum Algorithm
 	{
 		UndefinedAlgorithm,
-		Optimal,
 		FullAddCheck,
 		AddCheck,
 		FastAddCheck,
@@ -72,14 +71,13 @@ public:
 	
 	/// @param wMax Max weight that can be taken
 	/// @note Not thread safe
-	void optimize(float wMax, Algorithm algorithm = Optimal);
+	void optimize(float wMax, Algorithm algorithm = FastSingleReplace);
 private:
 	float weight(size_t i);
 	float value(size_t i);
 	size_t size();
 	/// @name Algorithms entry points
 	//@{
-	void optimizeOptimal();
 	void optimizeFullAddCheck();
 	void optimizeAddCheck();
 	void optimizeFastAddCheck();
@@ -88,10 +86,6 @@ private:
 	void optimizeFastSingleReplace();
 	void optimizeVeryFastSingleReplace();
 	void optimizeTakeAll();
-	//@}
-	/// @name Algorithms helper functions
-	//@{
-	void optimizeOptimalRec(int i, float w, float v, bool* take);
 	//@}
 };
 
