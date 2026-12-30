@@ -19,6 +19,8 @@
 
 #include "nel/misc/types_nl.h"
 
+#include <cmath>
+
 #include "kai_schedule.h"
 #include "kai_ambient.h"
 #include "kai_roles.h"
@@ -145,20 +147,30 @@ namespace KAI_NF
 		return KAI_SCHEDULE::kaiDayHash(alias, ryzomDay, salt, KAI_SCHEDULE::KAI_HASH_STREAM_SCRIPT) < bound;
 	}
 
+	/// Clamp a script bound to a safe integer range for kaiRandomValue.
+	inline sint64 kaiBoundToInt(float v)
+	{
+		if (std::isnan(v))
+			return 0;
+		if (v >= 4294967296.0f)
+			return 4294967296;
+		if (v <= -4294967296.0f)
+			return -4294967296;
+		return (sint64)v;
+	}
+
 	/// Integer in [a, b] from the day roll of (alias, ryzomDay, salt). Bounds
 	/// are truncated to integers and swapped when given the wrong way round.
 	/// A range above 2^32 is clamped to 2^32; results above 2^24 are not exact
-	/// in a float (the VM carries numbers as float).
+	/// in a float (the VM carries numbers as float). NaN bounds become 0 and
+	/// infinite bounds are clamped to +/- 2^32: a float -> integer cast of a
+	/// non-finite value is undefined behaviour.
 	inline float kaiRandomValue(uint32 alias, uint32 ryzomDay, uint16 salt, float a, float b)
 	{
-		sint64 lo = (sint64)a;
-		sint64 hi = (sint64)b;
-		if (hi < lo)
-		{
-			const sint64 swap = lo;
-			lo = hi;
-			hi = swap;
-		}
+		const sint64 lo0 = kaiBoundToInt(a);
+		const sint64 hi0 = kaiBoundToInt(b);
+		const sint64 lo = std::min(lo0, hi0);
+		const sint64 hi = std::max(lo0, hi0);
 		uint64 range = (uint64)(hi - lo) + 1;
 		if (range > 4294967296ull)
 			range = 4294967296ull;
