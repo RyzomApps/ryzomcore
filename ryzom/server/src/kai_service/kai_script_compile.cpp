@@ -303,6 +303,8 @@ namespace
 					line += ";p=" + formatProbability(row.P);
 				if (!row.Off.empty())
 					line += ";off=" + row.Off;
+				if (row.HasPosture)
+					line += ";posture=" + row.Posture;
 				if (!row.IfFlag.empty())
 					line += ";if=" + row.IfFlag;
 				if (!row.UnlessFlag.empty())
@@ -2114,6 +2116,8 @@ namespace KAI_SCRIPT
 				out += " weight=" + to_string((unsigned long long)row.Weight);
 				out += " day=" + to_string((unsigned long long)row.DayMask);
 				out += " off=" + string(KAI_SCHEDULE::offModeName(row.OffMode));
+				if (row.HasPosture)
+					out += " posture=" + string(KAI_SCHEDULE::slotPostureName(row.Posture));
 				out += " p=" + formatFloat(row.Probability);
 				out += "\n";
 			}

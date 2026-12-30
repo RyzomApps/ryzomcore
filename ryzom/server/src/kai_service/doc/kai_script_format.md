@@ -269,6 +269,7 @@ table format"), in script syntax:
 | `day=any\|workday\|festival` | `day` | default `any` |
 | `p=NUMBER` | `p` | 0..1, default 1 |
 | `off=walk\|stay\|patrol\|none` | `off` | offscreen mode in a backstage district (NPC-99), default `walk` |
+| `posture=normal\|sit\|rest` | `posture` | posture override at the slot (NPC-135), default derived from the activity |
 | `if=FLAG` | `if` | world state gate (NPC-62): row only when flag is set |
 | `unless=FLAG` | `unless` | world state gate (NPC-62): row only when flag is not set |
 
@@ -293,6 +294,19 @@ table format"), in script syntax:
   and `walk` moves it to the waypoint at an estimated arrival tick derived
   from the route length (bounded to the slot). An unknown value is rejected
   at the option's script position.
+- `posture=` (NPC-135) overrides the posture the activity implies for the
+  row: `sit` sits at the waypoint, `rest` is the AFK-style pose, `normal`
+  forces standing (also on an `eat` or `sleep` row). The row option wins over
+  the activity default only while the CVar `KaiRoutineSlotPosture` (group
+  `kai`, default off) is on; off, the option parses but is ignored and
+  behavior is unchanged. A duplicate option is a load error at the option's
+  script position. Without a seat POI near the waypoint the sit helper leaves
+  the group standing - the old behavior, not a bug. Example (a tavern table
+  slot where the NPC should sit while chatting):
+
+  ```
+  19:00-21:00   chat   wp_tavern_table_1   dyron   posture=sit
+  ```
 - `if=` / `unless=` are evaluated once at load time through the world state
   flag source (the persistent `kai` variable set at service start); a failed
   gate drops the row, and a gated row without a flag source is a load error.
@@ -359,7 +373,9 @@ User events and timers:
 
 The routine is derived from the clock at spawn, restart, boundary and
 resume (`CKaiRoutineController`, NPC-43/44): the script does not store the
-slot, the activity or the day. The script reacts to changes with
+slot, the activity or the day. The posture a slot asks for is derived the
+same way (`posture=` option, section 5.3, NPC-135) and applied on arrival;
+it is never stored either. The script reacts to changes with
 `on user_event_9` and stores only consequences (state that outlives a
 restart) with the existing persistence natives `dataSetVar`, `dataGetVar`,
 `dataSave` (`nf_static.cpp`).

@@ -406,6 +406,17 @@ namespace KAI_RUNTIME
 		return KAI_POSTURE_NORMAL;
 	}
 
+	/// Map a compiled slot posture option (NPC-135) onto a runtime posture.
+	inline EKaiRoutinePosture kaiRoutinePostureFromSlot(uint8 slotPosture)
+	{
+		switch (slotPosture)
+		{
+		case KAI_SCHEDULE::KAI_SLOT_POSTURE_SIT: return KAI_POSTURE_SIT;
+		case KAI_SCHEDULE::KAI_SLOT_POSTURE_REST: return KAI_POSTURE_REST;
+		default: return KAI_POSTURE_NORMAL;
+		}
+	}
+
 	/// A boundary wake-up returns to NORMAL from SIT and REST alike.
 	inline EKaiRoutinePosture kaiPostureAfterWakeup(EKaiRoutinePosture posture)
 	{

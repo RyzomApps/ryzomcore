@@ -117,6 +117,11 @@ namespace
 		return text == "walk" || text == "stay" || text == "patrol" || text == "none";
 	}
 
+	bool isSlotPostureName(const string &text)
+	{
+		return text == "normal" || text == "sit" || text == "rest";
+	}
+
 	string charText(char c)
 	{
 		const unsigned char value = (unsigned char)c;
@@ -1298,6 +1303,18 @@ namespace
 					if (value.Kind != ETokenKind::Identifier || !isOffModeName(value.Text))
 						fail(value, "expected off mode 'walk', 'stay', 'patrol' or 'none'");
 					row.Off = value.Text;
+					advance();
+				}
+				else if (key == "posture")
+				{
+					if (row.HasPosture)
+						fail(keyToken, "duplicate option 'posture'");
+					const SToken &value = peek();
+					if (value.Kind != ETokenKind::Identifier || !isSlotPostureName(value.Text))
+						fail(value, "expected posture 'normal', 'sit' or 'rest'");
+					row.HasPosture = true;
+					row.Posture = value.Text;
+					row.PosturePos = posOf(peek());
 					advance();
 				}
 				else if (key == "if" || key == "unless")

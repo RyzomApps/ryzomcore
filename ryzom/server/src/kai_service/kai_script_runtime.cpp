@@ -134,6 +134,12 @@ CVariable<uint32> KaiRoutineJitterMinutes("kai", "KaiRoutineJitterMinutes",
 	"Routine slot jitter in minutes (0 = off).",
 	0, 0, true);
 
+// Routine slot posture option (NPC-135): off by default, the option parses
+// but is ignored; on, the row's posture option overrides the activity default.
+CVariable<bool> KaiRoutineSlotPosture("kai", "KaiRoutineSlotPosture",
+	"KAI: routine slot posture option on/off (NPC-135).",
+	false, 0, true);
+
 // Anti-repeat percentage for KAI routine variant picks.
 CVariable<uint32> KaiRoutineAntiRepeatPercent("kai", "KaiRoutineAntiRepeatPercent",
 	"Routine anti-repeat percentage, 0..100 (0 = off).",
@@ -1736,7 +1742,9 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 
 	const bool eat = (row->Activity == KAI_SCHEDULE::KAI_ACT_EAT);
 	const EKaiRoutinePosture sleepPosture = kaiSleepPostureFromSetting(KaiSleepPose.get());
-	const EKaiRoutinePosture posture = kaiRoutinePosture(row->Activity, sleepPosture);
+	EKaiRoutinePosture posture = kaiRoutinePosture(row->Activity, sleepPosture);
+	if (KaiRoutineSlotPosture.get() && row->HasPosture)
+		posture = kaiRoutinePostureFromSlot(row->Posture);
 	const bool sit = (posture != KAI_POSTURE_NORMAL);
 	binding.PendingSit = sit;
 	binding.PendingPosture = posture;
@@ -1815,7 +1823,8 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 
 	const string &waypointName = binding.Group.Schedule.waypointName(row->Waypoint);
 	const uint32 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
-	const EKaiRoutinePosture posture = kaiRoutinePosture(row->Activity, kaiSleepPostureFromSetting(KaiSleepPose.get()));
+	// the effective posture applyActivity just derived, row option included
+	const EKaiRoutinePosture posture = binding.PendingPosture;
 	nlinfo("KAI routine: group '%s' (%u:%u) tick %llu minute %02u:%02u slot %02u:%02u-%02u:%02u activity=%s posture=%s waypoint=%s%s road routed=%u noPath=%u noZone=%u",
 		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick,
 		minute / 60, minute % 60, row->From / 60, row->From % 60, row->To / 60, row->To % 60,

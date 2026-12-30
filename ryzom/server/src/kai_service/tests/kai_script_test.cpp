@@ -2945,6 +2945,10 @@ TEST(KaiSleepPose, SettingAndRoutinePosture)
 	EXPECT_EQ(KAI_POSTURE_SIT, kaiRoutinePosture(KAI_SCHEDULE::KAI_ACT_SLEEP, KAI_POSTURE_SIT));
 	EXPECT_EQ(KAI_POSTURE_SIT, kaiRoutinePosture(KAI_SCHEDULE::KAI_ACT_EAT, KAI_POSTURE_REST));
 	EXPECT_EQ(KAI_POSTURE_NORMAL, kaiRoutinePosture(KAI_SCHEDULE::KAI_ACT_WORK, KAI_POSTURE_REST));
+	// NPC-135: a compiled slot posture option maps onto the runtime postures.
+	EXPECT_EQ(KAI_POSTURE_SIT, kaiRoutinePostureFromSlot(KAI_SCHEDULE::KAI_SLOT_POSTURE_SIT));
+	EXPECT_EQ(KAI_POSTURE_REST, kaiRoutinePostureFromSlot(KAI_SCHEDULE::KAI_SLOT_POSTURE_REST));
+	EXPECT_EQ(KAI_POSTURE_NORMAL, kaiRoutinePostureFromSlot(KAI_SCHEDULE::KAI_SLOT_POSTURE_NORMAL));
 	EXPECT_STREQ("sit", kaiPostureName(KAI_POSTURE_SIT));
 	EXPECT_STREQ("rest", kaiPostureName(KAI_POSTURE_REST));
 }
@@ -2970,6 +2974,47 @@ TEST(KaiScript, RoutineOffModeOption)
 
 	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a matis off=fly\n", 3, "expected off mode");
 	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a matis off\n", 3, "expected '=' after slot option 'off'");
+}
+
+TEST(KaiScript, RoutineSlotPostureOption)
+{
+	const char *source = "npc postures\nroutine\n  10:00-12:00 chat wp_t - posture=sit\n  12:00-14:00 look wp_b - posture=rest\n  14:00-16:00 eat wp_c - posture=normal\n  16:00-18:00 work wp_d -\n";
+	const SParseResult result = parseScript(source, "posture.kai");
+	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
+	ASSERT_EQ(result.File.Routine.Rows.size(), (size_t)4);
+	EXPECT_TRUE(result.File.Routine.Rows[0].HasPosture);
+	EXPECT_EQ(result.File.Routine.Rows[0].Posture, "sit");
+	EXPECT_TRUE(result.File.Routine.Rows[1].HasPosture);
+	EXPECT_EQ(result.File.Routine.Rows[1].Posture, "rest");
+	EXPECT_TRUE(result.File.Routine.Rows[2].HasPosture);
+	EXPECT_EQ(result.File.Routine.Rows[2].Posture, "normal");
+	EXPECT_FALSE(result.File.Routine.Rows[3].HasPosture);
+	EXPECT_TRUE(result.File.Routine.Rows[3].Posture.empty());
+
+	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a - posture=lie\n", 3, "expected posture");
+	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a - posture\n", 3, "expected '=' after slot option 'posture'");
+	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a - posture=sit posture=rest\n", 3, "duplicate option 'posture'");
+}
+
+TEST(KaiScriptCompile, RoutineSlotPostureReachesCompiledRow)
+{
+	const char *source = "npc a\nroutine\n  10:00-12:00 chat wp_t - posture=sit\n  12:00-14:00 look wp_b - posture=rest\n";
+	const SKaiCompileResult compiled = compileScript(source, "posture_compile.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	ASSERT_EQ(2u, compiled.Group.Schedule.Rows.size());
+	EXPECT_EQ((unsigned)1u, (unsigned)compiled.Group.Schedule.Rows[0].HasPosture);
+	EXPECT_EQ((unsigned)KAI_SLOT_POSTURE_SIT, (unsigned)compiled.Group.Schedule.Rows[0].Posture);
+	EXPECT_EQ((unsigned)1u, (unsigned)compiled.Group.Schedule.Rows[1].HasPosture);
+	EXPECT_EQ((unsigned)KAI_SLOT_POSTURE_REST, (unsigned)compiled.Group.Schedule.Rows[1].Posture);
+	EXPECT_NE(dumpCompiledGroup(compiled.Group).find("posture=sit"), string::npos);
+
+	// posture=normal on an eat row compiles too and forces standing when KaiRoutineSlotPosture is on.
+	const char *standing = "npc b\nroutine\n  12:00-13:00 eat wp_f - posture=normal\n";
+	const SKaiCompileResult eatCompiled = compileScript(standing, "posture_eat.kai");
+	ASSERT_TRUE(eatCompiled.ok()) << compileDiagnosticText(eatCompiled);
+	ASSERT_EQ(1u, eatCompiled.Group.Schedule.Rows.size());
+	EXPECT_EQ((unsigned)1u, (unsigned)eatCompiled.Group.Schedule.Rows[0].HasPosture);
+	EXPECT_EQ((unsigned)KAI_SLOT_POSTURE_NORMAL, (unsigned)eatCompiled.Group.Schedule.Rows[0].Posture);
 }
 
 namespace

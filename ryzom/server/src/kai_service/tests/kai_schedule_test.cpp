@@ -2375,6 +2375,38 @@ TEST(KaiBackstage, OffscreenModesPerRow)
 	EXPECT_EQ(noRoute.districtOccupancy(8, 1), (size_t)1);
 }
 
+TEST(KaiScheduleTable, SlotPostureOption)
+{
+	// NPC-135: the posture option reaches the compiled row; rows without it
+	// stay on the activity default (HasPosture 0, Posture normal).
+	SKaiSchedule table;
+	std::string error;
+	const char *postureTable =
+		"06:00;08:00;chat;wp_a;z;posture=sit\n"
+		"08:00;10:00;look;wp_b;z;posture=rest\n"
+		"10:00;12:00;eat;wp_c;z;posture=normal\n"
+		"12:00;14:00;work;wp_d;z\n";
+	ASSERT_TRUE(parseTable(postureTable, "posture.sched", table, error)) << error;
+	ASSERT_EQ(table.rowCount(), (size_t)4);
+	EXPECT_EQ(table.Rows[0].Posture, (uint8)KAI_SLOT_POSTURE_SIT);
+	EXPECT_EQ(table.Rows[0].HasPosture, (uint8)1);
+	EXPECT_EQ(table.Rows[1].Posture, (uint8)KAI_SLOT_POSTURE_REST);
+	EXPECT_EQ(table.Rows[1].HasPosture, (uint8)1);
+	EXPECT_EQ(table.Rows[2].Posture, (uint8)KAI_SLOT_POSTURE_NORMAL);
+	EXPECT_EQ(table.Rows[2].HasPosture, (uint8)1);
+	EXPECT_EQ(table.Rows[3].Posture, (uint8)KAI_SLOT_POSTURE_NORMAL);
+	EXPECT_EQ(table.Rows[3].HasPosture, (uint8)0);
+
+	EXPECT_FALSE(parseTable("06:00;08:00;chat;wp_a;z;posture=lie\n", "bad.sched", table, error));
+	EXPECT_NE(error.find("invalid posture"), std::string::npos);
+	EXPECT_FALSE(parseTable("06:00;08:00;chat;wp_a;z;posture=sit posture=rest\n", "dup.sched", table, error));
+	EXPECT_NE(error.find("duplicate option 'posture'"), std::string::npos);
+
+	EXPECT_STREQ("sit", slotPostureName(KAI_SLOT_POSTURE_SIT));
+	EXPECT_STREQ("rest", slotPostureName(KAI_SLOT_POSTURE_REST));
+	EXPECT_STREQ("normal", slotPostureName(KAI_SLOT_POSTURE_NORMAL));
+}
+
 TEST(KaiBackstage, OffscreenWalkArrivalDeterministicAndBounded)
 {
 	const uint64 dayStart = 2 * KAI_DAY_IN_TICKS;

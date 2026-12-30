@@ -441,6 +441,30 @@ bool offModeFromName(const string &name, uint8 &mode)
 	return false;
 }
 
+const char *slotPostureName(uint8 posture)
+{
+	switch (posture)
+	{
+	case KAI_SLOT_POSTURE_NORMAL: return "normal";
+	case KAI_SLOT_POSTURE_SIT: return "sit";
+	case KAI_SLOT_POSTURE_REST: return "rest";
+	default: return "?";
+	}
+}
+
+bool slotPostureFromName(const string &name, uint8 &posture)
+{
+	for (uint8 i = 0; i < KAI_SLOT_POSTURE_COUNT; ++i)
+	{
+		if (name == slotPostureName(i))
+		{
+			posture = i;
+			return true;
+		}
+	}
+	return false;
+}
+
 bool parseClock(const string &text, uint16 &minutes, bool allowEndOfDay)
 {
 	if (text.size() != 5 || text[2] != ':')
@@ -717,6 +741,8 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 		uint8 weight = 1;
 		uint8 dayMask = KAI_DAY_ANY;
 		uint8 offMode = KAI_OFF_WALK;
+		uint8 posture = KAI_SLOT_POSTURE_NORMAL;
+		bool seenPosture = false;
 		float probability = 1.0f;
 		bool seenVariant = false;
 		bool seenWeight = false;
@@ -818,6 +844,20 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 					return false;
 				}
 			}
+			else if (key == "posture")
+			{
+				if (seenPosture)
+				{
+					error = formatError(sourceName, lineNo, "duplicate option 'posture'");
+					return false;
+				}
+				seenPosture = true;
+				if (!slotPostureFromName(value, posture))
+				{
+					error = formatError(sourceName, lineNo, "invalid posture '" + value + "' (normal, sit, rest)");
+					return false;
+				}
+			}
 			else if (key == "if" || key == "unless")
 			{
 				bool &seen = (key == "if") ? seenIf : seenUnless;
@@ -869,6 +909,8 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 		row.Weight = weight;
 		row.DayMask = dayMask;
 		row.OffMode = offMode;
+		row.Posture = posture;
+		row.HasPosture = seenPosture ? 1 : 0;
 		row.Probability = probability;
 		out.Rows.push_back(row);
 		rowLines.push_back(lineNo);

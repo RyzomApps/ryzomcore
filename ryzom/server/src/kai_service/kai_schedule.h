@@ -180,7 +180,21 @@ namespace KAI_SCHEDULE
 	const char *offModeName(uint8 mode);
 	bool offModeFromName(const std::string &name, uint8 &mode);
 
-	/// One compiled slot row, 20 bytes (4 x uint16 + 5 x uint8 + float).
+	/// Posture a routine slot asks for (NPC-135). The values mirror
+	/// EKaiRoutinePosture in kai_script_runtime.h; the schedule layer stays
+	/// independent of the runtime header.
+	enum EKaiSlotPosture : uint8
+	{
+		KAI_SLOT_POSTURE_NORMAL = 0,
+		KAI_SLOT_POSTURE_SIT,
+		KAI_SLOT_POSTURE_REST,
+		KAI_SLOT_POSTURE_COUNT
+	};
+
+	const char *slotPostureName(uint8 posture);
+	bool slotPostureFromName(const std::string &name, uint8 &posture);
+
+	/// One compiled slot row, 20 bytes (4 x uint16 + 7 x uint8 + float).
 	struct SKaiSlotRow
 	{
 		uint16 From;        // minutes since midnight, 0..1439
@@ -192,6 +206,8 @@ namespace KAI_SCHEDULE
 		uint8 Weight;       // 1..255
 		uint8 DayMask;      // EKaiDayMask bits
 		uint8 OffMode;      // EKaiOffMode, default KAI_OFF_WALK
+		uint8 Posture;      // EKaiSlotPosture, meaningful only when HasPosture
+		uint8 HasPosture;   // 1 when the row carried a posture option (NPC-135)
 		float Probability;  // 0..1, 1 = always
 	};
 
