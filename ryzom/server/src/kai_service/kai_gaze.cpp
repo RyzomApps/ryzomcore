@@ -398,6 +398,15 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 				turnToward(bot, state.BaseTheta.asRadians(), maxStep);
 			}
 		}
+		else
+		{
+			// The NPC is pacing or on a wander slot: its heading comes from the
+			// movement and the body never turned toward the gaze target, so drop
+			// the pending turn-back. Keeping it would rotate the NPC to a base
+			// angle captured at an earlier stop, somewhere else on the route.
+			state.BaseTheta = bot.theta();
+			state.Returning = false;
+		}
 	}
 }
 
