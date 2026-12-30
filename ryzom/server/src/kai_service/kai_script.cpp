@@ -1314,7 +1314,6 @@ namespace
 						fail(value, "expected posture 'normal', 'sit' or 'rest'");
 					row.HasPosture = true;
 					row.Posture = value.Text;
-					row.PosturePos = posOf(peek());
 					advance();
 				}
 				else if (key == "if" || key == "unless")

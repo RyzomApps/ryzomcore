@@ -291,7 +291,6 @@ namespace KAI_SCRIPT
 		std::string Off;        // offscreen mode (walk, stay, patrol, none), empty when not written
 		bool HasPosture;        // posture option written (NPC-135)
 		std::string Posture;    // normal, sit, rest; empty when the option was not written
-		SPosition PosturePos;
 		std::string IfFlag;     // world state gate (NPC-62), empty when not written
 		SPosition IfPos;
 		std::string UnlessFlag; // negated world state gate (NPC-62), empty when not written
