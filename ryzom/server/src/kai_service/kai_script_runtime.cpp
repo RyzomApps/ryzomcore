@@ -2123,6 +2123,7 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 	{
 		instance.kaiScheduleRunner().unregisterNpc(binding.GroupAlias);
 		binding.Controller.setSchedule(NULL, binding.GroupAlias);
+		instance.kaiAmbient().detachNpc(binding.GroupAlias);
 		return;
 	}
 
@@ -2130,6 +2131,10 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 	binding.Controller.setSchedule(&binding.Group.Schedule, binding.GroupAlias);
 	binding.Controller.setSlotJitter(jitterMinutes);
 	binding.Controller.setAntiRepeatPercent(antiRepeat);
+	// AUDIT-150: refresh the ambient registration with the reloaded role and
+	// schedule (the stable binding keeps its address, the copy of the role
+	// and the schedule content do not).
+	instance.kaiAmbient().attachNpc(binding.GroupAlias, &binding.Group.Schedule, binding.Group.Role);
 	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
 	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
 	binding.Controller.deriveFromTick(nowTick, dayType);
@@ -3667,6 +3672,7 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		instance.kaiScheduleRunner().unregisterNpc(alias);
 		vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
 		instance.kaiAttractions().removeNpc(alias, currentRyzomTick(), dropped);
+		instance.kaiAmbient().detachNpc(alias);
 		eraseBindingAt(oldIndex);
 	}
 
@@ -3724,6 +3730,11 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		binding.Controller.setSlotJitter(jitterMinutes);
 		binding.Controller.setAntiRepeatPercent(antiRepeat);
 		binding.Controller.deriveFromTick(nowTick, dayType);
+		// AUDIT-150: ambient chatter reads the pool rows of the bound routine,
+		// so the binding is what registers the NPC. Attach it even when the
+		// pool file is empty: KaiAmbientFile can be set on a running service,
+		// and only the bind path gets a chance to register the NPC list.
+		instance.kaiAmbient().attachNpc(alias, &binding.Group.Schedule, compiled.Group.Role);
 		if (KaiGuardPostsEnabled.get() && role == KAI_ROLES::KAI_ROLE_GUARD)
 			guardsFor(instanceNumber).registerGuard(alias, &binding.Controller);
 	}

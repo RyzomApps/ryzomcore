@@ -199,9 +199,14 @@ public:
 
 	/// Register or replace an NPC with its compiled schedule (the
 	/// schedule must stay alive while registered) and its role name
-	/// (empty = no role, only unconditional rows match).
+	/// (empty = no role, only unconditional rows match). AUDIT-150: the
+	/// script binding is the registration point - the runtime attaches on
+	/// bind and on hot reload, because only the bound group has a routine
+	/// whose activity row can select pool entries.
 	void attachNpc(uint32 alias, const KAI_SCHEDULE::SKaiSchedule *schedule, const std::string &role = "");
-	/// Remove an NPC (despawn).
+	/// Remove an NPC and its chatter memory (script unbind or rebind). A
+	/// despawn keeps the binding, so chatter is suppressed there by the
+	/// spawn and alive checks in chatterFor().
 	void detachNpc(uint32 alias);
 	size_t registeredCount() const { return _Npcs.size(); }
 

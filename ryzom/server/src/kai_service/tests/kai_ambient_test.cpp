@@ -213,3 +213,30 @@ TEST(KaiAmbient, ParseAnimToken)
 	EXPECT_FALSE(parsePool("chat;P;say;anim=laugh;anim=smile\n", "ambient.txt", pool, error));
 	EXPECT_NE(error.find("repeated anim token"), std::string::npos);
 }
+
+// AUDIT-150: the manager only chats for registered NPCs, so the script binding
+// is the registration point. attachNpc replaces the entry of an alias (rebind
+// and hot reload refresh schedule and role), detachNpc removes it and an
+// unknown alias changes nothing.
+TEST(KaiAmbient, RegisterAndReleaseOnTheScriptBinding)
+{
+	KAI_SCHEDULE::SKaiSchedule schedule;
+	KAI_SCHEDULE::SKaiSchedule reloaded;
+	CKaiAmbient ambient;
+	EXPECT_EQ(ambient.registeredCount(), (size_t)0);
+
+	ambient.attachNpc(101, &schedule, "merchant");
+	ambient.attachNpc(102, &schedule, "guard");
+	EXPECT_EQ(ambient.registeredCount(), (size_t)2);
+
+	// The same alias is replaced, not appended.
+	ambient.attachNpc(101, &reloaded, "guard");
+	EXPECT_EQ(ambient.registeredCount(), (size_t)2);
+
+	ambient.detachNpc(101);
+	EXPECT_EQ(ambient.registeredCount(), (size_t)1);
+	ambient.detachNpc(101);
+	EXPECT_EQ(ambient.registeredCount(), (size_t)1);
+	ambient.detachNpc(102);
+	EXPECT_EQ(ambient.registeredCount(), (size_t)0);
+}
