@@ -152,10 +152,17 @@ CVariable<string> KaiSleepPose("kai", "KaiSleepPose",
 	"sit", 0, true);
 
 // Seconds before the same NPC speaks to the same player again after a click
-// interaction (player_target_npc / player_follow_npc). 0 = off.
+// interaction (player_target_npc / player_follow_npc). 0 = off. NPC-137:
+// default 300 keeps click speech from repeating on every click.
 CVariable<uint32> KaiInteractionSpeechCooldownSeconds("kai", "KaiInteractionSpeechCooldownSeconds",
 	"KAI: seconds between click speech lines of one NPC for one player (0 = off).",
-	0, 0, true);
+	300, 0, true);
+
+// Percent chance a click interaction speaks at all (NPC-137). 100 = always,
+// 0 = never; the roll is skipped at 100.
+CVariable<uint32> KaiInteractionSpeechChance("kai", "KaiInteractionSpeechChance",
+	"KAI: percent chance a click interaction speaks, 0..100 (100 = always).",
+	40, 0, true);
 
 // Viewer attraction points (NPC-77). Automatic fight events stay off until
 // KaiAttractionFight is set; the kaiAttract command can always start one.
@@ -242,6 +249,15 @@ CVariable<bool> KaiDangerEmotes("kai", "KaiDangerEmotes",
 CVariable<uint32> KaiDangerEmoteIntervalSeconds("kai", "KaiDangerEmoteIntervalSeconds",
 	"KAI: seconds between cower fear animations (default 15; 0 = one emotion per danger episode, NPC-132).",
 	15, 0, true);
+
+// Hold position at routine slots (NPC-136): non-wander routine activities keep
+// the NPC on its waypoint spot instead of pacing the local wander zone.
+CVariable<bool> KaiHoldPositionEnabled("kai", "KaiHoldPositionEnabled",
+	"KAI: routine slots hold the position instead of wandering (NPC-136).",
+	false, 0, true);
+CVariable<uint32> KaiHoldPositionWaitSeconds("kai", "KaiHoldPositionWaitSeconds",
+	"KAI: seconds an NPC stays at its routine position before it takes a new step (NPC-136; 0 = hold until the next routine slot).",
+	300, 0, true);
 
 namespace KAI_RUNTIME
 {
@@ -1496,14 +1512,17 @@ void CKaiScriptRuntime::updateGossip(CAIInstance &instance, uint64 nowRyzomTick)
 
 namespace
 {
-	void wanderGroupTo(CSpawnGroupNpc *spawnGroup, const SWaypoint &spot, double radiusMetres)
+	void wanderGroupTo(CSpawnGroupNpc *spawnGroup, const SWaypoint &spot, double radiusMetres,
+		bool hold = false, uint32 holdTicks = 0)
 	{
 		if (!spawnGroup)
 			return;
 		CSmartPtr<CNpcZonePlaceNoPrim> destination = new CNpcZonePlaceNoPrim();
 		destination->setPosAndRadius(AITYPES::vp_auto, CAIPos(CAIVector(spot.X, spot.Y), 0, 0),
 			(uint32)(radiusMetres * 1000.0));
-		spawnGroup->movingProfile().setAIProfile(new CGrpProfileWanderNoPrim(spawnGroup, destination));
+		CGrpProfileWanderNoPrim *profile = new CGrpProfileWanderNoPrim(spawnGroup, destination);
+		profile->setHold(hold, holdTicks);
+		spawnGroup->movingProfile().setAIProfile(profile);
 	}
 
 	CNpcZone *zoneForWaypointId(CAIInstance *instance, NLMISC::TStringId zoneId)
@@ -1649,7 +1668,8 @@ void CKaiScriptRuntime::dropSavedVars(const SBinding &binding)
 	}
 }
 
-void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres)
+void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres,
+	bool hold, uint32 holdTicks)
 {
 	if (!group)
 		return;
@@ -1686,6 +1706,8 @@ void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, dou
 		binding->RoadContinuationActive = false;
 		binding->RoadTarget = spot;
 		binding->RoadRadius = radiusMetres;
+		binding->RoadHold = hold;
+		binding->RoadHoldTicks = holdTicks;
 		++_RoadCounters.Routed;
 		KAI_STAT::CKaiStat::roadRouted();
 		return;
@@ -1701,7 +1723,7 @@ void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, dou
 		KAI_STAT::CKaiStat::roadNoZone();
 	}
 
-	wanderGroupTo(spawnGroup, spot, radiusMetres);
+	wanderGroupTo(spawnGroup, spot, radiusMetres, hold, holdTicks);
 }
 
 bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, uint64 nowTick, bool breakAway)
@@ -1761,8 +1783,10 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 			target.X += 3.0;
 			target.Y += 3.0;
 		}
-		const double radius = (row->Activity == KAI_SCHEDULE::KAI_ACT_WANDER) ? 8.0 : 1.0;
-		moveGroupTo(group, target, radius);
+		const bool hold = (row->Activity != KAI_SCHEDULE::KAI_ACT_WANDER) && KaiHoldPositionEnabled.get();
+		const uint32 holdTicks = KaiHoldPositionWaitSeconds.get() * 10;
+		const double radius = (row->Activity == KAI_SCHEDULE::KAI_ACT_WANDER) ? 8.0 : (hold ? 0.5 : 1.0);
+		moveGroupTo(group, target, radius, hold, holdTicks);
 		if (waypointName == binding.Group.Post && !breakAway)
 			binding.BreakAway = false;
 	}
@@ -2182,7 +2206,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		CSpawnGroupNpc *spawnGroup = npc != NULL ? npc->getSpawnObj() : NULL;
 		if (spawnGroup != NULL)
 		{
-			wanderGroupTo(spawnGroup, binding.RoadTarget, binding.RoadRadius);
+			wanderGroupTo(spawnGroup, binding.RoadTarget, binding.RoadRadius,
+				binding.RoadHold, binding.RoadHoldTicks);
 			binding.HasRoadContinuation = false;
 			binding.RoadContinuationActive = true;
 			binding.RoadContinuationCycle = CTimeInterface::gameCycle();

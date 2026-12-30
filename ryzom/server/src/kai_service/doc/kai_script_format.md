@@ -307,6 +307,15 @@ table format"), in script syntax:
   ```
   19:00-21:00   chat   wp_tavern_table_1   dyron   posture=sit
   ```
+- Hold position (NPC-136): with the CVar `KaiHoldPositionEnabled` (group
+  `kai`, default off) on, a routine row whose activity is not `wander` parks
+  the NPC on a 0.5 m spot at the waypoint instead of pacing the 1 m wander
+  zone. The NPC stays put until `KaiHoldPositionWaitSeconds` (default 300)
+  elapse; then it takes one new random step inside the destination zone and
+  the hold re-arms on arrival. `0` holds until the next routine slot. The
+  wander activity keeps the 8 m wander behavior. The hold lives in the
+  wander profile (`CGrpProfileWanderNoPrim`), so a road-routed move resumes
+  the hold on its exact-spot continuation as well.
 - `if=` / `unless=` are evaluated once at load time through the world state
   flag source (the persistent `kai` variable set at service start); a failed
   gate drops the row, and a gated row without a flag source is a load error.

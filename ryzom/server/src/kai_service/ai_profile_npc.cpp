@@ -2815,6 +2815,8 @@ CGrpProfileWanderNoPrim::CGrpProfileWanderNoPrim(CProfileOwner* owner, NLMISC::C
 	_BotStandProfileFactory = &BotProfileStandAtPosFactory;
 	_DestinationReachedAll = false;
 	_DestinationReachedFirst = false;
+	_Hold = false;
+	_HoldTicks = 0;
 //	_RandomPos = &npcZone->getPlaceRandomPos();
 }
 /*
@@ -3044,23 +3046,33 @@ void CGrpProfileWanderNoPrim::updateProfile(uint ticksSinceLastUpdate)
 				CBotProfileWanderBase *wbs = safe_cast<CBotProfileWanderBase*>(sbot->getAIProfile());
 				if	(wbs)
 				{
-					float	waitMin;
-					float	waitMax;
-					static	string	waitMinStr("wait min");
-					static	string	waitMaxStr("wait max");
-					if	(grp->getProfileParameter(waitMinStr, waitMin))
+					if (_Hold)
 					{
-						if	(!grp->getProfileParameter(waitMaxStr, waitMax))
-							waitMax = waitMin;
-						else
-							waitMax = waitMax > waitMin ? waitMax : waitMin;
-					}	
+						// NPC-136: routine slot holds the spot; the stand timer is the
+						// hold duration (_HoldTicks 0 = hold forever, arm nothing).
+						if (_HoldTicks > 0)
+							wbs->setTimer(_HoldTicks);
+					}
 					else
 					{
-						waitMin = float(DefaultWanderMinTimer);
-						waitMax = float(DefaultWanderMaxTimer);
+						float	waitMin;
+						float	waitMax;
+						static	string	waitMinStr("wait min");
+						static	string	waitMaxStr("wait max");
+						if	(grp->getProfileParameter(waitMinStr, waitMin))
+						{
+							if	(!grp->getProfileParameter(waitMaxStr, waitMax))
+								waitMax = waitMin;
+							else
+								waitMax = waitMax > waitMin ? waitMax : waitMin;
+						}	
+						else
+						{
+							waitMin = float(DefaultWanderMinTimer);
+							waitMax = float(DefaultWanderMaxTimer);
+						}
+						wbs->setTimer(uint32(waitMin+CAIS::rand32(uint32(waitMax-waitMin))));
 					}
-					wbs->setTimer(uint32(waitMin+CAIS::rand32(uint32(waitMax-waitMin))));
 				}
 			}
 			continue;
@@ -3080,6 +3092,10 @@ void CGrpProfileWanderNoPrim::updateProfile(uint ticksSinceLastUpdate)
 			if (!wbs->testTimer())
 				continue;
 		}
+
+		// NPC-136: permanent hold (_HoldTicks 0): the NPC keeps its routine spot.
+		if (_Hold && _HoldTicks == 0)
+			continue;
 		
 #ifdef	NL_DEBUG
 		nlassert(_NpcZone->getRandomPosCount());

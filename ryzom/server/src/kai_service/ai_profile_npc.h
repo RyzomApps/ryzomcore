@@ -611,6 +611,10 @@ public:
 	void	setTimer(uint32 ticks) { _Timer.set(ticks); }
 	bool	testTimer()	const { return _Timer.test(); }
 
+	/// NPC-136: hold the routine position instead of wandering the zone.
+	/// holdTicks 0 = hold forever; > 0 = hold that long, then take a new step.
+	void	setHold(bool hold, uint32 holdTicks) { _Hold = hold; _HoldTicks = holdTicks; }
+
 //	CNpcZone const* currentZone() const { return _NpcZone; }
 
 private:
@@ -629,6 +633,11 @@ private:
 	bool _DestinationReachedFirst;
 
 	CAITimer _Timer;
+
+	/// NPC-136: true = the bots hold their routine position
+	bool _Hold;
+	/// NPC-136: ticks to hold before taking a new step (0 = hold forever)
+	uint32 _HoldTicks;
 };
 
 class CGrpProfileFollowPlayer : 

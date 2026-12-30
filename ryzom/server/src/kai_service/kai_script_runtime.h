@@ -155,6 +155,11 @@ class CStateInstance;
  *   KaiHostileEmoteCooldownSeconds  seconds between hostile gestures of one
  *                           NPC for one player (default 30; 0 = no cooldown,
  *                           NPC-131)
+ *   KaiHoldPositionEnabled  routine slots hold the position instead of
+ *                           wandering (default off, NPC-136)
+ *   KaiHoldPositionWaitSeconds  seconds an NPC stays at its routine position
+ *                           before it takes a new step (default 300; 0 = hold
+ *                           until the next routine slot, NPC-136)
  *
  * World state wiring (NPC-62b): the existing persistent variable set `kai`
  * (`kai:<flag>`) is read through CKaiWorldState at startup before the first
@@ -529,6 +534,9 @@ namespace KAI_RUNTIME
 		/// greeting: routine slot is free-time or gap, not interrupted, and the
 		/// group is not watching, in a scene or in danger.
 		bool isGroupFreeForSocial(uint32 instanceNumber, uint32 groupAlias) const;
+		// NPC-137: a group that is watching, in a scene, fleeing or interrupted
+		// by a schedule gap must not speak in a click interaction.
+		bool groupInterrupted(const SBinding &binding) const;
 
 		/// NPC-132: true when witness memory (NPC-131) is active and holds a
 		/// hostile score for the player; neutral when witness or gossip is off.
@@ -653,6 +661,8 @@ namespace KAI_RUNTIME
 			uint32 RoadContinuationCycle; // NPC-126: game cycle the follow path reached its end zone
 			SWaypoint RoadTarget; // NPC-126: exact waypoint spot after the road path
 			double RoadRadius; // NPC-126: routine radius for the exact spot wander
+			bool RoadHold; // NPC-136: exact spot wander holds the position instead
+			uint32 RoadHoldTicks; // NPC-136: hold duration in ticks (0 = hold forever)
 			std::vector<SWaypoint> PatrolRoute;
 			KAI_GOSSIP::CKaiGossip Gossip; // NPC-67b: per-NPC digest persisted in the kai_gossip set
 			uint32 LastTargetPlayerId; // NPC-131: last player that clicked/followed this NPC
@@ -706,6 +716,8 @@ namespace KAI_RUNTIME
 				, RoadContinuationActive(false)
 				, RoadContinuationCycle(0)
 				, RoadRadius(1.0)
+				, RoadHold(false)
+				, RoadHoldTicks(0)
 				, LastTargetPlayerId(0)
 				, LastTargetTick(0)
 				, WitnessEpisodeActive(false)
@@ -876,7 +888,8 @@ namespace KAI_RUNTIME
 
 		void applyRoutineSlot(SBinding &binding, CAIInstance &instance, uint64 nowTick);
 		bool applyActivity(SBinding &binding, CAIInstance &instance, uint64 nowTick, bool breakAway);
-		void moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres);
+		void moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres,
+			bool hold = false, uint32 holdTicks = 0);
 		void refreshBreakPlan(SBinding &binding, uint32 ryzomDay);
 		void applyBreakWindow(SBinding &binding, CAIInstance &instance, uint64 nowTick);
 
