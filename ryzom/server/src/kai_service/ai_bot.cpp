@@ -21,6 +21,7 @@
 #include "ai_bot.h"
 #include "kai_gaze.h"
 #include "kai_planner.h"
+#include "kai_social.h"
 #include "visual_properties_interface.h"
 #include "server_share/msg_brick_service.h"
 
@@ -80,6 +81,10 @@ void CSpawnBot::despawned()
 	// KAI needs planner: same state map, same reason. The dataset row of this
 	// bot goes to the next spawned NPC, which must not inherit its planner.
 	KAI_PLANNER::forgetNpc(*this);
+	// KAI social greeting: same state map, same reason. Only the scan stagger of
+	// the bot goes; the greet cooldowns are keyed per (instance, group, player)
+	// in the tracker and expire on their own.
+	KAI_SOCIAL::forgetNpc(*this);
 }
 
 void CSpawnBot::updateProfile(uint ticks)

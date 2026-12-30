@@ -25,6 +25,7 @@
 #include <string>
 #include <vector>
 
+class CSpawnBot;
 class CSpawnBotNpc;
 
 /*
@@ -318,6 +319,15 @@ namespace KAI_SOCIAL
 	/// Per-bot runtime hook, called from CSpawnBotNpc::update next to the gaze
 	/// hook. Independent of KaiGazeEnabled.
 	void updateNpc(CSpawnBotNpc &bot, bool playerControlled);
+
+	/// Drop the think stagger state of a bot that left its group for good,
+	/// called from the despawn hook of CSpawnBot (same shape as
+	/// KAI_GAZE::forgetNpc, NPC-147). The dataset row of a despawned NPC goes
+	/// to the next spawned one, which must not inherit the scan stagger of the
+	/// dead one; the entry would otherwise live for the whole run of the
+	/// service. The greet cooldowns are not per bot: they live in the tracker,
+	/// keyed per (instance, group, player), and expire on their own.
+	void forgetNpc(CSpawnBot &bot);
 }
 
 #endif // KAI_SOCIAL_H

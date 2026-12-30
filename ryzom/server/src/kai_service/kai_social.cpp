@@ -295,4 +295,11 @@ namespace KAI_SOCIAL
 			PendingGreets[playerKey] = pending;
 		}
 	}
+
+	void forgetNpc(CSpawnBot &bot)
+	{
+		const std::map<TDataSetRow, SBotSocialState>::iterator it = BotStates.find(bot.dataSetRow());
+		if (it != BotStates.end())
+			BotStates.erase(it);
+	}
 }
