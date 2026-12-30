@@ -214,6 +214,32 @@ TEST(KaiAmbient, ParseAnimToken)
 	EXPECT_NE(error.find("repeated anim token"), std::string::npos);
 }
 
+// NPC-168: txt= carries literal phrase content registered with IOS; invalid
+// literals (empty, brackets, semicolon, non-printable, > 200) reject the file.
+TEST(KaiAmbient, ParseTxtToken)
+{
+	SKaiAmbientPool pool;
+	std::string error;
+	const std::string text =
+		"chat;P_PLAIN;say\n"
+		"chat;P_MARKET;say;txt=Fyros goods on the stall.;role=merchant;prio=10\n";
+	ASSERT_TRUE(parsePool(text, "ambient.txt", pool, error)) << error;
+
+	const std::vector<SAmbientEntry> &chat = pool.entries(KAI_SCHEDULE::KAI_ACT_CHAT);
+	ASSERT_EQ(chat.size(), (size_t)2);
+	EXPECT_TRUE(chat[0].Txt.empty());
+	EXPECT_EQ(chat[1].Txt, "Fyros goods on the stall.");
+	EXPECT_EQ(chat[1].Role, "merchant");
+
+	EXPECT_FALSE(parsePool("chat;P;say;txt=a[b]\n", "ambient.txt", pool, error));
+	EXPECT_FALSE(parsePool("chat;P;say;txt=a;b\n", "ambient.txt", pool, error)); // ';' splits the line before parsing
+	EXPECT_FALSE(parsePool("chat;P;say;txt=\n", "ambient.txt", pool, error));
+	const std::string longTxt(201, 'x');
+	EXPECT_FALSE(parsePool("chat;P;say;txt=" + longTxt + "\n", "ambient.txt", pool, error));
+	// Repeated txt token rejects the file.
+	EXPECT_FALSE(parsePool("chat;P;say;txt=a;txt=b\n", "ambient.txt", pool, error));
+}
+
 // AUDIT-150: the manager only chats for registered NPCs, so the script binding
 // is the registration point. attachNpc replaces the entry of an alias (rebind
 // and hot reload refresh schedule and role), detachNpc removes it and an

@@ -29,6 +29,9 @@
 #include "game_share/chat_group.h"
 #include "game_share/send_chat.h"
 #include "game_share/string_manager_sender.h"
+#include "game_share/synchronised_message.h"
+
+#include "nel/misc/ucstring.h"
 
 using namespace std;
 using namespace NLMISC;
@@ -71,6 +74,20 @@ static bool validPhraseId(const string &name)
 		const char c = name[i];
 		const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' || c == ':';
 		if (!ok)
+			return false;
+	}
+	return true;
+}
+
+static bool validPhraseTxt(const string &text)
+{
+	if (text.empty() || text.size() > 200)
+		return false;
+	for (size_t i = 0; i < text.size(); ++i)
+	{
+		const char c = text[i];
+		// printable ASCII; ';' would split the line, '[' ']' would break the SET_PHRASE content grammar
+		if (c < ' ' || c > '~' || c == ';' || c == '[' || c == ']')
 			return false;
 	}
 	return true;
@@ -213,6 +230,7 @@ bool parsePool(const string &text, const string &sourceName, SKaiAmbientPool &ou
 		bool seenSeason = false;
 		bool seenPrio = false;
 		bool seenAnim = false;
+		bool seenTxt = false;
 		for (size_t f = 3; f < fields.size(); ++f)
 		{
 			const string &token = fields[f];
@@ -318,6 +336,16 @@ bool parsePool(const string &text, const string &sourceName, SKaiAmbientPool &ou
 				entry.Anim = value;
 				seenAnim = true;
 			}
+			else if (key == "txt")
+			{
+				if (seenTxt || !validPhraseTxt(value))
+				{
+					error = lineError(sourceName, lineNumber, "invalid or repeated txt literal (printable ASCII, no ';' '[' ']', max 200)");
+					return false;
+				}
+				entry.Txt = value;
+				seenTxt = true;
+			}
 			else
 			{
 				error = lineError(sourceName, lineNumber, "unknown condition token '" + key + "'");
@@ -342,6 +370,32 @@ bool loadPoolFile(const string &path, SKaiAmbientPool &out, string &error)
 		return false;
 
 	return parsePool(text, path, out, error);
+}
+
+void registerPoolPhrases(const SKaiAmbientPool &pool)
+{
+	uint32 sent = 0;
+	for (uint8 a = 0; a < KAI_SCHEDULE::KAI_ACT_COUNT; ++a)
+	{
+		const vector<SAmbientEntry> &entries = pool.entries(a);
+		for (size_t i = 0; i < entries.size(); ++i)
+		{
+			const SAmbientEntry &entry = entries[i];
+			if (entry.Txt.empty())
+				continue;
+			// same content grammar as the AIS setPhrase natives
+			string content = entry.PhraseId + "(){[" + entry.Txt + "]}";
+			ucstring ucContent;
+			ucContent.fromUtf8(content);
+			NLNET::CMessage msgout("SET_PHRASE");
+			msgout.serial(entry.PhraseId);
+			msgout.serial(ucContent);
+			sendMessageViaMirror("IOS", msgout);
+			++sent;
+		}
+	}
+	if (sent > 0)
+		nlinfo("KAI ambient: registered %u pool phrases with IOS (txt=)", sent);
 }
 
 const SAmbientEntry *pickEntry(const SKaiAmbientPool &pool, uint8 activity, const SKaiAmbientContext &context, const std::string *lastPhraseId, uint32 randValue)
@@ -400,7 +454,10 @@ const SKaiAmbientPool &CKaiAmbient::pool() const
 		{
 			string error;
 			if (loadPoolFile(file, _GlobalPool, error))
+			{
 				nlinfo("KAI ambient: pool '%s' loaded, %u entries", file.c_str(), (uint32)_GlobalPool.entryCount());
+				registerPoolPhrases(_GlobalPool);
+			}
 			else
 				nlwarning("KAI ambient: pool not loaded - %s", error.c_str());
 		}

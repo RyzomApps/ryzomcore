@@ -42,7 +42,8 @@
  *                see KAI_SCHEDULE). No sleep entries: a sleeping NPC stays
  *                silent.
  *     phraseId   phrase identifier in the phrase translation file
- *                ([A-Za-z0-9_.:-], max 64 chars)
+ *                ([A-Za-z0-9_.:-], max 64 chars). With txt= below the id is
+ *                registered instead of looked up (NPC-168).
  *     mode       say | shout | emot
  *                say/shout: bot chat line in the say or shout channel,
  *                emot: custom emote text in the audience of the bot.
@@ -62,8 +63,15 @@
  *                       exact name of the KAI_EMOTE catalog (NPC-129).
  *                       Validated in every file, played only when the
  *                       KaiAmbientAnimations cvar is on.
+ *         txt=<text>    NPC-168 literal phrase content. A shard without
+ *                       deployed translation files has no phrase
+ *                       dictionary, so such ids would resolve to
+ *                       "<missing:...>". With txt= the loader registers the
+ *                       id with IOS through SET_PHRASE (the message the AIS
+ *                       uses) and the text renders without leveldesign.
+ *                       Printable ASCII, no ';' '[' ']', max 200 chars.
  *
- *   An unknown or repeated anim= token rejects the whole file.
+ *   An unknown or repeated anim= or txt= token rejects the whole file.
  *
  * Season convention: KAI has no weather source (weather lives in EGS), so
  * the season comes from the Ryzom day number: KAI_AMBIENT_SEASON_LENGTH_DAYS
@@ -80,6 +88,8 @@
  *     chat;NPC_AMB_MARKET_OPEN;say;role=merchant;win=480-720;season=summer;prio=10
  *     chat;NPC_AMB_MARKET_FESTIVAL;shout;role=merchant;day=festival;prio=20
  *     chat;NPC_AMB_TAVERN_LAUGH;say;role=merchant;anim=laugh;prio=15
+ *     # NPC-168: literal bark on shards without a phrase dictionary
+ *     chat;dybark_market;say;txt=Fyros goods on the stall.;role=merchant;prio=10
  *
  * Validation (loader rejects the whole file, error names file and line):
  *   - at least one row
@@ -148,6 +158,7 @@ struct SAmbientEntry
 	uint8 Season;           // EKaiAmbientSeason
 	uint8 Priority;         // 0..KAI_AMBIENT_MAX_PRIORITY
 	std::string Anim;       // NPC-130: optional catalog animation, empty = none
+	std::string Txt;        // NPC-168: literal phrase content for SET_PHRASE, empty = translation file lookup
 };
 
 /// True when the entry carries an animation and the KaiAmbientAnimations gate is on.
@@ -186,6 +197,11 @@ bool parsePool(const std::string &text, const std::string &sourceName, SKaiAmbie
 
 /// Load and validate a pool file.
 bool loadPoolFile(const std::string &path, SKaiAmbientPool &out, std::string &error);
+
+/// NPC-168: send SET_PHRASE to IOS for every entry with txt= content, so the
+/// pool ids resolve on a shard without deployed translation files. Called
+/// once after the pool loads (mirror already connected at tick time).
+void registerPoolPhrases(const SKaiAmbientPool &pool);
 
 /// Per-instance ambient chatter manager: one timer, one NPC per fire.
 /// Active only when the cfg key KaiAmbientFile is set (empty default).
