@@ -17,6 +17,7 @@
 #ifndef KAI_GAZE_H
 #define KAI_GAZE_H
 
+class CSpawnBot;
 class CSpawnBotNpc;
 
 /*
@@ -57,6 +58,12 @@ namespace KAI_GAZE
 	/// Update the ambient look-at state of one NPC. Called every time the bot
 	/// update runs. playerControlled is false when a player steers the bot.
 	void updateNpc(CSpawnBotNpc &bot, bool playerControlled);
+
+	/// Drop the gaze state of a bot that left its group for good, called from
+	/// the despawn hook of CSpawnBot. A bot that is gone is never updated
+	/// again, so its entry would stay in the state map for the whole run of
+	/// the service.
+	void forgetNpc(CSpawnBot &bot);
 
 	/// True when the NPC is free to be driven by KAI ambient code: not dead,
 	/// not moving or in a special mode, not fighting, chatting, stunned,

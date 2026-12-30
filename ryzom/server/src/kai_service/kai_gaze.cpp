@@ -410,6 +410,13 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 	}
 }
 
+void forgetNpc(CSpawnBot &bot)
+{
+	const std::map<TDataSetRow, SBotGazeState>::iterator it = GazeStates.find(bot.dataSetRow());
+	if (it != GazeStates.end())
+		GazeStates.erase(it);
+}
+
 bool isFree(CSpawnBotNpc &bot, bool playerControlled)
 {
 	if (playerControlled || !bot.isAlive())
