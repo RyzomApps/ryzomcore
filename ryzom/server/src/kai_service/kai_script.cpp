@@ -984,10 +984,12 @@ namespace
 				prop.Name = "allow_free";
 				advance();
 				const SToken &value = peek();
-				if (value.Kind != ETokenKind::Identifier
-					|| (value.Text != "true" && value.Text != "false"))
+				if (value.Kind == ETokenKind::KwTrue)
+					prop.Value = "true";
+				else if (value.Kind == ETokenKind::KwFalse)
+					prop.Value = "false";
+				else
 					fail(value, "expected true or false after 'allow_free'");
-				prop.Value = value.Text;
 				prop.ValuePos = posOf(value);
 				advance();
 			}
