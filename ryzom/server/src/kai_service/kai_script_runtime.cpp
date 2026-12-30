@@ -39,8 +39,6 @@
 #include "kai_stat.h"
 #include "kai_witness.h"
 #include "kai_world_state.h"
-#include "mirrors.h"
-#include "game_share/tick_event_handler.h"
 #include "script_compiler.h"
 #include "state_instance.h"
 #include "time_interface.h"
@@ -163,12 +161,6 @@ CVariable<uint32> KaiRoutineAntiRepeatPercent("kai", "KaiRoutineAntiRepeatPercen
 CVariable<string> KaiSleepPose("kai", "KaiSleepPose",
 	"KAI: sleep slot posture, 'sit' (default) or 'rest' (NPC-128).",
 	"sit", 0, true);
-
-// Sleep despawn (SLEEP-DESPAWN): an NPC that reached its sleep waypoint leaves the
-// world and spawns again at the same spot when the next routine slot starts.
-CVariable<bool> KaiSleepDespawn("kai", "KaiSleepDespawn",
-	"KAI: routine NPCs despawn at their sleep waypoint and respawn there at the next wake (SLEEP-DESPAWN).",
-	false, 0, true);
 
 // Seconds before the same NPC speaks to the same player again after a click
 // interaction (player_target_npc / player_follow_npc). 0 = off. NPC-137:
@@ -2195,11 +2187,6 @@ void CKaiScriptRuntime::updateDeathNotices(CAIInstance &instance, uint64 nowTick
 		const bool spawned = npc != NULL && npc->isSpawned() && npc->getSpawnObj() != NULL;
 		if (!spawned)
 			continue;
-		if (binding.SleepDespawned)
-		{
-			binding.LastLivingCount = 0;
-			continue;
-		}
 		const uint32 alive = countLivingBots(npc);
 		if (alive > 0)
 		{
@@ -2799,150 +2786,8 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 	return true;
 }
 
-bool CKaiScriptRuntime::sleepDespawnAllowed(const SBinding &binding, CGroup *group,
-	KAI_DANGER::CKaiDangerResponses *danger) const
-{
-	if (binding.SleepDespawned || group == NULL)
-		return false;
-	if (!binding.Controller.hasSlot() || binding.Controller.slot().Row == NULL)
-		return false;
-	const bool busy = binding.Watching || binding.SceneId != 0
-		|| binding.DeathParticipant || binding.DeathNoticed
-		|| binding.GuardResponding || binding.GuardResponseResumePending
-		|| binding.PatrolRegistered || binding.PatrolPaused;
-	const bool interrupted = binding.Controller.isInterrupted()
-		|| (danger != NULL && danger->inDanger(binding.GroupAlias));
-	return kaiSleepDespawnAllowed(KaiSleepDespawn.get(), true,
-		binding.Controller.slot().Row->Activity, interrupted, busy, groupInFight(group));
-}
-
-void CKaiScriptRuntime::despawnSleepGroup(CAIInstance &instance, SBinding &binding, uint64 nowTick)
-{
-	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
-	CSpawnGroupNpc *spawnGroup = npc != NULL ? npc->getSpawnObj() : NULL;
-	if (npc == NULL || spawnGroup == NULL || countLivingBots(npc) == 0)
-		return;
-	uint32 saved = 0;
-	bool invalid = false;
-	bool fresh = false;
-	for (CCont<CBot>::iterator it = npc->bots().begin(), itEnd = npc->bots().end(); it != itEnd; ++it)
-	{
-		CBotNpc *botNpc = dynamic_cast<CBotNpc*>(*it);
-		if (botNpc == NULL || !botNpc->isSpawned())
-			continue;
-		CSpawnBot *spawnBot = botNpc->getSpawnObj();
-		if (spawnBot == NULL || !spawnBot->wpos().isValid())
-		{
-			invalid = true;
-			break;
-		}
-		if (TheDataset.getOnlineTimestamp(spawnBot->dataSetRow()) >= CTickEventHandler::getGameCycle())
-		{
-			fresh = true;
-			break;
-		}
-		botNpc->setSleepRespawnPos(spawnBot->wpos(), spawnBot->theta());
-		++saved;
-	}
-	if (fresh)
-	{
-		for (CCont<CBot>::iterator it = npc->bots().begin(), itEnd = npc->bots().end(); it != itEnd; ++it)
-		{
-			CBotNpc *botNpc = dynamic_cast<CBotNpc*>(*it);
-			if (botNpc != NULL)
-				botNpc->clearSleepRespawnPos();
-		}
-		nlinfo("KAI routine: group '%s' (%u:%u) sleep despawn deferred, bots spawned this tick %llu",
-			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick);
-		return;
-	}
-	if (invalid || saved == 0)
-	{
-		for (CCont<CBot>::iterator it = npc->bots().begin(), itEnd = npc->bots().end(); it != itEnd; ++it)
-		{
-			CBotNpc *botNpc = dynamic_cast<CBotNpc*>(*it);
-			if (botNpc != NULL)
-				botNpc->clearSleepRespawnPos();
-		}
-		nlwarning("KAI routine: group '%s' (%u:%u) sleep despawn skipped, no valid position for all bots tick %llu",
-			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick);
-		return;
-	}
-	CAIVector center;
-	if (!spawnGroup->calcCenterPos(center))
-	{
-		for (CCont<CBot>::iterator it = npc->bots().begin(), itEnd = npc->bots().end(); it != itEnd; ++it)
-		{
-			CBotNpc *botNpc = dynamic_cast<CBotNpc*>(*it);
-			if (botNpc != NULL)
-				botNpc->clearSleepRespawnPos();
-		}
-		return;
-	}
-	binding.SleepDespawned = true;
-	binding.PendingSit = false;
-	binding.PendingPosture = KAI_POSTURE_NORMAL;
-	binding.HasApplied = false;
-	binding.LastRow = 0;
-	nlinfo("KAI routine: group '%s' (%u:%u) enters apartment sleep at %.1f,%.1f and despawns %u bots tick %llu",
-		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
-		center.x().asDouble(), center.y().asDouble(), saved, (unsigned long long)nowTick);
-	spawnGroup->despawnBots(true);
-	if (countLivingBots(npc) != 0)
-	{
-		for (CCont<CBot>::iterator it = npc->bots().begin(), itEnd = npc->bots().end(); it != itEnd; ++it)
-		{
-			CBotNpc *botNpc = dynamic_cast<CBotNpc*>(*it);
-			if (botNpc != NULL)
-				botNpc->clearSleepRespawnPos();
-		}
-		binding.SleepDespawned = false;
-		nlwarning("KAI routine: group '%s' (%u:%u) sleep despawn refused by the group service, bots stay awake tick %llu",
-			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick);
-	}
-}
-
-void CKaiScriptRuntime::respawnSleepGroup(CAIInstance &instance, SBinding &binding, uint64 nowTick)
-{
-	if (!binding.SleepDespawned)
-		return;
-	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
-	CSpawnGroupNpc *spawnGroup = npc != NULL ? npc->getSpawnObj() : NULL;
-	if (npc == NULL || spawnGroup == NULL)
-	{
-		binding.SleepDespawned = false;
-		return;
-	}
-	spawnGroup->spawnBots();
-	const uint32 living = countLivingBots(npc);
-	if (living == 0)
-	{
-		nlwarning("KAI routine: group '%s' (%u:%u) could not respawn from apartment sleep tick %llu",
-			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick);
-		return;
-	}
-	binding.SleepDespawned = false;
-	binding.PendingSit = false;
-	binding.PendingPosture = KAI_POSTURE_NORMAL;
-	binding.HasApplied = false;
-	binding.LastRow = 0;
-	nlinfo("KAI routine: group '%s' (%u:%u) wakes from apartment sleep with %u bots at the portal tick %llu",
-		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, living, (unsigned long long)nowTick);
-}
-
 void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instance, uint64 nowTick)
 {
-	if (binding.SleepDespawned)
-	{
-		const bool hasSlot = binding.Controller.hasSlot();
-		const KAI_SCHEDULE::SKaiSlotRow *sleepRow = (hasSlot && binding.Controller.slot().Row != NULL)
-			? binding.Controller.slot().Row : NULL;
-		if (!kaiSleepRespawnDue(true, hasSlot, sleepRow != NULL, sleepRow != NULL ? sleepRow->Activity : 0))
-			return;
-		respawnSleepGroup(instance, binding, nowTick);
-		if (binding.SleepDespawned)
-			return;
-	}
 	if (!binding.Controller.hasSlot())
 	{
 		if (binding.HasApplied)
@@ -3103,8 +2948,6 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 		}
 		if (binding.SceneId != 0)
 			continue; // the routine is suspended while the NPC is in a scene
-		if (binding.SleepDespawned)
-			continue; // SLEEP-DESPAWN: the NPC is asleep inside, woken by the next routine slot
 		if (binding.PatrolPaused)
 			continue; // NPC-187: fight pause owns the routine until group_attack_end
 		if (binding.GuardResponding || binding.GuardResponseResumePending)
@@ -3155,8 +2998,6 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 		instance.kaiScheduleRunner().unregisterNpc(binding.GroupAlias);
 		binding.Controller.setSchedule(NULL, binding.GroupAlias);
 		instance.kaiAmbient().detachNpc(binding.GroupAlias);
-		if (binding.SleepDespawned)
-			respawnSleepGroup(instance, binding, nowTick);
 		syncPatrolGate(instance, binding, nowTick);
 		return;
 	}
@@ -3547,13 +3388,6 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		if (npc != NULL && slotRow != NULL && slotRow->Activity == KAI_SCHEDULE::KAI_ACT_EAT)
 			applyMealOutfit(npc, true);
 	}
-	if ((eventName == "destination_reached" || eventName == "destination_reached_all")
-		&& sleepDespawnAllowed(binding, group, danger))
-	{
-		despawnSleepGroup(*instance, binding, nowTick);
-		if (binding.SleepDespawned)
-			return;
-	}
 	if (arrival && binding.PatrolRegistered)
 		patrolArrive(*instance, binding, nowTick);
 
@@ -3647,8 +3481,6 @@ bool CKaiScriptRuntime::isGroupOnPatrol(uint32 instanceNumber, uint32 groupAlias
 
 bool CKaiScriptRuntime::groupSleeping(const SBinding &binding) const
 {
-	if (binding.SleepDespawned)
-		return true;
 	if (binding.PendingPosture == KAI_POSTURE_REST)
 		return true;
 	if (!binding.Controller.hasSlot())
