@@ -599,7 +599,8 @@ bool CKaiAmbient::chatterFor(const SNpc &npc, CAIInstance &instance, uint32 ryzo
 		    entry.Mode == KAI_AMB_SHOUT ? "shout" : "say", entry.PhraseId.c_str(), npc.Alias,
 		    KAI_SCHEDULE::activityName(row.Activity));
 	}
-	if (shouldPlayAmbientAnimation(entry, KaiAmbientAnimations.get()))
+	if (shouldPlayAmbientAnimation(entry, KaiAmbientAnimations.get())
+		&& ambientAnimationAllowedForRole(npc.Role, row.Activity))
 	{
 		if (KAI_RUNTIME::sendGroupAnimationEmote(grp, entry.Anim, "ambient"))
 			nlinfo("KAI ambient: animation '%s' on group alias %u (%s)", entry.Anim.c_str(), npc.Alias,

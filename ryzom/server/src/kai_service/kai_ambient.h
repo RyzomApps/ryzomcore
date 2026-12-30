@@ -167,6 +167,14 @@ inline bool shouldPlayAmbientAnimation(const SAmbientEntry &entry, bool animatio
 	return animationsEnabled && !entry.Anim.empty();
 }
 
+/// NPC-184: an on-duty guard plays no ambient animation. A guard in a work slot
+/// (watch, post, patrol duty) speaks its ambient lines restrained; free-time
+/// slots and all other roles keep their `anim=` animations.
+inline bool ambientAnimationAllowedForRole(const std::string &role, uint8 activity)
+{
+	return !(role == "guard" && activity == KAI_SCHEDULE::KAI_ACT_WORK);
+}
+
 /// True when the entry's txt= literal has to be registered as a phrase with IOS:
 /// only an emot= line is looked up by phrase id on the client, a say/shout line
 /// speaks the same literal as a raw sentence and needs no registration.

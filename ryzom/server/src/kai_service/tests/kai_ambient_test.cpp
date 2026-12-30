@@ -292,3 +292,24 @@ TEST(KaiAmbient, RegisterAndReleaseOnTheScriptBinding)
 	ambient.detachNpc(102);
 	EXPECT_EQ(ambient.registeredCount(), (size_t)0);
 }
+
+TEST(KaiAmbient, DutyGuardAnimationGate)
+{
+	// NPC-184: a guard in a work slot (watch, post, patrol duty) plays no
+	// ambient animation; free-time slots and all other roles keep theirs.
+	EXPECT_FALSE(ambientAnimationAllowedForRole("guard", KAI_SCHEDULE::KAI_ACT_WORK));
+	EXPECT_TRUE(ambientAnimationAllowedForRole("guard", KAI_SCHEDULE::KAI_ACT_LOOK));
+	EXPECT_TRUE(ambientAnimationAllowedForRole("guard", KAI_SCHEDULE::KAI_ACT_WANDER));
+	EXPECT_TRUE(ambientAnimationAllowedForRole("guard", KAI_SCHEDULE::KAI_ACT_CHAT));
+	EXPECT_TRUE(ambientAnimationAllowedForRole("guard", KAI_SCHEDULE::KAI_ACT_EAT));
+	EXPECT_TRUE(ambientAnimationAllowedForRole("merchant", KAI_SCHEDULE::KAI_ACT_WORK));
+	EXPECT_TRUE(ambientAnimationAllowedForRole("giver", KAI_SCHEDULE::KAI_ACT_WORK));
+	EXPECT_TRUE(ambientAnimationAllowedForRole("npc", KAI_SCHEDULE::KAI_ACT_WORK));
+	// shouldPlayAmbientAnimation stays unchanged: gate and Anim stay separate.
+	SAmbientEntry entry;
+	entry.Anim = "alert";
+	EXPECT_TRUE(shouldPlayAmbientAnimation(entry, true));
+	EXPECT_FALSE(shouldPlayAmbientAnimation(entry, false));
+	entry.Anim = "";
+	EXPECT_FALSE(shouldPlayAmbientAnimation(entry, true));
+}

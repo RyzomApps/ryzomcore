@@ -133,6 +133,8 @@ say;It was. The caravans brought fresh tool steel.
 `anim=` is optional and may appear anywhere among the condition tokens, at
 most once per row. `emote;<name>` must be followed by its `say;` line in the
 same scene. Invalid or repeated names reject the file with `file:line`.
+An ambient `anim=` never plays for a guard in a work slot (watch, post, patrol
+duty): the duty line stays speech-only (NPC-184).
 
 ## 7. Runtime reactions (NPC-132)
 
