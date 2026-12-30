@@ -55,6 +55,9 @@ class CSpawnBotNpc;
 
 namespace KAI_GAZE
 {
+	// Ryzom runs one tick per 0.1 s: seconds x 10 = ticks.
+	const uint32 KAI_GAZE_TICKS_PER_SECOND = 10;
+
 	/// Update the ambient look-at state of one NPC. Called every time the bot
 	/// update runs. playerControlled is false when a player steers the bot.
 	void updateNpc(CSpawnBotNpc &bot, bool playerControlled);
