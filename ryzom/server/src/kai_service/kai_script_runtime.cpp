@@ -1569,7 +1569,10 @@ void CKaiScriptRuntime::exchangeGossip(SBinding &a, SBinding &b, uint64 nowTick)
 		saveGossip(a);
 	if (rumorsFromA.empty() && rumorsFromB.empty() && appliedToA == 0 && appliedToB == 0)
 		return;
-	nlinfo("KAI gossip: pair chat group '%s' (%u:%u) <-> group '%s' (%u:%u) A->B rumors=%u heard=%u B->A rumors=%u heard=%u",
+	// AUDIT-144 OPT-E / R4: two gossiping NPCs carry rumors on every exchange
+	// interval, so this line is per pair per interval; the interesting case
+	// (something new was heard) is already visible through the reaction logs.
+	nldebug("KAI gossip: pair chat group '%s' (%u:%u) <-> group '%s' (%u:%u) A->B rumors=%u heard=%u B->A rumors=%u heard=%u",
 		a.GroupName.c_str(), a.InstanceNumber, a.GroupAlias,
 		b.GroupName.c_str(), b.InstanceNumber, b.GroupAlias,
 		(uint32)rumorsFromA.size(), appliedToB, (uint32)rumorsFromB.size(), appliedToA);
