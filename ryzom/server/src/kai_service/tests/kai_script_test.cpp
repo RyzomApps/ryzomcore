@@ -2935,6 +2935,64 @@ TEST(KaiHotReload, OnlyChangedGroupsBecomePending)
 	remove(pathB.c_str());
 }
 
+TEST(KaiHotReload, GatedRowsNeedTheWorldFlagSourceOfTheRuntime)
+{
+	// AUDIT-149: a `if=` row (NPC-62) is a load error without a flag source, so
+	// hot reload has to compile with the source the runtime loaded the script
+	// with; otherwise a gated script could never be reloaded.
+	const string path = "kai_hot_reload_gate_test.kai";
+	const string first = R"KAI(npc trainer_yubo
+   role trainer
+   post wp_post
+
+routine
+   08:00-12:00 work wp_post if=forge_closed
+
+on start_of_state
+   say "ready"
+)KAI";
+	const string second = R"KAI(npc trainer_yubo
+   role trainer
+   post wp_post
+
+routine
+   08:00-12:00 work wp_post if=forge_closed
+
+on start_of_state
+   say "reloaded"
+)KAI";
+	ASSERT_TRUE(writeTextFile(path, first));
+
+	{
+		// No flag source: the gated row cannot be evaluated, watchScript rejects.
+		KAI_HOT_RELOAD::CKaiHotReload plain;
+		vector<SDiagnostic> diagnostics;
+		EXPECT_FALSE(plain.watchScript(1, 9, "trainer_yubo", path, diagnostics));
+		EXPECT_EQ(0u, plain.watchedCount());
+	}
+
+	SStubWorldFlags flags;
+	flags.Flags.insert("forge_closed");
+	KAI_HOT_RELOAD::CKaiHotReload reload;
+	reload.setWorldFlagSource(&flags);
+	vector<SDiagnostic> diagnostics;
+	ASSERT_TRUE(reload.watchScript(1, 9, "trainer_yubo", path, diagnostics))
+		<< (diagnostics.empty() ? "" : diagnostics[0].format());
+	const SKaiCompiledGroup *current = reload.currentGroup(1, 9);
+	ASSERT_NE((const SKaiCompiledGroup *)0, current);
+	ASSERT_EQ((size_t)1, current->Schedule.rowCount());
+
+	ASSERT_TRUE(writeTextFile(path, second));
+	EXPECT_EQ(1u, reload.scan());
+	const SKaiCompiledGroup *reloaded = reload.onStateBoundary(1, 9, 100);
+	ASSERT_NE((const SKaiCompiledGroup *)0, reloaded);
+	// The gated row survived the reload.
+	ASSERT_EQ((size_t)1, reloaded->Schedule.rowCount());
+	EXPECT_EQ("wp_post", reloaded->Schedule.waypointName(reloaded->Schedule.Rows[0].Waypoint));
+	EXPECT_EQ(1u, reloaded->Handlers.size());
+	remove(path.c_str());
+}
+
 TEST(KaiSleepPose, SettingAndRoutinePosture)
 {
 	using namespace KAI_RUNTIME;

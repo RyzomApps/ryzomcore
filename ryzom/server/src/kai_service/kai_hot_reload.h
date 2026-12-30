@@ -52,6 +52,15 @@
  * event KAI_USER_EVENT_SLOT, NPC-41) or any state change the runtime treats
  * as the next boundary for that group.
  *
+ * AUDIT-149: watching is a dev cost, so the runtime only calls watchScript
+ * while KaiHotReload is set. With the CVar off no script file is read,
+ * compiled or held a second time by this module. Enable the CVar before the
+ * scripts are bound, or bind a script again (kaiLoadScript) after enabling it.
+ *
+ * Watched files are compiled with the world flag source the runtime passed
+ * through setWorldFlagSource, the same one the scripts were loaded with:
+ * `if=` / `unless=` routine rows (NPC-62) stay valid through a reload.
+ *
  * Log lines (shown at the log level of nlinfo/nlwarning):
  *   KAI hot reload: group '<name>' (<instance>:<alias>) script '<file>' changed, reload pending until next state boundary
  *   KAI hot reload: <file>:<line>:<col>: <message>
@@ -114,6 +123,12 @@ namespace KAI_HOT_RELOAD
 		/// True while the dev cfg key KaiHotReload is set.
 		bool enabled() const;
 
+		/// Sets the world flag source used to compile watched files (the
+		/// runtime passes the CKaiWorldState it loaded the scripts with).
+		/// NULL, the default, keeps the loader default: a script with
+		/// `if=` / `unless=` routine rows is rejected (NPC-62).
+		void setWorldFlagSource(const KAI_SCHEDULE::IKaiWorldFlagSource *worldFlags);
+
 		/// The currently applied compiled group, or NULL when the group is not
 		/// watched. The pointer stays valid until the next onStateBoundary
 		/// applies a reload or the group is unwatched.
@@ -171,6 +186,7 @@ namespace KAI_HOT_RELOAD
 		std::map<SGroupKey, SGroup> _Groups;
 		uint64 _NextPollTick;
 		bool _PollScheduled;
+		const KAI_SCHEDULE::IKaiWorldFlagSource *_WorldFlags;
 
 		static bool readFile(const std::string &path, SFileRead &out);
 		static uint64 hashSource(const std::string &content);

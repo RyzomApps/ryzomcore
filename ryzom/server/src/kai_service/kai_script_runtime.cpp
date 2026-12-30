@@ -559,6 +559,10 @@ CKaiScriptRuntime::CKaiScriptRuntime()
 {
 	_Gatherings.setResolver(&CKaiScriptRuntime::gatheringWaypointCoords);
 	_Gatherings.setNameResolver(&CKaiScriptRuntime::gatheringWaypointNameCoords);
+	// AUDIT-149: a watched file must compile with the same world flag source
+	// the script was loaded with, or every `if=` / `unless=` routine row
+	// (NPC-62) would be a load error in a reload.
+	_HotReload.setWorldFlagSource(&CKaiWorldState::instance());
 }
 
 CKaiScriptRuntime &CKaiScriptRuntime::instance()
@@ -3673,6 +3677,11 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 			npcGroup->getName().c_str(), alias, path.c_str(), compiled.Group.Alias.c_str());
 	}
 
+	// AUDIT-149: watching reads and compiles the script file a second time and
+	// keeps a copy of the compiled group per watched group. The bind above has
+	// already read, compiled and logged the file, so watch only while the dev
+	// CVar is on: with KaiHotReload off the work had no effect at all.
+	if (_HotReload.enabled())
 	{
 		vector<KAI_SCRIPT::SDiagnostic> watchDiagnostics;
 		_HotReload.watchScript(instanceNumber, alias, binding.GroupName, path, watchDiagnostics);

@@ -33,8 +33,13 @@ namespace KAI_HOT_RELOAD
 {
 
 CKaiHotReload::CKaiHotReload()
-	: _NextPollTick(0), _PollScheduled(false)
+	: _NextPollTick(0), _PollScheduled(false), _WorldFlags(NULL)
 {
+}
+
+void CKaiHotReload::setWorldFlagSource(const KAI_SCHEDULE::IKaiWorldFlagSource *worldFlags)
+{
+	_WorldFlags = worldFlags;
 }
 
 bool CKaiHotReload::enabled() const
@@ -83,7 +88,7 @@ bool CKaiHotReload::watchScript(uint32 instanceNumber, uint32 groupAlias, const 
 		return false;
 	}
 
-	const KAI_SCRIPT::SKaiCompileResult compiled = KAI_SCRIPT::compileScript(file.Content, filePath);
+	const KAI_SCRIPT::SKaiCompileResult compiled = KAI_SCRIPT::compileScript(file.Content, filePath, _WorldFlags);
 	diagnostics = compiled.Diagnostics; // NPC-111: warnings of an accepted file too
 	if (!compiled.ok())
 		return false;
@@ -208,7 +213,7 @@ size_t CKaiHotReload::scan()
 		const SFileRead &file = files[path];
 		if (!file.Ok)
 			continue;
-		const KAI_SCRIPT::SKaiCompileResult compiled = KAI_SCRIPT::compileScript(file.Content, path);
+		const KAI_SCRIPT::SKaiCompileResult compiled = KAI_SCRIPT::compileScript(file.Content, path, _WorldFlags);
 		// NPC-111: warnings of a file that still compiles are logged too.
 		for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
 			nlwarning("KAI hot reload: %s", compiled.Diagnostics[i].format().c_str());
