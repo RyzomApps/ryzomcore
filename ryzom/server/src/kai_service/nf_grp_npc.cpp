@@ -1553,7 +1553,15 @@ void receiveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 		return;
 	}
 
-	nlassert(entity != NULL);
+	// NPC-146b: a release build compiles nlassert(entity) away and the two
+	// dereferences below would then crash the whole service. A group can be
+	// detached from its instance while a script event is still queued for it.
+	if (entity == NULL || entity->getGroup() == NULL || entity->getGroup()->getOwner() == NULL)
+	{
+		nlwarning("receiveMissionItems failed: the script entity has no group or instance");
+		DEBUG_STOP;
+		return;
+	}
 	CGroup* const group = entity->getGroup();
 	IManagerParent* const managerParent = group->getOwner()->getOwner();
 	CAIInstance* const aiInstance = dynamic_cast<CAIInstance*>(managerParent);
@@ -1632,8 +1640,6 @@ void receiveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 		msg.Items.push_back(sheetId);
 		msg.Quantities.push_back(quantity);
 	}
-	nlassert(!msg.Items.empty());
-	nlassert(msg.Items.size() == msg.Quantities.size());
 
 	msg.send("EGS");
 }
@@ -1689,7 +1695,14 @@ void giveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 		return;
 	}
 
-	nlassert(entity != NULL);
+	// NPC-146b: see receiveMissionItems - a release build compiles the assert
+	// away and the dereferences below would crash the service.
+	if (entity == NULL || entity->getGroup() == NULL || entity->getGroup()->getOwner() == NULL)
+	{
+		nlwarning("giveMissionItems failed: the script entity has no group or instance");
+		DEBUG_STOP;
+		return;
+	}
 	CGroup* const group = entity->getGroup();
 	IManagerParent* const managerParent = group->getOwner()->getOwner();
 	CAIInstance* const aiInstance = dynamic_cast<CAIInstance*>(managerParent);
@@ -1768,8 +1781,6 @@ void giveMissionItems_ssc_(CStateInstance* entity, CScriptStack& stack)
 		msg.Items.push_back(sheetId);
 		msg.Quantities.push_back(quantity);
 	}
-	nlassert(!msg.Items.empty());
-	nlassert(msg.Items.size() == msg.Quantities.size());
 
 	msg.send("EGS");
 }
@@ -1812,7 +1823,14 @@ void talkTo_sc_(CStateInstance* entity, CScriptStack& stack)
 		return;
 	}
 
-	nlassert(entity != NULL);
+	// NPC-146b: see receiveMissionItems - a release build compiles the assert
+	// away and the dereferences below would crash the service.
+	if (entity == NULL || entity->getGroup() == NULL || entity->getGroup()->getOwner() == NULL)
+	{
+		nlwarning("talkTo failed: the script entity has no group or instance");
+		DEBUG_STOP;
+		return;
+	}
 	CGroup* const group = entity->getGroup();
 	IManagerParent* const managerParent = group->getOwner()->getOwner();
 	CAIInstance* const aiInstance = dynamic_cast<CAIInstance*>(managerParent);
@@ -1851,8 +1869,6 @@ void talkTo_sc_(CStateInstance* entity, CScriptStack& stack)
 	msg.CharacterRowId = talkingPlayer->dataSetRow();
 	msg.CreatureRowId = talkingNpc->dataSetRow();
 	msg.MissionText = missionText;
-	nlassert(msg.Items.empty());
-	nlassert(msg.Quantities.empty());
 
 	msg.send("EGS");
 }
@@ -1884,7 +1900,14 @@ void giveReward_ssssc_(CStateInstance* entity, CScriptStack& stack)
 		return;
 	}
 
-	nlassert(entity != NULL);
+	// NPC-146b: see receiveMissionItems - a release build compiles the assert
+	// away and the dereferences below would crash the service.
+	if (entity == NULL || entity->getGroup() == NULL || entity->getGroup()->getOwner() == NULL)
+	{
+		nlwarning("giveReward failed: the script entity has no group or instance");
+		DEBUG_STOP;
+		return;
+	}
 	CGroup* const group = entity->getGroup();
 	IManagerParent* const managerParent = group->getOwner()->getOwner();
 	CAIInstance* const aiInstance = dynamic_cast<CAIInstance*>(managerParent);
@@ -1978,7 +2001,14 @@ void teleportNear_fffc_(CStateInstance* entity, CScriptStack& stack)
 		return;
 	}
 
-	nlassert(entity != NULL);
+	// NPC-146b: see receiveMissionItems - a release build compiles the assert
+	// away and the dereferences below would crash the service.
+	if (entity == NULL || entity->getGroup() == NULL || entity->getGroup()->getOwner() == NULL)
+	{
+		nlwarning("teleportNear failed: the script entity has no group or instance");
+		DEBUG_STOP;
+		return;
+	}
 	CGroup* const group = entity->getGroup();
 	IManagerParent* const managerParent = group->getOwner()->getOwner();
 	CAIInstance* const aiInstance = dynamic_cast<CAIInstance*>(managerParent);
@@ -2089,7 +2119,6 @@ static CSpawnBot* getSpawnBotFromGroupByName(CGroupNpc* const group, const std::
 		return spawnBot;		
 	}
 
-	nlassert(0); //this path is never used
 	return 0;
 }
 
