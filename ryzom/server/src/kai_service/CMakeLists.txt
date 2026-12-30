@@ -268,6 +268,19 @@ IF (WITH_TESTING)
             Ryzom::aishare
             Ryzom::gameshare
             NeL::misc)
+    add_test_executable(ryzom_kai_run_test
+            tests/kai_run_test.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_run.cpp)
+    target_include_directories(ryzom_kai_run_test
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${RZ_SERVER_SRC_DIR}
+            ${CMAKE_SOURCE_DIR}/ryzom/common/src)
+    target_link_libraries(ryzom_kai_run_test
+            PRIVATE
+            NeL::misc
+            NeL::net
+            NeL::ligo)
     add_test_executable(ryzom_kai_reaction_test
             tests/kai_reaction_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_reaction.cpp)

@@ -269,6 +269,15 @@ CVariable<uint32> KaiDangerEmoteIntervalSeconds("kai", "KaiDangerEmoteIntervalSe
 	"KAI: seconds between cower fear animations (default 15; 0 = one emotion per danger episode, NPC-132).",
 	15, 0, true);
 
+// Guard assist (NPC-185): nearest free guard runs to a nearby fight and returns
+// to its routine after group_attack_end. Off by default.
+CVariable<bool> KaiGuardAssistEnabled("kai", "KaiGuardAssistEnabled",
+	"KAI: nearest free guard runs to a nearby fight and returns after group_attack_end (NPC-185). Off by default.",
+	false, 0, true);
+CVariable<uint32> KaiGuardAssistRadius("kai", "KaiGuardAssistRadius",
+	"KAI: guard assist search radius in metres around a fight (0 = default 30, NPC-185).",
+	30, 0, true);
+
 // Death notice and mourning (NPC-189): off by default. Nearby free NPCs gather
 // around a freshly dead body; one civilian reports it and one guard responds.
 CVariable<bool> KaiDeathNoticeEnabled("kai", "KaiDeathNoticeEnabled",
@@ -1296,6 +1305,333 @@ KAI_DANGER::CKaiDangerResponses *CKaiScriptRuntime::findDanger(uint32 instanceNu
 	return &it->second;
 }
 
+static bool kaiHasRunParameter(CGroupNpc *npc, CSpawnGroupNpc *spawn)
+{
+	if (spawn != NULL && spawn->checkProfileParameter("running"))
+		return true;
+	return npc != NULL && npc->checkProfileParameter("running");
+}
+
+static void kaiAddRunParameter(CGroupNpc *npc, CSpawnGroupNpc *spawn)
+{
+	// Add to both: the spawn profile checks its own parameters and
+	// CSpawnGroupNpc::stateChange resets the spawn copy from the persistent one.
+	if (spawn != NULL)
+		spawn->addProfileParameter("running", "", 0.f);
+	if (npc != NULL)
+		npc->addProfileParameter("running", "", 0.f);
+}
+
+static void kaiRemoveRunParameter(CGroupNpc *npc, CSpawnGroupNpc *spawn)
+{
+	if (spawn != NULL)
+		spawn->removeProfileParameter("running");
+	if (npc != NULL)
+		npc->removeProfileParameter("running");
+}
+
+void CKaiScriptRuntime::beginRunBoost(CAIInstance &instance, SBinding &binding,
+	KAI_RUN::EKaiRunReason reason, const char *why, uint64 nowTick)
+{
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+	CSpawnGroupNpc *spawn = npc != NULL ? npc->getSpawnObj() : NULL;
+	if (npc == NULL || spawn == NULL)
+		return;
+	const bool alreadyRunning = kaiHasRunParameter(npc, spawn);
+	const KAI_RUN::EKaiRunAction action = binding.RunBoost.begin(reason, alreadyRunning);
+	if (action == KAI_RUN::KAI_RUN_ACTION_ADD)
+	{
+		kaiAddRunParameter(npc, spawn);
+		nlinfo("KAI run: group '%s' (%u:%u) starts running (%s) tick %llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, why,
+			(unsigned long long)nowTick);
+		return;
+	}
+	// A source persistent run parameter may be missing on a freshly spawned
+	// group copy; sync it without taking ownership.
+	if (alreadyRunning && !spawn->checkProfileParameter("running") && npc->checkProfileParameter("running"))
+		spawn->addProfileParameter("running", "", 0.f);
+}
+
+void CKaiScriptRuntime::endRunBoost(CAIInstance &instance, SBinding &binding,
+	KAI_RUN::EKaiRunReason reason, bool inFight, const char *why, uint64 nowTick)
+{
+	const KAI_RUN::EKaiRunAction action = binding.RunBoost.end(reason, inFight);
+	if (action == KAI_RUN::KAI_RUN_ACTION_REMOVE)
+	{
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+		CSpawnGroupNpc *spawn = npc != NULL ? npc->getSpawnObj() : NULL;
+		kaiRemoveRunParameter(npc, spawn);
+		nlinfo("KAI run: group '%s' (%u:%u) stops running (%s) tick %llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, why,
+			(unsigned long long)nowTick);
+	}
+	else if (action == KAI_RUN::KAI_RUN_ACTION_DEFER)
+	{
+		nlinfo("KAI run: group '%s' (%u:%u) run stop deferred until fight end (%s) tick %llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, why,
+			(unsigned long long)nowTick);
+	}
+}
+
+void CKaiScriptRuntime::flushRunBoost(CAIInstance &instance, SBinding &binding,
+	const char *why, uint64 nowTick)
+{
+	const KAI_RUN::EKaiRunAction action = binding.RunBoost.flush();
+	if (action != KAI_RUN::KAI_RUN_ACTION_REMOVE)
+		return;
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+	CSpawnGroupNpc *spawn = npc != NULL ? npc->getSpawnObj() : NULL;
+	kaiRemoveRunParameter(npc, spawn);
+	nlinfo("KAI run: group '%s' (%u:%u) stops running after fight (%s) tick %llu",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, why,
+		(unsigned long long)nowTick);
+}
+
+void CKaiScriptRuntime::resetRunBoost(CAIInstance &instance, SBinding &binding,
+	const char *why, uint64 nowTick)
+{
+	const KAI_RUN::EKaiRunAction action = binding.RunBoost.reset();
+	if (action != KAI_RUN::KAI_RUN_ACTION_REMOVE)
+		return;
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+	CSpawnGroupNpc *spawn = npc != NULL ? npc->getSpawnObj() : NULL;
+	kaiRemoveRunParameter(npc, spawn);
+	nlinfo("KAI run: group '%s' (%u:%u) run boost cleared (%s) tick %llu",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, why,
+		(unsigned long long)nowTick);
+}
+
+void CKaiScriptRuntime::resumeRoutineAfterGuardResponse(CAIInstance &instance, SBinding &binding,
+	uint64 nowTick, const char *reason)
+{
+	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+	const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+	if (KaiGuardPostsEnabled.get())
+	{
+		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(binding.InstanceNumber);
+		if (guardIt != _GuardPosts.end() && guardIt->second.inFight(binding.GroupAlias))
+			guardIt->second.fightEnd(binding.GroupAlias, minute, dayType, nowTick);
+	}
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+	if (npc == NULL || !npc->isSpawned() || countLivingBots(npc) == 0)
+	{
+		nlinfo("KAI guard assist: group '%s' (%u:%u) routine resume skipped (%s), group not available",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, reason);
+		return;
+	}
+	if (binding.Controller.isInterrupted())
+	{
+		binding.Controller.setRyzomDay(day);
+		binding.Controller.resume(minute, dayType, nowTick);
+	}
+	binding.HasApplied = false;
+	binding.LastRow = 0;
+	binding.PendingSit = false;
+	binding.PendingPosture = KAI_POSTURE_NORMAL;
+	binding.BreakAway = false;
+	syncPatrolGate(instance, binding, nowTick);
+	applyRoutineSlot(binding, instance, nowTick);
+	nlinfo("KAI guard assist: group '%s' (%u:%u) resumes routine (%s) tick %llu",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, reason,
+		(unsigned long long)nowTick);
+}
+
+void CKaiScriptRuntime::releaseGuardResponseForBinding(CAIInstance &instance, SBinding &binding,
+	uint64 nowTick, bool inFight, const char *reason)
+{
+	if (!binding.GuardResponding)
+		return;
+	const uint32 sourceAlias = binding.GuardResponseSourceAlias;
+	binding.GuardResponding = false;
+	binding.GuardResponseSourceAlias = 0;
+	endRunBoost(instance, binding, KAI_RUN::KAI_RUN_REASON_GUARD_RESPONSE, inFight, "guard_response", nowTick);
+	nlinfo("KAI guard assist: group '%s' (%u:%u) leaves fight response at group %u (%s) tick %llu",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, sourceAlias, reason,
+		(unsigned long long)nowTick);
+	if (inFight)
+	{
+		binding.GuardResponseResumePending = true;
+		return;
+	}
+	binding.GuardResponseResumePending = false;
+	resumeRoutineAfterGuardResponse(instance, binding, nowTick, reason);
+}
+
+void CKaiScriptRuntime::releaseGuardResponses(CAIInstance &instance, uint32 sourceAlias, uint64 nowTick)
+{
+	if (sourceAlias == 0)
+		return;
+	const vector<uint32> *bindings = instanceBindingIndices(instance.getInstanceNumber());
+	if (bindings == NULL)
+		return;
+	vector<uint32> responders;
+	for (size_t i = 0; i < bindings->size(); ++i)
+	{
+		const SBinding &other = _Bindings[(*bindings)[i]];
+		if (other.GuardResponding && other.GuardResponseSourceAlias == sourceAlias)
+			responders.push_back(other.GroupAlias);
+	}
+	for (size_t i = 0; i < responders.size(); ++i)
+	{
+		SBinding *other = findBinding(instance.getInstanceNumber(), responders[i]);
+		if (other == NULL)
+			continue;
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(responders[i]));
+		releaseGuardResponseForBinding(instance, *other, nowTick, groupInFight(npc), "source_attack_end");
+	}
+}
+
+void CKaiScriptRuntime::updateGuardResponses(CAIInstance &instance, uint64 nowTick)
+{
+	if (!KaiGuardAssistEnabled.get())
+		return;
+	const vector<uint32> *bindings = instanceBindingIndices(instance.getInstanceNumber());
+	if (bindings == NULL)
+		return;
+	vector<uint32> stale;
+	vector<uint32> pendingReady;
+	for (size_t i = 0; i < bindings->size(); ++i)
+	{
+		const SBinding &binding = _Bindings[(*bindings)[i]];
+		if (binding.GuardResponding)
+		{
+			CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+			const bool responderAlive = npc != NULL && npc->isSpawned() && countLivingBots(npc) > 0;
+			if (responderAlive && groupInFight(npc))
+				continue; // own fight owns the response and resumes it at group_attack_end
+			if (responderAlive)
+			{
+				CGroupNpc *source = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GuardResponseSourceAlias));
+				if (source != NULL && source->isSpawned() && countLivingBots(source) > 0 && groupInFight(source))
+					continue;
+			}
+			stale.push_back(binding.GroupAlias);
+			continue;
+		}
+		if (binding.GuardResponseResumePending)
+		{
+			CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+			if (npc != NULL && npc->isSpawned() && countLivingBots(npc) > 0 && groupInFight(npc))
+				continue;
+			pendingReady.push_back(binding.GroupAlias);
+		}
+	}
+	for (size_t i = 0; i < stale.size(); ++i)
+	{
+		SBinding *binding = findBinding(instance.getInstanceNumber(), stale[i]);
+		if (binding != NULL && binding->GuardResponding)
+			releaseGuardResponseForBinding(instance, *binding, nowTick, false, "source_not_fighting");
+	}
+	for (size_t i = 0; i < pendingReady.size(); ++i)
+	{
+		SBinding *binding = findBinding(instance.getInstanceNumber(), pendingReady[i]);
+		if (binding == NULL || !binding->GuardResponseResumePending || binding->GuardResponding)
+			continue;
+		binding->GuardResponseResumePending = false;
+		flushRunBoost(instance, *binding, "fight_end_poll", nowTick);
+		resumeRoutineAfterGuardResponse(instance, *binding, nowTick, "fight_end_poll");
+	}
+}
+
+void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &source, uint64 nowTick)
+{
+	if (!KaiGuardAssistEnabled.get())
+		return;
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	SBinding *sourceBinding = findBinding(instanceNumber, source.getAlias());
+	if (sourceBinding == NULL || sourceBinding->GuardResponseDispatched)
+		return;
+	CGroupNpc *sourceNpc = dynamic_cast<CGroupNpc*>(&source);
+	CSpawnGroupNpc *sourceSpawn = sourceNpc != NULL ? sourceNpc->getSpawnObj() : NULL;
+	if (sourceSpawn == NULL || countLivingBots(sourceNpc) == 0)
+		return;
+	CAIVector sourcePos;
+	if (!sourceSpawn->calcCenterPos(sourcePos))
+		return;
+	sourceBinding->GuardResponseDispatched = true;
+	const uint32 configured = KaiGuardAssistRadius.get();
+	const double radius = configured == 0 ? 30.0 : (double)configured;
+	const double radiusSq = radius * radius;
+	const double sx = sourcePos.x().asDouble();
+	const double sy = sourcePos.y().asDouble();
+	const vector<uint32> *bindings = instanceBindingIndices(instanceNumber);
+	if (bindings == NULL)
+		return;
+	SBinding *bestBinding = NULL;
+	double bestDistSq = 0.0;
+	for (size_t i = 0; i < bindings->size(); ++i)
+	{
+		SBinding &other = _Bindings[(*bindings)[i]];
+		if (other.GroupAlias == source.getAlias() || other.GroupAlias == 0)
+			continue;
+		if (other.GuardResponding || other.Watching || other.SceneId != 0 || other.DeathParticipant
+			|| other.PatrolRegistered || other.PatrolPaused || other.GuardResponseResumePending)
+			continue;
+		if (!other.Group.HasRoutine)
+			continue; // free agents and bandits use role guard too
+		KAI_ROLES::EKaiRole role = KAI_ROLES::KAI_ROLE_NPC;
+		if (!KAI_ROLES::roleFromName(other.Group.Role, role) || role != KAI_ROLES::KAI_ROLE_GUARD)
+			continue;
+		if (groupSleeping(other))
+			continue;
+		CGroupNpc *candidate = dynamic_cast<CGroupNpc*>(instance.findGroup(other.GroupAlias));
+		if (candidate == NULL || !candidate->isSpawned() || countLivingBots(candidate) == 0)
+			continue;
+		CSpawnGroupNpc *spawn = candidate->getSpawnObj();
+		if (spawn == NULL || groupInFight(candidate))
+			continue;
+		if (KaiGuardPostsEnabled.get())
+		{
+			map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::const_iterator guardIt = _GuardPosts.find(instanceNumber);
+			if (guardIt != _GuardPosts.end() && guardIt->second.inFight(other.GroupAlias))
+				continue;
+		}
+		CAIVector pos;
+		if (!spawn->calcCenterPos(pos))
+			continue;
+		const double dx = pos.x().asDouble() - sx;
+		const double dy = pos.y().asDouble() - sy;
+		const double distSq = dx * dx + dy * dy;
+		if (distSq > radiusSq)
+			continue;
+		if (bestBinding == NULL || distSq < bestDistSq)
+		{
+			bestBinding = &other;
+			bestDistSq = distSq;
+		}
+	}
+	if (bestBinding == NULL)
+		return;
+	CGroupNpc *candidate = dynamic_cast<CGroupNpc*>(instance.findGroup(bestBinding->GroupAlias));
+	if (candidate == NULL || !candidate->isSpawned() || candidate->getSpawnObj() == NULL)
+		return;
+	bestBinding->GuardResponding = true;
+	bestBinding->GuardResponseSourceAlias = source.getAlias();
+	if (KaiGuardPostsEnabled.get())
+	{
+		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
+		if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(bestBinding->GroupAlias))
+			guardIt->second.fightBegin(bestBinding->GroupAlias, nowTick);
+	}
+	if (!bestBinding->Controller.isInterrupted())
+		bestBinding->Controller.interrupt(nowTick);
+	bestBinding->HasApplied = false;
+	bestBinding->LastRow = 0;
+	bestBinding->PendingSit = false;
+	bestBinding->PendingPosture = KAI_POSTURE_NORMAL;
+	bestBinding->BreakAway = false;
+	applyMealOutfit(candidate, false);
+	CAILogicActionSitDownHelper::standUp(candidate);
+	beginRunBoost(instance, *bestBinding, KAI_RUN::KAI_RUN_REASON_GUARD_RESPONSE, "guard_response", nowTick);
+	SWaypoint target(sx, sy);
+	moveGroupTo(candidate, target, 3.0);
+	nlinfo("KAI guard assist: group '%s' (%u:%u) responds to fight at group '%s' (%u:%u) distance %.1f m, running tick %llu",
+		bestBinding->GroupName.c_str(), bestBinding->InstanceNumber, bestBinding->GroupAlias,
+		source.getName().c_str(), source.getAlias(), std::sqrt(bestDistSq), (unsigned long long)nowTick);
+}
+
 void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uint64 nowTick)
 {
 	if (!KaiDangerEnabled.get())
@@ -1375,6 +1711,7 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 					CKaiInstanceWaypointZoneResolver resolver(&instance);
 					resolver.zoneForPosition(target.X, target.Y, target.ZoneName, target.ZoneId);
 				}
+				beginRunBoost(instance, binding, KAI_RUN::KAI_RUN_REASON_DANGER_FLEE, "danger_flee", nowTick);
 				moveGroupTo(npc, target, 1.0);
 				nlinfo("KAI danger: group '%s' (%u:%u) flees fight source %u toward refuge '%s' (%f,%f)%s tick %llu",
 					binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, source.getAlias(),
@@ -1408,6 +1745,8 @@ void CKaiScriptRuntime::arriveDanger(CAIInstance &instance, SBinding &binding, u
 	CSpawnGroupNpc *spawn = npc != NULL ? npc->getSpawnObj() : NULL;
 	if (spawn != NULL)
 		spawn->movingProfile().setAIProfile(new CGrpProfileIdle(spawn));
+	endRunBoost(instance, binding, KAI_RUN::KAI_RUN_REASON_DANGER_FLEE,
+		npc != NULL && groupInFight(npc), "danger_arrived", nowTick);
 	nlinfo("KAI danger: group '%s' (%u:%u) reached refuge '%s' and cowers at tick %llu",
 		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
 		danger->refugeOf(binding.GroupAlias).c_str(), (unsigned long long)nowTick);
@@ -1438,12 +1777,15 @@ void CKaiScriptRuntime::releaseDangerForThreat(CAIInstance &instance, uint32 thr
 		if (!danger->inDanger(binding.GroupAlias))
 		{
 			binding.DangerThreatAlias = 0;
+			endRunBoost(instance, binding, KAI_RUN::KAI_RUN_REASON_DANGER_FLEE, false, "danger_clear", nowTick);
 			continue;
 		}
 		danger->fightEnd(binding.GroupAlias, minute, dayType, nowTick);
 		binding.DangerThreatAlias = 0;
 		binding.NextDangerEmoteTick = 0;
 		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+		endRunBoost(instance, binding, KAI_RUN::KAI_RUN_REASON_DANGER_FLEE,
+			npc != NULL && groupInFight(npc), "danger_release", nowTick);
 		sendDangerEmote(binding, npc, false, nowTick);
 		binding.HasApplied = true;
 		binding.LastRow = (size_t)-1;
@@ -2580,6 +2922,7 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	updateChains(instance, nowRyzomTick);
 	updateGossip(instance, nowRyzomTick);
 	updateDeathNotices(instance, nowRyzomTick);
+	updateGuardResponses(instance, nowRyzomTick);
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
 	const vector<uint32> *bindings = instanceBindingIndices(instance.getInstanceNumber());
 	if (bindings == NULL)
@@ -2602,6 +2945,8 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 			continue; // the routine is suspended while the NPC is in a scene
 		if (binding.PatrolPaused)
 			continue; // NPC-187: fight pause owns the routine until group_attack_end
+		if (binding.GuardResponding || binding.GuardResponseResumePending)
+			continue; // NPC-185: running to a nearby fight, routine resumes after
 		if (danger != NULL && danger->inDanger(binding.GroupAlias))
 		{
 			// NPC-132: repeat the cower fear animation at the configured interval
@@ -2697,6 +3042,8 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 		return; // the routine clock is derived again at resume (NPC-77)
 	if (binding->PatrolPaused)
 		return; // NPC-187: fight pause owns the routine until group_attack_end
+	if (binding->GuardResponding || binding->GuardResponseResumePending)
+		return; // NPC-185: fight response owns the routine until released
 
 	const KAI_SCRIPT::SKaiCompiledGroup *reloaded = _HotReload.onStateBoundary(instance.getInstanceNumber(), groupAlias, nowTick);
 	if (reloaded != NULL)
@@ -2839,6 +3186,12 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		binding.PatrolPaused = false;
 		if (patrolPaused)
 			binding.Controller.stop(nowTick);
+		resetRunBoost(*instance, binding, "group_despawned", nowTick);
+		binding.GuardResponding = false;
+		binding.GuardResponseSourceAlias = 0;
+		binding.GuardResponseResumePending = false;
+		binding.GuardResponseDispatched = false;
+		releaseGuardResponses(*instance, group->getAlias(), nowTick);
 	}
 	KAI_GUARD_POST::CKaiGuardPosts *guards = NULL;
 	if (KaiGuardPostsEnabled.get())
@@ -2862,7 +3215,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 					(int)guardEvent, (unsigned long long)nowTick);
 			}
 		}
-		else if (eventName == "group_attack_end" && guards->inFight(group->getAlias()))
+		else if (eventName == "group_attack_end" && guards->inFight(group->getAlias())
+			&& !binding.GuardResponding && !binding.GuardResponseResumePending)
 		{
 			const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
 			const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
@@ -2904,6 +3258,17 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	if (eventName == "group_attack_end")
 	{
 		binding.WitnessEpisodeActive = false;
+		if (binding.GuardResponding)
+			releaseGuardResponseForBinding(*instance, binding, nowTick, false, "own_attack_end");
+		else if (binding.GuardResponseResumePending)
+		{
+			binding.GuardResponseResumePending = false;
+			flushRunBoost(*instance, binding, "own_attack_end", nowTick);
+			resumeRoutineAfterGuardResponse(*instance, binding, nowTick, "own_attack_end");
+		}
+		binding.GuardResponseDispatched = false;
+		releaseGuardResponses(*instance, group->getAlias(), nowTick);
+		flushRunBoost(*instance, binding, "group_attack_end", nowTick);
 		releaseDangerForThreat(*instance, group->getAlias(), nowTick);
 		handleFightEmote(binding, *group, nowTick);
 		if (binding.DeathParticipant && (deathNotices == NULL || !deathNotices->isParticipating(group->getAlias())))
@@ -2930,8 +3295,17 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		if (npc != NULL)
 			applyMealOutfit(npc, false);
 		triggerDanger(*instance, *group, nowTick);
+		triggerGuardResponse(*instance, *group, nowTick);
 	}
 	handleAttractionEvent(*instance, *group, eventName, nowTick);
+	if (eventName == "group_spawned")
+	{
+		resetRunBoost(*instance, binding, "group_spawned", nowTick);
+		binding.GuardResponding = false;
+		binding.GuardResponseSourceAlias = 0;
+		binding.GuardResponseResumePending = false;
+		binding.GuardResponseDispatched = false;
+	}
 	if (eventName == "group_spawned" && !binding.Watching && binding.SceneId == 0)
 	{
 		// Scripts may load before spawnInstances; apply the slot that could
@@ -3319,6 +3693,11 @@ void CKaiScriptRuntime::releaseBinding(CAIInstance &instance, uint32 bindingInde
 	map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
 	if (guardIt != _GuardPosts.end())
 		guardIt->second.unregisterGuard(alias);
+	{
+		const uint64 releaseTick = currentRyzomTick();
+		resetRunBoost(instance, _Bindings[bindingIndex], reason, releaseTick);
+		releaseGuardResponses(instance, alias, releaseTick);
+	}
 	stopPatrol(instance, _Bindings[bindingIndex], currentRyzomTick());
 	instance.kaiScheduleRunner().unregisterNpc(alias);
 	vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;

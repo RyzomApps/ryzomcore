@@ -38,6 +38,7 @@
 #include "kai_death_notice.h"
 #include "kai_relations.h"
 #include "kai_emote.h"
+#include "kai_run.h"
 
 #include <map>
 #include <memory>
@@ -134,6 +135,11 @@ class CStateInstance;
  *   KaiDangerEmoteIntervalSeconds  seconds between cower fear animations
  *                           (default 15; 0 = one emotion per danger episode,
  *                           NPC-132)
+ *   KaiGuardAssistEnabled   nearest free guard runs to a nearby fight and
+ *                           returns after group_attack_end (default off,
+ *                           NPC-185)
+ *   KaiGuardAssistRadius    guard assist search radius in metres around a
+ *                           fight (default 30, NPC-185)
  *   KaiDeathNoticeEnabled   poll dead bound groups and let free NPCs mourn,
  *                           report the death and have a guard respond
  *                           (default off, NPC-189)
@@ -736,6 +742,11 @@ namespace KAI_RUNTIME
 			uint32 SceneId; // NPC-68b: active scene id, 0 when not in a scene
 			uint32 DangerThreatAlias; // NPC-86b: fight source alias that made this NPC flee, 0 = none
 			uint64 NextDangerEmoteTick; // NPC-132: next cower fear animation tick, 0 = none
+			KAI_RUN::CKaiRunState RunBoost; // NPC-185: owned `running` parameter reasons
+			bool GuardResponding; // NPC-185: guard is running to a nearby fight
+			uint32 GuardResponseSourceAlias; // NPC-185: fight source alias the guard responds to
+			bool GuardResponseDispatched; // NPC-185: source binding already sent one guard
+			bool GuardResponseResumePending; // NPC-185: resume routine after responder fight end
 			bool FightKilled; // NPC-133: the group killed a target in this fight
 			uint32 FightKills; // NPC-133: kills counted in this fight
 			uint32 FightStartAlive; // NPC-133: living bots at fight start, 0 = no snapshot
@@ -799,6 +810,10 @@ namespace KAI_RUNTIME
 				, SceneId(0)
 				, DangerThreatAlias(0)
 				, NextDangerEmoteTick(0)
+				, GuardResponding(false)
+				, GuardResponseSourceAlias(0)
+				, GuardResponseDispatched(false)
+				, GuardResponseResumePending(false)
 				, FightKilled(false)
 				, FightKills(0)
 				, FightStartAlive(0)
@@ -945,6 +960,21 @@ namespace KAI_RUNTIME
 		void arriveDanger(CAIInstance &instance, SBinding &binding, uint64 nowTick);
 		void releaseDangerForThreat(CAIInstance &instance, uint32 threatAlias, uint64 nowTick);
 		void sendDangerEmote(SBinding &binding, CGroup *group, bool fear, uint64 nowTick);
+
+		// Run boost and guard assist wiring (NPC-185).
+		void beginRunBoost(CAIInstance &instance, SBinding &binding,
+			KAI_RUN::EKaiRunReason reason, const char *why, uint64 nowTick);
+		void endRunBoost(CAIInstance &instance, SBinding &binding,
+			KAI_RUN::EKaiRunReason reason, bool inFight, const char *why, uint64 nowTick);
+		void flushRunBoost(CAIInstance &instance, SBinding &binding, const char *why, uint64 nowTick);
+		void resetRunBoost(CAIInstance &instance, SBinding &binding, const char *why, uint64 nowTick);
+		void triggerGuardResponse(CAIInstance &instance, CGroup &source, uint64 nowTick);
+		void releaseGuardResponses(CAIInstance &instance, uint32 sourceAlias, uint64 nowTick);
+		void releaseGuardResponseForBinding(CAIInstance &instance, SBinding &binding, uint64 nowTick,
+			bool inFight, const char *reason);
+		void updateGuardResponses(CAIInstance &instance, uint64 nowTick);
+		void resumeRoutineAfterGuardResponse(CAIInstance &instance, SBinding &binding, uint64 nowTick,
+			const char *reason);
 
 		// Hot reload wiring (NPC-75b).
 		KAI_HOT_RELOAD::CKaiHotReload _HotReload;
