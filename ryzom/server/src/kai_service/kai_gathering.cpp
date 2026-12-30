@@ -240,27 +240,36 @@ bool parseGatheringTable(const string &text, const string &file, vector<SKaiGath
 			ok = false;
 			break;
 		}
-		if (fields.size() > 9 && (!parseUIntField(trimField(fields[9]), value, (uint64)0xFFFFFFFF) || value == 0))
+		if (fields.size() > 9)
 		{
-			error = lineError(file, lineNumber, "watchTicks must be > 0");
-			ok = false;
-			break;
+			if (!parseUIntField(trimField(fields[9]), value, (uint64)0xFFFFFFFF) || value == 0)
+			{
+				error = lineError(file, lineNumber, "watchTicks must be > 0");
+				ok = false;
+				break;
+			}
+			row.WatchTicks = value;
 		}
-		row.WatchTicks = value;
-		if (fields.size() > 10 && (!parseUIntField(trimField(fields[10]), value, (uint64)0xFFFFFFFF)))
+		if (fields.size() > 10)
 		{
-			error = lineError(file, lineNumber, "cooldownTicks must be a number");
-			ok = false;
-			break;
+			if (!parseUIntField(trimField(fields[10]), value, (uint64)0xFFFFFFFF))
+			{
+				error = lineError(file, lineNumber, "cooldownTicks must be a number");
+				ok = false;
+				break;
+			}
+			row.CooldownTicks = value;
 		}
-		row.CooldownTicks = value;
-		if (fields.size() > 11 && (!parseUIntField(trimField(fields[11]), value, (uint64)0xFFFFFFFF) || value == 0))
+		if (fields.size() > 11)
 		{
-			error = lineError(file, lineNumber, "assignTicks must be > 0");
-			ok = false;
-			break;
+			if (!parseUIntField(trimField(fields[11]), value, (uint64)0xFFFFFFFF) || value == 0)
+			{
+				error = lineError(file, lineNumber, "assignTicks must be > 0");
+				ok = false;
+				break;
+			}
+			row.AssignIntervalTicks = (uint32)value;
 		}
-		row.AssignIntervalTicks = (uint32)value;
 		parsed.push_back(row);
 	}
 	if (!ok)

@@ -64,7 +64,10 @@ TEST(KaiGathering, ParseAcceptReject)
 	EXPECT_EQ(rows[0].Waypoint, (uint16)10);
 	EXPECT_EQ(rows[0].Capacity, (uint32)4);
 	EXPECT_EQ(rows[0].Radius, KAI_ATTRACTION_DEFAULT_RADIUS);
+	EXPECT_EQ(rows[0].StandRadius, KAI_ATTRACTION_DEFAULT_STAND_RADIUS);
 	EXPECT_EQ(rows[0].WatchTicks, (uint64)KAI_ATTRACTION_DEFAULT_WATCH_TICKS);
+	EXPECT_EQ(rows[0].CooldownTicks, (uint64)KAI_ATTRACTION_DEFAULT_COOLDOWN_TICKS);
+	EXPECT_EQ(rows[0].AssignIntervalTicks, (uint32)KAI_ATTRACTION_DEFAULT_ASSIGN_INTERVAL_TICKS);
 	EXPECT_EQ(rows[1].DayType, (uint8)KAI_GATHERING_FESTIVAL);
 	EXPECT_EQ(rows[1].Capacity, (uint32)8);
 	EXPECT_EQ(rows[1].Radius, 40.0);
