@@ -16,8 +16,7 @@
 
 #include "stdpch.h"
 #include "kai_band.h"
-
-#include <cstdio>
+#include "kai_data_file.h"
 
 using namespace std;
 using namespace NLMISC;
@@ -279,29 +278,9 @@ bool parseBand(const string &text, const string &file, SKaiBand &out, string &er
 
 bool loadBandFile(const string &path, SKaiBand &out, string &error)
 {
-	FILE *fp = fopen(path.c_str(), "rb");
-	if (fp == NULL)
-	{
-		error = "cannot open band file '" + path + "'";
-		return false;
-	}
 	string data;
-	char buffer[4096];
-	for (;;)
-	{
-		const size_t count = fread(buffer, 1, sizeof(buffer), fp);
-		if (count > 0)
-			data.append(buffer, count);
-		if (count < sizeof(buffer))
-			break;
-	}
-	const bool readError = ferror(fp) != 0;
-	fclose(fp);
-	if (readError)
-	{
-		error = "read error on band file '" + path + "'";
+	if (!KAI_DATAFILE::readDataFile(path, "band file", data, error))
 		return false;
-	}
 	return parseBand(data, path, out, error);
 }
 

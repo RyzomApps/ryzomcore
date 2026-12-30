@@ -22,6 +22,7 @@
 #include "ai_bot.h"
 #include "ai_grp.h"
 #include "ai_instance.h"
+#include "kai_data_file.h"
 #include "kai_emote.h"
 #include "kai_emote_runtime.h"
 
@@ -336,18 +337,9 @@ bool parsePool(const string &text, const string &sourceName, SKaiAmbientPool &ou
 
 bool loadPoolFile(const string &path, SKaiAmbientPool &out, string &error)
 {
-	FILE *fp = fopen(path.c_str(), "rb");
-	if (fp == NULL)
-	{
-		error = "cannot open ambient pool '" + path + "'";
-		return false;
-	}
 	string text;
-	char buf[4096];
-	size_t read;
-	while ((read = fread(buf, 1, sizeof(buf), fp)) > 0)
-		text.append(buf, read);
-	fclose(fp);
+	if (!KAI_DATAFILE::readDataFile(path, "ambient pool", text, error))
+		return false;
 
 	return parsePool(text, path, out, error);
 }

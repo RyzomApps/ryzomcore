@@ -199,6 +199,19 @@ IF (WITH_TESTING)
             NeL::net
             NeL::ligo)
 
+    # AUDIT-146: shared bounded reader for the KAI data files.
+    add_test_executable(ryzom_kai_data_file_test
+            tests/kai_data_file_test.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp)
+    target_include_directories(ryzom_kai_data_file_test
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${RZ_SERVER_SRC_DIR}
+            ${CMAKE_SOURCE_DIR}/ryzom/common/src)
+    target_link_libraries(ryzom_kai_data_file_test
+            PRIVATE
+            NeL::misc)
+
     # KAI performance harness (NPC-56): fixed 1000-group scene, prints a tick
     # time / work / memory report and asserts the scene counters. Run it with
     #   cmake --build build/ryzom --config Release --target ryzom_kai_bench

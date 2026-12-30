@@ -16,6 +16,7 @@
 
 #include "stdpch.h"
 #include "kai_schedule.h"
+#include "kai_data_file.h"
 #include "kai_roles.h"
 #include "kai_stat.h"
 
@@ -1004,29 +1005,9 @@ bool parseTable(const string &text, const string &sourceName, SKaiSchedule &out,
 
 bool loadTableFile(const string &path, SKaiSchedule &out, string &error, const IKaiWorldFlagSource *flags)
 {
-	FILE *fp = fopen(path.c_str(), "rb");
-	if (fp == NULL)
-	{
-		error = "cannot open schedule table '" + path + "'";
-		return false;
-	}
 	string data;
-	char buffer[4096];
-	for (;;)
-	{
-		const size_t count = fread(buffer, 1, sizeof(buffer), fp);
-		if (count > 0)
-			data.append(buffer, count);
-		if (count < sizeof(buffer))
-			break;
-	}
-	const bool readError = ferror(fp) != 0;
-	fclose(fp);
-	if (readError)
-	{
-		error = "read error on schedule table '" + path + "'";
+	if (!KAI_DATAFILE::readDataFile(path, "schedule table", data, error))
 		return false;
-	}
 	return parseTable(data, path, out, error, flags);
 }
 
@@ -1206,29 +1187,9 @@ bool parsePostTable(const string &text, const string &sourceName, SKaiPostTable 
 
 bool loadPostTableFile(const string &path, SKaiPostTable &out, string &error)
 {
-	FILE *fp = fopen(path.c_str(), "rb");
-	if (fp == NULL)
-	{
-		error = "cannot open post table '" + path + "'";
-		return false;
-	}
 	string data;
-	char buffer[4096];
-	for (;;)
-	{
-		const size_t count = fread(buffer, 1, sizeof(buffer), fp);
-		if (count > 0)
-			data.append(buffer, count);
-		if (count < sizeof(buffer))
-			break;
-	}
-	const bool readError = ferror(fp) != 0;
-	fclose(fp);
-	if (readError)
-	{
-		error = "read error on post table '" + path + "'";
+	if (!KAI_DATAFILE::readDataFile(path, "post table", data, error))
 		return false;
-	}
 	return parsePostTable(data, path, out, error);
 }
 

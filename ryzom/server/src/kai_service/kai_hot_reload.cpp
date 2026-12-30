@@ -17,10 +17,9 @@
 #include "stdpch.h"
 
 #include "kai_hot_reload.h"
+#include "kai_data_file.h"
 
 #include "nel/misc/variable.h"
-
-#include <cstdio>
 
 using namespace std;
 using namespace NLMISC;
@@ -46,23 +45,12 @@ bool CKaiHotReload::enabled() const
 bool CKaiHotReload::readFile(const string &path, SFileRead &out)
 {
 	out = SFileRead();
-	FILE *fp = fopen(path.c_str(), "rb");
-	if (fp == NULL)
-	{
-		out.Error = "cannot open '" + path + "'";
-		return false;
-	}
 
 	string content;
-	char buffer[4096];
-	size_t read;
-	while ((read = fread(buffer, 1, sizeof(buffer), fp)) > 0)
-		content.append(buffer, read);
-	const bool readError = ferror(fp) != 0;
-	fclose(fp);
-	if (readError)
+	string error;
+	if (!KAI_DATAFILE::readDataFile(path, "script file", content, error))
 	{
-		out.Error = "cannot read '" + path + "'";
+		out.Error = error;
 		return false;
 	}
 

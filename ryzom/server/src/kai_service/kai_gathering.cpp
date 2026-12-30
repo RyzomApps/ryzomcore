@@ -17,6 +17,7 @@
 #include "stdpch.h"
 
 #include "kai_gathering.h"
+#include "kai_data_file.h"
 
 using namespace std;
 using namespace NLMISC;
@@ -301,18 +302,9 @@ bool parseGatheringTable(const string &text, const string &file, vector<SKaiGath
 
 bool loadGatheringTable(const string &path, vector<SKaiGatheringRow> &out, string &error)
 {
-	FILE *fp = fopen(path.c_str(), "rb");
-	if (fp == NULL)
-	{
-		error = "cannot open gathering timetable '" + path + "'";
-		return false;
-	}
 	string text;
-	char buf[4096];
-	size_t read;
-	while ((read = fread(buf, 1, sizeof(buf), fp)) > 0)
-		text.append(buf, read);
-	fclose(fp);
+	if (!KAI_DATAFILE::readDataFile(path, "gathering timetable", text, error))
+		return false;
 	return parseGatheringTable(text, path, out, error);
 }
 
