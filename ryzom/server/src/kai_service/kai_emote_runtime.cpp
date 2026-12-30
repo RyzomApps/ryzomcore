@@ -21,6 +21,7 @@
 #include "ai_bot.h"
 #include "ai_grp.h"
 #include "kai_emote.h"
+#include "kai_script_runtime.h"
 #include "time_interface.h"
 
 #include "game_share/emote_list_parser.h"
@@ -52,6 +53,34 @@ namespace KAI_RUNTIME
 			}
 			return numbers;
 		}
+	}
+
+	bool isLivingBot(CSpawnBot *bot)
+	{
+		if (bot == NULL || bot->isDespawned())
+			return false;
+		return kaiBotAliveForSpeech(true, bot->isAlive(), bot->currentHitPoints());
+	}
+
+	CSpawnBot *firstLivingBot(CGroup *group)
+	{
+		if (group == NULL)
+			return NULL;
+		FOREACH(itBot, CCont<CBot>, group->bots())
+		{
+			CBot *bot = *itBot;
+			if (bot == NULL || !bot->isSpawned())
+				continue;
+			CSpawnBot *spawnBot = bot->getSpawnObj();
+			if (isLivingBot(spawnBot))
+				return spawnBot;
+		}
+		return NULL;
+	}
+
+	bool isLivingGroup(CGroup *group)
+	{
+		return firstLivingBot(group) != NULL;
 	}
 
 	bool sendGroupAnimationEmote(CGroup *group, const string &name, const char *source)
@@ -91,7 +120,7 @@ namespace KAI_RUNTIME
 			if (bot == NULL || !bot->isSpawned())
 				continue;
 			CSpawnBot *spawnBot = bot->getSpawnObj();
-			if (spawnBot == NULL || !spawnBot->isAlive())
+			if (!isLivingBot(spawnBot))
 				continue;
 			NLMISC::CEntityId botId = spawnBot->getEntityId();
 			if (botId == NLMISC::CEntityId::Unknown)

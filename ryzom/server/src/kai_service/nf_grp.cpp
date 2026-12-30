@@ -35,6 +35,7 @@
 #include "ai_aggro.h"
 #include "game_share/send_chat.h"
 #include "game_share/string_manager_sender.h"
+#include "kai_emote_runtime.h"
 #include <time.h>
 
 
@@ -160,8 +161,8 @@ void isAlived__f(CStateInstance* entity, CScriptStack& stack)
 			continue;
 
 
-		CAIEntityPhysical *const	ep=bot->getSpawnObj();
-		if (ep->isAlive())
+		CSpawnBot *const	spawnBot=bot->getSpawnObj();
+		if (KAI_RUNTIME::isLivingBot(spawnBot))
 		{
 			stack.push(1.0f);
 			return;
@@ -3166,11 +3167,11 @@ void isBotAlived_f_f(CStateInstance* entity, CScriptStack& stack)
 	}
 	const CBot *const	bot = group->getBot(botIndex);
 	if	( !bot || !bot->isSpawned()) { stack.push(0.0f); return;};
-	CAIEntityPhysical *const	ep=bot->getSpawnObj();
-	if	( !ep) { stack.push(0.0f); return;};
+	CSpawnBot *const	spawnBot=bot->getSpawnObj();
+	if	( !spawnBot) { stack.push(0.0f); return;};
 
 	// test if spawn bot is alive
-	if (ep->isAlive()) { stack.push(1.0f); return;}
+	if (KAI_RUNTIME::isLivingBot(spawnBot)) { stack.push(1.0f); return;}
 
 	stack.push(0.0f);
 	return;
@@ -3712,7 +3713,7 @@ static void phraseEnd(CStateInstance* entity, CScriptStack& stack,  CPhraseParam
 		return;
 	}
 	CSpawnBot *const	sp= bot->getSpawnObj();
-	if	( !sp || !sp->isAlive() )
+	if	( !KAI_RUNTIME::isLivingBot(sp) )
 	{
 		PhraseParameters.Values.clear();
 		return;

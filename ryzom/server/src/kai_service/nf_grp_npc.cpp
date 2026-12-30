@@ -24,6 +24,7 @@
 #include "ai_grp_npc.h"
 #include "kai_script_runtime.h"
 #include "kai_emote.h"
+#include "kai_emote_runtime.h"
 #include "group_profile.h"
 #include "ai_generic_fight.h"
 #include "server_share/msg_brick_service.h"
@@ -2119,7 +2120,7 @@ static CSpawnBot* getSpawnBotFromGroupByName(CGroupNpc* const group, const std::
 		if (!child)	{  return 0; }			
 		
 		spawnBot = child->getSpawnObj();
-		if (!spawnBot || !spawnBot->isAlive())	{ return 0; }
+		if (!KAI_RUNTIME::isLivingBot(spawnBot))	{ return 0; }
 		return spawnBot;		
 	}
 
@@ -2199,6 +2200,8 @@ Arguments: c(group), s(botname), s(text),  ->
 
 void execSayHelper(CSpawnBot *spawnBot, NLMISC::CSString text, CChatGroup::TGroupType mode = CChatGroup::say)
 {
+	if (!KAI_RUNTIME::isLivingBot(spawnBot))
+		return;
 	if (spawnBot)
 	{
 		NLMISC::CSString prefix = text.left(4);
@@ -2225,7 +2228,7 @@ void npcSay_css_(CStateInstance* entity, CScriptStack& stack)
 		
 	CSpawnBot* spawnBot = getSpawnBotFromGroupByName(group, botname);
 
-	if (!spawnBot) { return; }
+	if (!KAI_RUNTIME::isLivingBot(spawnBot)) { return; }
 
 	execSayHelper(spawnBot, text);
 }
@@ -2269,6 +2272,8 @@ void npcSay_ss_(CStateInstance* entity, CScriptStack& stack)
 				if (bot->isSpawned())
 				{
 					CSpawnBot *spawnBot = bot->getSpawnObj();
+					if (!KAI_RUNTIME::isLivingBot(spawnBot))
+						continue;
 					std::string prefix = NLMISC::CSString(text).left(3);
 					if (NLMISC::nlstricmp(prefix.c_str(), "id:") == 0) {
 						text = NLMISC::CSString(text).right(text.length()-3);
@@ -2318,7 +2323,7 @@ void emote_css_(CStateInstance* entity, CScriptStack& stack)
 		
 	CSpawnBot* spawnBot = getSpawnBotFromGroupByName(group, botname);
 
-	if (!spawnBot) { return; }
+	if (!KAI_RUNTIME::isLivingBot(spawnBot)) { return; }
 
 	//CBot& bot = spawnBot->getPersistent();
 	
@@ -2345,6 +2350,10 @@ void emote_css_(CStateInstance* entity, CScriptStack& stack)
 			botname.c_str(), group ? group->getName().c_str() : "?");
 		return;
 	}
+
+	// KAI-clone: suppress emotes during a KAI interaction whose speech is not allowed
+	if (!KAI_RUNTIME::CKaiScriptRuntime::instance().consumeInteractionSpeech(entity))
+		return;
 
 	// Get the behaviour Id
 	MBEHAV::EBehaviour behaviourId = (MBEHAV::EBehaviour)(emoteId + MBEHAV::EMOTE_BEGIN);
@@ -2401,6 +2410,15 @@ void emote_ss_(CStateInstance* entity, CScriptStack& stack)
 			entity->getGroup() ? entity->getGroup()->getName().c_str() : "?");
 		return;
 	}
+
+	CAIEntityPhysical *const spawnEntity = CAIEntityPhysicalLocator::getInstance()->getEntity(botId);
+	CSpawnBot *const spawnBot = dynamic_cast<CSpawnBot*>(spawnEntity);
+	if (!KAI_RUNTIME::isLivingBot(spawnBot))
+		return;
+
+	// KAI-clone: suppress emotes during a KAI interaction whose speech is not allowed
+	if (!KAI_RUNTIME::CKaiScriptRuntime::instance().consumeInteractionSpeech(entity))
+		return;
 
 	// Get the behaviour Id
 	MBEHAV::EBehaviour behaviourId = (MBEHAV::EBehaviour)(emoteId + MBEHAV::EMOTE_BEGIN);
@@ -2459,7 +2477,7 @@ void emote_s_(CStateInstance* entity, CScriptStack& stack)
 				if (bot->isSpawned())
 				{
 					CSpawnBot *spawnBot = bot->getSpawnObj();
-					if (spawnBot)
+					if (KAI_RUNTIME::isLivingBot(spawnBot))
 					{
 						CEntityId	botId = spawnBot->getEntityId();
 						NLNET::CMessage msgout("SET_BEHAVIOUR");

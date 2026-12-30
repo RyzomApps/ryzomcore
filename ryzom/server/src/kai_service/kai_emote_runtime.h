@@ -22,6 +22,7 @@
 #include <string>
 
 class CGroup;
+class CSpawnBot;
 
 /*
  * KAI runtime animation emote helper (NPC-130)
@@ -39,6 +40,14 @@ class CGroup;
  */
 namespace KAI_RUNTIME
 {
+	/// NPC-182: a bot counts as living only while spawned, not in DEATH mode
+	/// and with positive current HP. Dead or dying bots stay silent and play
+	/// no animation.
+	bool isLivingBot(CSpawnBot *bot);
+	/// First living bot of the group in bot order, NULL when none is alive.
+	CSpawnBot *firstLivingBot(CGroup *group);
+	/// True when the group has at least one living bot.
+	bool isLivingGroup(CGroup *group);
 	/// Send one catalog emote animation to every spawned living bot of group.
 	/// `source` names the caller for the warning log ("ambient", "scene", ...).
 	bool sendGroupAnimationEmote(CGroup *group, const std::string &name, const char *source);

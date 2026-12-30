@@ -435,6 +435,25 @@ namespace KAI_RUNTIME
 		return KAI_POSTURE_NORMAL;
 	}
 
+	/// NPC-182: a bot may speak or play an emote only while spawned, not in
+	/// DEATH mode and with positive current HP.
+	inline bool kaiBotAliveForSpeech(bool spawned, bool aliveMode, sint32 currentHitPoints)
+	{
+		return spawned && aliveMode && currentHitPoints > 0;
+	}
+
+	/// NPC-182: a group may speak only while at least one bot is alive.
+	inline bool kaiGroupAliveForSpeech(uint32 livingBots)
+	{
+		return livingBots > 0;
+	}
+
+	/// NPC-182: sleep routine slot (click interactions stay silent).
+	inline bool kaiRoutineSleeping(bool hasSlot, uint8 activity)
+	{
+		return hasSlot && activity == KAI_SCHEDULE::KAI_ACT_SLEEP;
+	}
+
 	inline const char *kaiPostureName(EKaiRoutinePosture posture)
 	{
 		switch (posture)
@@ -957,6 +976,8 @@ namespace KAI_RUNTIME
 		// NPC-137: a group that is watching, in a scene, fleeing or interrupted
 		// by a schedule gap must not speak in a click interaction.
 		bool groupInterrupted(const SBinding &binding) const;
+		// NPC-182: true while the binding is in the sleep slot or REST posture.
+		bool groupSleeping(const SBinding &binding) const;
 		void updateAttractions(CAIInstance &instance, uint64 nowRyzomTick);
 		void runAttractions(CAIInstance &instance, uint64 nowRyzomTick); // body, direct or from a drained entry
 		void handleAttractionEvent(CAIInstance &instance, CGroup &group, const std::string &eventName, uint64 nowTick);

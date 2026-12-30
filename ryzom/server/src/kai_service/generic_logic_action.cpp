@@ -34,6 +34,7 @@
 #include "game_share/chat_group.h"
 #include "ai_player.h"
 #include "kai_emote.h"
+#include "kai_emote_runtime.h"
 #include "nel/misc/debug.h"
 #include "nel/misc/sstring.h"
 #include "ais_actions.h"
@@ -1192,7 +1193,11 @@ public:
 
 			if	(	TempSpeaker
 				&&	TempSpeaker->isAlive())
-				bot = NLMISC::safe_cast<CSpawnBot *>((CAIEntityPhysical *)TempSpeaker);
+			{
+				CSpawnBot *speakerBot = NLMISC::safe_cast<CSpawnBot *>((CAIEntityPhysical *)TempSpeaker);
+				if (KAI_RUNTIME::isLivingBot(speakerBot))
+					bot = speakerBot;
+			}
 
 			if	(!bot)
 			{
@@ -1201,8 +1206,7 @@ public:
 					bot = b->getSpawnObj();
 			}
 
-			if	(	!bot
-				||	!bot->isAlive())
+			if	(!KAI_RUNTIME::isLivingBot(bot))
 			{
 				LOG("CAILogicActionSay::executeAction : no bots in the group, ignoring action.");
 				return true;
@@ -1866,18 +1870,23 @@ public:
 
 		vector<CAIEntityPhysical *>	eps;
 
+		CSpawnBot *speakerBot = NULL;
 		if (TempSpeaker
-		    && TempSpeaker->getEntityId().getType() == group->getRyzomType()
-		    && safe_cast<CSpawnBot *>((CAIEntityPhysical *)TempSpeaker)->getPersistent().getOwner() == group) // check that the tempSpeaker entitiy is in this group
+		    && TempSpeaker->getEntityId().getType() == group->getRyzomType())
 		{
-			
+			speakerBot = safe_cast<CSpawnBot *>((CAIEntityPhysical *)TempSpeaker);
+			if (speakerBot != NULL && speakerBot->getPersistent().getOwner() != group)
+				speakerBot = NULL;
+		}
+		if (KAI_RUNTIME::isLivingBot(speakerBot))
+		{
 			// ok, this is a good 'speaker', it will play the emot
-			eps.push_back(TempSpeaker);
+			eps.push_back(speakerBot);
 
 			// turn it to face the first targeter
-			CAIEntityPhysical *targeter = TempSpeaker->firstTargeter();
+			CAIEntityPhysical *targeter = speakerBot->firstTargeter();
 			if (targeter)
-				safe_cast<CSpawnBot *>((CAIEntityPhysical *)TempSpeaker)->setTheta(TempSpeaker->pos().angleTo(targeter->pos()));
+				speakerBot->setTheta(speakerBot->pos().angleTo(targeter->pos()));
 		}
 		else
 		{
@@ -1892,6 +1901,9 @@ public:
 
 
 					CAIEntityPhysical *const	ep=bot->getSpawnObj();
+					CSpawnBot *const	loopBot=dynamic_cast<CSpawnBot*>(ep);
+					if (!KAI_RUNTIME::isLivingBot(loopBot))
+						continue;
 
 					if (!_BotNames.empty())
 					{
@@ -2802,7 +2814,7 @@ public:
 			}
 		}
 		
-		if (!bot  || !bot->isAlive())
+		if (!KAI_RUNTIME::isLivingBot(bot))
 		{
 				return true;
 		}	

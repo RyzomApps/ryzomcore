@@ -237,7 +237,7 @@ namespace KAI_SOCIAL
 		const uint64 cooldownTicks = (uint64)KaiSocialCooldownSeconds.get() * KAI_SOCIAL_TICKS_PER_SECOND;
 
 		const bool free = !playerControlled
-			&& bot.isAlive()
+			&& KAI_RUNTIME::isLivingBot(&bot)
 			&& KAI_GAZE::isFree(bot, playerControlled)
 			&& KAI_RUNTIME::CKaiScriptRuntime::instance().isGroupFreeForSocial(instanceNumber, alias);
 		if (!free)

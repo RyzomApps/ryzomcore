@@ -61,6 +61,7 @@ using namespace std;
 using namespace NLMISC;
 
 extern NLMISC::CRefPtr<CBotPlayer> TempPlayer;
+extern NLMISC::CRefPtr<CAIEntityPhysical> TempSpeaker;
 
 // Waypoint table for routine rows. Empty (default): scripts load, but no
 // routine destination can be resolved.
@@ -405,7 +406,7 @@ static uint32 countLivingBots(CGroup *group)
 		if (bot == NULL || !bot->isSpawned())
 			continue;
 		CSpawnBot *spawnBot = bot->getSpawnObj();
-		if (spawnBot == NULL || !spawnBot->isAlive())
+		if (!KAI_RUNTIME::isLivingBot(spawnBot))
 			continue;
 		++alive;
 	}
@@ -426,7 +427,7 @@ static bool groupInFight(CGroup *group)
 		if (bot == NULL || !bot->isSpawned())
 			continue;
 		CSpawnBot *spawnBot = bot->getSpawnObj();
-		if (spawnBot == NULL || !spawnBot->isAlive())
+		if (!KAI_RUNTIME::isLivingBot(spawnBot))
 			continue;
 		if (!spawnBot->getTarget().isNULL())
 			return true;
@@ -1075,22 +1076,12 @@ void CKaiScriptRuntime::applySceneBeat(CAIInstance &instance, const KAI_SCENE::S
 	{
 		CGroupNpc *speakerGroup = dynamic_cast<CGroupNpc*>(instance.findGroup(event.Speaker));
 		CGroupNpc *facingGroup = dynamic_cast<CGroupNpc*>(instance.findGroup(event.Facing));
-		CSpawnBotNpc *speakerBot = NULL;
-		if (speakerGroup != NULL)
-		{
-			CBot *bot = speakerGroup->getBot(0);
-			CSpawnBot *spawn = bot != NULL ? bot->getSpawnObj() : NULL;
-			speakerBot = dynamic_cast<CSpawnBotNpc*>(spawn);
-		}
-		CSpawnBot *facingSpawn = NULL;
-		if (facingGroup != NULL)
-		{
-			CBot *bot = facingGroup->getBot(0);
-			facingSpawn = bot != NULL ? bot->getSpawnObj() : NULL;
-		}
+		CSpawnBotNpc *speakerBot = dynamic_cast<CSpawnBotNpc*>(
+			speakerGroup != NULL ? KAI_RUNTIME::firstLivingBot(speakerGroup) : NULL);
+		CSpawnBot *facingSpawn = facingGroup != NULL ? KAI_RUNTIME::firstLivingBot(facingGroup) : NULL;
 		if (speakerBot != NULL && facingSpawn != NULL)
 			speakerBot->setFacing(speakerBot->pos().angleTo(facingSpawn->pos()));
-		if (speakerBot != NULL && speakerBot->isAlive())
+		if (speakerBot != NULL)
 		{
 			ucstring line = event.Line;
 			npcChatToChannelSentence(speakerBot->dataSetRow(), CChatGroup::say, line);
@@ -2236,7 +2227,19 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 
 	SBinding &binding = *bindingPtr;
 	const uint64 nowTick = currentRyzomTick();
-	if ((eventName == "player_target_npc" || eventName == "player_follow_npc") && TempPlayer != NULL)
+	const bool interactionEvent = (eventName == "player_target_npc" || eventName == "player_follow_npc");
+	if (interactionEvent)
+	{
+		// NPC-182: a dead group or a sleeping NPC stays silent on click and
+		// runs no dialogue side effects (say, emote, saved vars, met flags).
+		if (!KAI_RUNTIME::kaiGroupAliveForSpeech(countLivingBots(group)) || groupSleeping(binding))
+			return;
+		// A dead clicked bot in a mixed group is silent too.
+		CSpawnBot *const speakerBot = dynamic_cast<CSpawnBot*>((CAIEntityPhysical*)TempSpeaker);
+		if (speakerBot != NULL && !KAI_RUNTIME::isLivingBot(speakerBot))
+			return;
+	}
+	if (interactionEvent && TempPlayer != NULL)
 	{
 		binding.LastTargetPlayerId = (uint32)TempPlayer->dataSetRow().getIndex();
 		binding.LastTargetTick = nowTick;
@@ -2400,7 +2403,6 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	handleReactionEvent(*instance, *group, eventName, nowTick, suppressHandlers);
 	if (eventName.compare(0, 11, "user_event_") == 0)
 		handleChainEvent(*instance, eventName, nowTick);
-	const bool interactionEvent = (eventName == "player_target_npc" || eventName == "player_follow_npc");
 	const bool previousInteractionActive = _InteractionSpeechActive;
 	const bool previousInteractionAllowed = _InteractionSpeechAllowed;
 	const SInteractionKey previousInteraction = _CurrentInteraction;
@@ -2485,9 +2487,19 @@ bool CKaiScriptRuntime::isGroupOnPatrol(uint32 instanceNumber, uint32 groupAlias
 	return binding != NULL && binding->PatrolRegistered;
 }
 
+bool CKaiScriptRuntime::groupSleeping(const SBinding &binding) const
+{
+	if (binding.PendingPosture == KAI_POSTURE_REST)
+		return true;
+	if (!binding.Controller.hasSlot())
+		return false;
+	const KAI_SCHEDULE::SKaiSlotRow *row = binding.Controller.slot().Row;
+	return row != NULL && kaiRoutineSleeping(true, row->Activity);
+}
+
 bool CKaiScriptRuntime::groupInterrupted(const SBinding &binding) const
 {
-	if (binding.Watching || binding.SceneId != 0 || binding.DangerThreatAlias != 0)
+	if (binding.Watching || binding.SceneId != 0 || binding.DangerThreatAlias != 0 || groupSleeping(binding))
 		return true;
 	map<uint32, KAI_DANGER::CKaiDangerResponses>::const_iterator dangerIt = _Dangers.find(binding.InstanceNumber);
 	if (dangerIt != _Dangers.end() && dangerIt->second.inDanger(binding.GroupAlias))
@@ -2538,6 +2550,11 @@ bool CKaiScriptRuntime::consumeInteractionSpeech(CStateInstance *stateInstance)
 	if (instance->getInstanceNumber() != _CurrentInteraction.InstanceNumber
 		|| group->getAlias() != _CurrentInteraction.GroupAlias)
 		return true;
+	if (!KAI_RUNTIME::isLivingGroup(group))
+		return false;
+	const SBinding *binding = findBinding(instance->getInstanceNumber(), group->getAlias());
+	if (binding != NULL && groupSleeping(*binding))
+		return false;
 	return _InteractionSpeechAllowed;
 }
 

@@ -556,11 +556,8 @@ bool CKaiAmbient::chatterFor(const SNpc &npc, CAIInstance &instance, uint32 ryzo
 	CGroup *grp = instance.findGroup(npc.Alias);
 	if (grp == NULL || !grp->isSpawned() || grp->bots().isEmpty())
 		return false;
-	const CBot *bot = grp->getBot(0);
-	if (bot == NULL || !bot->isSpawned())
-		return false;
-	CSpawnBot *spawn = bot->getSpawnObj();
-	if (spawn == NULL || !spawn->isAlive())
+	CSpawnBot *spawn = KAI_RUNTIME::firstLivingBot(grp);
+	if (spawn == NULL)
 		return false;
 
 	// Conditions, priority and last-line memory.

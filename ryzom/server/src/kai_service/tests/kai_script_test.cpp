@@ -3053,6 +3053,21 @@ TEST(KaiSleepPose, WakeupClearsBothPostures)
 	EXPECT_EQ(KAI_POSTURE_NORMAL, kaiPostureAfterWakeup(KAI_POSTURE_NORMAL));
 }
 
+TEST(KaiSpeechGate, DeadAndSleepingPredicate)
+{
+	using namespace KAI_RUNTIME;
+	EXPECT_TRUE(kaiBotAliveForSpeech(true, true, 2700));
+	EXPECT_FALSE(kaiBotAliveForSpeech(false, true, 2700));
+	EXPECT_FALSE(kaiBotAliveForSpeech(true, false, 2700));
+	EXPECT_FALSE(kaiBotAliveForSpeech(true, true, 0));
+	EXPECT_FALSE(kaiBotAliveForSpeech(true, true, -1));
+	EXPECT_TRUE(kaiGroupAliveForSpeech(2));
+	EXPECT_FALSE(kaiGroupAliveForSpeech(0));
+	EXPECT_TRUE(kaiRoutineSleeping(true, KAI_SCHEDULE::KAI_ACT_SLEEP));
+	EXPECT_FALSE(kaiRoutineSleeping(false, KAI_SCHEDULE::KAI_ACT_SLEEP));
+	EXPECT_FALSE(kaiRoutineSleeping(true, KAI_SCHEDULE::KAI_ACT_WORK));
+}
+
 TEST(KaiScript, RoutineOffModeOption)
 {
 	const char *source = "npc off_modes\nroutine\n  06:00-08:00 work wp_a matis off=stay\n  08:00-12:00 work wp_b matis off=walk\n  12:00-14:00 chat wp_c matis off=patrol\n  14:00-16:00 look wp_d matis off=none\n";
