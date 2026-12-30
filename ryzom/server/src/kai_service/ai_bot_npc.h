@@ -250,6 +250,9 @@ public:
 	
 	// Write accessors for NPC base parameters --------------------------
 	void setStartPos(double x, double y, float theta, AITYPES::TVerticalPos verticalPos);
+	/// SLEEP-DESPAWN: exact world position and facing while asleep at the apartment portal.
+	void setSleepRespawnPos(RYAI_MAP_CRUNCH::CWorldPosition const& pos, CAngle theta);
+	void clearSleepRespawnPos();
 	/// The height in millimetres of the start position: the bot spawns on the layer nearest to it, not on the one
 	/// its vertical pos rule takes. setStartPos forgets it.
 	void setStartHeight(sint32 height);
@@ -356,6 +359,9 @@ protected:
 	sint32 m_StartHeight;
 	/// that no layer is near the start height was reported (once for each height, not at every respawn)
 	bool m_StartHeightReported;
+	bool _HasSleepRespawn;
+	RYAI_MAP_CRUNCH::CWorldPosition _SleepRespawnPos;
+	CAngle _SleepRespawnTheta;
 	
 	std::vector<NLMISC::CSheetId> _LootList;
 

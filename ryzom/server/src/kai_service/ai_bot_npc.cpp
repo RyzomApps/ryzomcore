@@ -629,6 +629,7 @@ void CBotNpc::fillDescriptionMsg(RYMSG::TGenNpcDescMsg& msg) const
 // :TODO: Clean that mess
 bool CBotNpc::finalizeSpawnNpc()
 {
+	_HasSleepRespawn = false;
 	// A fresh spawn always starts in the normal outfit.
 	_MealOutfitActive = false;
 	_MealPropSheet = NLMISC::CSheetId::Unknown;
@@ -1206,6 +1207,24 @@ void CBotNpc::setStartPos(double x, double y, float theta, AITYPES::TVerticalPos
 	_StartPos = CAIPos(x, y, 0, theta);
 	_VerticalPos = verticalPos;
 	m_HasStartHeight = false;
+	clearSleepRespawnPos();
+}
+
+void CBotNpc::setSleepRespawnPos(RYAI_MAP_CRUNCH::CWorldPosition const& pos, CAngle theta)
+{
+	if (!pos.isValid())
+	{
+		clearSleepRespawnPos();
+		return;
+	}
+	_SleepRespawnPos = pos;
+	_SleepRespawnTheta = theta;
+	_HasSleepRespawn = true;
+}
+
+void CBotNpc::clearSleepRespawnPos()
+{
+	_HasSleepRespawn = false;
 }
 
 void CBotNpc::setStartHeight(sint32 height)
@@ -1228,6 +1247,8 @@ void CBotNpc::init()
 	m_HasStartHeight = false;
 	m_StartHeight = 0;
 	m_StartHeightReported = false;
+	_HasSleepRespawn = false;
+	_SleepRespawnTheta = CAngle(0);
 	_ChatProfile = NULL;
 	_MaxHitRangeForPC = -1.0f;
 //	_MissionIconFlags.IsMissionStepIconDisplayable = true;
@@ -1248,6 +1269,13 @@ CSpawnBotNpc const* CBotNpc::getSpawn() const
 
 void CBotNpc::getSpawnPos(CAIVector& triedPos, RYAI_MAP_CRUNCH::CWorldPosition& pos, RYAI_MAP_CRUNCH::CWorldMap const& worldMap, CAngle& spawnTheta)
 {
+	if (_HasSleepRespawn)
+	{
+		pos = _SleepRespawnPos;
+		spawnTheta = _SleepRespawnTheta;
+		triedPos = _StartPos;
+		return;
+	}
 	if (_StartPos.isNull())
 		calcSpawnPos(worldMap);
 	

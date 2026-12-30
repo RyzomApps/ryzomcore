@@ -102,6 +102,9 @@ class CStateInstance;
  *   KaiRoutineJitterMinutes   slot jitter in minutes (default 0 = off)
  *   KaiRoutineAntiRepeatPercent  anti-repeat percentage (default 0 = off)
  *   KaiSleepPose              sleep slot posture: `sit` (default) or `rest` (NPC-128)
+ *   KaiSleepDespawn           routine NPCs leave the world at their sleep
+ *                             waypoint and return there at the next wake
+ *                             (default off, SLEEP-DESPAWN)
  *   KaiAttractionFight        start viewer events on NPC fights (default off)
  *   KaiAttractionRadius / Capacity / DurationSeconds / WatchSeconds /
  *   CooldownSeconds / StandRadius   viewer attraction tuning (NPC-77)
@@ -483,6 +486,26 @@ namespace KAI_RUNTIME
 		return hasSlot && activity == KAI_SCHEDULE::KAI_ACT_SLEEP;
 	}
 
+	/// SLEEP-DESPAWN: a routine NPC may leave the world at its sleep waypoint only
+	/// with the option on, in a sleep slot, and while no higher layer owns it.
+	inline bool kaiSleepDespawnAllowed(bool enabled, bool hasSlot, uint8 activity,
+		bool interrupted, bool busy, bool inFight)
+	{
+		return enabled && hasSlot && activity == KAI_SCHEDULE::KAI_ACT_SLEEP
+			&& !interrupted && !busy && !inFight;
+	}
+
+	/// SLEEP-DESPAWN: a sleeping despawned group returns once the routine holds a
+	/// slot again that is not sleep (or no slot at all).
+	inline bool kaiSleepRespawnDue(bool sleepDespawned, bool hasSlot, bool hasRow, uint8 activity)
+	{
+		if (!sleepDespawned)
+			return false;
+		if (!hasSlot || !hasRow)
+			return true;
+		return activity != KAI_SCHEDULE::KAI_ACT_SLEEP;
+	}
+
 	/// NPC-183: a bot whose world position lies on the water map flag must
 	/// not play KAI animation emotes. An invalid position counts as land so
 	/// missing map data keeps the previous behavior.
@@ -772,6 +795,7 @@ namespace KAI_RUNTIME
 			bool DeathParticipant; // NPC-189: binding is part of a death notice ring or guard response
 			uint32 LastLivingCount; // NPC-189: living bots seen at the last death scan
 			bool DeathNoticed; // NPC-189: death reaction already started for the current death
+			bool SleepDespawned; // SLEEP-DESPAWN: bots despawned at the sleep waypoint, waiting to wake
 
 			// NPC-109: one cache entry per saved variable of the compiled group,
 			// in group.SavedVars order. Id is the mapped variable name the handler
@@ -838,6 +862,7 @@ namespace KAI_RUNTIME
 				, DeathParticipant(false)
 				, LastLivingCount(0)
 				, DeathNoticed(false)
+				, SleepDespawned(false)
 			{
 			}
 		};
@@ -1059,6 +1084,9 @@ namespace KAI_RUNTIME
 		const SWaypoint *findWaypoint(const std::string &name) const;
 
 		void applyRoutineSlot(SBinding &binding, CAIInstance &instance, uint64 nowTick);
+		bool sleepDespawnAllowed(const SBinding &binding, CGroup *group, KAI_DANGER::CKaiDangerResponses *danger) const;
+		void despawnSleepGroup(CAIInstance &instance, SBinding &binding, uint64 nowTick);
+		void respawnSleepGroup(CAIInstance &instance, SBinding &binding, uint64 nowTick);
 		bool applyActivity(SBinding &binding, CAIInstance &instance, uint64 nowTick, bool breakAway);
 		void moveGroupTo(CGroupNpc *group, const SWaypoint &spot, double radiusMetres,
 			bool hold = false, uint32 holdTicks = 0);

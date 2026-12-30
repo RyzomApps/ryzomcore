@@ -3053,6 +3053,23 @@ TEST(KaiSleepPose, WakeupClearsBothPostures)
 	EXPECT_EQ(KAI_POSTURE_NORMAL, kaiPostureAfterWakeup(KAI_POSTURE_NORMAL));
 }
 
+TEST(KaiSleepDespawn, GateAndRespawnDue)
+{
+	using namespace KAI_RUNTIME;
+	EXPECT_TRUE(kaiSleepDespawnAllowed(true, true, KAI_SCHEDULE::KAI_ACT_SLEEP, false, false, false));
+	EXPECT_FALSE(kaiSleepDespawnAllowed(false, true, KAI_SCHEDULE::KAI_ACT_SLEEP, false, false, false));
+	EXPECT_FALSE(kaiSleepDespawnAllowed(true, false, KAI_SCHEDULE::KAI_ACT_SLEEP, false, false, false));
+	EXPECT_FALSE(kaiSleepDespawnAllowed(true, true, KAI_SCHEDULE::KAI_ACT_WORK, false, false, false));
+	EXPECT_FALSE(kaiSleepDespawnAllowed(true, true, KAI_SCHEDULE::KAI_ACT_SLEEP, true, false, false));
+	EXPECT_FALSE(kaiSleepDespawnAllowed(true, true, KAI_SCHEDULE::KAI_ACT_SLEEP, false, true, false));
+	EXPECT_FALSE(kaiSleepDespawnAllowed(true, true, KAI_SCHEDULE::KAI_ACT_SLEEP, false, false, true));
+	EXPECT_FALSE(kaiSleepRespawnDue(false, true, true, KAI_SCHEDULE::KAI_ACT_WORK));
+	EXPECT_TRUE(kaiSleepRespawnDue(true, false, false, KAI_SCHEDULE::KAI_ACT_SLEEP));
+	EXPECT_TRUE(kaiSleepRespawnDue(true, true, false, KAI_SCHEDULE::KAI_ACT_SLEEP));
+	EXPECT_FALSE(kaiSleepRespawnDue(true, true, true, KAI_SCHEDULE::KAI_ACT_SLEEP));
+	EXPECT_TRUE(kaiSleepRespawnDue(true, true, true, KAI_SCHEDULE::KAI_ACT_WORK));
+}
+
 TEST(KaiSpeechGate, DeadAndSleepingPredicate)
 {
 	using namespace KAI_RUNTIME;
