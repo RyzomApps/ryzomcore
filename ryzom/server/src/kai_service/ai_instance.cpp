@@ -911,7 +911,11 @@ void cbEventCreateNpcGroup( NLNET::CMessage& msgin, const std::string &serviceNa
 	std::string look;
 	sint32 cell;
 	msgin.serial(messageVersion);
-	nlassert(messageVersion == 2);
+	if (messageVersion != 2)
+	{
+		nlwarning("cbEventCreateNpcGroup: message version %u is not 2, dropping", messageVersion);
+		return;
+	}
 	msgin.serial(instanceNumber);
 	msgin.serial(playerId);
 	msgin.serial(x);
@@ -928,6 +932,13 @@ void cbEventCreateNpcGroup( NLNET::CMessage& msgin, const std::string &serviceNa
 	// whether z is the height of the ground at x, y (at the player's place, or given with the command)
 	bool heightKnown;
 	msgin.serial(heightKnown);
+	// untrusted wire input: bound the bot count before any bot allocation
+	const uint32 MaxNpcGroupBots = 128;
+	if (nbBots > MaxNpcGroupBots)
+	{
+		nlwarning("cbEventCreateNpcGroup: nbBots %u exceeds the limit %u, dropping", nbBots, MaxNpcGroupBots);
+		return;
+	}
 	CAIInstance* instance = CAIS::instance().getAIInstance(instanceNumber);
 	if (instance)
 	{
@@ -973,8 +984,20 @@ void cbEventNpcGroupScript( NLNET::CMessage& msgin, const std::string &serviceNa
 	uint32 nbString;
 	vector<string> strings;
 	msgin.serial(messageVersion);
-	nlassert(messageVersion==1);
+	if (messageVersion != 1)
+	{
+		nlwarning("cbEventNpcGroupScript: message version %u is not 1, dropping", messageVersion);
+		return;
+	}
 	msgin.serial(nbString);
+
+	// untrusted wire input: bound the string count before reading them
+	const uint32 MaxScriptStrings = 100;
+	if (nbString > MaxScriptStrings)
+	{
+		nlwarning("cbEventNpcGroupScript: nbString %u exceeds the limit %u, dropping", nbString, MaxScriptStrings);
+		return;
+	}
 
 	// The two strings read below are in every form of this message: the content comes from
 	// a GM command line, a message that is too short is refused and not read past its end
@@ -1047,7 +1070,11 @@ void cbEventFaunaBotSetRadii( NLNET::CMessage& msgin, const std::string &service
 	float huntingRadius;
 
 	msgin.serial(messageVersion);
-	nlassert(messageVersion==1);
+	if (messageVersion != 1)
+	{
+		nlwarning("cbEventFaunaBotSetRadii: message version %u is not 1, dropping", messageVersion);
+		return;
+	}
 	msgin.serial(botName);
 	msgin.serial(notHungryRadius);
 	msgin.serial(hungryRadius);
@@ -1086,7 +1113,11 @@ void cbEventFaunaBotResetRadii( NLNET::CMessage& msgin, const std::string &servi
 	string botName;
 
 	msgin.serial(messageVersion);
-	nlassert(messageVersion==1);
+	if (messageVersion != 1)
+	{
+		nlwarning("cbEventFaunaBotResetRadii: message version %u is not 1, dropping", messageVersion);
+		return;
+	}
 	msgin.serial(botName);
 
 	vector<CBot*> bots;
@@ -1116,7 +1147,11 @@ void cbEventBotCanAggro( NLNET::CMessage& msgin, const std::string &serviceName,
 	bool canAggro;
 
 	msgin.serial(messageVersion);
-	nlassert(messageVersion==1);
+	if (messageVersion != 1)
+	{
+		nlwarning("cbEventBotCanAggro: message version %u is not 1, dropping", messageVersion);
+		return;
+	}
 	msgin.serial(botName);
 	msgin.serial(canAggro);
 
@@ -1152,7 +1187,11 @@ void cbEventBotSheet( NLNET::CMessage& msgin, const std::string &serviceName, NL
 	string customName;
 
 	msgin.serial(messageVersion);
-	nlassert(messageVersion==3);
+	if (messageVersion != 3)
+	{
+		nlwarning("cbEventBotSheet: message version %u is not 3, dropping", messageVersion);
+		return;
+	}
 	msgin.serial(botName);
 	msgin.serial(sheetId);
 	msgin.serial(autoSpawnDespawn);
@@ -1387,7 +1426,11 @@ void cbAskBotDespawnNotification(NLNET::CMessage& msgin, const std::string& serv
 	CEntityId botId;
 
 	msgin.serial(messageVersion);
-	nlassert(messageVersion == 1);
+	if (messageVersion != 1)
+	{
+		nlwarning("cbAskBotDespawnNotification: message version %u is not 1, dropping", messageVersion);
+		return;
+	}
 	msgin.serial(botAlias);
 	msgin.serial(botId);
 
