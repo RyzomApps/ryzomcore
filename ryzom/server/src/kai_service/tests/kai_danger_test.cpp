@@ -312,3 +312,35 @@ TEST(KaiDanger, DespawnAndRegistrationHousekeeping)
 	ASSERT_FALSE(danger.isRegistered(42));
 	ASSERT_EQ(danger.registeredCount(), (size_t)0);
 }
+
+TEST(KaiDanger, FleeTargetClamp)
+{
+	double tx = 0.0, ty = 0.0;
+
+	// Unbounded (0) and negative limits return the refuge itself.
+	clampFleeTarget(0.0, 0.0, 300.0, 400.0, 0.0, tx, ty);
+	EXPECT_DOUBLE_EQ(tx, 300.0);
+	EXPECT_DOUBLE_EQ(ty, 400.0);
+	clampFleeTarget(0.0, 0.0, 300.0, 400.0, -5.0, tx, ty);
+	EXPECT_DOUBLE_EQ(tx, 300.0);
+	EXPECT_DOUBLE_EQ(ty, 400.0);
+
+	// A refuge already within the limit is used unchanged.
+	clampFleeTarget(10.0, 0.0, 25.0, 0.0, 60.0, tx, ty);
+	EXPECT_DOUBLE_EQ(tx, 25.0);
+	EXPECT_DOUBLE_EQ(ty, 0.0);
+	clampFleeTarget(10.0, 0.0, 70.0, 0.0, 60.0, tx, ty);
+	EXPECT_DOUBLE_EQ(tx, 70.0);
+	EXPECT_DOUBLE_EQ(ty, 0.0);
+
+	// A farther refuge is clamped to the limit on the way to it.
+	clampFleeTarget(0.0, 0.0, 300.0, 400.0, 60.0, tx, ty);
+	EXPECT_DOUBLE_EQ(tx, 36.0);
+	EXPECT_DOUBLE_EQ(ty, 48.0);
+	EXPECT_NEAR(sqrt(tx * tx + ty * ty), 60.0, 1e-9);
+
+	// Standing on the refuge returns the refuge itself (no NaN scaling).
+	clampFleeTarget(300.0, 400.0, 300.0, 400.0, 60.0, tx, ty);
+	EXPECT_DOUBLE_EQ(tx, 300.0);
+	EXPECT_DOUBLE_EQ(ty, 400.0);
+}

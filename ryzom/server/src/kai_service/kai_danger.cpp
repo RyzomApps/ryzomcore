@@ -190,6 +190,33 @@ bool parseRefugeTable(const string &text, const string &sourceName, CKaiRefugeTa
 }
 
 // ------------------------------------------------------------------
+// clampFleeTarget
+// ------------------------------------------------------------------
+
+void clampFleeTarget(double fromX, double fromY, double refugeX, double refugeY,
+	double maxMetres, double &targetX, double &targetY)
+{
+	if (maxMetres <= 0.0)
+	{
+		targetX = refugeX;
+		targetY = refugeY;
+		return;
+	}
+	const double dx = refugeX - fromX;
+	const double dy = refugeY - fromY;
+	const double dist = sqrt(dx * dx + dy * dy);
+	if (dist <= maxMetres || dist < 1e-9)
+	{
+		targetX = refugeX;
+		targetY = refugeY;
+		return;
+	}
+	const double scale = maxMetres / dist;
+	targetX = fromX + dx * scale;
+	targetY = fromY + dy * scale;
+}
+
+// ------------------------------------------------------------------
 // CKaiDangerResponses
 // ------------------------------------------------------------------
 

@@ -64,8 +64,8 @@
  *   - fightBegin on `bot_begin_fight` / `group_under_attack`, fightEnd on
  *     `group_attack_end`, despawn on `group_despawned`
  *   - onBoundary: routine slot boundaries, suppressed while in danger
- *   - after fightBegin it walks the NPC to refugeOf(alias) and calls
- *     arrival() when the NPC gets there
+ *   - after fightBegin it walks the NPC toward refugeOf(alias), bounded by
+ *     clampFleeTarget (NPC-145 S1), and calls arrival() when it gets there
  *   - setAttractionViewer on attraction start/stop (NPC-77)
  *   - setEnabled from the feature CVar, default off: with the feature off
  *   every entry point changes nothing and boundaries pass through, so the
@@ -117,6 +117,13 @@ namespace KAI_DANGER
 	/// Parse and validate one refuge table. On failure `error` holds
 	/// "<source>:<line>: <message>" and the table is left empty.
 	bool parseRefugeTable(const std::string &text, const std::string &sourceName, CKaiRefugeTable &out, std::string &error);
+
+	/// Bounded flee target (NPC-145 S1): the point on the way from the NPC
+	/// position to the refuge that is at most maxMetres away from the NPC.
+	/// maxMetres <= 0 or a refuge already within maxMetres returns the refuge
+	/// position itself.
+	void clampFleeTarget(double fromX, double fromY, double refugeX, double refugeY,
+		double maxMetres, double &targetX, double &targetY);
 
 	/// Per-NPC danger state of the response layer.
 	enum EDangerState : uint8

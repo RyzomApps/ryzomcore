@@ -240,6 +240,11 @@ CVariable<uint32> KaiDangerRadius("kai", "KaiDangerRadius",
 CVariable<string> KaiDangerRefugeFile("kai", "KaiDangerRefugeFile",
 	"KAI: refuge table file from;refuge;zone for the civilian danger response (empty = cower in place, NPC-86b).",
 	"", 0, true);
+// Bounded flee (NPC-145 S1): a refugee only walks this far toward its refuge
+// instead of crossing the continent.
+CVariable<uint32> KaiDangerFleeMaxMetres("kai", "KaiDangerFleeMaxMetres",
+	"KAI: metres a fleeing civilian walks toward its refuge (0 = walk all the way to the refuge waypoint, NPC-145 S1).",
+	60, 0, true);
 
 // Danger emotions (NPC-132): cowering civilians play FEAR catalog animations,
 // released civilians play RELIEF once. Off by default.
@@ -1256,10 +1261,28 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 			const SWaypoint *spot = findWaypoint(refuge);
 			if (spot != NULL)
 			{
-				moveGroupTo(npc, *spot, 1.0);
-				nlinfo("KAI danger: group '%s' (%u:%u) flees fight source %u to refuge '%s' (%f,%f) tick %llu",
+				// Bounded flee (NPC-145 S1): walk at most KaiDangerFleeMaxMetres
+				// toward the refuge instead of crossing the continent.
+				const double maxMetres = (double)KaiDangerFleeMaxMetres.get();
+				SWaypoint target = *spot;
+				const double npcX = pos.x().asDouble();
+				const double npcY = pos.y().asDouble();
+				KAI_DANGER::clampFleeTarget(npcX, npcY, spot->X, spot->Y, maxMetres, target.X, target.Y);
+				if (target.X != spot->X || target.Y != spot->Y)
+				{
+					// The clamped spot needs its own zone for road routing; no zone
+					// is fine: moveGroupTo then walks straight to the spot.
+					target.ZoneName = "";
+					target.ZoneId = NULL;
+					CKaiInstanceWaypointZoneResolver resolver(&instance);
+					resolver.zoneForPosition(target.X, target.Y, target.ZoneName, target.ZoneId);
+				}
+				moveGroupTo(npc, target, 1.0);
+				nlinfo("KAI danger: group '%s' (%u:%u) flees fight source %u toward refuge '%s' (%f,%f)%s tick %llu",
 					binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, source.getAlias(),
-					refuge.c_str(), spot->X, spot->Y, (unsigned long long)nowTick);
+					refuge.c_str(), target.X, target.Y,
+					(target.X != spot->X || target.Y != spot->Y) ? " (flee target clamped)" : "",
+					(unsigned long long)nowTick);
 				continue;
 			}
 			nlwarning("KAI danger: group '%s' (%u:%u) refuge waypoint '%s' not found, cowering in place",

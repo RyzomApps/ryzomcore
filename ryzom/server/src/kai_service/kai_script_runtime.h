@@ -124,6 +124,9 @@ class CStateInstance;
  *                           (default 25, NPC-86b)
  *   KaiDangerRefugeFile     refuge table path (empty = cower in place,
  *                           NPC-86b)
+ *   KaiDangerFleeMaxMetres  metres a fleeing civilian walks toward its
+ *                           refuge (default 60; 0 = walk all the way to the
+ *                           refuge waypoint, NPC-145 S1)
  *   KaiDangerEmotes         play FEAR/RELIEF catalog animations for cowering
  *                           civilians (default off, NPC-132)
  *   KaiDangerEmoteIntervalSeconds  seconds between cower fear animations
@@ -228,8 +231,10 @@ class CStateInstance;
  * civilian binding (role npc or merchant) registers one CKaiDangerResponses
  * per instance; KaiDangerRefugeFile supplies the from;refuge;zone table. A
  * fight start on a bound NPC makes calm civilians within KaiDangerRadius
- * metres interrupt their routine and walk to refugeOf (cowering in place
- * without a refuge row); destination_reached calls arrival and
+ * metres interrupt their routine and walk toward refugeOf, bounded by
+ * KaiDangerFleeMaxMetres (default 60 m; 0 = unbounded) so a refugee never
+ * crosses zones it cannot route through (cowering in place without a refuge
+ * row); destination_reached calls arrival and
  * group_attack_end releases every civilian tied to that fight source and
  * resumes the slot valid at release. Attraction viewers stay put via
  * setAttractionViewer. Guards, givers and trainers are not registered.
