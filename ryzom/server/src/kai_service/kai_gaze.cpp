@@ -113,11 +113,14 @@ namespace
 			if (current != NULL && current->dataSetRow() == state.TargetRow)
 				bot.setVisualTarget(NULL);
 			state.TargetRow = TDataSetRow();
-			// The cooldown is configured in seconds and the state stores a tick:
-			// multiply in 64 bit so a large configured value cannot wrap the
-			// uint32 tick and drop the NPC out of its cooldown at once.
+			// The cooldown is configured in seconds and the state stores an
+			// absolute deadline tick: add it to now in 64 bit so a large
+			// configured value cannot wrap the uint32 tick and drop the NPC
+			// out of its cooldown at once (AUDIT-156: a6b5b33e0 dropped the
+			// now, making the deadline absolute; the deadline is clamped to
+			// the uint32 tick range).
 			const uint64 cooldownTicks = (uint64)KaiGazeReacquireCooldownSeconds.get() * KAI_GAZE::KAI_GAZE_TICKS_PER_SECOND;
-			state.NextAcquireTick = (uint32)std::min<uint64>(cooldownTicks, 0xFFFFFFFFu);
+			state.NextAcquireTick = (uint32)std::min<uint64>((uint64)now + cooldownTicks, 0xFFFFFFFFu);
 		}
 		state.HasTarget = false;
 		state.Returning = returnToBase;
