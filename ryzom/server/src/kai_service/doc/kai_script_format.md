@@ -300,8 +300,15 @@ table format"), in script syntax:
   the activity default only while the CVar `KaiRoutineSlotPosture` (group
   `kai`, default off) is on; off, the option parses but is ignored and
   behavior is unchanged. A duplicate option is a load error at the option's
-  script position. Without a seat POI near the waypoint the sit helper leaves
-  the group standing - the old behavior, not a bug. Example (a tavern table
+  script position. `sit` and `rest` are modes set on the bots of the group,
+  applied by `applyRoutinePosture` (`kai_script_runtime.cpp`) once the group
+  has been sent to the waypoint: `sit` sets `MBEHAV::SIT` through
+  `CAILogicActionSitDownHelper::sitDown`, `rest` sets `MBEHAV::REST`, `normal`
+  (or the switch being off) keeps the standing mode. KAI does not look for a
+  seat spot: the sit pose plays wherever the NPC stands, the client has the
+  pose and no furniture concept. The freepoint spot claims of NPC-42/NPC-66
+  (`kai_freepoint.h`) reserve named spots for scripts and are a separate
+  mechanism, the posture option does not claim one. Example (a tavern table
   slot where the NPC should sit while chatting):
 
   ```
