@@ -522,7 +522,11 @@ Arguments: s(PlayerEid) f(Radius) ->
 void followPlayer_sf_(CStateInstance* entity, CScriptStack& stack)
 {
 	uint32 dispersionRadius = (uint32)(float&)stack.top(); stack.pop();
+	// AUDIT-148: two in-params, the VM does not pop them (script_vm.cpp
+	// NATIVE_CALL only pops the context). Reading the player id without popping it
+	// left one stack entry behind on every call.
 	NLMISC::CEntityId playerId = NLMISC::CEntityId((std::string)stack.top());
+	stack.pop();
 	
 	IManagerParent* const managerParent = entity->getGroup()->getOwner()->getOwner();
 	CAIInstance* const aiInstance = dynamic_cast<CAIInstance*>(managerParent);
@@ -2358,8 +2362,12 @@ void emote_css_(CStateInstance* entity, CScriptStack& stack)
 
 void emote_ss_(CStateInstance* entity, CScriptStack& stack)
 {
-	string emoteName = (string)stack.top(); stack.pop();	
+	string emoteName = (string)stack.top(); stack.pop();
+	// AUDIT-148: the signature takes two arguments and the VM never pops them
+	// itself (state_instance.cpp callNativeCallBack). Reading the bot id without
+	// popping it left one stack entry behind on every call.
 	NLMISC::CEntityId botId = NLMISC::CEntityId((std::string)stack.top());
+	stack.pop();
 
 	if (botId == NLMISC::CEntityId::Unknown)
 	{
