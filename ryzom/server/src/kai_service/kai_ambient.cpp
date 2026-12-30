@@ -381,7 +381,11 @@ void registerPoolPhrases(const SKaiAmbientPool &pool)
 		for (size_t i = 0; i < entries.size(); ++i)
 		{
 			const SAmbientEntry &entry = entries[i];
-			if (entry.Txt.empty())
+			// Only an emot= line needs a phrase row: the client looks the custom
+			// emote text up by phrase id. A say/shout txt= line goes out as a raw
+			// sentence (npcChatToChannelSentence, the `say "..."` path of NPC-167),
+			// so it registers nothing and survives an IOS restart.
+			if (!needsPhraseRow(entry))
 				continue;
 			// same content grammar as the AIS setPhrase natives
 			string content = entry.PhraseId + "(){[" + entry.Txt + "]}";
@@ -395,7 +399,7 @@ void registerPoolPhrases(const SKaiAmbientPool &pool)
 		}
 	}
 	if (sent > 0)
-		nlinfo("KAI ambient: registered %u pool phrases with IOS (txt=)", sent);
+		nlinfo("KAI ambient: registered %u emote pool phrases with IOS (txt=)", sent);
 }
 
 const SAmbientEntry *pickEntry(const SKaiAmbientPool &pool, uint8 activity, const SKaiAmbientContext &context, const std::string *lastPhraseId, uint32 randValue)
@@ -581,9 +585,19 @@ bool CKaiAmbient::chatterFor(const SNpc &npc, CAIInstance &instance, uint32 ryzo
 	}
 	else
 	{
-		npcChatToChannel(spawn->dataSetRow(),
-		    CChatGroup::stringToGroupType(entry.Mode == KAI_AMB_SHOUT ? "shout" : "say"),
-		    entry.PhraseId);
+		const CChatGroup::TGroupType mode =
+			CChatGroup::stringToGroupType(entry.Mode == KAI_AMB_SHOUT ? "shout" : "say");
+		if (!entry.Txt.empty())
+		{
+			// txt= literal: the raw sentence path the `say "..."` script action
+			// uses (NPC-167). No phrase row, so the line is spoken even when the
+			// pool was loaded long after IOS restarted.
+			ucstring sentence;
+			sentence.fromUtf8(entry.Txt);
+			npcChatToChannelSentence(spawn->dataSetRow(), mode, sentence);
+		}
+		else
+			npcChatToChannel(spawn->dataSetRow(), mode, entry.PhraseId);
 		nlinfo("KAI ambient: %s '%s' on group alias %u (%s)",
 		    entry.Mode == KAI_AMB_SHOUT ? "shout" : "say", entry.PhraseId.c_str(), npc.Alias,
 		    KAI_SCHEDULE::activityName(row.Activity));

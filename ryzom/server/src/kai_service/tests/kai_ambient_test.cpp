@@ -214,8 +214,8 @@ TEST(KaiAmbient, ParseAnimToken)
 	EXPECT_NE(error.find("repeated anim token"), std::string::npos);
 }
 
-// NPC-168: txt= carries literal phrase content registered with IOS; invalid
-// literals (empty, brackets, semicolon, non-printable, > 200) reject the file.
+// NPC-168: txt= carries the literal text of a line; invalid literals (empty,
+// brackets, semicolon, non-printable, > 200) reject the file.
 TEST(KaiAmbient, ParseTxtToken)
 {
 	SKaiAmbientPool pool;
@@ -238,6 +238,32 @@ TEST(KaiAmbient, ParseTxtToken)
 	EXPECT_FALSE(parsePool("chat;P;say;txt=" + longTxt + "\n", "ambient.txt", pool, error));
 	// Repeated txt token rejects the file.
 	EXPECT_FALSE(parsePool("chat;P;say;txt=a;txt=b\n", "ambient.txt", pool, error));
+}
+
+// NPC-172 follow-up: a say/shout txt= line is spoken as a raw sentence
+// (npcChatToChannelSentence), so it needs no phrase row; only an emot= literal
+// is looked up by phrase id and gets registered with IOS.
+TEST(KaiAmbient, TxtDeliveryPicksSentenceOrPhraseRow)
+{
+	SKaiAmbientPool pool;
+	std::string error;
+	const std::string text =
+		"chat;P_PLAIN;say\n"
+		"chat;P_MARKET;say;txt=Fyros goods on the stall.\n"
+		"chat;P_WINE;shout;txt=Wine for sale!\n"
+		"chat;P_WAVE;emot;txt=The merchant waves a hand.\n";
+	ASSERT_TRUE(parsePool(text, "ambient.txt", pool, error)) << error;
+
+	const std::vector<SAmbientEntry> &chat = pool.entries(KAI_SCHEDULE::KAI_ACT_CHAT);
+	ASSERT_EQ(chat.size(), (size_t)4);
+	// phrase id lookup: nothing to send raw, nothing to register
+	EXPECT_FALSE(needsPhraseRow(chat[0]));
+	EXPECT_TRUE(chat[0].Txt.empty());
+	// say and shout literals go out as sentences
+	EXPECT_FALSE(needsPhraseRow(chat[1]));
+	EXPECT_FALSE(needsPhraseRow(chat[2]));
+	// the emote literal needs its phrase row
+	EXPECT_TRUE(needsPhraseRow(chat[3]));
 }
 
 // AUDIT-150: the manager only chats for registered NPCs, so the script binding

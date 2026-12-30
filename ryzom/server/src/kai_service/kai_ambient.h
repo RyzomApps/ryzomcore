@@ -158,13 +158,21 @@ struct SAmbientEntry
 	uint8 Season;           // EKaiAmbientSeason
 	uint8 Priority;         // 0..KAI_AMBIENT_MAX_PRIORITY
 	std::string Anim;       // NPC-130: optional catalog animation, empty = none
-	std::string Txt;        // NPC-168: literal phrase content for SET_PHRASE, empty = translation file lookup
+	std::string Txt;        // NPC-168: literal text; say/shout speak it as a raw sentence, emot= registers it with SET_PHRASE; empty = phrase id lookup
 };
 
 /// True when the entry carries an animation and the KaiAmbientAnimations gate is on.
 inline bool shouldPlayAmbientAnimation(const SAmbientEntry &entry, bool animationsEnabled)
 {
 	return animationsEnabled && !entry.Anim.empty();
+}
+
+/// True when the entry's txt= literal has to be registered as a phrase with IOS:
+/// only an emot= line is looked up by phrase id on the client, a say/shout line
+/// speaks the same literal as a raw sentence and needs no registration.
+inline bool needsPhraseRow(const SAmbientEntry &entry)
+{
+	return !entry.Txt.empty() && entry.Mode == KAI_AMB_EMOTE;
 }
 
 /// Phrase pool keyed by routine activity.
@@ -198,9 +206,11 @@ bool parsePool(const std::string &text, const std::string &sourceName, SKaiAmbie
 /// Load and validate a pool file.
 bool loadPoolFile(const std::string &path, SKaiAmbientPool &out, std::string &error);
 
-/// NPC-168: send SET_PHRASE to IOS for every entry with txt= content, so the
-/// pool ids resolve on a shard without deployed translation files. Called
-/// once after the pool loads (mirror already connected at tick time).
+/// NPC-168: send SET_PHRASE to IOS for the emot= entries with txt= content, so
+/// a custom emote text resolves on a shard without deployed translation files.
+/// A say/shout txt= entry needs no registration: it goes out as a raw sentence
+/// (npcChatToChannelSentence, the `say "..."` path of NPC-167). Called once
+/// after the pool loads (mirror already connected at tick time).
 void registerPoolPhrases(const SKaiAmbientPool &pool);
 
 /// Per-instance ambient chatter manager: one timer, one NPC per fire.
