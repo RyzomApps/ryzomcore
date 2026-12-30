@@ -25,13 +25,78 @@
 #include "ai_grp_fauna.h"
 #include "ai_bot_npc.h"
 #include "ai_grp_npc.h"
+#include "time_interface.h"
 #include "nel/misc/path.h"
+#include "nel/misc/variable.h"
+
+#include <map>
 
 extern bool simulateBug(int bugId);
 
 using namespace NLMISC;
 using namespace NLNET;
 using namespace std;
+
+// SEC-B (AUDIT-145 S3): EGS may fire the same user event on a group as often as
+// it likes and every fire re-runs the handler, which resets the routine slot or
+// the guard post the handler had applied. Repeats of one (instance, group alias,
+// event id) inside the minimum interval are dropped; the ids themselves stay as
+// they are. 0 disables the limit.
+CVariable<uint32> KaiUserEventMinIntervalSeconds("kai", "KaiUserEventMinIntervalSeconds",
+	"KAI: minimum seconds between two user events with the same group alias and event id (0 = no limit).",
+	2, 0, true);
+
+namespace
+{
+	// CTimeInterface::gameCycle() counts tenths of a second.
+	const uint32 KaiUserEventTicksPerSecond = 10;
+
+	struct SUserEventKey
+	{
+		uint32 InstanceNumber;
+		uint32 GrpAlias;
+		uint32 EventId;
+
+		bool operator<(const SUserEventKey &other) const
+		{
+			if (InstanceNumber != other.InstanceNumber)
+				return InstanceNumber < other.InstanceNumber;
+			if (GrpAlias != other.GrpAlias)
+				return GrpAlias < other.GrpAlias;
+			return EventId < other.EventId;
+		}
+	};
+
+	// Tick of the accepted fire per (instance, alias, event id). An entry older
+	// than the minimum interval decides nothing, so the map is swept when it
+	// reaches the bound instead of keeping history forever.
+	std::map<SUserEventKey, uint32> LastUserEventTick;
+	const size_t MaxUserEventRateEntries = 4096;
+
+	// Returns true when the event must be dropped; an accepted fire records its
+	// tick. Unsigned subtraction keeps the comparison correct across a wrap.
+	bool userEventRateLimited(const SUserEventKey &key, uint32 now)
+	{
+		const uint32 minTicks = KaiUserEventMinIntervalSeconds.get() * KaiUserEventTicksPerSecond;
+		if (minTicks == 0)
+			return false;
+		if (LastUserEventTick.size() >= MaxUserEventRateEntries)
+		{
+			for (std::map<SUserEventKey, uint32>::iterator it = LastUserEventTick.begin(); it != LastUserEventTick.end(); )
+			{
+				if (now - it->second >= minTicks)
+					it = LastUserEventTick.erase(it);
+				else
+					++it;
+			}
+		}
+		const std::map<SUserEventKey, uint32>::iterator it = LastUserEventTick.find(key);
+		if (it != LastUserEventTick.end() && now - it->second < minTicks)
+			return true;
+		LastUserEventTick[key] = now;
+		return false;
+	}
+}
 
 
 // call back for synchronize time and day
@@ -75,6 +140,16 @@ void CUserEventMsgImp::callback (const std::string &name, NLNET::TServiceId id)
 		CGroup *grp = aii->findGroup(GrpAlias);	
 		if (grp)
 		{
+			SUserEventKey key;
+			key.InstanceNumber = InstanceNumber;
+			key.GrpAlias = GrpAlias;
+			key.EventId = EventId;
+			if (userEventRateLimited(key, CTimeInterface::gameCycle()))
+			{
+				nlwarning("CUserEventMsgImp event %u for group alias %u in instance %u fired again inside KaiUserEventMinIntervalSeconds, dropped",
+					EventId, GrpAlias, InstanceNumber);
+				return;
+			}
 			// ok, we found the correct group!
 			grp->setEventParams(Params);
 			grp->setEvent(EventId);
