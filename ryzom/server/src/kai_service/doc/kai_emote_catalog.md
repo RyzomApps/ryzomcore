@@ -2,8 +2,9 @@
 
 Package NPC-129. One list of the emote animations a KAI NPC can actually play,
 the situation defaults the global layer picks from, and the names KAI rejects.
-Code: `kai_emote.h/.cpp`. Validation: `kai_script_semantic.cpp` (load time) and
-`emote_s_` in `nf_grp_npc.cpp` (runtime).
+Code: `kai_emote.h/.cpp`. Validation: `kai_script_semantic.cpp` (load time),
+`emote_s_`, `emote_css_` and `emote_ss_` in `nf_grp_npc.cpp` plus the `emot`
+logic action in `generic_logic_action.cpp` (runtime).
 
 ## 1. Sources of truth
 
@@ -85,9 +86,19 @@ The situation lists are only the default layer for global KAI features. A local
 
 * at load, when the verb holds a string literal: `unknown emote '<name>' (not a
   client emote animation, see doc/kai_emote_catalog.md)`;
-* at runtime, when the name comes from a variable or a function result:
-  `emote_s_` logs `KAI emote: group '<name>' (<mp>:<id>) unknown animation emote
-  '<name>'` once per call and plays nothing.
+* at runtime, when the name comes from a variable or a function result: the three
+  natives log and play nothing - `emote_s_: unknown emote '<name>', in group
+  '<name>'`, `emote_css_: unknown emote '<name>', bot '<name>' in group '<name>'`,
+  `emote_ss_: unknown emote '<name>', in group '<name>'`;
+* at the `emot` AIActionSet logic action (generic_logic_action.cpp), which logs
+  `emot (<node>) emot name '<name>' is not a KAI emote (see
+  doc/kai_emote_catalog.md)` and does nothing. AUDIT-148 closed these three
+  ungated paths: `CAIS::getEmotNumber` also resolves `firework_01..firework_30`,
+  `FBT` and `breakdance`, and a server-side `SET_BEHAVIOUR` bypasses the EGS
+  client check, so without the gate a data script or an AIActionSet could ask for
+  a behaviour with no emote animation. `emote_ss_` also refuses a target entity id
+  outside the AI creature range (`RYZOMID::bot_ai_begin..bot_ai_end`): EGS applies
+  `SET_BEHAVIOUR` to whatever id the message carries.
 
 Dynamic expressions (`emote str`, `emote nameOf(...)`) stay loadable: their
 value is only known at runtime, where the same catalog check applies.

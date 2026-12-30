@@ -35,8 +35,11 @@
  * keeps the full list and the reasons.
  *
  * The script verb `emote "name"` is validated against this catalog at load time
- * (kai_script_semantic.cpp) and again at runtime (emote_s_ in nf_grp_npc.cpp):
- * a typo in a data script then fails at load instead of silently doing nothing.
+ * (kai_script_semantic.cpp) and again at every runtime point that turns an emote
+ * name into a behaviour id: emote_s_, emote_css_ and emote_ss_ in
+ * nf_grp_npc.cpp, and the AIActionSet `emot` logic action in
+ * generic_logic_action.cpp. A typo in a data script then fails at load instead of
+ * silently doing nothing, and no path can send one of the rejected names.
  *
  * Situations are the global layer: a KAI feature that wants "the NPC reacts
  * hostile" asks for KAI_EMOTE::HOSTILE and gets one name out of the default

@@ -33,6 +33,7 @@
 #include "game_share/send_chat.h"
 #include "game_share/chat_group.h"
 #include "ai_player.h"
+#include "kai_emote.h"
 #include "nel/misc/debug.h"
 #include "nel/misc/sstring.h"
 #include "ais_actions.h"
@@ -1815,6 +1816,15 @@ public:
 		if (emot == std::numeric_limits<uint32>::max())
 		{
 			nlwarning("emot (%s) unknow emot name : '%s' !", eventNode->fullName().c_str(), args[0].c_str());
+			_EmotNumber = MBEHAV::NUMBER_OF_BEHAVIOURS;
+		}
+		else if (!KAI_EMOTE::isValidEmote(args[0]))
+		{
+			// KAI-clone: CAIS::getEmotNumber also resolves names that have no
+			// playable emote animation (the firework FX states, FBT, breakdance).
+			// Only the names of doc/kai_emote_catalog.md may be used.
+			nlwarning("emot (%s) emot name '%s' is not a KAI emote (see doc/kai_emote_catalog.md) !",
+				eventNode->fullName().c_str(), args[0].c_str());
 			_EmotNumber = MBEHAV::NUMBER_OF_BEHAVIOURS;
 		}
 		else

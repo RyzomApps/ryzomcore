@@ -2332,6 +2332,16 @@ void emote_css_(CStateInstance* entity, CScriptStack& stack)
 		return;
 	}
 
+	// KAI-clone: same catalog gate as emote_s_ (NPC-129). CAIS::getEmotNumber
+	// also resolves the firework FX states and FBT, which are no NPC emote
+	// animation; only the names of doc/kai_emote_catalog.md may be sent.
+	if (!KAI_EMOTE::isValidEmote(emoteName))
+	{
+		nlwarning("emote_css_: unknown emote '%s', bot '%s' in group '%s'", emoteName.c_str(),
+			botname.c_str(), group ? group->getName().c_str() : "?");
+		return;
+	}
+
 	// Get the behaviour Id
 	MBEHAV::EBehaviour behaviourId = (MBEHAV::EBehaviour)(emoteId + MBEHAV::EMOTE_BEGIN);
 	
@@ -2356,10 +2366,31 @@ void emote_ss_(CStateInstance* entity, CScriptStack& stack)
 		return;
 	}
 
+	// AUDIT-148: EGS applies SET_BEHAVIOUR to whatever entity id the message
+	// carries (entity_callbacks.cpp cbChangeBehaviour). The id here comes from a
+	// data script, so only ids of AI-spawned creatures are accepted: a script
+	// must not be able to change the behaviour of a player or any other entity.
+	const uint8 botType = botId.getType();
+	if (botType < RYZOMID::bot_ai_begin || botType > RYZOMID::bot_ai_end)
+	{
+		nlwarning("emote_ss_: refused emote target '%s' (not an AI creature), in group '%s'",
+			botId.toString().c_str(), entity->getGroup() ? entity->getGroup()->getName().c_str() : "?");
+		return;
+	}
+
 	// Is the emote valid
 	uint32 emoteId = CAIS::instance().getEmotNumber(emoteName);
 	if (emoteId == std::numeric_limits<uint32>::max())
 	{
+		return;
+	}
+
+	// KAI-clone: same catalog gate as emote_s_ (NPC-129): only the names of
+	// doc/kai_emote_catalog.md may be sent.
+	if (!KAI_EMOTE::isValidEmote(emoteName))
+	{
+		nlwarning("emote_ss_: unknown emote '%s', in group '%s'", emoteName.c_str(),
+			entity->getGroup() ? entity->getGroup()->getName().c_str() : "?");
 		return;
 	}
 
