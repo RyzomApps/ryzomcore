@@ -27,7 +27,7 @@ using namespace std;
 using namespace NLMISC;
 
 CVariable<uint32> KaiScriptMaxOps("kai", "KaiScriptMaxOps",
-	"KAI: maximum script VM opcodes per handler run. 0: no limit", 0, 0, true);
+	"KAI: maximum script VM opcodes per handler run. 0: no limit", KaiScriptDefaultMaxOps, 0, true);
 
 namespace AIVM
 {

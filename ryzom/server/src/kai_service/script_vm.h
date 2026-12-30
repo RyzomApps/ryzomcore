@@ -29,6 +29,7 @@
 #include <cstring>
 
 /// KAI script VM instruction budget per handler run (NPC-95). 0: no limit.
+const uint32 KaiScriptDefaultMaxOps = 10000; // AUDIT-144 OPT-D: run-away handlers stop by default
 extern NLMISC::CVariable<uint32> KaiScriptMaxOps;
 
 namespace AIVM

@@ -231,6 +231,14 @@ namespace
 	}
 }
 
+TEST(KaiVmBudget, DefaultBudgetIsNonZero)
+{
+	// AUDIT-144 OPT-D: a bad handler must not spin the tick unbounded out of
+	// the box; the CVar can still be set to 0 for an explicit no-limit run.
+	EXPECT_EQ(KaiScriptMaxOps.get(), KaiScriptDefaultMaxOps);
+	EXPECT_GT(KaiScriptMaxOps.get(), (uint32)0);
+}
+
 TEST(KaiVmBudget, EndlessHandlerStopsAtLimitAndLogsOnce)
 {
 	KAI_STAT::CKaiStat::resetCounters();
@@ -253,7 +261,7 @@ TEST(KaiVmBudget, EndlessHandlerStopsAtLimitAndLogsOnce)
 	runByteCode(context, code, 20);
 	KAI_STAT::CKaiStat::countersEnd();
 	NLMISC::WarningLog->removeDisplayer(&capture);
-	KaiScriptMaxOps = 0;
+	KaiScriptMaxOps = KaiScriptDefaultMaxOps;
 
 	EXPECT_FLOAT_EQ(4.f, context.number("x"));
 	EXPECT_EQ(1u, KAI_STAT::CKaiStat::scriptBudgetStops());
@@ -298,6 +306,7 @@ TEST(KaiVmBudget, LimitZeroRunsAsBefore)
 	runByteCode(context, code, 0);
 	KAI_STAT::CKaiStat::countersEnd();
 	NLMISC::WarningLog->removeDisplayer(&capture);
+	KaiScriptMaxOps = KaiScriptDefaultMaxOps;
 
 	EXPECT_FLOAT_EQ(0.f, context.number("x"));
 	EXPECT_EQ(0u, KAI_STAT::CKaiStat::scriptBudgetStops());
@@ -332,7 +341,7 @@ TEST(KaiVmBudget, LimitStopsAfterTupleTargetWrites)
 	runByteCode(context, code, 4);
 	KAI_STAT::CKaiStat::countersEnd();
 	NLMISC::WarningLog->removeDisplayer(&capture);
-	KaiScriptMaxOps = 0;
+	KaiScriptMaxOps = KaiScriptDefaultMaxOps;
 
 	EXPECT_FLOAT_EQ(1.f, context.number("x"));
 	EXPECT_FLOAT_EQ(10.f, context.number("a"));
