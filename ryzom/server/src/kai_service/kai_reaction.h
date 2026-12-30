@@ -45,7 +45,9 @@
  *               cooldown
  *
  * All gates return KAI_REACT_NONE while the pair/NPC cooldown is active,
- * so an integrator that re-fires events every tick stays quiet.
+ * so an integrator that re-fires events every tick stays quiet. Remembered
+ * pairs are capped per NPC (KAI_REACTION_PLAYER_COOLDOWN_MAX): above the cap
+ * the entries whose cooldown has expired are dropped (AUDIT-155).
  */
 
 namespace KAI_REACTION
@@ -57,6 +59,14 @@ namespace KAI_REACTION
 
 	// Cooldown between call-for-help bursts of one NPC (30 s).
 	const uint32 KAI_CALL_FOR_HELP_COOLDOWN_TICKS = 300;
+
+	// AUDIT-155: remembered (kind, player) reaction cooldowns per NPC. A pair
+	// entry whose cooldown has expired can only ever answer "not cooling
+	// down", so above the cap gate() drops the expired entries instead of
+	// carrying every player that ever met the NPC until it is unregistered
+	// (same bound as the runtime interaction- and hostile-emote cooldown
+	// maps).
+	const size_t KAI_REACTION_PLAYER_COOLDOWN_MAX = 4096;
 
 	// User event slot fired on neighbour groups by a help call (NPC-61b).
 	const uint8 KAI_USER_EVENT_REACTION = 5;
@@ -125,6 +135,10 @@ namespace KAI_REACTION
 		// Gate: NONE while (kind, playerId) reacted within
 		// KAI_REACTION_COOLDOWN_TICKS; otherwise stamp and react.
 		SKaiReaction gate(uint32 alias, EReactionKind kind, uint64 playerId, uint64 nowTick);
+
+		// AUDIT-155: erase the pair entries whose cooldown has expired
+		// (gate() calls it above KAI_REACTION_PLAYER_COOLDOWN_MAX).
+		static void pruneExpiredCooldowns(SNpc &npc, uint64 nowTick);
 
 		std::map<uint32, SNpc> _Npcs;
 	};

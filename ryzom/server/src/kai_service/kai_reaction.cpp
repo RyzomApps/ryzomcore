@@ -65,8 +65,25 @@ SKaiReaction CKaiReactions::gate(uint32 alias, EReactionKind kind, uint64 player
 	if (cd != it->second.PlayerCooldowns.end() && nowTick < cd->second + KAI_REACTION_COOLDOWN_TICKS)
 		return reaction;
 	it->second.PlayerCooldowns[key] = nowTick;
+	// AUDIT-155: a pair entry outlives its cooldown as dead weight until the
+	// NPC is unregistered. Above the cap the expired ones are dropped; the
+	// live cooldowns of the current window stay, so no gate decision changes.
+	if (it->second.PlayerCooldowns.size() > KAI_REACTION_PLAYER_COOLDOWN_MAX)
+		pruneExpiredCooldowns(it->second, nowTick);
 	reaction.Kind = kind;
 	return reaction;
+}
+
+void CKaiReactions::pruneExpiredCooldowns(SNpc &npc, uint64 nowTick)
+{
+	for (std::map<std::pair<uint8, uint64>, uint64>::iterator cd = npc.PlayerCooldowns.begin();
+		cd != npc.PlayerCooldowns.end(); )
+	{
+		if (cd->second + KAI_REACTION_COOLDOWN_TICKS <= nowTick)
+			cd = npc.PlayerCooldowns.erase(cd);
+		else
+			++cd;
+	}
 }
 
 SKaiReaction CKaiReactions::greet(uint32 alias, uint64 playerId, sint32 fame, bool factionMatched, uint64 nowTick)
