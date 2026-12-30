@@ -765,6 +765,10 @@ namespace KAI_RUNTIME
 			uint32 LastTargetPlayerId; // NPC-131: last player that clicked/followed this NPC
 			uint64 LastTargetTick; // NPC-131: tick of that click/follow
 			bool WitnessEpisodeActive; // NPC-131: witness pass already ran for this fight episode
+			uint32 WitnessEpisodePlayerId; // AUDIT-145 S4: player of the current fight episode
+			uint64 WitnessEpisodeTick; // AUDIT-145 S4: witness store tick of the episode
+			uint32 WitnessWatchedPlayerId; // AUDIT-145 S4: player seen fighting nearby
+			uint64 WitnessWatchedTick; // AUDIT-145 S4: witness store tick for that fight
 			bool DeathParticipant; // NPC-189: binding is part of a death notice ring or guard response
 			uint32 LastLivingCount; // NPC-189: living bots seen at the last death scan
 			bool DeathNoticed; // NPC-189: death reaction already started for the current death
@@ -827,6 +831,10 @@ namespace KAI_RUNTIME
 				, LastTargetPlayerId(0)
 				, LastTargetTick(0)
 				, WitnessEpisodeActive(false)
+				, WitnessEpisodePlayerId(0)
+				, WitnessEpisodeTick(0)
+				, WitnessWatchedPlayerId(0)
+				, WitnessWatchedTick(0)
 				, DeathParticipant(false)
 				, LastLivingCount(0)
 				, DeathNoticed(false)
@@ -1040,6 +1048,7 @@ namespace KAI_RUNTIME
 		void handleReactionEvent(CAIInstance &instance, CGroup &group, const std::string &eventName, uint64 nowTick, bool &suppressHandlers);
 		bool witnessActive();
 		void handleWitnessEvent(CAIInstance &instance, CGroup &group, SBinding &binding, const std::string &eventName, uint64 nowTick);
+		void handleWitnessFightEnd(CAIInstance &instance, SBinding &binding, uint64 nowTick);
 		void handleHostileEmote(CAIInstance &instance, CGroup &group, SBinding &binding, const KAI_GUARD_POST::CKaiGuardPosts *guards, uint64 nowTick);
 		void handleFightEmote(SBinding &binding, CGroup &group, uint64 nowTick);
 		void sendAttractionViewerEmote(CAIInstance &instance, SBinding &binding, bool arrival, uint64 nowTick);

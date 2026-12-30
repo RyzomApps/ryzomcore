@@ -40,9 +40,14 @@
  *   Attack       the player hit this NPC            -KAI_WITNESS_ATTACK_SCORE
  *   FightInSight the player started a fight here    -KAI_WITNESS_FIGHT_SCORE
  *
- * Repeated events accumulate and clamp at the digest's score limit. The stamp
- * is hop 0: a witness knows what it saw itself, and only retellings cost the
- * hearsay penalty.
+ * Repeated events accumulate and clamp at KAI_WITNESS_MEMORY_CAP, below the
+ * digest's own score limit, so repeated hit-and-run attacks cannot pin a
+ * player at the maximum. A fight that ends without a kill (group_attack_end
+ * with no FightKilled/FightKills) softens the episode's Attack and FightInSight
+ * entries by half their delta (softenNoKill), so one scuffle leaves a mild
+ * impression and a real kill is what makes an NPC hostile. The stamp is hop 0:
+ * a witness knows what it saw itself, and only retellings cost the hearsay
+ * penalty.
  *
  * Consequences come from the systems that already exist; the helpers below are
  * what the integrator (script runtime, NPC-74) feeds into them:
@@ -70,6 +75,10 @@ namespace KAI_WITNESS
 	const sint32 KAI_WITNESS_HOSTILE_SCORE = -30;   // at or below: hostile
 	const sint32 KAI_WITNESS_FRIENDLY_SCORE = 30;   // at or above: friendly
 
+	// AUDIT-145 S4: witness memory caps below the digest limit (100), so
+	// repeated attacks level off instead of pinning a player at the maximum.
+	const sint32 KAI_WITNESS_MEMORY_CAP = 60;
+
 	enum EWitnessKind
 	{
 		Attack = 0,      // the player attacked this NPC
@@ -80,8 +89,20 @@ namespace KAI_WITNESS
 	sint32 scoreForKind(EWitnessKind kind);
 
 	/// Write one witnessed event into the witness's digest. The entry is stamped
-	/// hop 0 (seen itself) and decays with the digest. Returns the new score.
+	/// hop 0 (seen itself) and decays with the digest. Negative scores clamp at
+	/// -KAI_WITNESS_MEMORY_CAP. Returns the new score.
 	sint32 storeWitness(KAI_GOSSIP::CKaiGossip &digest, EWitnessKind kind, uint32 playerId, uint64 nowTick);
+
+	/// Softening added back when a fight ends without a kill: half of the
+	/// event's magnitude (Attack +22, FightInSight +15), leaving a mild mark
+	/// instead of a hostile grudge.
+	sint32 noKillRegret(EWitnessKind kind);
+
+	/// AUDIT-145 S4: a fight that ended without a kill softens the entry that
+	/// episode wrote (LastWriteTick at or after episodeTick). An entry from an
+	/// older or later episode is left alone; the decayed score is returned.
+	sint32 softenNoKill(KAI_GOSSIP::CKaiGossip &digest, uint32 playerId, EWitnessKind kind,
+		uint64 episodeTick, uint64 nowTick);
 
 	/// The witness impression of a player, decayed to nowTick.
 	sint32 witnessScoreOf(KAI_GOSSIP::CKaiGossip &digest, uint32 playerId, uint64 nowTick);

@@ -40,13 +40,14 @@ TEST(KaiWitness, EntryStoredOnceAndDecays)
 	CKaiGossip digest;
 	EXPECT_EQ(storeWitness(digest, Attack, 7, 1000), (sint32)-45);
 	EXPECT_EQ(digest.entryCount(), (uint32)1); // one entry per player
-	EXPECT_EQ(storeWitness(digest, Attack, 7, 1000), (sint32)-90);
-	EXPECT_EQ(storeWitness(digest, FightInSight, 7, 1000), (sint32)-120);
+	// AUDIT-145 S4: witness memory caps at -KAI_WITNESS_MEMORY_CAP (-60).
+	EXPECT_EQ(storeWitness(digest, Attack, 7, 1000), -KAI_WITNESS_MEMORY_CAP);
+	EXPECT_EQ(storeWitness(digest, FightInSight, 7, 1000), -KAI_WITNESS_MEMORY_CAP);
 	EXPECT_EQ(digest.entryCount(), (uint32)1);
 	EXPECT_TRUE(hostile(witnessScoreOf(digest, 7, 1000)));
 
 	// Day decay pulls the impression back toward neutral, then forgets it.
-	EXPECT_EQ(witnessScoreOf(digest, 7, 1000 + 3 * DAY), (sint32)-90);
+	EXPECT_EQ(witnessScoreOf(digest, 7, 1000 + 3 * DAY), (sint32)-30);
 	EXPECT_EQ(witnessScoreOf(digest, 7, 1000 + 12 * DAY), (sint32)0);
 	EXPECT_FALSE(digest.hasImpression(7, 1000 + 12 * DAY));
 	EXPECT_EQ(digest.entryCount(), (uint32)0);
@@ -54,6 +55,54 @@ TEST(KaiWitness, EntryStoredOnceAndDecays)
 	// A player nobody hit is not hostile.
 	EXPECT_FALSE(hostile(witnessScoreOf(digest, 9, 1000)));
 	EXPECT_EQ(poolKey(0), (const char *)NULL);
+}
+
+TEST(KaiWitness, NoKillSoftensTheEpisodeAndLeavesAMildMark)
+{
+	// AUDIT-145 S4: a fight that ends without a kill softens the Attack and
+	// FightInSight entry the episode wrote; one hit-and-run is not hostile.
+	CKaiGossip attacker;
+	EXPECT_EQ(storeWitness(attacker, Attack, 7, 1000), (sint32)-45);
+	EXPECT_TRUE(hostile(witnessScoreOf(attacker, 7, 1000)));
+	const sint32 ownAfter = softenNoKill(attacker, 7, Attack, 1000, 1000);
+	EXPECT_EQ(ownAfter, -45 + noKillRegret(Attack));
+	EXPECT_FALSE(hostile(ownAfter));
+	EXPECT_TRUE(ownAfter < 0);
+
+	CKaiGossip witness;
+	EXPECT_EQ(storeWitness(witness, FightInSight, 7, 1000), (sint32)-30);
+	const sint32 witnessAfter = softenNoKill(witness, 7, FightInSight, 1000, 1000);
+	EXPECT_EQ(witnessAfter, -30 + noKillRegret(FightInSight));
+	EXPECT_FALSE(hostile(witnessAfter));
+
+	// A repeated hit-and-run is capped and softens every episode, so the score
+	// levels off instead of pinning at the digest maximum.
+	sint32 repeated = 0;
+	for (int i = 0; i < 8; ++i)
+	{
+		const uint64 tick = 2000 + (uint64)i * 100;
+		storeWitness(attacker, Attack, 7, tick);
+		repeated = softenNoKill(attacker, 7, Attack, tick, tick);
+	}
+	EXPECT_EQ(repeated, (sint32)-38);
+	EXPECT_GT(repeated, -KAI_WITNESS_MEMORY_CAP);
+
+	// Memory from an older episode is not softened by a new one that wrote
+	// nothing for this player.
+	CKaiGossip old;
+	storeWitness(old, Attack, 7, 1000);
+	EXPECT_EQ(softenNoKill(old, 7, Attack, 2000, 2000), (sint32)-45);
+}
+
+TEST(KaiWitness, CappedWritesKeepTheEpisodeMarkerFresh)
+{
+	CKaiGossip digest;
+	storeWitness(digest, Attack, 7, 1000);
+	storeWitness(digest, Attack, 7, 1010);
+	storeWitness(digest, Attack, 7, 1020);
+	EXPECT_EQ(digest.entryAt(0).Score, -KAI_WITNESS_MEMORY_CAP);
+	EXPECT_EQ(digest.entryAt(0).LastWriteTick, (uint64)1020);
+	EXPECT_GT(-KAI_WITNESS_MEMORY_CAP, -(sint32)KAI_GOSSIP_MAX_SCORE);
 }
 
 TEST(KaiWitness, ToneOfUsesTheSameBandsAsTheGates)
@@ -84,14 +133,16 @@ TEST(KaiWitness, GuardDigestKeepsReportsAlive)
 {
 	const uint64 now = 1000;
 	CKaiGossip common;
-	storeWitness(common, FightInSight, 7, now);
+	storeWitness(common, Attack, 7, now);
 	CKaiGossip guard = witnessDigest();
-	storeWitness(guard, FightInSight, 7, now);
+	storeWitness(guard, Attack, 7, now);
 
-	// Five days later the guard still remembers what a common NPC half forgot.
-	const sint32 commonScore = witnessScoreOf(common, 7, now + 5 * DAY);
-	const sint32 guardScore = witnessScoreOf(guard, 7, now + 5 * DAY);
-	EXPECT_LT(commonScore, guardScore);
+	// Three days later the guard still remembers what a common NPC forgot.
+	const sint32 commonScore = witnessScoreOf(common, 7, now + 3 * DAY);
+	const sint32 guardScore = witnessScoreOf(guard, 7, now + 3 * DAY);
+	EXPECT_EQ(commonScore, (sint32)-15);
+	EXPECT_FALSE(hostile(commonScore));
+	EXPECT_LT(guardScore, commonScore);
 	EXPECT_TRUE(hostile(guardScore));
 }
 

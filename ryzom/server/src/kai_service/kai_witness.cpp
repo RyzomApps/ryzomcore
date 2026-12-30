@@ -41,7 +41,43 @@ sint32 storeWitness(KAI_GOSSIP::CKaiGossip &digest, EWitnessKind kind, uint32 pl
 			break;
 		}
 	}
-	return digest.addScore(playerId, scoreForKind(kind), nowTick);
+	const sint32 raw = digest.addScore(playerId, scoreForKind(kind), nowTick);
+	if (raw < -KAI_WITNESS_MEMORY_CAP)
+	{
+		// Second addScore with a non-zero delta also refreshes LastWriteTick;
+		// a zero delta would leave the episode marker stale on a capped entry.
+		return digest.addScore(playerId, -KAI_WITNESS_MEMORY_CAP - raw, nowTick);
+	}
+	return raw;
+}
+
+sint32 noKillRegret(EWitnessKind kind)
+{
+	return -scoreForKind(kind) / 2;
+}
+
+sint32 softenNoKill(KAI_GOSSIP::CKaiGossip &digest, uint32 playerId, EWitnessKind kind,
+	uint64 episodeTick, uint64 nowTick)
+{
+	bool wroteEpisode = false;
+	for (uint32 i = 0; i < digest.entryCount(); ++i)
+	{
+		if (digest.entryAt(i).PlayerId != playerId)
+			continue;
+		const KAI_GOSSIP::SGossipEntry &entry = digest.entryAt(i);
+		wroteEpisode = entry.Hop == 0 && entry.LastWriteTick >= episodeTick;
+		break;
+	}
+	if (!wroteEpisode)
+		return digest.scoreOf(playerId, nowTick);
+	const sint32 current = digest.scoreOf(playerId, nowTick);
+	if (current >= 0)
+		return current;
+	const sint32 regret = noKillRegret(kind);
+	if (regret <= 0)
+		return current;
+	const sint32 step = -current < regret ? -current : regret;
+	return digest.addScore(playerId, step, nowTick);
 }
 
 sint32 witnessScoreOf(KAI_GOSSIP::CKaiGossip &digest, uint32 playerId, uint64 nowTick)

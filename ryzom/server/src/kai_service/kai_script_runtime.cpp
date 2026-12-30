@@ -3257,6 +3257,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		handleWitnessEvent(*instance, *group, binding, eventName, nowTick);
 	if (eventName == "group_attack_end")
 	{
+		handleWitnessFightEnd(*instance, binding, nowTick);
 		binding.WitnessEpisodeActive = false;
 		if (binding.GuardResponding)
 			releaseGuardResponseForBinding(*instance, binding, nowTick, false, "own_attack_end");
@@ -3286,6 +3287,10 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		binding.FightKills = 0;
 		binding.FightStartAlive = 0;
 		binding.WitnessEpisodeActive = false;
+		binding.WitnessEpisodePlayerId = 0;
+		binding.WitnessEpisodeTick = 0;
+		binding.WitnessWatchedPlayerId = 0;
+		binding.WitnessWatchedTick = 0;
 		releaseDangerForThreat(*instance, group->getAlias(), nowTick);
 	}
 	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
@@ -3305,6 +3310,11 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		binding.GuardResponseSourceAlias = 0;
 		binding.GuardResponseResumePending = false;
 		binding.GuardResponseDispatched = false;
+		binding.WitnessEpisodeActive = false;
+		binding.WitnessEpisodePlayerId = 0;
+		binding.WitnessEpisodeTick = 0;
+		binding.WitnessWatchedPlayerId = 0;
+		binding.WitnessWatchedTick = 0;
 	}
 	if (eventName == "group_spawned" && !binding.Watching && binding.SceneId == 0)
 	{
@@ -4637,6 +4647,8 @@ void CKaiScriptRuntime::handleWitnessEvent(CAIInstance &instance, CGroup &group,
 	const sint32 ownScore = KAI_WITNESS::storeWitness(binding.Gossip, KAI_WITNESS::Attack, playerId, nowTick);
 	saveGossip(binding);
 	binding.WitnessEpisodeActive = true;
+	binding.WitnessEpisodePlayerId = playerId;
+	binding.WitnessEpisodeTick = nowTick;
 	nlinfo("KAI witness: group '%s' (%u:%u) stored Attack for player=%u score=%d (source=%s)",
 		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, playerId, ownScore, source);
 
@@ -4671,8 +4683,60 @@ void CKaiScriptRuntime::handleWitnessEvent(CAIInstance &instance, CGroup &group,
 			continue;
 		const sint32 score = KAI_WITNESS::storeWitness(other.Gossip, KAI_WITNESS::FightInSight, playerId, nowTick);
 		saveGossip(other);
+		other.WitnessWatchedPlayerId = playerId;
+		other.WitnessWatchedTick = nowTick;
 		nlinfo("KAI witness: group '%s' (%u:%u) stored FightInSight for player=%u score=%d (source=%s)",
 			other.GroupName.c_str(), other.InstanceNumber, other.GroupAlias, playerId, score, source);
+	}
+}
+
+void CKaiScriptRuntime::handleWitnessFightEnd(CAIInstance &instance, SBinding &binding, uint64 nowTick)
+{
+	const bool active = witnessActive();
+	const bool episode = binding.WitnessEpisodeActive;
+	const uint32 playerId = binding.WitnessEpisodePlayerId;
+	const uint64 episodeTick = binding.WitnessEpisodeTick;
+	const bool killed = binding.FightKilled || binding.FightKills > 0;
+	binding.WitnessEpisodeActive = false;
+	binding.WitnessEpisodePlayerId = 0;
+	binding.WitnessEpisodeTick = 0;
+	if (!episode || playerId == 0)
+		return;
+	if (active && !killed)
+	{
+		const sint32 before = KAI_WITNESS::witnessScoreOf(binding.Gossip, playerId, nowTick);
+		const sint32 after = KAI_WITNESS::softenNoKill(binding.Gossip, playerId, KAI_WITNESS::Attack,
+			episodeTick, nowTick);
+		if (after != before)
+		{
+			saveGossip(binding);
+			nlinfo("KAI witness: group '%s' (%u:%u) no-kill fight softened Attack player=%u score=%d (was %d)",
+				binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, playerId, after, before);
+		}
+	}
+	const vector<uint32> *bindingIndices = instanceBindingIndices(instance.getInstanceNumber());
+	if (bindingIndices == NULL)
+		return;
+	for (size_t bi = 0; bi < bindingIndices->size(); ++bi)
+	{
+		SBinding &other = _Bindings[(*bindingIndices)[bi]];
+		if (other.GroupAlias == binding.GroupAlias)
+			continue;
+		if (other.WitnessWatchedPlayerId != playerId || other.WitnessWatchedTick != episodeTick)
+			continue;
+		other.WitnessWatchedPlayerId = 0;
+		other.WitnessWatchedTick = 0;
+		if (!active || killed)
+			continue;
+		const sint32 before = KAI_WITNESS::witnessScoreOf(other.Gossip, playerId, nowTick);
+		const sint32 after = KAI_WITNESS::softenNoKill(other.Gossip, playerId, KAI_WITNESS::FightInSight,
+			episodeTick, nowTick);
+		if (after != before)
+		{
+			saveGossip(other);
+			nlinfo("KAI witness: group '%s' (%u:%u) no-kill fight softened FightInSight player=%u score=%d (was %d)",
+				other.GroupName.c_str(), other.InstanceNumber, other.GroupAlias, playerId, after, before);
+		}
 	}
 }
 
