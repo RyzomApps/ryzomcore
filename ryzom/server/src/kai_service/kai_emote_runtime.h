@@ -48,7 +48,10 @@ namespace KAI_RUNTIME
 	CSpawnBot *firstLivingBot(CGroup *group);
 	/// True when the group has at least one living bot.
 	bool isLivingGroup(CGroup *group);
+	/// NPC-183: true when the bot stands or moves on a water map flag.
+	bool isBotInWater(CSpawnBot *bot);
 	/// Send one catalog emote animation to every spawned living bot of group.
+	/// Bots in water are skipped (NPC-183).
 	/// `source` names the caller for the warning log ("ambient", "scene", ...).
 	bool sendGroupAnimationEmote(CGroup *group, const std::string &name, const char *source);
 }

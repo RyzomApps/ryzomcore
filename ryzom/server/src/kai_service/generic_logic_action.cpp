@@ -1878,7 +1878,13 @@ public:
 			if (speakerBot != NULL && speakerBot->getPersistent().getOwner() != group)
 				speakerBot = NULL;
 		}
-		if (KAI_RUNTIME::isLivingBot(speakerBot))
+		bool waterBlocked = false;
+		const bool speakerLiving = KAI_RUNTIME::isLivingBot(speakerBot);
+		const bool speakerInWater = speakerLiving && KAI_RUNTIME::isBotInWater(speakerBot);
+		if (speakerInWater)
+			waterBlocked = true;
+
+		if (speakerLiving && !speakerInWater)
 		{
 			// ok, this is a good 'speaker', it will play the emot
 			eps.push_back(speakerBot);
@@ -1888,7 +1894,7 @@ public:
 			if (targeter)
 				speakerBot->setTheta(speakerBot->pos().angleTo(targeter->pos()));
 		}
-		else
+		else if (!speakerLiving)
 		{
 			{
 
@@ -1904,6 +1910,11 @@ public:
 					CSpawnBot *const	loopBot=dynamic_cast<CSpawnBot*>(ep);
 					if (!KAI_RUNTIME::isLivingBot(loopBot))
 						continue;
+					if (KAI_RUNTIME::isBotInWater(loopBot))
+					{
+						waterBlocked = true;
+						continue;
+					}
 
 					if (!_BotNames.empty())
 					{
@@ -1963,7 +1974,7 @@ public:
 			}
 
 		}
-		else
+		else if (!waterBlocked)
 		{
 			if(group)
 				nlwarning("%s", (NLMISC::toString("action emote for GroupAlias %s Group name %s : no bots can play the emot ! ", group->getAliasString().c_str(), group->getFullName().c_str())).c_str());

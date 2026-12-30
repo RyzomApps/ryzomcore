@@ -3068,6 +3068,17 @@ TEST(KaiSpeechGate, DeadAndSleepingPredicate)
 	EXPECT_FALSE(kaiRoutineSleeping(true, KAI_SCHEDULE::KAI_ACT_WORK));
 }
 
+TEST(KaiSpeechGate, WaterEmotePredicate)
+{
+	using namespace KAI_RUNTIME;
+	EXPECT_TRUE(kaiBotInWater(true, true));
+	EXPECT_FALSE(kaiBotInWater(true, false));
+	EXPECT_FALSE(kaiBotInWater(false, true));
+	EXPECT_TRUE(kaiBotEmoteAllowed(true, false));
+	EXPECT_FALSE(kaiBotEmoteAllowed(true, true));
+	EXPECT_FALSE(kaiBotEmoteAllowed(false, false));
+}
+
 TEST(KaiScript, RoutineOffModeOption)
 {
 	const char *source = "npc off_modes\nroutine\n  06:00-08:00 work wp_a matis off=stay\n  08:00-12:00 work wp_b matis off=walk\n  12:00-14:00 chat wp_c matis off=patrol\n  14:00-16:00 look wp_d matis off=none\n";

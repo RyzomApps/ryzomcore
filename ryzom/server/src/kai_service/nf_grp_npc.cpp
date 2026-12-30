@@ -2324,6 +2324,8 @@ void emote_css_(CStateInstance* entity, CScriptStack& stack)
 	CSpawnBot* spawnBot = getSpawnBotFromGroupByName(group, botname);
 
 	if (!KAI_RUNTIME::isLivingBot(spawnBot)) { return; }
+	// NPC-183: no animation emote while standing or moving in water.
+	if (KAI_RUNTIME::isBotInWater(spawnBot)) { return; }
 
 	//CBot& bot = spawnBot->getPersistent();
 	
@@ -2415,6 +2417,9 @@ void emote_ss_(CStateInstance* entity, CScriptStack& stack)
 	CSpawnBot *const spawnBot = dynamic_cast<CSpawnBot*>(spawnEntity);
 	if (!KAI_RUNTIME::isLivingBot(spawnBot))
 		return;
+	// NPC-183: no animation emote while standing or moving in water.
+	if (KAI_RUNTIME::isBotInWater(spawnBot))
+		return;
 
 	// KAI-clone: suppress emotes during a KAI interaction whose speech is not allowed
 	if (!KAI_RUNTIME::CKaiScriptRuntime::instance().consumeInteractionSpeech(entity))
@@ -2477,7 +2482,7 @@ void emote_s_(CStateInstance* entity, CScriptStack& stack)
 				if (bot->isSpawned())
 				{
 					CSpawnBot *spawnBot = bot->getSpawnObj();
-					if (KAI_RUNTIME::isLivingBot(spawnBot))
+					if (KAI_RUNTIME::isLivingBot(spawnBot) && !KAI_RUNTIME::isBotInWater(spawnBot))
 					{
 						CEntityId	botId = spawnBot->getEntityId();
 						NLNET::CMessage msgout("SET_BEHAVIOUR");

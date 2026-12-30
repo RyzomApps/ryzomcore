@@ -83,6 +83,16 @@ namespace KAI_RUNTIME
 		return firstLivingBot(group) != NULL;
 	}
 
+	bool isBotInWater(CSpawnBot *bot)
+	{
+		if (bot == NULL || bot->isDespawned())
+			return false;
+		const RYAI_MAP_CRUNCH::CWorldPosition &wpos = bot->wpos();
+		if (!wpos.isValid())
+			return false;
+		return kaiBotInWater(true, (wpos.getFlags() & RYAI_MAP_CRUNCH::Water) != 0);
+	}
+
 	bool sendGroupAnimationEmote(CGroup *group, const string &name, const char *source)
 	{
 		const char *caller = source != NULL ? source : "?";
@@ -120,7 +130,7 @@ namespace KAI_RUNTIME
 			if (bot == NULL || !bot->isSpawned())
 				continue;
 			CSpawnBot *spawnBot = bot->getSpawnObj();
-			if (!isLivingBot(spawnBot))
+			if (!kaiBotEmoteAllowed(isLivingBot(spawnBot), isBotInWater(spawnBot)))
 				continue;
 			NLMISC::CEntityId botId = spawnBot->getEntityId();
 			if (botId == NLMISC::CEntityId::Unknown)

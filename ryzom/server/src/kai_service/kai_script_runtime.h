@@ -454,6 +454,20 @@ namespace KAI_RUNTIME
 		return hasSlot && activity == KAI_SCHEDULE::KAI_ACT_SLEEP;
 	}
 
+	/// NPC-183: a bot whose world position lies on the water map flag must
+	/// not play KAI animation emotes. An invalid position counts as land so
+	/// missing map data keeps the previous behavior.
+	inline bool kaiBotInWater(bool worldPositionValid, bool waterFlag)
+	{
+		return worldPositionValid && waterFlag;
+	}
+
+	/// NPC-183: animation emotes are allowed only for living bots on land.
+	inline bool kaiBotEmoteAllowed(bool living, bool inWater)
+	{
+		return living && !inWater;
+	}
+
 	inline const char *kaiPostureName(EKaiRoutinePosture posture)
 	{
 		switch (posture)
