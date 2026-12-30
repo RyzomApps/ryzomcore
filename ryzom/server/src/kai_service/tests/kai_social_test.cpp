@@ -14,32 +14,21 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-// NPC-132: passive social greeting decision support - free-time eligibility,
-// edge trigger, per-pair cooldown and one greeter per player per scan tick.
+// NPC-132: passive social greeting decision support - edge trigger, per-pair
+// cooldown and one greeter per player per scan tick.
+// NPC-141: tracker state grouped per (instance, group), so the bookkeeping of
+// one NPC scan only touches that NPC's own row.
 
 #include "stdpch.h"
 #include "kai_social.h"
 
 #include <gtest/gtest.h>
 
+#include <map>
 #include <set>
 #include <vector>
 
 using namespace KAI_SOCIAL;
-using namespace KAI_SCHEDULE;
-
-TEST(KaiSocial, SocialActivityAllowsFreeTimeAndGapOnly)
-{
-	EXPECT_TRUE(isSocialActivity(true, false, KAI_ACT_CHAT));
-	EXPECT_TRUE(isSocialActivity(true, false, KAI_ACT_LOOK));
-	EXPECT_TRUE(isSocialActivity(true, false, KAI_ACT_WANDER));
-	EXPECT_TRUE(isSocialActivity(false, false, KAI_ACT_WORK));
-	EXPECT_FALSE(isSocialActivity(true, false, KAI_ACT_WORK));
-	EXPECT_FALSE(isSocialActivity(true, false, KAI_ACT_EAT));
-	EXPECT_FALSE(isSocialActivity(true, false, KAI_ACT_SLEEP));
-	EXPECT_FALSE(isSocialActivity(true, true, KAI_ACT_CHAT));
-	EXPECT_FALSE(isSocialActivity(false, true, KAI_ACT_WORK));
-}
 
 TEST(KaiSocial, EdgeTriggerAndCooldown)
 {
@@ -55,21 +44,21 @@ TEST(KaiSocial, EdgeTriggerAndCooldown)
 	tracker.markGreeted(key, 100);
 	EXPECT_FALSE(tracker.noteInRange(key, 200, cooldown));
 	EXPECT_FALSE(tracker.noteInRange(key, 1400, cooldown));
-	EXPECT_FALSE(tracker.inCooldown(key, 200, cooldown));
+	EXPECT_TRUE(tracker.inCooldown(key, 200, cooldown));
 	EXPECT_TRUE(tracker.inCooldown(key, 1299, cooldown));
 	EXPECT_FALSE(tracker.inCooldown(key, 1300, cooldown));
 
 	// Leaving and re-entering inside the cooldown marks in range without a greet.
-	tracker.noteOutOfRange(key);
+	tracker.retainNpcRange(1, 42, std::set<uint32>(), cooldown, 300);
 	EXPECT_FALSE(tracker.noteInRange(key, 300, cooldown));
 	EXPECT_TRUE(tracker.isInRange(key));
 
 	// Re-entering after the cooldown expires greets again.
-	tracker.noteOutOfRange(key);
+	tracker.retainNpcRange(1, 42, std::set<uint32>(), cooldown, 1400);
 	EXPECT_TRUE(tracker.noteInRange(key, 1500, cooldown));
 }
 
-TEST(KaiSocial, RetainNpcRangeClearsPlayersThatLeft)
+TEST(KaiSocial, RetainNpcRangeOnlyTouchesItsOwnRow)
 {
 	CKaiSocialTracker tracker;
 	const SPairKey p7(1, 42, 7);
@@ -80,16 +69,86 @@ TEST(KaiSocial, RetainNpcRangeClearsPlayersThatLeft)
 	EXPECT_TRUE(tracker.noteInRange(p8, 100, 1000));
 	EXPECT_TRUE(tracker.noteInRange(otherNpc, 100, 1000));
 	EXPECT_TRUE(tracker.noteInRange(otherInstance, 100, 1000));
+	EXPECT_EQ(tracker.trackedNpcs(), (uint32)3);
 
 	std::set<uint32> inRange;
 	inRange.insert(8);
-	tracker.retainNpcRange(1, 42, inRange, 120);
+	tracker.retainNpcRange(1, 42, inRange, 1000, 120);
 
+	// Player 7 left the range of NPC 42, player 8 stayed: only row (1, 42) moved.
 	EXPECT_FALSE(tracker.isInRange(p7));
 	EXPECT_TRUE(tracker.isInRange(p8));
 	EXPECT_TRUE(tracker.isInRange(otherNpc));
 	EXPECT_TRUE(tracker.isInRange(otherInstance));
-	EXPECT_EQ(tracker.inRangeCount(), (size_t)3);
+	EXPECT_EQ(tracker.trackedNpcs(), (uint32)3);
+}
+
+TEST(KaiSocial, BusyNpcKeepsItsCooldownsButForgetsThePlayers)
+{
+	CKaiSocialTracker tracker;
+	const SPairKey key(1, 42, 7);
+	const uint64 cooldown = 1200;
+	const std::set<uint32> emptyRange;
+
+	EXPECT_TRUE(tracker.noteInRange(key, 100, cooldown));
+	tracker.markGreeted(key, 100);
+
+	// The group turns busy: its scan forgets the players it saw, so going free
+	// again does not re-greet the whole crowd, but the cooldown row stays.
+	tracker.retainNpcRange(1, 42, emptyRange, cooldown, 300);
+	EXPECT_FALSE(tracker.isInRange(key));
+	EXPECT_TRUE(tracker.inCooldown(key, 300, cooldown));
+	EXPECT_FALSE(tracker.noteInRange(key, 400, cooldown));
+
+	// Once the cooldown has expired there is nothing left to remember, so the
+	// row is gone and the next entry greets again.
+	tracker.retainNpcRange(1, 42, emptyRange, cooldown, 1400);
+	EXPECT_EQ(tracker.trackedNpcs(), (uint32)0);
+	EXPECT_TRUE(tracker.noteInRange(key, 1500, cooldown));
+}
+
+TEST(KaiSocial, PruneDropsOnlyNpcsThatStoppedBeingScanned)
+{
+	CKaiSocialTracker tracker;
+	const SPairKey scanned(1, 42, 7);
+	const SPairKey vanished(1, 43, 7);
+	const uint64 cooldown = 1000;
+	const std::set<uint32> emptyRange;
+
+	EXPECT_TRUE(tracker.noteInRange(scanned, 100, cooldown));
+	tracker.markGreeted(scanned, 100);
+	tracker.noteInRange(vanished, 100, cooldown);
+
+	// A scanned NPC refreshes its own row on every scan and never goes stale.
+	for (uint32 tick = 110; tick <= 2000; tick += 10)
+	{
+		std::set<uint32> inRange;
+		inRange.insert(7);
+		tracker.retainNpcRange(1, 42, inRange, cooldown, tick);
+		tracker.prune(tick);
+		EXPECT_TRUE(tracker.isInRange(scanned));
+	}
+	// An NPC that stopped calling the hook loses its row, cooldowns included.
+	tracker.prune(700);
+	EXPECT_FALSE(tracker.isInRange(vanished));
+	EXPECT_EQ(tracker.trackedNpcs(), (uint32)1);
+	tracker.prune(2000 + KAI_SOCIAL_NPC_STALE_TICKS);
+	EXPECT_TRUE(tracker.empty());
+}
+
+TEST(KaiSocial, EmptyCooldownNeverBlocksAndKeepsNoState)
+{
+	CKaiSocialTracker tracker;
+	const SPairKey key(1, 42, 7);
+	const std::set<uint32> emptyRange;
+
+	EXPECT_TRUE(tracker.noteInRange(key, 100, 0));
+	tracker.markGreeted(key, 100);
+	tracker.retainNpcRange(1, 42, emptyRange, 0, 110);
+	// Cooldown off: the greet state is gone, so a re-entry greets again.
+	EXPECT_FALSE(tracker.inCooldown(key, 110, 0));
+	EXPECT_EQ(tracker.trackedNpcs(), (uint32)0);
+	EXPECT_TRUE(tracker.noteInRange(key, 120, 0));
 }
 
 TEST(KaiSocial, NearestGreeterWinsPerPlayer)

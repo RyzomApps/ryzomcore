@@ -62,12 +62,10 @@ namespace KAI_SOCIAL
 		struct SBotSocialState
 		{
 			uint32 NextThinkTick;
-			uint32 LastUpdateTick;
 			bool Initialized;
 
 			SBotSocialState()
 				: NextThinkTick(0)
-				, LastUpdateTick(0)
 				, Initialized(false)
 			{
 			}
@@ -107,17 +105,11 @@ namespace KAI_SOCIAL
 		// nearest NPC wins when two candidates share the key.
 		std::map<SPlayerKey, SPendingGreet> PendingGreets;
 
-		void removePendingForGroup(uint32 instanceNumber, uint32 groupAlias)
-		{
-			for (std::map<SPlayerKey, SPendingGreet>::iterator it = PendingGreets.begin(); it != PendingGreets.end(); )
-			{
-				if (it->second.Candidate.Key.InstanceNumber == instanceNumber
-					&& it->second.Candidate.Key.GroupAlias == groupAlias)
-					it = PendingGreets.erase(it);
-				else
-					++it;
-			}
-		}
+		// Housekeeping (drain of the pending greets, tracker prune) belongs to the
+		// tick, not to the bot: NPC-132 ran it in every bot update, so its cost
+		// grew with the number of NPC updates per tick (NPC-141).
+		uint32 HousekeepingTick = 0;
+		bool HousekeepingDoneForTick = false;
 
 		void collectDuePending(uint64 nowTick, std::vector<SPendingGreet> &due)
 		{
@@ -170,6 +162,19 @@ namespace KAI_SOCIAL
 			}
 		}
 
+		/// Tick bookkeeping: send the greets decided on an earlier scan and drop
+		/// the tracker rows of NPCs that stopped being scanned. Runs once per game
+		/// tick, on the first bot update of that tick.
+		void runHousekeeping(uint32 now)
+		{
+			if (HousekeepingDoneForTick && HousekeepingTick == now)
+				return;
+			HousekeepingDoneForTick = true;
+			HousekeepingTick = now;
+			sendPendingGreets(now);
+			Tracker.prune(now);
+		}
+
 		bool isValidSocialPlayer(CSpawnBotNpc &bot, CAIEntityPhysical *spawn, double radius)
 		{
 			if (spawn == NULL)
@@ -188,6 +193,8 @@ namespace KAI_SOCIAL
 		BotStates.clear();
 		Tracker.clear();
 		PendingGreets.clear();
+		HousekeepingTick = 0;
+		HousekeepingDoneForTick = false;
 	}
 
 	void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
@@ -195,8 +202,7 @@ namespace KAI_SOCIAL
 		const TDataSetRow row = bot.dataSetRow();
 		if (!KaiSocialEmotes.get() || KaiSocialRadius.get() == 0)
 		{
-			if (!BotStates.empty() || Tracker.inRangeCount() != 0 || Tracker.lastGreetCount() != 0
-				|| !PendingGreets.empty())
+			if (!BotStates.empty() || !Tracker.empty() || !PendingGreets.empty())
 				clearState();
 			return;
 		}
@@ -204,23 +210,24 @@ namespace KAI_SOCIAL
 			return;
 
 		const uint32 now = CTimeInterface::gameCycle();
-		sendPendingGreets(now);
+		runHousekeeping(now);
 
 		SBotSocialState &state = BotStates[row];
 		if (!state.Initialized)
 		{
 			state.Initialized = true;
-			state.LastUpdateTick = now;
 			const uint32 thinkTicks = std::max<uint32>(1, KaiSocialThinkIntervalTicks.get());
+			// Stagger the scans over the think interval so the vision scans of many
+			// NPCs do not all land in the same tick.
 			state.NextThinkTick = now + (bot.getPersistent().getAlias() % thinkTicks);
 		}
-		state.LastUpdateTick = now;
 
 		CAIInstance *instance = bot.getAIInstance();
 		if (instance == NULL)
 			return;
 		const uint32 alias = bot.getPersistent().grp().getAlias();
 		const uint32 instanceNumber = instance->getInstanceNumber();
+		const uint64 cooldownTicks = (uint64)KaiSocialCooldownSeconds.get() * KAI_SOCIAL_TICKS_PER_SECOND;
 
 		const bool free = !playerControlled
 			&& bot.isAlive()
@@ -228,8 +235,11 @@ namespace KAI_SOCIAL
 			&& KAI_RUNTIME::CKaiScriptRuntime::instance().isGroupFreeForSocial(instanceNumber, alias);
 		if (!free)
 		{
-			Tracker.retainNpcRange(instanceNumber, alias, std::set<uint32>(), now);
-			removePendingForGroup(instanceNumber, alias);
+			// Forget which players this NPC saw: a group that turns busy and free
+			// again must not fire a greet burst over the players standing around
+			// it. The row and its unexpired cooldowns stay, so the next free scan
+			// still cannot re-greet a player it greeted recently.
+			Tracker.retainNpcRange(instanceNumber, alias, std::set<uint32>(), cooldownTicks, now);
 			return;
 		}
 
@@ -239,7 +249,6 @@ namespace KAI_SOCIAL
 		state.NextThinkTick = now + thinkTicks;
 
 		const uint32 radiusMetres = KaiSocialRadius.get();
-		const uint64 cooldownTicks = (uint64)KaiSocialCooldownSeconds.get() * 10;
 		const double radius = (double)radiusMetres;
 		const uint64 ryzomTick = KAI_RUNTIME::CKaiScriptRuntime::currentRyzomTick();
 		KAI_RUNTIME::CKaiScriptRuntime &runtime = KAI_RUNTIME::CKaiScriptRuntime::instance();
@@ -269,7 +278,7 @@ namespace KAI_SOCIAL
 			const double distance = CAIVector(bot.pos()).distTo(CAIVector(spawn->pos()));
 			candidates.push_back(SGreetCandidate(key, distance * distance));
 		}
-		Tracker.retainNpcRange(instanceNumber, alias, playersInRange, now);
+		Tracker.retainNpcRange(instanceNumber, alias, playersInRange, cooldownTicks, now);
 
 		std::vector<SGreetCandidate> winners;
 		chooseNearestPerPlayer(candidates, winners);
@@ -285,6 +294,5 @@ namespace KAI_SOCIAL
 			pending.Candidate = winners[i];
 			PendingGreets[playerKey] = pending;
 		}
-		Tracker.prune(now, cooldownTicks);
 	}
 }

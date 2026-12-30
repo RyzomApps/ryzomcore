@@ -19,8 +19,6 @@
 
 #include "nel/misc/types_nl.h"
 
-#include "kai_schedule.h"
-
 #include <algorithm>
 #include <map>
 #include <set>
@@ -44,6 +42,10 @@ class CSpawnBotNpc;
  * emote send, witness hostile gate) is in kai_social.cpp and is updated from
  * CSpawnBotNpc::update next to KAI_GAZE::updateNpc, independently of the gaze
  * CVar.
+ *
+ * The tracker state is grouped per (instance, group) and the runtime runs its
+ * bookkeeping (drain of the pending greets, tracker prune) once per game tick,
+ * not once per bot: the cost of the hook is what one NPC sees (NPC-141).
  *
  * CVars (group "kai"):
  *   KaiSocialEmotes             master switch (default off)
@@ -86,22 +88,23 @@ namespace KAI_SOCIAL
 		}
 	};
 
-	/// True when the routine row allows passive social interaction: a
-	/// free-time activity (chat, look, wander) or no slot at all, and the
-	/// controller is not interrupted.
-	inline bool isSocialActivity(bool hasSlot, bool interrupted, uint8 activity)
-	{
-		if (interrupted)
-			return false;
-		if (!hasSlot)
-			return true;
-		return activity == KAI_SCHEDULE::KAI_ACT_CHAT
-			|| activity == KAI_SCHEDULE::KAI_ACT_LOOK
-			|| activity == KAI_SCHEDULE::KAI_ACT_WANDER;
-	}
+	/// Seconds -> ticks conversion for the cooldown CVar: the AI service ticks
+	/// at ~10 Hz (NPC-53/56), the rate CTimeInterface::gameCycle reports.
+	const uint32 KAI_SOCIAL_TICKS_PER_SECOND = 10;
+
+	/// Ticks an NPC row may go without a retainNpcRange call before prune drops
+	/// it with everything it remembers. It covers an NPC that stopped calling
+	/// the hook (despawn, group handed back to the AIS); a live NPC refreshes
+	/// its own row on every scan and every busy update, so it never goes stale.
+	const uint64 KAI_SOCIAL_NPC_STALE_TICKS = 600;
 
 	/// Tracks in-range NPC/player pairs and the per-pair greeting cooldown.
 	/// Pure state: no game calls, deterministic and unit-testable.
+	///
+	/// Pairs are grouped per (instance, group). retainNpcRange is the bookkeeping
+	/// call of one NPC's scan, so it costs what that NPC sees instead of what
+	/// every NPC of the service has tracked: NPC-132 kept one flat pair map and
+	/// swept it once per bot (NPC-141).
 	class CKaiSocialTracker
 	{
 	public:
@@ -111,98 +114,148 @@ namespace KAI_SOCIAL
 		/// entries, so staying in range never re-triggers the greeting.
 		bool noteInRange(const SPairKey &key, uint64 nowTick, uint64 cooldownTicks)
 		{
-			const bool wasInRange = _InRange.find(key) != _InRange.end();
-			_InRange[key] = nowTick;
+			SNpcState &npc = mutableNpcState(key.InstanceNumber, key.GroupAlias, nowTick);
+			const bool wasInRange = npc.InRange.find(key.PlayerIndex) != npc.InRange.end();
+			npc.InRange[key.PlayerIndex] = nowTick;
 			if (wasInRange)
 				return false;
 			return !inCooldown(key, nowTick, cooldownTicks);
 		}
 
-		void noteOutOfRange(const SPairKey &key)
-		{
-			_InRange.erase(key);
-		}
-
-		/// Remove the pairs of one NPC that are no longer in range and refresh
-		/// the last-seen tick of the others in playersInRange.
+		/// Bookkeeping of one NPC scan: keep the players that are still in range
+		/// and stamp their tick, drop the ones that left, drop this NPC's expired
+		/// greet cooldowns, and drop the whole row when nothing is left to
+		/// remember. Only the row of this NPC is touched.
 		void retainNpcRange(uint32 instanceNumber, uint32 groupAlias,
-			const std::set<uint32> &playersInRange, uint64 nowTick)
+			const std::set<uint32> &playersInRange, uint64 cooldownTicks, uint64 nowTick)
 		{
-			for (std::map<SPairKey, uint64>::iterator it = _InRange.begin(); it != _InRange.end(); )
+			std::map<TNpcKey, SNpcState>::iterator it = _Npcs.find(TNpcKey(instanceNumber, groupAlias));
+			if (it == _Npcs.end())
+				return;
+			SNpcState &npc = it->second;
+			npc.LastVisitTick = nowTick;
+			for (std::map<uint32, uint64>::iterator rangeIt = npc.InRange.begin(); rangeIt != npc.InRange.end(); )
 			{
-				if (it->first.InstanceNumber != instanceNumber || it->first.GroupAlias != groupAlias)
+				if (playersInRange.find(rangeIt->first) == playersInRange.end())
+					rangeIt = npc.InRange.erase(rangeIt);
+				else
 				{
-					++it;
-					continue;
+					rangeIt->second = nowTick;
+					++rangeIt;
 				}
-				if (playersInRange.find(it->first.PlayerIndex) == playersInRange.end())
-				{
-					it = _InRange.erase(it);
-					continue;
-				}
-				it->second = nowTick;
-				++it;
 			}
+			dropExpiredCooldowns(npc, nowTick, cooldownTicks);
+			if (npc.InRange.empty() && npc.LastGreet.empty())
+				_Npcs.erase(it);
 		}
 
 		void markGreeted(const SPairKey &key, uint64 nowTick)
 		{
-			_LastGreet[key] = nowTick;
+			mutableNpcState(key.InstanceNumber, key.GroupAlias, nowTick).LastGreet[key.PlayerIndex] = nowTick;
 		}
 
 		bool isInRange(const SPairKey &key) const
 		{
-			return _InRange.find(key) != _InRange.end();
+			const SNpcState *npc = npcState(key.InstanceNumber, key.GroupAlias);
+			return npc != NULL && npc->InRange.find(key.PlayerIndex) != npc->InRange.end();
 		}
 
 		bool inCooldown(const SPairKey &key, uint64 nowTick, uint64 cooldownTicks) const
 		{
 			if (cooldownTicks == 0)
 				return false;
-			std::map<SPairKey, uint64>::const_iterator it = _LastGreet.find(key);
-			if (it == _LastGreet.end())
+			const SNpcState *npc = npcState(key.InstanceNumber, key.GroupAlias);
+			if (npc == NULL)
 				return false;
-			return nowTick < it->second + cooldownTicks;
+			std::map<uint32, uint64>::const_iterator greetIt = npc->LastGreet.find(key.PlayerIndex);
+			if (greetIt == npc->LastGreet.end())
+				return false;
+			return nowTick < greetIt->second + cooldownTicks;
 		}
 
-		/// Bounded memory: drop expired cooldowns and stale range entries once
-		/// the maps grow beyond the cap.
-		void prune(uint64 nowTick, uint64 cooldownTicks)
+		/// Bounded memory: drop the rows of NPCs that stopped being scanned. The
+		/// entries of a scanned NPC are kept fresh and pruned by its own
+		/// retainNpcRange, so this sweep only walks the NPC rows and needs no
+		/// size cap.
+		void prune(uint64 nowTick)
 		{
-			if (_LastGreet.size() > 4096)
+			for (std::map<TNpcKey, SNpcState>::iterator it = _Npcs.begin(); it != _Npcs.end(); )
 			{
-				for (std::map<SPairKey, uint64>::iterator it = _LastGreet.begin(); it != _LastGreet.end(); )
-				{
-					if (nowTick >= it->second + cooldownTicks)
-						it = _LastGreet.erase(it);
-					else
-						++it;
-				}
-			}
-			if (_InRange.size() > 4096)
-			{
-				for (std::map<SPairKey, uint64>::iterator it = _InRange.begin(); it != _InRange.end(); )
-				{
-					if (nowTick >= it->second + 600)
-						it = _InRange.erase(it);
-					else
-						++it;
-				}
+				if (it->second.LastVisitTick + KAI_SOCIAL_NPC_STALE_TICKS <= nowTick)
+					it = _Npcs.erase(it);
+				else
+					++it;
 			}
 		}
 
 		void clear()
 		{
-			_InRange.clear();
-			_LastGreet.clear();
+			_Npcs.clear();
 		}
 
-		size_t inRangeCount() const { return _InRange.size(); }
-		size_t lastGreetCount() const { return _LastGreet.size(); }
+		bool empty() const { return _Npcs.empty(); }
+		uint32 trackedNpcs() const { return (uint32)_Npcs.size(); }
 
 	private:
-		std::map<SPairKey, uint64> _InRange; // key -> last seen tick
-		std::map<SPairKey, uint64> _LastGreet; // key -> last greet tick
+		/// What one NPC remembers: the players it sees and its own greet cooldowns.
+		struct SNpcState
+		{
+			std::map<uint32, uint64> InRange; // playerIndex -> last seen tick
+			std::map<uint32, uint64> LastGreet; // playerIndex -> last greet tick
+			uint64 LastVisitTick;
+
+			SNpcState() : LastVisitTick(0) {}
+		};
+
+		/// Row key: instance number + group alias, ordered like SPairKey.
+		struct TNpcKey
+		{
+			uint32 InstanceNumber;
+			uint32 GroupAlias;
+
+			TNpcKey(uint32 instanceNumber, uint32 groupAlias)
+				: InstanceNumber(instanceNumber)
+				, GroupAlias(groupAlias)
+			{
+			}
+
+			bool operator<(const TNpcKey &other) const
+			{
+				if (InstanceNumber != other.InstanceNumber)
+					return InstanceNumber < other.InstanceNumber;
+				return GroupAlias < other.GroupAlias;
+			}
+		};
+
+		const SNpcState *npcState(uint32 instanceNumber, uint32 groupAlias) const
+		{
+			std::map<TNpcKey, SNpcState>::const_iterator it = _Npcs.find(TNpcKey(instanceNumber, groupAlias));
+			if (it == _Npcs.end())
+				return NULL;
+			return &it->second;
+		}
+
+		SNpcState &mutableNpcState(uint32 instanceNumber, uint32 groupAlias, uint64 nowTick)
+		{
+			std::map<TNpcKey, SNpcState>::iterator it = _Npcs.find(TNpcKey(instanceNumber, groupAlias));
+			if (it == _Npcs.end())
+				it = _Npcs.insert(std::make_pair(TNpcKey(instanceNumber, groupAlias), SNpcState())).first;
+			it->second.LastVisitTick = nowTick;
+			return it->second;
+		}
+
+		static void dropExpiredCooldowns(SNpcState &npc, uint64 nowTick, uint64 cooldownTicks)
+		{
+			for (std::map<uint32, uint64>::iterator greetIt = npc.LastGreet.begin(); greetIt != npc.LastGreet.end(); )
+			{
+				if (cooldownTicks == 0 || nowTick >= greetIt->second + cooldownTicks)
+					greetIt = npc.LastGreet.erase(greetIt);
+				else
+					++greetIt;
+			}
+		}
+
+		std::map<TNpcKey, SNpcState> _Npcs;
 	};
 
 	/// One NPC/player pair proposing a greeting in the current scan tick.
