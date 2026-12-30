@@ -264,9 +264,9 @@ namespace KAI_BENCH
 		bool buildScene(const SKaiBenchScene &scene, string &error)
 		{
 			clearScene();
-			if (scene.Groups == 0 || scene.Tables == 0 || scene.Tables > scene.Groups || scene.SlotsPerTable == 0)
+			if (scene.Groups == 0 || scene.Tables == 0 || scene.Tables > scene.Groups || scene.SlotsPerTable == 0 || scene.SpotsPerCell == 0)
 			{
-				error = "bench scene: Groups and Tables must be > 0, Tables <= Groups, SlotsPerTable > 0";
+				error = "bench scene: Groups, Tables, SlotsPerTable and SpotsPerCell must be > 0, Tables <= Groups";
 				return false;
 			}
 			const uint32 slots = scene.SlotsPerTable;
