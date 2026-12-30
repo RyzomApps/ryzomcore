@@ -2014,7 +2014,7 @@ void teleportNear_fffc_(CStateInstance* entity, CScriptStack& stack)
 	CAIInstance* const aiInstance = dynamic_cast<CAIInstance*>(managerParent);
 	if (aiInstance == NULL)
 	{
-		nlwarning("giveReward failed: the AI instance of the entity is NULL");
+		nlwarning("teleportNear failed: the AI instance of the entity is NULL");
 		DEBUG_STOP;
 		return;
 	}
@@ -2024,7 +2024,7 @@ void teleportNear_fffc_(CStateInstance* entity, CScriptStack& stack)
 
 	if (charEid == CEntityId::Unknown || npcEid == CEntityId::Unknown)
 	{
-		nlwarning("giveReward failed: the character or npc can't be retreived from the event parameter");
+		nlwarning("teleportNear failed: the character or npc can't be retreived from the event parameter");
 		DEBUG_STOP;
 		return;
 	}
@@ -2050,7 +2050,7 @@ void teleportNear_fffc_(CStateInstance* entity, CScriptStack& stack)
 	if	(	talkingPlayer == NULL
 		||	talkingNpc == NULL)
 	{
-		nlwarning("giveReward failed: invalid interlocutors");
+		nlwarning("teleportNear failed: invalid interlocutors");
 		DEBUG_STOP;
 		return;
 	}
