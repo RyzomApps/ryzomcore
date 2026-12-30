@@ -2260,27 +2260,35 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 			_CurrentInteraction = SInteractionKey(instance->getInstanceNumber(), group->getAlias(),
 				(uint32)TempPlayer->dataSetRow().getIndex());
 			const uint32 cooldownTicks = KaiInteractionSpeechCooldownSeconds.get() * 10;
+			const uint32 chance = KaiInteractionSpeechChance.get();
+			const uint32 now = CTimeInterface::gameCycle();
+			// NPC-137 gate order: cooldown first, then the chance roll (skipped
+			// at 100), then the interruption check. A refused interaction does
+			// not record the tick, so a later free click still speaks.
+			bool refused = false;
 			if (cooldownTicks > 0)
 			{
-				const uint32 now = CTimeInterface::gameCycle();
 				std::map<SInteractionKey, uint32>::iterator it = _InteractionSpeechTicks.find(_CurrentInteraction);
 				if (it != _InteractionSpeechTicks.end() && (uint32)(now - it->second) < cooldownTicks)
+					refused = true;
+			}
+			if (!refused && chance < 100 && CAIS::rand32(100) >= chance)
+				refused = true;
+			if (!refused && groupInterrupted(binding))
+				refused = true;
+			_InteractionSpeechAllowed = !refused;
+			if (!refused)
+			{
+				_InteractionSpeechTicks[_CurrentInteraction] = now;
+				if (_InteractionSpeechTicks.size() > 4096)
 				{
-					_InteractionSpeechAllowed = false;
-				}
-				else
-				{
-					_InteractionSpeechTicks[_CurrentInteraction] = now;
-					if (_InteractionSpeechTicks.size() > 4096)
+					for (std::map<SInteractionKey, uint32>::iterator old = _InteractionSpeechTicks.begin();
+						old != _InteractionSpeechTicks.end(); )
 					{
-						for (std::map<SInteractionKey, uint32>::iterator old = _InteractionSpeechTicks.begin();
-							old != _InteractionSpeechTicks.end(); )
-						{
-							if ((uint32)(now - old->second) >= cooldownTicks)
-								old = _InteractionSpeechTicks.erase(old);
-							else
-								++old;
-						}
+						if ((uint32)(now - old->second) >= cooldownTicks)
+							old = _InteractionSpeechTicks.erase(old);
+						else
+							++old;
 					}
 				}
 			}
@@ -2321,20 +2329,23 @@ bool CKaiScriptRuntime::isGroupOnPatrol(uint32 instanceNumber, uint32 groupAlias
 	return binding != NULL && binding->PatrolRegistered;
 }
 
+bool CKaiScriptRuntime::groupInterrupted(const SBinding &binding) const
+{
+	if (binding.Watching || binding.SceneId != 0 || binding.DangerThreatAlias != 0)
+		return true;
+	map<uint32, KAI_DANGER::CKaiDangerResponses>::const_iterator dangerIt = _Dangers.find(binding.InstanceNumber);
+	if (dangerIt != _Dangers.end() && dangerIt->second.inDanger(binding.GroupAlias))
+		return true;
+	return binding.Controller.hasSlot() && binding.Controller.isInterrupted();
+}
+
 bool CKaiScriptRuntime::isGroupFreeForSocial(uint32 instanceNumber, uint32 groupAlias) const
 {
 	const SBinding *binding = findBinding(instanceNumber, groupAlias);
-	if (binding == NULL)
-		return false;
-	if (binding->Watching || binding->SceneId != 0 || binding->DangerThreatAlias != 0)
-		return false;
-	map<uint32, KAI_DANGER::CKaiDangerResponses>::const_iterator dangerIt = _Dangers.find(instanceNumber);
-	if (dangerIt != _Dangers.end() && dangerIt->second.inDanger(groupAlias))
+	if (binding == NULL || groupInterrupted(*binding))
 		return false;
 	if (!binding->Controller.hasSlot())
 		return true;
-	if (binding->Controller.isInterrupted())
-		return false;
 	const KAI_SCHEDULE::SKaiSlotRow *row = binding->Controller.slot().Row;
 	if (row == NULL)
 		return true;

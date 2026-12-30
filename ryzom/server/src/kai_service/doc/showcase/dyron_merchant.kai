@@ -82,5 +82,6 @@ on user_event_9
   if act == "work" and kaiChance(0.25):
     say "A quiet hour at the stall today."
 
+# click speech is throttled by the runtime (KaiInteractionSpeechCooldownSeconds, KaiInteractionSpeechChance)
 on player_target_npc
   say offer_line

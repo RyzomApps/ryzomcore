@@ -15,6 +15,7 @@ npc trainer_yubo
 routine
   06:00-24:00   work  wp_post  -
 
+# click speech is throttled by the runtime (KaiInteractionSpeechCooldownSeconds, KaiInteractionSpeechChance)
 on player_target_npc
   eid = getCurrentPlayerEid()
   fame = getPlayerStat(eid, "Fame")

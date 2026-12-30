@@ -42,5 +42,6 @@ on user_event_9
   if kaiDayType() == "festival":
     say "Festival day at the sage post."
 
+# click speech is throttled by the runtime (KaiInteractionSpeechCooldownSeconds, KaiInteractionSpeechChance)
 on player_target_npc
   say rite_line

@@ -101,6 +101,7 @@ on user_event_9
   if act == "wander" and kaiIsInGap() == 0:
     say "The road to the south gate is clear."
 
+# click speech is throttled by the runtime (KaiInteractionSpeechCooldownSeconds, KaiInteractionSpeechChance)
 on player_target_npc
   if kaiChance(quiet_p):
     say "Good day. The bazaar is on the other side of the quarter."
