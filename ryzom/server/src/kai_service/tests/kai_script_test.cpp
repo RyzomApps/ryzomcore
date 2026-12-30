@@ -1927,6 +1927,40 @@ on start_of_state
 	}
 }
 
+TEST(KaiScriptCompile, AllowFreeLiftsAnchoredGiverRule)
+{
+	const char *source = R"KAI(npc chief
+  role giver
+  post wp_post
+  sheet s
+  allow_free true
+
+routine
+  08:00-08:30 look wp_muster citizens
+  08:30-24:00 work wp_post matis
+)KAI";
+	const SKaiCompileResult compiled = compileScript(source, "allowfree.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_TRUE(compiled.Group.AllowFree);
+
+	const char *anchored = R"KAI(npc chief
+  role giver
+  post wp_post
+  sheet s
+
+routine
+  08:00-08:30 look wp_muster citizens
+  08:30-24:00 work wp_post matis
+)KAI";
+	const SKaiCompileResult rejected = compileScript(anchored, "anchored.kai");
+	ASSERT_FALSE(rejected.ok());
+	EXPECT_NE(string::npos, firstDiagnosticText(rejected).find("may only work at"));
+
+	const SParseResult bad = parseScript("npc chief\n  role giver\n  post wp_post\n  allow_free maybe\n", "badallowfree.kai");
+	EXPECT_FALSE(bad.ok());
+	EXPECT_NE(string::npos, firstDiagnosticText(bad).find("expected true or false after 'allow_free'"));
+}
+
 TEST(KaiSchedule, ParsesTemplateHeaderLine)
 {
 	SKaiSchedule schedule;

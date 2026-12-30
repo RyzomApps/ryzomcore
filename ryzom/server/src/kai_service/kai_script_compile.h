@@ -66,6 +66,7 @@ namespace KAI_SCRIPT
 		std::string Post;
 		bool HasSheet;
 		std::string Sheet;
+		bool AllowFree;
 		bool HasRoutine;
 		KAI_SCHEDULE::SKaiSchedule Schedule;
 		std::vector<SKaiCompiledHandler> Handlers;
@@ -74,7 +75,7 @@ namespace KAI_SCRIPT
 		/// runtime seeds and persists them (see KAI_SCRIPT::savedVarKey).
 		std::vector<SKaiSavedVar> SavedVars;
 
-		SKaiCompiledGroup() : HasPost(false), HasSheet(false), HasRoutine(false) {}
+		SKaiCompiledGroup() : HasPost(false), HasSheet(false), AllowFree(false), HasRoutine(false) {}
 	};
 
 	struct SKaiCompileResult

@@ -99,6 +99,7 @@ npc_block       = INDENT npc_property NEWLINE { npc_property NEWLINE } ;
 npc_property    = "role" role_name
                 | "post" IDENT
                 | "sheet" IDENT
+                | "allow_free" ( "true" | "false" )
                 | "param" IDENT "=" const_value ;
 
 routine_section = "routine" NEWLINE routine_block ;
@@ -237,6 +238,11 @@ header is a load error.
 - `post <waypoint>`: the waypoint alias of the post. Required for `giver`
   and `trainer` (the role rules of NPC-48 apply); optional otherwise.
 - `sheet <sheet>`: creature sheet name of the group's bots.
+- `allow_free true|false`: lifts the anchored-role rule for this script
+  (default `false`), so a `giver` or `trainer` may have free-time rows away
+  from the post for an authored exception such as the guard chief's
+  occasional muster (NPC-164). The routine still needs valid waypoints and
+  its normal post coverage; the runtime applies the same flag.
 - `param <name> = <literal>`: a script parameter (NPC-108), one per name.
   The literal is a number, duration, string or `true`/`false`; the type
   (`num` or `str`) is fixed by that literal. A parameter is read like a

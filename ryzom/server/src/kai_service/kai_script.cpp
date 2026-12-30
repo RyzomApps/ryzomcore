@@ -979,9 +979,21 @@ namespace
 				prop.ValuePos = posOf(value);
 				advance();
 			}
+			else if (name.Kind == ETokenKind::Identifier && name.Text == "allow_free")
+			{
+				prop.Name = "allow_free";
+				advance();
+				const SToken &value = peek();
+				if (value.Kind != ETokenKind::Identifier
+					|| (value.Text != "true" && value.Text != "false"))
+					fail(value, "expected true or false after 'allow_free'");
+				prop.Value = value.Text;
+				prop.ValuePos = posOf(value);
+				advance();
+			}
 			else
 			{
-				fail(name, "expected npc property 'role', 'post' or 'sheet', or a 'param' line");
+				fail(name, "expected npc property 'role', 'post', 'sheet' or 'allow_free', or a 'param' line");
 			}
 			expectEndOfLine();
 			npc.Properties.push_back(prop);

@@ -261,6 +261,8 @@ namespace
 					_Group->HasSheet = true;
 					_Group->Sheet = prop.Value;
 				}
+				else if (prop.Name == "allow_free")
+					_Group->AllowFree = prop.Value == "true";
 			}
 		}
 
@@ -426,6 +428,7 @@ namespace
 			const KAI_SCHEDULE::SKaiSchedule empty;
 			const KAI_SCHEDULE::SKaiSchedule &schedule = _Group->HasRoutine ? _Group->Schedule : empty;
 			KAI_ROLES::SRoleRules rules;
+			rules.AllowFree = _Group->AllowFree;
 			string errorText;
 			size_t badRow = (size_t)-1;
 			if (KAI_ROLES::validateSchedule(role, post, schedule, rules, errorText, &badRow))
@@ -2089,6 +2092,8 @@ namespace KAI_SCRIPT
 		out += "role " + (group.Role.empty() ? string("-") : group.Role) + "\n";
 		out += "post " + (group.HasPost ? group.Post : string("-")) + "\n";
 		out += "sheet " + (group.HasSheet ? group.Sheet : string("-")) + "\n";
+		if (group.AllowFree)
+			out += "allow_free true\n";
 		out += string("routine ") + (group.HasRoutine ? "yes" : "no") + "\n";
 		if (group.HasRoutine)
 		{

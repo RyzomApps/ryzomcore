@@ -2118,6 +2118,9 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 	initSavedVars(binding, reloadedNpc != NULL ? reloadedNpc->getPersistentStateInstance() : NULL);
 	const uint16 jitterMinutes = (uint16)std::min<uint32>((uint32)KAI_SCHEDULE::KAI_MAX_SLOT_JITTER, KaiRoutineJitterMinutes.get());
 	const uint8 antiRepeat = (uint8)std::min<uint32>(100u, KaiRoutineAntiRepeatPercent.get());
+	KAI_ROLES::EKaiRole role = KAI_ROLES::KAI_ROLE_NPC;
+	const bool hasRole = KAI_ROLES::roleFromName(binding.Group.Role, role);
+	binding.Controller.setRole(role, binding.Group.AllowFree);
 
 	if (!binding.Group.HasRoutine)
 	{
@@ -2140,10 +2143,8 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 	binding.Controller.deriveFromTick(nowTick, dayType);
 	refreshBreakPlan(binding, day);
 
-	KAI_ROLES::EKaiRole role;
 	const bool guard = KaiGuardPostsEnabled.get()
-		&& KAI_ROLES::roleFromName(binding.Group.Role, role)
-		&& role == KAI_ROLES::KAI_ROLE_GUARD;
+		&& hasRole && role == KAI_ROLES::KAI_ROLE_GUARD;
 	if (guard)
 	{
 		guardsFor(instance.getInstanceNumber()).registerGuard(binding.GroupAlias, &binding.Controller);
@@ -3641,6 +3642,7 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	if (compiled.Group.HasRoutine)
 	{
 		KAI_ROLES::SRoleRules rules;
+		rules.AllowFree = compiled.Group.AllowFree;
 		string roleError;
 		if (!KAI_ROLES::validateSchedule(role, compiled.Group.Post, compiled.Group.Schedule, rules, roleError))
 		{
@@ -3687,6 +3689,7 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	binding.GroupName = npcGroup->getName();
 	binding.FilePath = path;
 	binding.Group = compiled.Group;
+	binding.Controller.setRole(role, compiled.Group.AllowFree);
 	if (KaiGossipEnabled.get())
 	{
 		binding.Gossip = gossipForRole(role);
