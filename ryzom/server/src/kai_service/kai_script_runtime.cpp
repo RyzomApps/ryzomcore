@@ -31,6 +31,7 @@
 #include "continent.h"
 #include "continent_inline.h"
 #include "group_profile.h"
+#include "kai_data_file.h"
 #include "kai_emote.h"
 #include "kai_emote_events.h"
 #include "kai_emote_runtime.h"
@@ -440,17 +441,11 @@ static string resolveFile(const string &path)
 
 static bool readTextFile(const string &path, string &out, string &error)
 {
+	// AUDIT-146: the shared bounded reader. The resolved path is read whole,
+	// never more than KAI_DATA_FILE_MAX_BYTES, and a failure never leaves a
+	// partial file in out for a parser to work on.
 	const string resolved = resolveFile(path);
-	ifstream in(resolved.c_str(), ios::in | ios::binary);
-	if (!in)
-	{
-		error = "cannot open '" + path + "'";
-		return false;
-	}
-	ostringstream buffer;
-	buffer << in.rdbuf();
-	out = buffer.str();
-	return true;
+	return KAI_DATAFILE::readDataFile(resolved, "data file", out, error);
 }
 
 static bool resolveMealLadleSheet(NLMISC::CSheetId &sheet)
@@ -1916,7 +1911,9 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 			target.Y += 3.0;
 		}
 		const bool hold = (row->Activity != KAI_SCHEDULE::KAI_ACT_WANDER) && KaiHoldPositionEnabled.get();
-		const uint32 holdTicks = KaiHoldPositionWaitSeconds.get() * 10;
+		// The wait is configured in seconds and the profile takes ticks: multiply
+		// in 64 bit so a large configured value cannot wrap the uint32 tick count.
+		const uint32 holdTicks = (uint32)std::min<uint64>((uint64)KaiHoldPositionWaitSeconds.get() * KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND, 0xFFFFFFFFu);
 		const double radius = (row->Activity == KAI_SCHEDULE::KAI_ACT_WANDER) ? 8.0 : (hold ? 0.5 : 1.0);
 		moveGroupTo(group, target, radius, hold, holdTicks);
 		if (waypointName == binding.Group.Post && !breakAway)
@@ -2391,7 +2388,9 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 			_InteractionSpeechActive = true;
 			_CurrentInteraction = SInteractionKey(instance->getInstanceNumber(), group->getAlias(),
 				(uint32)TempPlayer->dataSetRow().getIndex());
-			const uint32 cooldownTicks = KaiInteractionSpeechCooldownSeconds.get() * 10;
+			// Seconds x 10 in 32 bit can wrap the tick counter; compute in 64 bit
+			// and clamp, so a large configured cooldown cannot silently vanish.
+			const uint32 cooldownTicks = (uint32)std::min<uint64>((uint64)KaiInteractionSpeechCooldownSeconds.get() * KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND, 0xFFFFFFFFu);
 			const uint32 chance = KaiInteractionSpeechChance.get();
 			const uint32 now = CTimeInterface::gameCycle();
 			// NPC-137 gate order: cooldown first, then the chance roll (skipped
