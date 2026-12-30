@@ -35,6 +35,7 @@
 #include "kai_scene.h"
 #include "kai_gathering.h"
 #include "kai_danger.h"
+#include "kai_death_notice.h"
 #include "kai_relations.h"
 #include "kai_emote.h"
 
@@ -132,6 +133,12 @@ class CStateInstance;
  *   KaiDangerEmoteIntervalSeconds  seconds between cower fear animations
  *                           (default 15; 0 = one emotion per danger episode,
  *                           NPC-132)
+ *   KaiDeathNoticeEnabled   poll dead bound groups and let free NPCs mourn,
+ *                           report the death and have a guard respond
+ *                           (default off, NPC-189)
+ *   KaiDeathNoticePollIntervalSeconds / Radius / GuardRadius / StandRadius /
+ *   MaxMourners / MinDutyGuards / DurationSeconds / CooldownSeconds /
+ *   EmoteIntervalSeconds    death notice tuning (NPC-189)
  *   KaiSocialEmotes         free standing NPCs greet nearby players
  *                           (default off, NPC-132)
  *   KaiSocialRadius         social greeting radius in metres (default 8;
@@ -238,6 +245,17 @@ class CStateInstance;
  * group_attack_end releases every civilian tied to that fight source and
  * resumes the slot valid at release. Attraction viewers stay put via
  * setAttractionViewer. Guards, givers and trainers are not registered.
+ *
+ * Death notice wiring (NPC-189): with KaiDeathNoticeEnabled set (default off)
+ * updateInstance polls bound groups at the configured interval for a living
+ * to dead transition. Nearby free NPCs (non-anchored, not busy in a scene,
+ * fight, danger, patrol, sleep or another notification) are selected by
+ * kai_death_notice.h, moved to a ring around the corpse, interrupted from
+ * their routine, and play GRIEF/ALERT catalog animations plus short lines;
+ * one civilian reports and one guard responds while enough guards stay on
+ * duty. The reaction ends after the configured duration or on respawn,
+ * despawn, fight or unbind; participants then resume the routine slot valid
+ * at release. The dead victim itself stays silent through the NPC-182 gates.
  *
  * Saved variable wiring (NPC-109): a file-level `saved name = <constant>`
  * declaration is an ordinary group variable the handlers read and write like
@@ -728,6 +746,9 @@ namespace KAI_RUNTIME
 			uint32 LastTargetPlayerId; // NPC-131: last player that clicked/followed this NPC
 			uint64 LastTargetTick; // NPC-131: tick of that click/follow
 			bool WitnessEpisodeActive; // NPC-131: witness pass already ran for this fight episode
+			bool DeathParticipant; // NPC-189: binding is part of a death notice ring or guard response
+			uint32 LastLivingCount; // NPC-189: living bots seen at the last death scan
+			bool DeathNoticed; // NPC-189: death reaction already started for the current death
 
 			// NPC-109: one cache entry per saved variable of the compiled group,
 			// in group.SavedVars order. Id is the mapped variable name the handler
@@ -782,6 +803,9 @@ namespace KAI_RUNTIME
 				, LastTargetPlayerId(0)
 				, LastTargetTick(0)
 				, WitnessEpisodeActive(false)
+				, DeathParticipant(false)
+				, LastLivingCount(0)
+				, DeathNoticed(false)
 			{
 			}
 		};
@@ -888,6 +912,17 @@ namespace KAI_RUNTIME
 		static bool gatheringWaypointCoords(uint16 waypoint, double &x, double &y);
 		static bool gatheringWaypointNameCoords(const std::string &waypoint, double &x, double &y);
 		bool resolveWaypoint(uint16 id, const std::string &name, SWaypoint &out);
+
+		// Death notice wiring (NPC-189): per-instance mourning rings and guard reports.
+		std::map<uint32, KAI_DEATH_NOTICE::CKaiDeathNotices> _DeathNotices;
+		std::map<uint32, uint64> _DeathNextPollTick;
+		KAI_DEATH_NOTICE::CKaiDeathNotices &deathNoticesFor(uint32 instanceNumber);
+		KAI_DEATH_NOTICE::CKaiDeathNotices *findDeathNotices(uint32 instanceNumber);
+		void updateDeathNotices(CAIInstance &instance, uint64 nowTick);
+		void triggerDeathNotice(CAIInstance &instance, uint32 victimAlias, double corpseX, double corpseY, uint64 nowTick);
+		void processDeathReleases(CAIInstance &instance, uint64 nowTick, const std::vector<KAI_DEATH_NOTICE::SKaiDeathRelease> &released, uint32 skippedAlias);
+		void resumeAfterDeathNotice(CAIInstance &instance, uint32 alias, uint64 nowTick);
+		void sendDeathNoticeAction(CAIInstance &instance, const KAI_DEATH_NOTICE::SKaiDeathAction &action, double corpseX, double corpseY, uint64 nowTick);
 
 		// Danger wiring (NPC-86b): per-instance civilian danger responses.
 		std::map<uint32, KAI_DANGER::CKaiDangerResponses> _Dangers;

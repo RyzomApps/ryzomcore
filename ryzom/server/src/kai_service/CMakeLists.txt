@@ -348,6 +348,18 @@ IF (WITH_TESTING)
             Ryzom::aishare
             Ryzom::gameshare
             NeL::misc)
+    add_test_executable(ryzom_kai_death_notice_test
+            tests/kai_death_notice_test.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_death_notice.cpp)
+    target_include_directories(ryzom_kai_death_notice_test
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${RZ_SERVER_SRC_DIR}
+            ${CMAKE_SOURCE_DIR}/ryzom/common/src)
+    target_link_libraries(ryzom_kai_death_notice_test
+            PRIVATE
+            Ryzom::gameshare
+            NeL::misc)
     add_test_executable(ryzom_kai_ambient_test
             tests/kai_ambient_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_ambient.cpp

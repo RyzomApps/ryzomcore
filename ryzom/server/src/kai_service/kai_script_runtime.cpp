@@ -53,6 +53,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <new>
 #include <sstream>
@@ -264,6 +265,39 @@ CVariable<bool> KaiDangerEmotes("kai", "KaiDangerEmotes",
 	false, 0, true);
 CVariable<uint32> KaiDangerEmoteIntervalSeconds("kai", "KaiDangerEmoteIntervalSeconds",
 	"KAI: seconds between cower fear animations (default 15; 0 = one emotion per danger episode, NPC-132).",
+	15, 0, true);
+
+// Death notice and mourning (NPC-189): off by default. Nearby free NPCs gather
+// around a freshly dead body; one civilian reports it and one guard responds.
+CVariable<bool> KaiDeathNoticeEnabled("kai", "KaiDeathNoticeEnabled",
+	"KAI: nearby free NPCs gather and mourn a dead NPC, report it and a guard responds (NPC-189). Off by default.",
+	false, 0, true);
+CVariable<uint32> KaiDeathNoticePollIntervalSeconds("kai", "KaiDeathNoticePollIntervalSeconds",
+	"KAI: seconds between death scans (0 = every tick, default 1, NPC-189).",
+	1, 0, true);
+CVariable<uint32> KaiDeathNoticeRadius("kai", "KaiDeathNoticeRadius",
+	"KAI: mourner search radius in metres around a corpse (0 = default 25, NPC-189).",
+	25, 0, true);
+CVariable<uint32> KaiDeathNoticeGuardRadius("kai", "KaiDeathNoticeGuardRadius",
+	"KAI: guard responder search radius in metres around a corpse (0 = default 40, NPC-189).",
+	40, 0, true);
+CVariable<uint32> KaiDeathNoticeStandRadius("kai", "KaiDeathNoticeStandRadius",
+	"KAI: radius in metres of the mourning ring around the corpse (0 = default 3, NPC-189).",
+	3, 0, true);
+CVariable<uint32> KaiDeathNoticeMaxMourners("kai", "KaiDeathNoticeMaxMourners",
+	"KAI: max mourners per corpse, capped at 6 (0 = default 4, NPC-189).",
+	4, 0, true);
+CVariable<uint32> KaiDeathNoticeMinDutyGuards("kai", "KaiDeathNoticeMinDutyGuards",
+	"KAI: on-duty guards that must remain after one responds to a death (NPC-189).",
+	2, 0, true);
+CVariable<uint32> KaiDeathNoticeDurationSeconds("kai", "KaiDeathNoticeDurationSeconds",
+	"KAI: seconds the mourning and guard response last (0 = default 60, NPC-189).",
+	60, 0, true);
+CVariable<uint32> KaiDeathNoticeCooldownSeconds("kai", "KaiDeathNoticeCooldownSeconds",
+	"KAI: seconds before the same dead NPC can trigger a new reaction (NPC-189).",
+	300, 0, true);
+CVariable<uint32> KaiDeathNoticeEmoteIntervalSeconds("kai", "KaiDeathNoticeEmoteIntervalSeconds",
+	"KAI: seconds between mourning/guard response beats (0 = one beat per participant, NPC-189).",
 	15, 0, true);
 
 // Hold position at routine slots (NPC-136): non-wander routine activities keep
@@ -1443,6 +1477,404 @@ void CKaiScriptRuntime::sendDangerEmote(SBinding &binding, CGroup *group, bool f
 			(unsigned long long)nowTick);
 }
 
+KAI_DEATH_NOTICE::CKaiDeathNotices &CKaiScriptRuntime::deathNoticesFor(uint32 instanceNumber)
+{
+	map<uint32, KAI_DEATH_NOTICE::CKaiDeathNotices>::iterator it = _DeathNotices.find(instanceNumber);
+	if (it != _DeathNotices.end())
+	{
+		it->second.setEnabled(KaiDeathNoticeEnabled.get());
+		return it->second;
+	}
+	KAI_DEATH_NOTICE::CKaiDeathNotices &notices = _DeathNotices[instanceNumber];
+	notices.setEnabled(KaiDeathNoticeEnabled.get());
+	nlinfo("KAI death notice: wiring %s for instance %u (NPC-189)",
+		KaiDeathNoticeEnabled.get() ? "on" : "off", instanceNumber);
+	return notices;
+}
+
+KAI_DEATH_NOTICE::CKaiDeathNotices *CKaiScriptRuntime::findDeathNotices(uint32 instanceNumber)
+{
+	map<uint32, KAI_DEATH_NOTICE::CKaiDeathNotices>::iterator it = _DeathNotices.find(instanceNumber);
+	if (it == _DeathNotices.end())
+		return NULL;
+	return &it->second;
+}
+
+static bool deathNameContains(const string &name, const char *needle)
+{
+	if (needle == NULL || needle[0] == '\0')
+		return false;
+	const size_t needleLength = strlen(needle);
+	if (needleLength == 0 || name.size() < needleLength)
+		return false;
+	for (size_t i = 0; i + needleLength <= name.size(); ++i)
+	{
+		bool match = true;
+		for (size_t j = 0; j < needleLength; ++j)
+		{
+			char a = name[i + j];
+			char b = needle[j];
+			if (a >= 'A' && a <= 'Z')
+				a = (char)(a - 'A' + 'a');
+			if (b >= 'A' && b <= 'Z')
+				b = (char)(b - 'A' + 'a');
+			if (a != b)
+			{
+				match = false;
+				break;
+			}
+		}
+		if (match)
+			return true;
+	}
+	return false;
+}
+
+void CKaiScriptRuntime::sendDeathNoticeAction(CAIInstance &instance,
+	const KAI_DEATH_NOTICE::SKaiDeathAction &action, double corpseX, double corpseY, uint64 nowTick)
+{
+	SBinding *binding = findBinding(instance.getInstanceNumber(), action.Alias);
+	if (binding == NULL)
+		return;
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(action.Alias));
+	if (npc == NULL || !npc->isSpawned() || countLivingBots(npc) == 0)
+		return;
+	CSpawnBot *living = KAI_RUNTIME::firstLivingBot(npc);
+	if (living == NULL)
+		return;
+	CSpawnBotNpc *facingBot = dynamic_cast<CSpawnBotNpc*>(living);
+	if (facingBot != NULL)
+		facingBot->setFacing(facingBot->pos().angleTo(CAIVector(corpseX, corpseY)));
+
+	KAI_EMOTE::EKaiEmoteSituation situation = KAI_EMOTE::GRIEF;
+	const char *kind = "mourn";
+	if (action.Role == KAI_DEATH_NOTICE::KAI_DEATH_ROLE_GUARD)
+	{
+		situation = KAI_EMOTE::ALERT;
+		kind = "guard";
+	}
+	else if (action.Role == KAI_DEATH_NOTICE::KAI_DEATH_ROLE_REPORTER)
+	{
+		situation = KAI_EMOTE::ALERT;
+		kind = "report";
+	}
+	const uint32 hash = (uint32)action.Alias * 2654435761u
+		^ (uint32)action.VictimAlias * 2246822519u
+		^ (uint32)action.ActionIndex * 3266489917u;
+	const string *emote = KAI_EMOTE::pickEmote(situation, hash, NULL);
+	if (emote != NULL && KAI_RUNTIME::sendGroupAnimationEmote(npc, *emote, "death_notice"))
+		nlinfo("KAI emote: group '%s' (%u:%u) death %s '%s' victim=%u step=%u",
+			binding->GroupName.c_str(), binding->InstanceNumber, binding->GroupAlias,
+			kind, emote->c_str(), action.VictimAlias, action.ActionIndex);
+
+	const char *line = NULL;
+	if (action.Role == KAI_DEATH_NOTICE::KAI_DEATH_ROLE_REPORTER && action.ActionIndex == 0)
+	{
+		static const char *const reporterLines[] = {
+			"By the gods, there is a body here! Guards, come quickly!",
+			"Help! Someone has fallen! Fetch a guard!",
+		};
+		line = reporterLines[hash % 2u];
+	}
+	else if (action.Role == KAI_DEATH_NOTICE::KAI_DEATH_ROLE_GUARD)
+	{
+		static const char *const guardLines[] = {
+			"Stand back. I will see what happened here.",
+			"Keep away from the body, I will secure this place.",
+		};
+		if (action.ActionIndex == 0)
+			line = guardLines[hash % 2u];
+		else if (action.ActionIndex == 2)
+			line = "No one touches the body until the chief is told.";
+	}
+	else if (action.ActionIndex == 1)
+	{
+		static const char *const mournLines[] = {
+			"May the spirits guide you.",
+			"Who could have done this?",
+			"Rest now, friend.",
+			"This is a dark day for Dyron.",
+		};
+		line = mournLines[hash % 4u];
+	}
+	if (line != NULL)
+	{
+		ucstring text = string(line);
+		npcChatToChannelSentence(living->dataSetRow(), CChatGroup::say, text);
+		nlinfo("KAI death notice: group '%s' (%u:%u) %s says '%s' victim=%u",
+			binding->GroupName.c_str(), binding->InstanceNumber, binding->GroupAlias,
+			KAI_DEATH_NOTICE::participantRoleName(action.Role), line, action.VictimAlias);
+	}
+}
+
+void CKaiScriptRuntime::triggerDeathNotice(CAIInstance &instance, uint32 victimAlias,
+	double corpseX, double corpseY, uint64 nowTick)
+{
+	if (!KaiDeathNoticeEnabled.get())
+		return;
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	KAI_DEATH_NOTICE::CKaiDeathNotices &notices = deathNoticesFor(instanceNumber);
+	if (!notices.canStart(victimAlias, nowTick))
+		return;
+
+	KAI_DEATH_NOTICE::SKaiDeathParams params;
+	params.MournRadius = KaiDeathNoticeRadius.get() == 0
+		? KAI_DEATH_NOTICE::KAI_DEATH_NOTICE_DEFAULT_RADIUS : (double)KaiDeathNoticeRadius.get();
+	params.GuardRadius = KaiDeathNoticeGuardRadius.get() == 0
+		? KAI_DEATH_NOTICE::KAI_DEATH_NOTICE_DEFAULT_GUARD_RADIUS : (double)KaiDeathNoticeGuardRadius.get();
+	params.StandRadius = KaiDeathNoticeStandRadius.get() == 0
+		? KAI_DEATH_NOTICE::KAI_DEATH_NOTICE_DEFAULT_STAND_RADIUS : (double)KaiDeathNoticeStandRadius.get();
+	params.MaxMourners = KaiDeathNoticeMaxMourners.get();
+	params.MinDutyGuardsRemaining = KaiDeathNoticeMinDutyGuards.get();
+	params.DurationTicks = (uint64)(KaiDeathNoticeDurationSeconds.get() == 0
+		? KAI_DEATH_NOTICE::KAI_DEATH_NOTICE_DEFAULT_DURATION_TICKS / 10u : KaiDeathNoticeDurationSeconds.get()) * 10;
+	params.CooldownTicks = (uint64)KaiDeathNoticeCooldownSeconds.get() * 10;
+
+	const vector<uint32> *bindingIndices = instanceBindingIndices(instanceNumber);
+	if (bindingIndices == NULL)
+		return;
+	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instanceNumber);
+	KAI_GUARD_POST::CKaiGuardPosts *guards = NULL;
+	map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
+	if (guardIt != _GuardPosts.end())
+		guards = &guardIt->second;
+
+	vector<KAI_DEATH_NOTICE::SKaiDeathCandidate> candidates;
+	for (size_t i = 0; i < bindingIndices->size(); ++i)
+	{
+		SBinding &other = _Bindings[(*bindingIndices)[i]];
+		if (other.GroupAlias == victimAlias)
+			continue;
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(other.GroupAlias));
+		if (npc == NULL || !npc->isSpawned() || npc->getSpawnObj() == NULL || countLivingBots(npc) == 0)
+			continue;
+		CAIVector pos;
+		if (!npc->getSpawnObj()->calcCenterPos(pos))
+			continue;
+		KAI_ROLES::EKaiRole role = KAI_ROLES::KAI_ROLE_NPC;
+		if (!KAI_ROLES::roleFromName(other.Group.Role, role))
+			role = KAI_ROLES::KAI_ROLE_NPC;
+		const bool anchored = KAI_ROLES::isAnchoredRole(role);
+		const bool chiefOrBodyguard = deathNameContains(other.GroupName, "chief")
+			|| deathNameContains(other.GroupName, "bodyguard");
+		const bool inFight = groupInFight(npc);
+		const bool inDanger = danger != NULL && danger->inDanger(other.GroupAlias);
+		const bool patrol = other.HasPatrol && other.PatrolRegistered;
+		const bool deathBusy = other.DeathParticipant || notices.isParticipating(other.GroupAlias);
+		const bool sceneBusy = other.Watching || other.SceneId != 0;
+		const bool sleeping = groupSleeping(other);
+		bool freeSlot = false;
+		if (!other.Controller.hasSlot())
+			freeSlot = true;
+		else if (other.Controller.slot().Row != NULL)
+			freeSlot = KAI_ATTRACTION::isFreeTimeActivity(other.Controller.slot().Row->Activity);
+		const bool interrupted = other.Controller.isInterrupted();
+		const bool guardRegistered = guards != NULL && guards->isRegistered(other.GroupAlias);
+		const bool guardFighting = guards != NULL && guards->inFight(other.GroupAlias);
+
+		KAI_DEATH_NOTICE::SKaiDeathCandidate candidate;
+		candidate.Alias = other.GroupAlias;
+		candidate.X = pos.x().asDouble();
+		candidate.Y = pos.y().asDouble();
+		candidate.Role = (uint8)role;
+		candidate.FreeForMourning = !anchored && !chiefOrBodyguard && !inFight && !inDanger
+			&& !patrol && !deathBusy && !sceneBusy && !sleeping && !interrupted && freeSlot;
+		candidate.CanRespondAsGuard = role == KAI_ROLES::KAI_ROLE_GUARD && guardRegistered
+			&& !guardFighting && !anchored && !chiefOrBodyguard && !inFight && !inDanger
+			&& !patrol && !deathBusy && !sceneBusy && !sleeping && !interrupted;
+		candidates.push_back(candidate);
+	}
+
+	KAI_DEATH_NOTICE::SKaiDeathPlan plan;
+	if (!KAI_DEATH_NOTICE::selectDeathPlan(victimAlias, corpseX, corpseY, candidates, params, plan))
+	{
+		nlinfo("KAI death notice: victim %u has no eligible participant (%u candidates) tick %llu",
+			victimAlias, (uint32)candidates.size(), (unsigned long long)nowTick);
+		return;
+	}
+	if (!notices.startReaction(plan, nowTick))
+	{
+		nlinfo("KAI death notice: victim %u reaction not started at tick %llu",
+			victimAlias, (unsigned long long)nowTick);
+		return;
+	}
+	nlinfo("KAI death notice: victim %u corpse %.1f,%.1f reaction started at tick %llu reporter=%u guard=%u participants=%u",
+		victimAlias, corpseX, corpseY, (unsigned long long)nowTick,
+		plan.ReporterAlias, plan.GuardAlias, (uint32)plan.Participants.size());
+
+	for (size_t i = 0; i < plan.Participants.size(); ++i)
+	{
+		const KAI_DEATH_NOTICE::SKaiDeathParticipant &participant = plan.Participants[i];
+		if (!notices.isParticipating(participant.Alias))
+			continue;
+		SBinding *binding = findBinding(instanceNumber, participant.Alias);
+		CGroupNpc *npc = binding != NULL
+			? dynamic_cast<CGroupNpc*>(instance.findGroup(participant.Alias)) : NULL;
+		if (binding == NULL || npc == NULL)
+			continue;
+		binding->DeathParticipant = true;
+		if (!binding->Controller.isInterrupted())
+			binding->Controller.interrupt(nowTick);
+		binding->HasApplied = false;
+		binding->LastRow = 0;
+		binding->PendingSit = false;
+		binding->PendingPosture = KAI_POSTURE_NORMAL;
+		binding->BreakAway = false;
+		applyMealOutfit(npc, false);
+		CAILogicActionSitDownHelper::standUp(npc);
+		if (binding->HasPatrol && binding->PatrolRegistered)
+			stopPatrol(instance, *binding, nowTick);
+		SWaypoint target(participant.TargetX, participant.TargetY);
+		moveGroupTo(npc, target, 0.4);
+		nlinfo("KAI death notice: group '%s' (%u:%u) %s moves to corpse ring %.1f,%.1f victim=%u",
+			binding->GroupName.c_str(), binding->InstanceNumber, binding->GroupAlias,
+			KAI_DEATH_NOTICE::participantRoleName(participant.Role),
+			participant.TargetX, participant.TargetY, victimAlias);
+	}
+
+	const uint32 intervalSeconds = KaiDeathNoticeEmoteIntervalSeconds.get();
+	const uint64 intervalTicks = intervalSeconds > 0 ? (uint64)intervalSeconds * 10u : 0;
+	vector<KAI_DEATH_NOTICE::SKaiDeathAction> actions;
+	notices.collectActions(nowTick, intervalTicks, 8, actions);
+	for (size_t i = 0; i < actions.size(); ++i)
+		sendDeathNoticeAction(instance, actions[i], corpseX, corpseY, nowTick);
+}
+
+void CKaiScriptRuntime::resumeAfterDeathNotice(CAIInstance &instance, uint32 alias, uint64 nowTick)
+{
+	SBinding *binding = findBinding(instance.getInstanceNumber(), alias);
+	if (binding == NULL || !binding->DeathParticipant)
+		return;
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(alias));
+	if (npc == NULL || !npc->isSpawned() || countLivingBots(npc) == 0)
+	{
+		binding->DeathParticipant = false;
+		return;
+	}
+	if (groupInFight(npc))
+		return; // a fight keeps the NPC; group_attack_end resumes the routine
+	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
+	if (danger != NULL && danger->inDanger(alias))
+	{
+		binding->DeathParticipant = false;
+		return; // the danger response owns the routine resume
+	}
+	binding->DeathParticipant = false;
+	if (binding->Controller.isInterrupted())
+	{
+		const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+		const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+		const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+		binding->Controller.setRyzomDay(day);
+		binding->Controller.resume(minute, dayType, nowTick);
+	}
+	binding->HasApplied = false;
+	binding->LastRow = 0;
+	binding->PendingSit = false;
+	binding->PendingPosture = KAI_POSTURE_NORMAL;
+	binding->BreakAway = false;
+	applyRoutineSlot(*binding, instance, nowTick);
+	if (binding->HasPatrol && !binding->PatrolRegistered)
+		startPatrol(instance, *binding, nowTick);
+	nlinfo("KAI death notice: group '%s' (%u:%u) resumes routine after the death notice at tick %llu",
+		binding->GroupName.c_str(), binding->InstanceNumber, binding->GroupAlias, (unsigned long long)nowTick);
+}
+
+void CKaiScriptRuntime::processDeathReleases(CAIInstance &instance, uint64 nowTick,
+	const vector<KAI_DEATH_NOTICE::SKaiDeathRelease> &released, uint32 skippedAlias)
+{
+	for (size_t i = 0; i < released.size(); ++i)
+	{
+		const uint32 alias = released[i].Alias;
+		if (alias == 0 || alias == skippedAlias || alias == released[i].VictimAlias)
+			continue;
+		resumeAfterDeathNotice(instance, alias, nowTick);
+	}
+}
+
+void CKaiScriptRuntime::updateDeathNotices(CAIInstance &instance, uint64 nowTick)
+{
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	const bool enabled = KaiDeathNoticeEnabled.get();
+	KAI_DEATH_NOTICE::CKaiDeathNotices *existing = findDeathNotices(instanceNumber);
+	if (existing == NULL && !enabled)
+		return;
+	if (existing != NULL)
+		existing->setEnabled(enabled);
+
+	const uint32 pollSeconds = KaiDeathNoticePollIntervalSeconds.get();
+	const uint64 pollTicks = pollSeconds > 0 ? (uint64)pollSeconds * 10u : 1u;
+	map<uint32, uint64>::iterator next = _DeathNextPollTick.find(instanceNumber);
+	if (next != _DeathNextPollTick.end() && nowTick < next->second)
+		return;
+	_DeathNextPollTick[instanceNumber] = nowTick + pollTicks;
+
+	KAI_DEATH_NOTICE::CKaiDeathNotices &notices = existing != NULL ? *existing : deathNoticesFor(instanceNumber);
+	notices.setEnabled(enabled);
+
+	vector<KAI_DEATH_NOTICE::SKaiDeathRelease> released;
+	notices.update(nowTick, released);
+	if (!released.empty())
+		processDeathReleases(instance, nowTick, released, 0);
+	if (!enabled)
+		return;
+
+	const uint32 intervalSeconds = KaiDeathNoticeEmoteIntervalSeconds.get();
+	const uint64 intervalTicks = intervalSeconds > 0 ? (uint64)intervalSeconds * 10u : 0;
+	vector<KAI_DEATH_NOTICE::SKaiDeathAction> actions;
+	notices.collectActions(nowTick, intervalTicks, 8, actions);
+	for (size_t i = 0; i < actions.size(); ++i)
+	{
+		double corpseX = 0.0, corpseY = 0.0;
+		if (notices.reactionPosition(actions[i].VictimAlias, corpseX, corpseY))
+			sendDeathNoticeAction(instance, actions[i], corpseX, corpseY, nowTick);
+	}
+
+	const vector<uint32> *bindingIndices = instanceBindingIndices(instanceNumber);
+	if (bindingIndices == NULL)
+		return;
+	for (size_t i = 0; i < bindingIndices->size(); ++i)
+	{
+		SBinding &binding = _Bindings[(*bindingIndices)[i]];
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+		const bool spawned = npc != NULL && npc->isSpawned() && npc->getSpawnObj() != NULL;
+		if (!spawned)
+			continue;
+		const uint32 alive = countLivingBots(npc);
+		if (alive > 0)
+		{
+			if (binding.DeathNoticed)
+			{
+				vector<KAI_DEATH_NOTICE::SKaiDeathRelease> aliveReleased;
+				notices.markAlive(binding.GroupAlias, nowTick, aliveReleased);
+				processDeathReleases(instance, nowTick, aliveReleased, 0);
+				binding.DeathNoticed = false;
+			}
+			if (binding.DeathParticipant && !notices.isParticipating(binding.GroupAlias))
+				resumeAfterDeathNotice(instance, binding.GroupAlias, nowTick);
+			binding.LastLivingCount = alive;
+			continue;
+		}
+		if (binding.DeathNoticed)
+		{
+			binding.LastLivingCount = 0;
+			continue;
+		}
+		if (binding.LastLivingCount == 0)
+			continue;
+		binding.LastLivingCount = 0;
+		binding.DeathNoticed = true;
+		CSpawnGroupNpc *spawn = npc->getSpawnObj();
+		CAIVector pos;
+		if (spawn == NULL || !spawn->calcCenterPos(pos))
+		{
+			nlinfo("KAI death notice: victim %u has no corpse position, skipped", binding.GroupAlias);
+			continue;
+		}
+		triggerDeathNotice(instance, binding.GroupAlias, pos.x().asDouble(), pos.y().asDouble(), nowTick);
+	}
+}
+
 void CKaiScriptRuntime::sendAttractionViewerEmote(CAIInstance &instance, SBinding &binding, bool arrival, uint64 nowTick)
 {
 	const uint32 interval = KaiAttractionEmoteIntervalSeconds.get();
@@ -1570,6 +2002,8 @@ void CKaiScriptRuntime::clear()
 	_ChainDefs.clear();
 	_ChainsLoaded = false;
 	_GatheringsLogged = false;
+	_DeathNotices.clear();
+	_DeathNextPollTick.clear();
 	_Dangers.clear();
 	_DangerRefugeTable = KAI_DANGER::CKaiRefugeTable();
 	_DangerLoaded = false;
@@ -2119,6 +2553,7 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	updatePatrol(instance, nowRyzomTick);
 	updateChains(instance, nowRyzomTick);
 	updateGossip(instance, nowRyzomTick);
+	updateDeathNotices(instance, nowRyzomTick);
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
 	const vector<uint32> *bindings = instanceBindingIndices(instance.getInstanceNumber());
 	if (bindings == NULL)
@@ -2126,6 +2561,8 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	for (size_t i = 0; i < bindings->size(); ++i)
 	{
 		SBinding &binding = _Bindings[(*bindings)[i]];
+		if (binding.DeathParticipant || binding.DeathNoticed)
+			continue; // NPC-189: mourning ring, guard response or dead body
 		if (binding.Watching)
 		{
 			// NPC-133: viewer reaction repeats while the NPC stays at the spot.
@@ -2219,6 +2656,11 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 	if (!binding)
 		return;
 	const uint64 nowTick = currentRyzomTick();
+	KAI_DEATH_NOTICE::CKaiDeathNotices *deathNotices = findDeathNotices(instance.getInstanceNumber());
+	if (binding->DeathParticipant || binding->DeathNoticed
+		|| (deathNotices != NULL && (deathNotices->isParticipating(groupAlias)
+			|| deathNotices->hasActiveReaction(groupAlias))))
+		return; // NPC-189: death notice owns the routine until release
 	updateGatherings(instance, nowTick);
 	if (binding->SceneId != 0)
 		abortScene(instance, binding->SceneId, nowTick, true, "slot change");
@@ -2288,6 +2730,45 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 
 	SBinding &binding = *bindingPtr;
 	const uint64 nowTick = currentRyzomTick();
+	KAI_DEATH_NOTICE::CKaiDeathNotices *deathNotices = findDeathNotices(instance->getInstanceNumber());
+	if (deathNotices != NULL)
+	{
+		const uint32 deathAlias = group->getAlias();
+		if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
+		{
+			if (deathNotices->isParticipating(deathAlias))
+			{
+				vector<KAI_DEATH_NOTICE::SKaiDeathRelease> removed;
+				deathNotices->removeParticipant(deathAlias, nowTick, removed);
+				nlinfo("KAI death notice: group '%s' (%u:%u) leaves the mourning ring for %s",
+					group->getName().c_str(), instance->getInstanceNumber(), deathAlias, eventName.c_str());
+			}
+		}
+		else if (eventName == "group_despawned")
+		{
+			if (deathNotices->isParticipating(deathAlias))
+			{
+				vector<KAI_DEATH_NOTICE::SKaiDeathRelease> removed;
+				deathNotices->removeParticipant(deathAlias, nowTick, removed);
+			}
+			binding.DeathParticipant = false;
+			vector<KAI_DEATH_NOTICE::SKaiDeathRelease> released;
+			deathNotices->cleanupCorpse(deathAlias, nowTick, released);
+			if (!released.empty())
+				processDeathReleases(*instance, nowTick, released, 0);
+			binding.DeathNoticed = false;
+			binding.LastLivingCount = 0;
+		}
+		else if (eventName == "group_spawned")
+		{
+			vector<KAI_DEATH_NOTICE::SKaiDeathRelease> released;
+			deathNotices->markAlive(deathAlias, nowTick, released);
+			if (!released.empty())
+				processDeathReleases(*instance, nowTick, released, 0);
+			binding.DeathNoticed = false;
+			binding.LastLivingCount = countLivingBots(group);
+		}
+	}
 	const bool interactionEvent = (eventName == "player_target_npc" || eventName == "player_follow_npc");
 	if (interactionEvent)
 	{
@@ -2378,6 +2859,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		binding.WitnessEpisodeActive = false;
 		releaseDangerForThreat(*instance, group->getAlias(), nowTick);
 		handleFightEmote(binding, *group, nowTick);
+		if (binding.DeathParticipant && (deathNotices == NULL || !deathNotices->isParticipating(group->getAlias())))
+			resumeAfterDeathNotice(*instance, group->getAlias(), nowTick);
 	}
 	if (eventName == "group_despawned")
 	{
@@ -2749,6 +3232,22 @@ void CKaiScriptRuntime::releaseBinding(CAIInstance &instance, uint32 bindingInde
 	const uint32 alias = _Bindings[bindingIndex].GroupAlias;
 	if (_Bindings[bindingIndex].SceneId != 0)
 		abortScene(instance, _Bindings[bindingIndex].SceneId, currentRyzomTick(), resumeRoutine, reason);
+	{
+		KAI_DEATH_NOTICE::CKaiDeathNotices *deathNotices = findDeathNotices(instanceNumber);
+		if (deathNotices != NULL)
+		{
+			const uint64 deathTick = currentRyzomTick();
+			vector<KAI_DEATH_NOTICE::SKaiDeathRelease> released;
+			if (deathNotices->isParticipating(alias))
+				deathNotices->removeParticipant(alias, deathTick, released);
+			if (!released.empty())
+				processDeathReleases(instance, deathTick, released, alias);
+			released.clear();
+			deathNotices->cleanupCorpse(alias, deathTick, released);
+			if (!released.empty())
+				processDeathReleases(instance, deathTick, released, alias);
+		}
+	}
 	// find, not reactionsFor: teardown must not create a gate that was never used.
 	map<uint32, KAI_REACTION::CKaiReactions>::iterator reactionIt = _Reactions.find(instanceNumber);
 	if (reactionIt != _Reactions.end())
@@ -2803,6 +3302,8 @@ void CKaiScriptRuntime::forgetInstance(CAIInstance &instance)
 	_SceneInstances.erase(instanceNumber);
 	_EventChains.erase(instanceNumber);
 	_Dangers.erase(instanceNumber);
+	_DeathNotices.erase(instanceNumber);
+	_DeathNextPollTick.erase(instanceNumber);
 	_LastGossipExchangeTick.erase(instanceNumber);
 }
 
