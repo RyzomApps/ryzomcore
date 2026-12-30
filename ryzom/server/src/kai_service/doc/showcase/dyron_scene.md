@@ -46,6 +46,16 @@ overlapping scenes; align a scene's window with the participants' free-time
 routine rows when adding or retiming it. `kai_scene.h` holds the full scene
 file format.
 
+## Street event crowds (NPC-178)
+
+An optional `crowd;<radius>;<capacity>` line opens a viewer attraction at the
+scene's first point when the scene starts and closes it when the scene ends or
+aborts. Radius is 1..100 metres and capacity is 1..16 viewing spots. Viewers
+are ordinary free-time NPCs selected by the existing attraction manager
+(anchored roles, scene participants, patrols and busy NPCs are skipped); they
+return to the routine slot valid when the event ends. Scenes without `crowd;`
+stay participant-only.
+
 ## Loading
 
 1. Set `kai.KaiWaypointsFile` to `doc/showcase/kai_waypoints_dyron.txt` in the

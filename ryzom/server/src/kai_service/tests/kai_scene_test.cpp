@@ -432,3 +432,45 @@ TEST(KaiScene, SceneAllowedAtDayAndWindow)
 	EXPECT_TRUE(sceneAllowedAt(scenes[3], tickAt(workday, 23 * 60 + 58) + lastTick));
 	EXPECT_FALSE(sceneAllowedAt(scenes[3], tickAt(workday, 23 * 60 + 59)));
 }
+
+TEST(KaiScene, ParseCrowdDirective)
+{
+	std::vector<SKaiSceneDef> scenes;
+	std::string error;
+	const char *text =
+		"scene;crowded;3000\n"
+		"crowd;12;5\n"
+		"point;1\n"
+		"point;2\n"
+		"npc;10\n"
+		"npc;11\n"
+		"say;hello\n"
+		"scene;plain;3000\n"
+		"point;1\n"
+		"point;2\n"
+		"npc;10\n"
+		"npc;11\n"
+		"say;plain\n";
+	ASSERT_TRUE(parseScenes(text, "scenes.txt", scenes, error)) << error;
+	ASSERT_EQ(scenes.size(), (size_t)2);
+	EXPECT_EQ(scenes[0].CrowdRadius, (uint32)12);
+	EXPECT_EQ(scenes[0].CrowdCapacity, (uint32)5);
+	EXPECT_EQ(scenes[1].CrowdRadius, (uint32)0);
+	EXPECT_EQ(scenes[1].CrowdCapacity, (uint32)0);
+
+	// Radius and capacity are bounded; the full directive is required.
+	EXPECT_FALSE(parseScenes("scene;a\ncrowd;0;5\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("crowd radius must be 1..100"), std::string::npos);
+	EXPECT_FALSE(parseScenes("scene;a\ncrowd;101;5\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("crowd radius must be 1..100"), std::string::npos);
+	EXPECT_FALSE(parseScenes("scene;a\ncrowd;10;0\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("crowd capacity must be 1..16"), std::string::npos);
+	EXPECT_FALSE(parseScenes("scene;a\ncrowd;10;17\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("crowd capacity must be 1..16"), std::string::npos);
+	EXPECT_FALSE(parseScenes("scene;a\ncrowd;10\npoint;1\npoint;2\nnpc;1\nnpc;2\nsay;x\n", "scenes.txt", scenes, error));
+	EXPECT_NE(error.find("expected crowd;<radius>;<capacity>"), std::string::npos);
+
+	// Crowd event ids do not collide with gathering ids or group aliases.
+	EXPECT_NE(crowdEventId(1), crowdEventId(2));
+	EXPECT_GT(crowdEventId(1), (uint32)1000000000u);
+}

@@ -874,6 +874,64 @@ void CKaiScriptRuntime::sceneCallback(const KAI_SCENE::SKaiSceneBeat &event)
 	GSceneRuntimeContext->applySceneBeat(*instance, event, GSceneTickContext);
 }
 
+void CKaiScriptRuntime::startSceneCrowd(CAIInstance &instance, uint32 sceneId,
+	const KAI_SCENE::SKaiSceneDef &def, uint64 nowTick)
+{
+	if (def.CrowdRadius == 0 || def.CrowdCapacity == 0)
+		return;
+	if (def.Points.empty() || def.PointNames.size() != def.Points.size())
+		return;
+	SWaypoint point;
+	const string pointName = def.PointNames[0];
+	if (!resolveWaypoint(def.Points[0], pointName, point))
+	{
+		nlwarning("KAI scene: scene '%s' (%u) crowd anchor point has no waypoint coordinates",
+			def.Name.c_str(), sceneId);
+		return;
+	}
+	KAI_ATTRACTION::SKaiAttractionParams params;
+	params.Radius = (double)def.CrowdRadius;
+	const uint32 standRadius = KaiAttractionStandRadius.get();
+	params.StandRadius = standRadius > 0 ? (double)standRadius
+		: KAI_ATTRACTION::KAI_ATTRACTION_DEFAULT_STAND_RADIUS;
+	if (params.StandRadius > params.Radius)
+		params.StandRadius = params.Radius;
+	params.Capacity = def.CrowdCapacity;
+	params.DurationTicks = (uint64)def.Lines.size() * KAI_SCENE::KAI_SCENE_BEAT_TICKS
+		+ KAI_SCENE::KAI_SCENE_LEASE_MARGIN_TICKS;
+	uint32 watchSeconds = KaiAttractionWatchSeconds.get();
+	if (watchSeconds == 0)
+		watchSeconds = (uint32)(KAI_ATTRACTION::KAI_ATTRACTION_DEFAULT_WATCH_TICKS
+			/ KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND);
+	params.WatchTicks = (uint64)watchSeconds * KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND;
+	params.CooldownTicks = (uint64)KaiAttractionCooldownSeconds.get()
+		* KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND;
+	params.AssignIntervalTicks = KAI_ATTRACTION::KAI_ATTRACTION_DEFAULT_ASSIGN_INTERVAL_TICKS;
+	const uint32 eventId = KAI_SCENE::crowdEventId(sceneId);
+	if (instance.kaiAttractions().startEvent(eventId, point.X, point.Y, params, nowTick))
+	{
+		nlinfo("KAI scene: scene '%s' (%u) opens crowd event %u at point '%s' (%f,%f), radius %f m, %u spots",
+			def.Name.c_str(), sceneId, eventId,
+			pointName.empty() ? toString((uint32)def.Points[0]).c_str() : pointName.c_str(),
+			point.X, point.Y, params.Radius, params.Capacity);
+	}
+}
+
+void CKaiScriptRuntime::endSceneCrowd(CAIInstance &instance, uint32 sceneId, uint64 nowTick)
+{
+	if (sceneId == 0 || sceneId > (uint32)_SceneDefs.size())
+		return;
+	const KAI_SCENE::SKaiSceneDef &def = _SceneDefs[sceneId - 1];
+	if (def.CrowdRadius == 0 || def.CrowdCapacity == 0)
+		return;
+	const uint32 eventId = KAI_SCENE::crowdEventId(sceneId);
+	vector<KAI_ATTRACTION::SKaiAttractionRelease> released;
+	if (!instance.kaiAttractions().endEvent(eventId, nowTick, released))
+		return;
+	processAttractionReleases(instance, nowTick, released);
+	nlinfo("KAI scene: scene '%s' (%u) closes crowd event %u", def.Name.c_str(), sceneId, eventId);
+}
+
 void CKaiScriptRuntime::updateScenes(CAIInstance &instance, uint64 nowTick)
 {
 	ensureScenesLoaded();
@@ -1002,6 +1060,7 @@ void CKaiScriptRuntime::tryStartScenes(CAIInstance &instance, uint64 nowTick)
 				group->setEvent(KAI_SCENE::KAI_USER_EVENT_SCENE);
 			}
 		}
+		startSceneCrowd(instance, sceneId, def, nowTick);
 		nlinfo("KAI scene: instance %u scene '%s' (%u) started with %u participants at %02u:%02u tick %llu",
 			instanceNumber, def.Name.c_str(), sceneId, (uint32)def.Participants.size(),
 			KAI_SCHEDULE::ryzomMinuteOfTick(nowTick) / 60, KAI_SCHEDULE::ryzomMinuteOfTick(nowTick) % 60,
@@ -1017,6 +1076,7 @@ void CKaiScriptRuntime::abortScene(CAIInstance &instance, uint32 sceneId, uint64
 	map<uint32, SInstanceScenes>::iterator it = _SceneInstances.find(instanceNumber);
 	if (it != _SceneInstances.end())
 		it->second.Scenes.abort(sceneId, 0, &it->second.Spots, nowTick);
+	endSceneCrowd(instance, sceneId, nowTick);
 	const KAI_SCENE::SKaiSceneDef &def = _SceneDefs[sceneId - 1];
 	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
 	const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
@@ -1101,6 +1161,7 @@ void CKaiScriptRuntime::applySceneBeat(CAIInstance &instance, const KAI_SCENE::S
 
 	if (event.Kind == KAI_SCENE::KAI_SCENE_END)
 	{
+		endSceneCrowd(instance, event.SceneId, nowTick);
 		const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
 		const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
 		for (size_t p = 0; p < def.Participants.size(); ++p)

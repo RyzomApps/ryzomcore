@@ -251,6 +251,32 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 			def->WindowEnd = end;
 			continue;
 		}
+		if (line.compare(0, 6, "crowd;") == 0)
+		{
+			if (!splitFields(line, 3, fields))
+			{
+				error = file + ":" + toString(lineNumber) + ": expected crowd;<radius>;<capacity>";
+				ok = false;
+				break;
+			}
+			uint64 radius = 0;
+			uint64 capacity = 0;
+			if (!parseUInt(trim(fields[1]), radius) || radius == 0 || radius > (uint64)KAI_SCENE_MAX_CROWD_RADIUS)
+			{
+				error = file + ":" + toString(lineNumber) + ": crowd radius must be 1.." + toString(KAI_SCENE_MAX_CROWD_RADIUS);
+				ok = false;
+				break;
+			}
+			if (!parseUInt(trim(fields[2]), capacity) || capacity == 0 || capacity > (uint64)KAI_SCENE_MAX_CROWD_CAPACITY)
+			{
+				error = file + ":" + toString(lineNumber) + ": crowd capacity must be 1.." + toString(KAI_SCENE_MAX_CROWD_CAPACITY);
+				ok = false;
+				break;
+			}
+			def->CrowdRadius = (uint32)radius;
+			def->CrowdCapacity = (uint32)capacity;
+			continue;
+		}
 		if (line.compare(0, 4, "npc;") == 0)
 		{
 			if (!splitFields(line, 2, fields))

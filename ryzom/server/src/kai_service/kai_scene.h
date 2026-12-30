@@ -56,10 +56,19 @@
  *   npc;<alias>                    participants (2..3)
  *   emote;<name>                   optional (NPC-130), attaches to the next say
  *   say;<text>                     lines (1..8), spoken in order
+ *   crowd;<radius>;<capacity>      optional (NPC-178): open an attraction at
+ *                                  the first point when the scene starts, so
+ *                                  free-time NPCs come closer and watch; radius
+ *                                  1..100 m, capacity 1..16
  *
  * `day;` and `window;` restrict when a scene may start. They keep shared
  * participants from competing for several scenes over the same free-time
  * hours (and keep festival-only scenes off workdays).
+ *
+ * `crowd;` ties an audience to the visible scene itself: the runtime starts
+ * an attraction event at the first point for the scene duration and ends it
+ * when the scene ends or aborts, so viewers return to the routine slot valid
+ * at that moment. Scenes are skipped as viewer candidates while in a scene.
  *
  * An `emote;` directive must be immediately followed by a `say;` line in the
  * same scene; the name must be a catalog animation (doc/kai_emote_catalog.md).
@@ -92,6 +101,12 @@ namespace KAI_SCENE
 
 	// Extra lease time held beyond the scene end before the grace starts.
 	const uint32 KAI_SCENE_LEASE_MARGIN_TICKS = 30;
+
+	// NPC-178: scene crowd attraction. The event id namespace sits above the
+	// group alias and gathering id ranges. Capacity shares the attraction cap.
+	const uint32 KAI_SCENE_CROWD_EVENT_BASE = 0x60000000u;
+	const uint32 KAI_SCENE_MAX_CROWD_RADIUS = 100;
+	const uint32 KAI_SCENE_MAX_CROWD_CAPACITY = 16;
 
 	const uint32 KAI_SCENE_DEFAULT_COOLDOWN_TICKS = 3000; // 5 min
 	const uint32 KAI_SCENE_MAX_COOLDOWN_TICKS = 10000;
@@ -135,12 +150,16 @@ namespace KAI_SCENE
 		uint8 DayMask;       // KAI_SCHEDULE day mask; default any day type
 		uint16 WindowStart;  // minute of day, inclusive
 		uint16 WindowEnd;    // minute of day, exclusive (1440 = midnight)
+		uint32 CrowdRadius;   // NPC-178: 0 = no crowd attraction
+		uint32 CrowdCapacity; // NPC-178: viewing spots, 0 = no crowd attraction
 
 		SKaiSceneDef()
 			: CooldownTicks(0)
 			, DayMask(KAI_SCENE_DEFAULT_DAY_MASK)
 			, WindowStart(KAI_SCENE_DEFAULT_WINDOW_START)
 			, WindowEnd(KAI_SCENE_DEFAULT_WINDOW_END)
+			, CrowdRadius(0)
+			, CrowdCapacity(0)
 		{
 		}
 	};
@@ -161,6 +180,12 @@ namespace KAI_SCENE
 			hash *= 16777619u;
 		}
 		return hash == 0 ? 1u : hash;
+	}
+
+	/// Attraction event id of a scene crowd (NPC-178).
+	inline uint32 crowdEventId(uint32 sceneId)
+	{
+		return KAI_SCENE_CROWD_EVENT_BASE + sceneId;
 	}
 
 	/// Parse a scene definition file. Whole-file reject with `file:line:`

@@ -868,6 +868,9 @@ namespace KAI_RUNTIME
 		void abortScene(CAIInstance &instance, uint32 sceneId, uint64 nowTick, bool resumeRoutine, const char *reason);
 		void applySceneBeat(CAIInstance &instance, const KAI_SCENE::SKaiSceneBeat &event, uint64 nowTick);
 		static void sceneCallback(const KAI_SCENE::SKaiSceneBeat &event);
+		// NPC-178: scene crowd attraction at the first point.
+		void startSceneCrowd(CAIInstance &instance, uint32 sceneId, const KAI_SCENE::SKaiSceneDef &def, uint64 nowTick);
+		void endSceneCrowd(CAIInstance &instance, uint32 sceneId, uint64 nowTick);
 
 		// Relations wiring (NPC-102b): relation table behind scene pairing and
 		// gossip. An empty table leaves both at their old behaviour.
