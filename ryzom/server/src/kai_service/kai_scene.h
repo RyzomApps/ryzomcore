@@ -48,7 +48,7 @@
  *
  * Scene definition file (whole file rejected on any error, `file:line:`):
  *
- *   scene;<name>;<cooldownTicks>   starts a scene, 0..10000 ticks
+ *   scene;<name>[;<cooldownTicks>] starts a scene, 0..10000 ticks (default 3000)
  *   day;<any|workday|festival>     optional start day type (default any)
  *   window;<HH:MM>;<HH:MM>         optional start window (default whole day),
  *                                  start inclusive, end exclusive, start < end

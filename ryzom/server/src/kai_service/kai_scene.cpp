@@ -133,29 +133,32 @@ bool parseScenes(const std::string &text, const std::string &file, std::vector<S
 		SKaiSceneDef *def = defs.empty() ? NULL : &defs.back();
 		if (line.compare(0, 6, "scene;") == 0)
 		{
-			if (!splitFields(line, 3, fields))
+			if (!splitFields(line, 2, fields))
 			{
-				error = file + ":" + toString(lineNumber) + ": expected scene;<name>;<cooldownTicks>";
+				error = file + ":" + toString(lineNumber) + ": expected scene;<name>[;<cooldownTicks>]";
 				ok = false;
 				break;
 			}
+			const size_t sep = fields[1].find(';');
+			const std::string name = sep == std::string::npos ? fields[1] : fields[1].substr(0, sep);
+			const std::string cooldownField = sep == std::string::npos ? std::string() : fields[1].substr(sep + 1);
 			uint64 cooldown = 0;
-			if (fields[1].empty())
+			if (name.empty())
 			{
 				error = file + ":" + toString(lineNumber) + ": empty scene name";
 				ok = false;
 				break;
 			}
-			if (fields[2].empty())
+			if (cooldownField.empty())
 				cooldown = KAI_SCENE_DEFAULT_COOLDOWN_TICKS;
-			else if (!parseUInt(fields[2], cooldown) || cooldown > KAI_SCENE_MAX_COOLDOWN_TICKS)
+			else if (!parseUInt(cooldownField, cooldown) || cooldown > KAI_SCENE_MAX_COOLDOWN_TICKS)
 			{
 				error = file + ":" + toString(lineNumber) + ": cooldownTicks must be 0.." + toString(KAI_SCENE_MAX_COOLDOWN_TICKS);
 				ok = false;
 				break;
 			}
 			SKaiSceneDef newDef;
-			newDef.Name = fields[1];
+			newDef.Name = name;
 			newDef.CooldownTicks = (uint32)cooldown;
 			defs.push_back(newDef);
 			continue;

@@ -216,9 +216,11 @@ TEST(KaiScene, RunClaimsPointsAndAlternatesBeats)
 	manager.update(1200, collect);
 	ASSERT_EQ(Events.size(), (size_t)1);
 	EXPECT_EQ(Events[0].Kind, KAI_SCENE_END);
-	EXPECT_FALSE(manager.isActive(1));
-	EXPECT_TRUE(spots.isReservedBy(100, 1, 10, 1200));
-	EXPECT_EQ(spots.ownerOf(100, 1, 1501), KAI_FREEPOINT_FREE);
+	EXPECT_FALSE(manager.isActive(1));		EXPECT_TRUE(spots.isReservedBy(100, 1, 10, 1200));
+		const uint64 reservedUntil = 1000 + (uint64)2 * KAI_SCENE_BEAT_TICKS
+			+ KAI_SCENE_LEASE_MARGIN_TICKS + KAI_FREEPOINT_DEFAULT_GRACE_TICKS;
+		EXPECT_TRUE(spots.isReservedBy(100, 1, 10, reservedUntil - 1));
+		EXPECT_EQ(spots.ownerOf(100, 1, reservedUntil), KAI_FREEPOINT_FREE);
 
 	// Starting an unknown or twice-started scene does nothing.
 	EXPECT_FALSE(manager.startScene(3, 100, &spots, 1700, collect));
@@ -245,12 +247,12 @@ TEST(KaiScene, BlockedPointRollsBackFreshClaims)
 	EXPECT_FALSE(manager.isActive(sceneId));
 	EXPECT_EQ(Events.size(), (size_t)0);
 	// The fresh claim on point 1 rolled back without grace.
-	EXPECT_EQ(spots.ownerOf(100, 1, 1001), KAI_FREEPOINT_FREE);
-	// NPC 5 keeps its lease.
-	EXPECT_TRUE(spots.isHeldBy(100, 2, 5, 1001));
+	EXPECT_EQ(spots.ownerOf(100, 1, 1001), KAI_FREEPOINT_FREE);		// NPC 5 keeps its lease, then frees the point for the retry.
+		EXPECT_TRUE(spots.isHeldBy(100, 2, 5, 1001));
+		ASSERT_TRUE(spots.release(100, 2, 5, 1050, 0));
 
-	// A participant already holding its point renews instead of failing.
-	ASSERT_TRUE(spots.claim(100, 1, 10, 1100, 50)); // npc 10 routine lease, ends 1150
+		// A participant already holding its point renews instead of failing.
+		ASSERT_EQ(spots.claim(100, 1, 10, 1100, 50), KAI_CLAIM_OK); // npc 10 routine lease, ends 1150
 	ASSERT_TRUE(manager.startScene(sceneId, 100, &spots, 1100, collect));
 	EXPECT_EQ(Events.size(), (size_t)2);
 	EXPECT_TRUE(spots.isHeldBy(100, 1, 10, 1200)); // lease extended to the scene end
