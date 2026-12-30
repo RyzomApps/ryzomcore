@@ -38,7 +38,7 @@ using namespace NLMISC;
 
 // Pool file for ambient chatter. Empty (default): chatter stays off.
 CVariable<string> KaiAmbientFile("kai", "KaiAmbientFile",
-    "Phrase pool file for ambient chatter (routine activity;phraseId;say|shout|emot). Empty: no chatter.",
+    "Phrase pool file for ambient chatter (routine activity;phraseId;say|shout|emot; txt= optional). Empty: no chatter.",
     "", 0, true);
 
 // NPC-130: optional anim= catalog animation on an ambient entry, played after
