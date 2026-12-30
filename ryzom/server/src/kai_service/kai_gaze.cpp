@@ -53,6 +53,12 @@ CVariable<uint32> KaiGazeThinkIntervalTicks("kai", "KaiGazeThinkIntervalTicks",
 CVariable<uint32> KaiGazeTurnDegreesPerSecond("kai", "KaiGazeTurnDegreesPerSecond",
 	"KAI: body turn rate toward a look-at target in degrees per second.",
 	120, 0, true);
+CVariable<uint32> KaiGazeBodyTurnDelayTicks("kai", "KaiGazeBodyTurnDelayTicks",
+	"KAI: ticks an NPC stays still before its body turns to a look-at target; while it is pacing or on a wander slot only the visual target follows (default 20 = 2 s, 0 = turn at once).",
+	20, 0, true);
+CVariable<uint32> KaiGazeReacquireCooldownSeconds("kai", "KaiGazeReacquireCooldownSeconds",
+	"KAI: seconds after a gaze ends before the same NPC starts looking again (default 30, 0 = no cooldown).",
+	30, 0, true);
 
 namespace
 {
@@ -66,6 +72,11 @@ namespace
 		bool HasTarget;
 		bool Returning;
 		bool Initialized;
+		double LastX;
+		double LastY;
+		uint32 BodyTurnAllowedTick;
+		uint32 NextAcquireTick;
+		bool HasLastPos;
 
 		SBotGazeState()
 			: NextThinkTick(0)
@@ -73,6 +84,11 @@ namespace
 			, HasTarget(false)
 			, Returning(false)
 			, Initialized(false)
+			, LastX(0.0)
+			, LastY(0.0)
+			, BodyTurnAllowedTick(0)
+			, NextAcquireTick(0)
+			, HasLastPos(false)
 		{
 		}
 	};
@@ -89,7 +105,7 @@ namespace
 		return CAIVector(bot.pos()).angleTo(CAIVector(target->pos()));
 	}
 
-	void clearGazeTarget(CSpawnBotNpc &bot, SBotGazeState &state, bool returnToBase)
+	void clearGazeTarget(CSpawnBotNpc &bot, SBotGazeState &state, bool returnToBase, uint32 now)
 	{
 		if (state.HasTarget)
 		{
@@ -97,6 +113,7 @@ namespace
 			if (current != NULL && current->dataSetRow() == state.TargetRow)
 				bot.setVisualTarget(NULL);
 			state.TargetRow = TDataSetRow();
+			state.NextAcquireTick = now + KaiGazeReacquireCooldownSeconds.get() * 10;
 		}
 		state.HasTarget = false;
 		state.Returning = returnToBase;
@@ -184,6 +201,23 @@ namespace
 		return best;
 	}
 
+	/// True while the NPC's current routine slot is free-time wandering. The
+	/// head may glance at a target, but the body keeps following the stroll
+	/// instead of turning around at every pause.
+	bool isWanderingRoutine(CSpawnBotNpc &bot)
+	{
+		CAIInstance *instance = bot.getAIInstance();
+		if (instance == NULL)
+			return false;
+		const KAI_SCHEDULE::CKaiRoutineController *controller =
+			KAI_RUNTIME::CKaiScriptRuntime::instance().routineController(instance->getInstanceNumber(),
+				bot.getPersistent().grp().getAlias());
+		if (controller == NULL || !controller->hasSlot())
+			return false;
+		const KAI_SCHEDULE::SKaiSlotRow *row = controller->slot().Row;
+		return row != NULL && row->Activity == KAI_SCHEDULE::KAI_ACT_WANDER;
+	}
+
 	CAIEntityPhysical *findTarget(CSpawnBotNpc &bot, CAIVision<CPersistentOfPhysical> &vision,
 		CAIEntityPhysical *currentTarget, double playerRadius, double npcRadius)
 	{
@@ -222,7 +256,7 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 	{
 		std::map<TDataSetRow, SBotGazeState>::iterator it = GazeStates.find(row);
 		if (it != GazeStates.end())
-			clearGazeTarget(bot, it->second, false);
+			clearGazeTarget(bot, it->second, false, CTimeInterface::gameCycle());
 		return;
 	}
 	if (!row.isValid())
@@ -242,46 +276,78 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 		dt = now - state.LastUpdateTick;
 	state.LastUpdateTick = now;
 
+	// Remember when the NPC last moved so a routine wander pause or short
+	// pacing step does not turn the whole body toward the player. The visual
+	// target still updates, so the head follows right away.
+	const double posX = bot.pos().x().asDouble();
+	const double posY = bot.pos().y().asDouble();
+	if (state.HasLastPos)
+	{
+		const double dx = posX - state.LastX;
+		const double dy = posY - state.LastY;
+		if (dx * dx + dy * dy > 0.0025) // more than 5 cm: the NPC moved
+			state.BodyTurnAllowedTick = now + KaiGazeBodyTurnDelayTicks.get();
+	}
+	else
+	{
+		state.HasLastPos = true;
+	}
+	state.LastX = posX;
+	state.LastY = posY;
+
 	if (!isFree(bot, playerControlled))
 	{
-		clearGazeTarget(bot, state, false);
+		clearGazeTarget(bot, state, false, now);
 		return;
+	}
+
+	if (!state.HasTarget && now < state.NextAcquireTick)
+	{
+		// The wander arrival profile picks a random nearby player as visual
+		// target on every stop; drop it while cooling down so the pause does
+		// not look like a new stare at the player every few seconds.
+		if (bot.getVisualTarget() != NULL)
+			bot.setVisualTarget(NULL);
 	}
 
 	const uint32 thinkTicks = std::max<uint32>(1, KaiGazeThinkIntervalTicks.get());
 	if (now >= state.NextThinkTick)
 	{
 		state.NextThinkTick = now + thinkTicks;
-		const double playerRadius = (double)KaiGazePlayerRadius.get();
-		const double npcRadius = (double)KaiGazeNpcRadius.get();
-		CAIVision<CPersistentOfPhysical> vision;
-		vision.updateBotsAndPlayers(bot.getAIInstance(), CAIVector(bot.pos()),
-			KaiGazePlayerRadius.get(), KaiGazeNpcRadius.get());
+		const bool coolingDown = !state.HasTarget && now < state.NextAcquireTick;
+		if (!coolingDown)
+		{
+			const double playerRadius = (double)KaiGazePlayerRadius.get();
+			const double npcRadius = (double)KaiGazeNpcRadius.get();
+			CAIVision<CPersistentOfPhysical> vision;
+			vision.updateBotsAndPlayers(bot.getAIInstance(), CAIVector(bot.pos()),
+				KaiGazePlayerRadius.get(), KaiGazeNpcRadius.get());
 
-		CAIEntityPhysical *current = NULL;
-		if (state.HasTarget)
-			current = CAIS::instance().getEntityPhysical(state.TargetRow);
-		CAIEntityPhysical *chosen = findTarget(bot, vision, current, playerRadius, npcRadius);
-		if (chosen != NULL)
-		{
-			if (!state.HasTarget)
+			CAIEntityPhysical *current = NULL;
+			if (state.HasTarget)
+				current = CAIS::instance().getEntityPhysical(state.TargetRow);
+			CAIEntityPhysical *chosen = findTarget(bot, vision, current, playerRadius, npcRadius);
+			if (chosen != NULL)
 			{
-				if (!state.Returning)
-					state.BaseTheta = bot.theta();
-				state.TargetRow = chosen->dataSetRow();
-				state.HasTarget = true;
-				state.Returning = false;
+				if (!state.HasTarget)
+				{
+					if (!state.Returning)
+						state.BaseTheta = bot.theta();
+					state.TargetRow = chosen->dataSetRow();
+					state.HasTarget = true;
+					state.Returning = false;
+				}
+				else if (state.TargetRow != chosen->dataSetRow())
+				{
+					state.TargetRow = chosen->dataSetRow();
+				}
+				state.DesiredTheta = angleToTarget(bot, chosen);
+				bot.setVisualTarget(chosen);
 			}
-			else if (state.TargetRow != chosen->dataSetRow())
+			else if (state.HasTarget)
 			{
-				state.TargetRow = chosen->dataSetRow();
+				clearGazeTarget(bot, state, true, now);
 			}
-			state.DesiredTheta = angleToTarget(bot, chosen);
-			bot.setVisualTarget(chosen);
-		}
-		else if (state.HasTarget)
-		{
-			clearGazeTarget(bot, state, true);
 		}
 	}
 
@@ -290,7 +356,7 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 		CAIEntityPhysical *target = CAIS::instance().getEntityPhysical(state.TargetRow);
 		if (target == NULL || !target->isAlive())
 		{
-			clearGazeTarget(bot, state, true);
+			clearGazeTarget(bot, state, true, now);
 		}
 		else
 		{
@@ -298,7 +364,7 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 			const double maxRadius = (targetIsPlayer ? (double)KaiGazePlayerRadius.get() : (double)KaiGazeNpcRadius.get()) * 1.25;
 			if (maxRadius <= 0.0 || distanceBetween(bot, target) > maxRadius)
 			{
-				clearGazeTarget(bot, state, true);
+				clearGazeTarget(bot, state, true, now);
 			}
 			else
 			{
@@ -311,22 +377,26 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 
 	const uint32 clampedDt = dt > 2 ? 2 : dt;
 	const double maxStep = (double)KaiGazeTurnDegreesPerSecond.get() * (NLMISC::Pi / 180.0) * ((double)clampedDt / 10.0);
+	const bool bodyTurnAllowed = (now >= state.BodyTurnAllowedTick) && !isWanderingRoutine(bot);
 	if (state.HasTarget)
 	{
-		if (maxStep > 0.0)
+		if (bodyTurnAllowed && maxStep > 0.0)
 			turnToward(bot, state.DesiredTheta.asRadians(), maxStep);
 	}
 	else if (state.Returning)
 	{
-		const double diff = computeShortestAngle(bot.theta().asRadians(), state.BaseTheta.asRadians());
-		if (fabs(diff) <= 0.02)
+		if (bodyTurnAllowed)
 		{
-			bot.setTheta(state.BaseTheta);
-			state.Returning = false;
-		}
-		else if (maxStep > 0.0)
-		{
-			turnToward(bot, state.BaseTheta.asRadians(), maxStep);
+			const double diff = computeShortestAngle(bot.theta().asRadians(), state.BaseTheta.asRadians());
+			if (fabs(diff) <= 0.02)
+			{
+				bot.setTheta(state.BaseTheta);
+				state.Returning = false;
+			}
+			else if (maxStep > 0.0)
+			{
+				turnToward(bot, state.BaseTheta.asRadians(), maxStep);
+			}
 		}
 	}
 }

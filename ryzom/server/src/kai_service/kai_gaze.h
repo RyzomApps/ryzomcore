@@ -27,7 +27,13 @@ class CSpawnBotNpc;
  * when no player is in range. The body heading is rotated and the visual
  * target is set so the client head tracking follows the same target. When the
  * target leaves, the NPC turns back to the heading it had before it started
- * looking.
+ * looking. While an NPC is pacing or on a free-time wander slot, only the
+ * visual target follows: the body stays on its path and turns toward a target
+ * only after it has stayed still for KaiGazeBodyTurnDelayTicks (so a pause
+ * between wander steps is a head glance, not a stop-and-stare every few
+ * seconds). After a gaze ends, the same NPC waits
+ * KaiGazeReacquireCooldownSeconds before it starts looking again, so short
+ * wander pauses do not re-trigger a look every few seconds.
  *
  * Only free, standing NPCs take part: sitting/resting/eating/sleeping, moving,
  * fighting, chatting, stunned, player-controlled and watching-attraction NPCs
@@ -40,6 +46,10 @@ class CSpawnBotNpc;
  *   KaiGazeNpcRadius               NPC look-at radius in metres
  *   KaiGazeThinkIntervalTicks      ticks between target scans (10 = 1 s)
  *   KaiGazeTurnDegreesPerSecond    body turn rate toward the target
+ *   KaiGazeBodyTurnDelayTicks      still time before the body turns (20 = 2 s,
+ *                                  0 = turn immediately; wander slots stay head-only)
+ *   KaiGazeReacquireCooldownSeconds seconds before the same NPC looks again
+ *                                  after a gaze ends (default 30, 0 = off)
  */
 
 namespace KAI_GAZE
