@@ -52,6 +52,10 @@ void scriptStop(const char *reason);
 /// Largest text a script can make by joining texts, in bytes
 const size_t MaxScriptTextSize = 65536;
 
+/// NPC-146a: largest handler nesting a script run may build through CALL
+/// recursion (CStateInstance::interpretCodeOnChildren), in call levels
+const uint32 MaxScriptCallDepth = 16;
+
 /****************************************************************************/
 /* Compiler classes                                                         */
 /****************************************************************************/

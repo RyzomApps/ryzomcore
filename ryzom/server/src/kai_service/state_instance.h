@@ -134,6 +134,9 @@ public:
 	void interpretCode(AIVM::IScriptContext* callerStateInstance, AIVM::CByteCodeEntry const& codeScriptEntry);
 	void interpretCode(AIVM::IScriptContext* callerStateInstance, NLMISC::CSmartPtr<AIVM::CByteCode const> const& codeScript);
 
+	/// NPC-146a: current CALL recursion depth of this instance (see interpretCodeOnChildren)
+	uint32& getInterpretCallDepthRef() { return _InterpretCallDepth; }
+
 	/// @name IScriptContext implementation
 	//@{
 	virtual std::string getContextName() NL_OVERRIDE;
@@ -176,6 +179,10 @@ protected:
 	// Callbacks (?)
 	typedef	std::map<NLMISC::TStringId, AIVM::CByteCodeEntry> TCallBackList;
 	TCallBackList _CallBacks;
+
+	/// NPC-146a: handler nesting this instance is currently running through
+	/// CALL recursion (interpretCodeOnChildren); 0 outside a CALL chain
+	uint32 _InterpretCallDepth;
 
 	/// Flag for variable modification
 	bool _LogicVarChanged;

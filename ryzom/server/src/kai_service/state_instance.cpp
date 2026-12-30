@@ -221,8 +221,24 @@ void CStateInstance::interpretCodeOnChildren(CByteCodeEntry const& codeScriptEnt
 	FOREACH(childIt, CPersistentStateInstance::TChildList, getPersistentStateInstance()->childs())
 		tmpList.push_back((*childIt)->getGroup());
 	
+	// NPC-146a: a handler called through a CALL opcode calls handlers of the
+	// child groups, each nested run getting its own KaiScriptMaxOps budget.
+	// Mutually or self recursive handlers would multiply the work and run until
+	// the native stack overflows. Depth is counted on the instance that runs
+	// the CALL opcode: its frame stays open while the called handlers run, so
+	// the chain is capped at AIVM::MaxScriptCallDepth call levels.
+	uint32 &depth = getPersistentStateInstance()->getInterpretCallDepthRef();
+	if (depth >= AIVM::MaxScriptCallDepth)
+	{
+		CGroup *group = getGroup();
+		nlwarning("KAI script call depth: group '%s' stopped CALL recursion at %u nested handler calls (NPC-146a)",
+			(group ? group->getName().c_str() : ""), AIVM::MaxScriptCallDepth);
+		return;
+	}
+	++depth;
 	FOREACH(childIt, vector<CSmartPtr<CGroup> >, tmpList)
 		(*childIt)->getPersistentStateInstance()->interpretCode(this, codeScriptEntry);
+	--depth;
 }
 
 IScriptContext* CStateInstance::findContext(NLMISC::TStringId const strId)
@@ -255,6 +271,7 @@ void CStateInstance::init(CAIState* startState)
 	_NextState = startState;
 	_LogicVarChanged = false;
 	_FirstBotSpawned = false;
+	_InterpretCallDepth = 0;
 //	_VarIndex[CStringMapper::map("v0")]=0;
 //	_VarIndex[CStringMapper::map("v1")]=1;
 //	_VarIndex[CStringMapper::map("v2")]=2;
