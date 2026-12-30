@@ -414,7 +414,7 @@ namespace KAI_BENCH
 				const sint64 tickBegin = CTime::getPerformanceTime();
 				_Runner.update(_Tick, &CKaiBench::onTransition, this);
 				_Budget.runBudget(0, *this); // 0 = KaiBudgetMicroseconds
-				if (_Scene.LodGroups != 0)
+				if (Report.LodGroups != 0)
 					updateLod(_Tick);
 				const double tickUs = CTime::ticksToSecond(CTime::getPerformanceTime() - tickBegin) * 1000000.0;
 				if (_TickTransitions > 0)
@@ -437,7 +437,7 @@ namespace KAI_BENCH
 			Report.BudgetProcessed = _Budget.processed();
 			Report.BudgetDropped = _Budget.dropped();
 			Report.ProcessRssBytes = kaiProcessMemoryBytes();
-			if (_Scene.LodGroups != 0)
+			if (Report.LodGroups != 0)
 				fillLodReport(ticks);
 			return true;
 		}
@@ -465,7 +465,7 @@ namespace KAI_BENCH
 
 		bool runEdgeTicks(uint32 ticks, uint32 edgeGroups, EEdgeMode mode)
 		{
-			if (_Scene.LodGroups == 0 || ticks == 0 || edgeGroups > _Scene.LodClose)
+			if (Report.LodGroups == 0 || ticks == 0 || edgeGroups > _Scene.LodClose)
 				return false;
 
 			_LodSwitchEntries = 0;
@@ -615,8 +615,10 @@ namespace KAI_BENCH
 			return text;
 		}
 
-		// The cost of one slot boundary on one KAI group.
-		static void onTransition(void *context, uint32 alias, uint16 minuteOfDay)
+		// The cost of one slot boundary on one KAI group. NPC-112: the runner
+		// passes the boundary tick, and the boundary tick is the timing basis,
+		// as in CAIInstance::onKaiScheduleTransition.
+		static void onTransition(void *context, uint32 alias, uint16 minuteOfDay, uint64 boundaryTick)
 		{
 			CKaiBench &bench = *static_cast<CKaiBench *>(context);
 			++bench.Report.Transitions;
@@ -624,7 +626,7 @@ namespace KAI_BENCH
 
 			const uint32 tableIndex = bench._GroupTable[alias];
 			const KAI_SCHEDULE::SKaiSchedule &table = bench._Tables[tableIndex];
-			const uint64 tick = bench._Tick;
+			const uint64 tick = boundaryTick;
 			const uint32 ryzomDay = KAI_SCHEDULE::ryzomDayOfTick(tick);
 			const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(ryzomDay);
 
