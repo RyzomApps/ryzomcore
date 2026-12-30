@@ -27,13 +27,19 @@
 
 #include "ai_grp_npc.h"
 #include "ai_instance.h"
+#include "ai_player.h"
 
 #include "kai_script_runtime.h"
+#include "kai_witness.h"
 
 using std::string;
 using namespace NLMISC;
 using namespace AIVM;
 using namespace AICOMP;
+
+// Player of the player_* event that is running (npc_ai_service, same extern
+// the script runtime reads); NULL outside such an event.
+extern NLMISC::CRefPtr<CBotPlayer> TempPlayer;
 
 namespace
 {
@@ -267,6 +273,51 @@ void kaiIsOnPatrol__f(CStateInstance *si, CScriptStack &stack)
 //----------------------------------------------------------------------------
 /** @page code
 
+@subsection kaiPlayerTone__f
+
+Tone of the NPC's memory of the player who is clicking it (NPC-172)
+
+Arguments: () -> f(tone)
+@return -1 when this NPC remembers the player as hostile, 1 when it remembers
+the player as friendly, 0 between those bounds; 0 outside a player event, for a
+group without KAI binding, and while gossip (NPC-67) or witness memory (NPC-101)
+is switched off
+
+The value is the tone of the NPC's own gossip digest, decayed to now: what the
+NPC saw itself and what its neighbours retold it (NPC-87), so a guard keeps a
+disturbance longer than a citizen. The bounds are KAI_WITNESS_HOSTILE_SCORE and
+KAI_WITNESS_FRIENDLY_SCORE of kai_witness.h, the same bounds the danger, guard
+and greeting gates use. Like `getCurrentPlayerEid` the native is only valid in a
+`player_*` event: it reads the player of the running interaction and stores
+nothing.
+
+@code
+if (()kaiPlayerTone() < 0) { ... }   // this NPC remembers what the player did
+if (()kaiPlayerTone() > 0) { ... }   // this NPC knows the player well
+@endcode
+
+*/
+void kaiPlayerTone__f(CStateInstance *si, CScriptStack &stack)
+{
+	sint32 tone = 0;
+	if (si != NULL && TempPlayer != NULL)
+	{
+		CGroup *group = si->getGroup();
+		CAIInstance *instance = group != NULL ? group->getAIInstance() : NULL;
+		if (instance != NULL)
+		{
+			const uint32 playerIndex = (uint32)TempPlayer->dataSetRow().getIndex();
+			tone = KAI_WITNESS::toneOf(KAI_RUNTIME::CKaiScriptRuntime::instance().playerWitnessScore(
+				instance->getInstanceNumber(), group->getAlias(), playerIndex,
+				KAI_RUNTIME::CKaiScriptRuntime::currentRyzomTick()));
+		}
+	}
+	stack.push((float)tone);
+}
+
+//----------------------------------------------------------------------------
+/** @page code
+
 @subsection kaiChance_f_f
 
 Day-stable coin flip: the same NPC answers the same way all day (NPC-94)
@@ -376,6 +427,7 @@ std::map<std::string, FScrptNativeFunc> nfGetKaiNativeFunctions()
 	REGISTER_NATIVE_FUNC(functions, kaiRole__s);
 	REGISTER_NATIVE_FUNC(functions, kaiIsBackstage__f);
 	REGISTER_NATIVE_FUNC(functions, kaiIsOnPatrol__f);
+	REGISTER_NATIVE_FUNC(functions, kaiPlayerTone__f);
 	REGISTER_NATIVE_FUNC(functions, kaiChance_f_f);
 	REGISTER_NATIVE_FUNC(functions, kaiRandom_ff_f);
 	REGISTER_NATIVE_FUNC(functions, kaiRoll_ff_f);

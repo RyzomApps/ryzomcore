@@ -52,12 +52,12 @@ sint32 witnessScoreOf(KAI_GOSSIP::CKaiGossip &digest, uint32 playerId, uint64 no
 
 bool hostile(sint32 score)
 {
-	return score <= KAI_WITNESS_HOSTILE_SCORE;
+	return toneOf(score) < 0;
 }
 
 bool friendly(sint32 score)
 {
-	return score >= KAI_WITNESS_FRIENDLY_SCORE;
+	return toneOf(score) > 0;
 }
 
 const char *poolKey(sint32 score)

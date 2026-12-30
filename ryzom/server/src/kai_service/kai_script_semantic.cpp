@@ -48,7 +48,7 @@ namespace
 	// ----------------------------------------------------------------------
 	// Copy of the REGISTER_NATIVE_FUNC lines of nf_static.cpp,
 	// nf_state_instance.cpp, nf_grp.cpp, nf_grp_npc.cpp and nf_kai.cpp
-	// (229 signatures, 183 names, doc section 6.5). Regenerate with the
+	// (230 signatures, 184 names, doc section 6.5). Regenerate with the
 	// command in doc section 9 when a native is added or removed.
 	// Generated from the REGISTER_NATIVE_FUNC lines in nf_static.cpp,
 	// nf_state_instance.cpp, nf_grp.cpp, nf_grp_npc.cpp and nf_kai.cpp.
@@ -164,6 +164,7 @@ namespace
 		"kaiIsInGap__f",
 		"kaiIsInterrupted__f",
 		"kaiIsOnPatrol__f",
+		"kaiPlayerTone__f",
 		"kaiRandom_ff_f",
 		"kaiRole__s",
 		"kaiRoll_ff_f",

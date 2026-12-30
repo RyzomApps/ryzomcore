@@ -92,6 +92,19 @@ namespace KAI_WITNESS
 	/// True when the impression counts as friendly.
 	bool friendly(sint32 score);
 
+	/// NPC-172: the tone an impression gives a spoken line: -1 hostile,
+	/// 0 neutral, 1 friendly, on the same bounds as hostile() and friendly().
+	/// The kaiPlayerTone native (nf_kai.cpp) answers it to scripts, so a line
+	/// an NPC says and the danger or guard gate judge one player the same way.
+	inline sint32 toneOf(sint32 score)
+	{
+		if (score <= KAI_WITNESS_HOSTILE_SCORE)
+			return -1;
+		if (score >= KAI_WITNESS_FRIENDLY_SCORE)
+			return 1;
+		return 0;
+	}
+
 	/// Pool key for barks and scene topics: "hostile", "friendly", NULL when the
 	/// impression is neutral. The caller uses the pool only if it has one.
 	const char *poolKey(sint32 score);

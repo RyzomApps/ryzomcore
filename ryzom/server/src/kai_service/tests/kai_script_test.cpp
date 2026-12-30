@@ -3599,6 +3599,23 @@ on user_event_9
 	EXPECT_EQ((size_t)0, warningCount(compiled)) << warningText(compiled);
 }
 
+TEST(KaiScriptNpc172, KaiPlayerToneNativeCompiles)
+{
+	const char *source = R"KAI(# guard_tone.kai
+# A guard answers by what it remembers of the player.
+npc guard_tone
+  role   guard
+
+on player_target_npc
+  if kaiPlayerTone() < 0:  say "I remember what you did."
+  if kaiPlayerTone() > 0:  say "You are known here."
+)KAI";
+
+	const SKaiCompileResult compiled = compileScript(source, "tone_native.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_EQ((size_t)0, warningCount(compiled)) << warningText(compiled);
+}
+
 TEST(KaiScriptWarnings, ShowcaseScriptLoadsWithoutWarnings)
 {
 	const SKaiCompileResult compiled = compileScript(ShowcaseKeeperDayScript, "keeper_day.kai");

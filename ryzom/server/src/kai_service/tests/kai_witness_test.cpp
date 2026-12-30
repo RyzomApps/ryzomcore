@@ -56,6 +56,30 @@ TEST(KaiWitness, EntryStoredOnceAndDecays)
 	EXPECT_EQ(poolKey(0), (const char *)NULL);
 }
 
+TEST(KaiWitness, ToneOfUsesTheSameBandsAsTheGates)
+{
+	// NPC-172: the tone the kaiPlayerTone native answers a script with is the
+	// band gate of hostile() and friendly() as one signed value.
+	EXPECT_EQ(toneOf(KAI_WITNESS_HOSTILE_SCORE), (sint32)-1);
+	EXPECT_EQ(toneOf(KAI_WITNESS_HOSTILE_SCORE - 100), (sint32)-1);
+	EXPECT_EQ(toneOf(KAI_WITNESS_FRIENDLY_SCORE), (sint32)1);
+	EXPECT_EQ(toneOf(KAI_WITNESS_FRIENDLY_SCORE + 100), (sint32)1);
+	EXPECT_EQ(toneOf(0), (sint32)0);
+	for (sint32 score = KAI_WITNESS_HOSTILE_SCORE + 1; score < KAI_WITNESS_FRIENDLY_SCORE; ++score)
+	{
+		EXPECT_EQ(toneOf(score), (sint32)0) << score;
+		EXPECT_EQ(hostile(score), toneOf(score) < 0) << score;
+		EXPECT_EQ(friendly(score), toneOf(score) > 0) << score;
+	}
+
+	// A real digest impression goes through the same bounds the native reads.
+	CKaiGossip digest;
+	storeWitness(digest, Attack, 7, 1000);
+	EXPECT_EQ(toneOf(witnessScoreOf(digest, 7, 1000)), (sint32)-1);
+	// What the digest forgot is neutral again.
+	EXPECT_EQ(toneOf(witnessScoreOf(digest, 7, 1000 + 12 * DAY)), (sint32)0);
+}
+
 TEST(KaiWitness, GuardDigestKeepsReportsAlive)
 {
 	const uint64 now = 1000;

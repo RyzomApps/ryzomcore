@@ -560,6 +560,12 @@ namespace KAI_RUNTIME
 		/// hostile score for the player; neutral when witness or gossip is off.
 		bool isPlayerHostileToGroup(uint32 instanceNumber, uint32 groupAlias,
 			uint32 playerIndex, uint64 nowTick);
+		/// NPC-172: the gossip and witness score this group holds of a player,
+		/// decayed to nowTick (the raw impression, thresholds in kai_witness.h).
+		/// 0 when witness or gossip is off and for a group without binding; the
+		/// script layer reads it as kaiPlayerTone (nf_kai.cpp).
+		sint32 playerWitnessScore(uint32 instanceNumber, uint32 groupAlias,
+			uint32 playerIndex, uint64 nowTick);
 
 		/// Called by the script speech natives while a player interaction
 		/// event (player_target_npc / player_follow_npc) is running. Returns

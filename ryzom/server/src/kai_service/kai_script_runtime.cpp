@@ -2508,16 +2508,21 @@ bool CKaiScriptRuntime::isGroupFreeForSocial(uint32 instanceNumber, uint32 group
 	return KAI_ATTRACTION::isFreeTimeActivity(row->Activity);
 }
 
-bool CKaiScriptRuntime::isPlayerHostileToGroup(uint32 instanceNumber, uint32 groupAlias,
+sint32 CKaiScriptRuntime::playerWitnessScore(uint32 instanceNumber, uint32 groupAlias,
 	uint32 playerIndex, uint64 nowTick)
 {
 	if (!KaiWitnessEnabled.get() || !KaiGossipEnabled.get())
-		return false;
+		return 0;
 	SBinding *binding = findBinding(instanceNumber, groupAlias);
 	if (binding == NULL)
-		return false;
-	const sint32 score = KAI_WITNESS::witnessScoreOf(binding->Gossip, playerIndex, nowTick);
-	return KAI_WITNESS::hostile(score);
+		return 0;
+	return KAI_WITNESS::witnessScoreOf(binding->Gossip, playerIndex, nowTick);
+}
+
+bool CKaiScriptRuntime::isPlayerHostileToGroup(uint32 instanceNumber, uint32 groupAlias,
+	uint32 playerIndex, uint64 nowTick)
+{
+	return KAI_WITNESS::hostile(playerWitnessScore(instanceNumber, groupAlias, playerIndex, nowTick));
 }
 
 bool CKaiScriptRuntime::consumeInteractionSpeech(CStateInstance *stateInstance)
