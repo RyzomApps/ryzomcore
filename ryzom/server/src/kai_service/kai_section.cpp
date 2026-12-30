@@ -19,6 +19,7 @@
 
 #include "kai_section.h"
 #include "ai.h"
+#include "ai_instance.h"
 #include "world_container.h"
 
 using namespace std;

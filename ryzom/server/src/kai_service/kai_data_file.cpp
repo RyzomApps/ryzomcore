@@ -17,7 +17,7 @@
 #include "stdpch.h"
 #include "kai_data_file.h"
 
-#include "nel/misc/misc.h"
+#include "nel/misc/common.h"
 
 #include <fstream>
 
