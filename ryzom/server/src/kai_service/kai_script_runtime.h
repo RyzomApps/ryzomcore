@@ -35,6 +35,7 @@
 #include "kai_scene.h"
 #include "kai_gathering.h"
 #include "kai_danger.h"
+#include "kai_relations.h"
 #include "kai_emote.h"
 
 #include <map>
@@ -534,10 +535,6 @@ namespace KAI_RUNTIME
 		/// greeting: routine slot is free-time or gap, not interrupted, and the
 		/// group is not watching, in a scene or in danger.
 		bool isGroupFreeForSocial(uint32 instanceNumber, uint32 groupAlias) const;
-		// NPC-137: a group that is watching, in a scene, fleeing or interrupted
-		// by a schedule gap must not speak in a click interaction.
-		bool groupInterrupted(const SBinding &binding) const;
-
 		/// NPC-132: true when witness memory (NPC-131) is active and holds a
 		/// hostile score for the player; neutral when witness or gossip is off.
 		bool isPlayerHostileToGroup(uint32 instanceNumber, uint32 groupAlias,
@@ -787,6 +784,7 @@ namespace KAI_RUNTIME
 			uint32 InstanceNumber;
 			KAI_SCENE::CKaiScenes Scenes;
 			KAI_FREEPOINT::CKaiFreepoints Spots;
+			std::vector<uint32> SceneDefOrder; // NPC-102b: def indices in start order
 			SInstanceScenes() : Runtime(NULL), InstanceNumber(0) {}
 		};
 		std::vector<KAI_SCENE::SKaiSceneDef> _SceneDefs;
@@ -901,6 +899,9 @@ namespace KAI_RUNTIME
 		// NPC-77 viewer attraction points.
 		SBinding *findBinding(uint32 instanceNumber, uint32 alias);
 		const SBinding *findBinding(uint32 instanceNumber, uint32 alias) const;
+		// NPC-137: a group that is watching, in a scene, fleeing or interrupted
+		// by a schedule gap must not speak in a click interaction.
+		bool groupInterrupted(const SBinding &binding) const;
 		void updateAttractions(CAIInstance &instance, uint64 nowRyzomTick);
 		void runAttractions(CAIInstance &instance, uint64 nowRyzomTick); // body, direct or from a drained entry
 		void handleAttractionEvent(CAIInstance &instance, CGroup &group, const std::string &eventName, uint64 nowTick);
