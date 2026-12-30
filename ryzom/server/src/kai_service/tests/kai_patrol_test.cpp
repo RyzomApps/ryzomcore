@@ -286,3 +286,34 @@ TEST(KaiPatrolReplace, StaleEntriesFromOldRegistrationDrop)
 	ASSERT_TRUE(runner.update(T + 110, &spots)); // new dwell (100 ticks from T+10)
 	ASSERT_EQ(runner.phaseOf(1), (uint8)KAI_PATROL_TRAVEL);
 }
+
+TEST(KaiPatrolGate, OnlyWorkSlotOnRouteWaypointAllowsPatrol)
+{
+	std::vector<std::string> route;
+	route.push_back("wp_route2_01");
+	route.push_back("wp_route2_02");
+	EXPECT_TRUE(isPatrolDutySlot(KAI_SCHEDULE::KAI_ACT_WORK, "wp_route2_01", route));
+	EXPECT_TRUE(isPatrolDutySlot(KAI_SCHEDULE::KAI_ACT_WORK, "wp_route2_02", route));
+	EXPECT_FALSE(isPatrolDutySlot(KAI_SCHEDULE::KAI_ACT_WORK, "wp_route2_21", route));
+	EXPECT_FALSE(isPatrolDutySlot(KAI_SCHEDULE::KAI_ACT_WORK, "wp_tavern_table_1", route));
+	EXPECT_FALSE(isPatrolDutySlot(KAI_SCHEDULE::KAI_ACT_EAT, "wp_route2_01", route));
+	EXPECT_FALSE(isPatrolDutySlot(KAI_SCHEDULE::KAI_ACT_CHAT, "wp_route2_01", route));
+	EXPECT_FALSE(isPatrolDutySlot(KAI_SCHEDULE::KAI_ACT_WANDER, "wp_route2_01", route));
+	EXPECT_FALSE(isPatrolDutySlot(KAI_SCHEDULE::KAI_ACT_LOOK, "wp_route2_01", route));
+	EXPECT_FALSE(isPatrolDutySlot(KAI_SCHEDULE::KAI_ACT_SLEEP, "wp_route2_01", route));
+	EXPECT_FALSE(isPatrolDutySlot(KAI_SCHEDULE::KAI_ACT_WORK, "", route));
+	std::vector<std::string> empty;
+	EXPECT_FALSE(isPatrolDutySlot(KAI_SCHEDULE::KAI_ACT_WORK, "wp_route2_01", empty));
+}
+
+TEST(KaiPatrolFormation, LateralOffsetsForCrewSizes)
+{
+	EXPECT_DOUBLE_EQ(formationLateralOffset(0, 1, 2.0), 0.0);
+	EXPECT_DOUBLE_EQ(formationLateralOffset(0, 0, 2.0), 0.0);
+	EXPECT_DOUBLE_EQ(formationLateralOffset(3, 3, 2.0), 0.0);
+	EXPECT_DOUBLE_EQ(formationLateralOffset(0, 2, 2.0), -1.0);
+	EXPECT_DOUBLE_EQ(formationLateralOffset(1, 2, 2.0), 1.0);
+	EXPECT_DOUBLE_EQ(formationLateralOffset(0, 3, 2.0), -2.0);
+	EXPECT_DOUBLE_EQ(formationLateralOffset(1, 3, 2.0), 0.0);
+	EXPECT_DOUBLE_EQ(formationLateralOffset(2, 3, 2.0), 2.0);
+}

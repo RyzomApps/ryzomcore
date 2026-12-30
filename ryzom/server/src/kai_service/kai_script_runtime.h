@@ -113,7 +113,8 @@ class CStateInstance;
  *   KaiBudgetWiring         route chatter and attraction work through the
  *                           budget queue (default 0 = off, NPC-58b)
  *   KaiPatrolFile           patrol assignment table path (empty = off,
- *                           NPC-60b); each row names group;plan;route
+ *                           NPC-60b); each row names group;plan;route.
+ *                           NPC-187 gates patrol to work slots on the route
  *   KaiReactionsEnabled     gate player target/follow/zone/help reactions
  *                           (default off, NPC-61b); help fires user event 5
  *                           on neighbour groups
@@ -178,14 +179,18 @@ class CStateInstance;
  * as IKaiWorldFlagSource, so `if=`/`unless=` rows gate slots. Flag changes
  * are logged by CKaiWorldState.
  *
- * Patrol wiring (NPC-60b): with KaiPatrolFile set, a group matched by name
- * or alias gets its NPC-60 plan and waypoint route. Phase callbacks move the
- * group (TRAVEL) or park it (PAUSE/WAIT_SPOT/INTERRUPTED) and fire user event
- * slot 8 (KAI_PATROL::KAI_USER_EVENT_PATROL). destination_reached* calls
- * arrive(); group_despawned unregisters the patroller and releases its spot.
- * The per-instance patrol runners are ticked from updateInstance() (the
- * existing CAIInstance::update() call), so no new timer or extra instance
- * call is needed.
+ * Patrol wiring (NPC-60b/NPC-187): with KaiPatrolFile set, a group matched by
+ * name or alias gets its NPC-60 plan and waypoint route. The patrol is
+ * routine-gated: it runs only on a work slot whose waypoint is one of the
+ * route waypoints, stops when the routine leaves that duty (eat, sleep, free
+ * time) and pauses on a fight with the registration kept for resume. Phase
+ * callbacks move the group (TRAVEL) or park it (PAUSE/WAIT_SPOT/INTERRUPTED)
+ * and fire user event slot 8 (KAI_PATROL::KAI_USER_EVENT_PATROL).
+ * destination_reached* calls arrive(); group_despawned unregisters the
+ * patroller and releases its spot. Guards assigned to the same plan walk in
+ * a lateral formation. The per-instance patrol runners are ticked from
+ * updateInstance() (the existing CAIInstance::update() call), so no new timer
+ * or extra instance call is needed.
  *
  * Guard post wiring (NPC-64b): with KaiGuardPostsEnabled set, guards with a
  * routine register in the per-instance guard table, schedule boundaries go
@@ -727,6 +732,7 @@ namespace KAI_RUNTIME
 			uint32 ViewerEmoteCount; // NPC-133: viewer reaction step
 			bool HasPatrol;
 			bool PatrolRegistered;
+			bool PatrolPaused; // NPC-187: fight pause owns the routine, registration kept
 			uint32 SceneId; // NPC-68b: active scene id, 0 when not in a scene
 			uint32 DangerThreatAlias; // NPC-86b: fight source alias that made this NPC flee, 0 = none
 			uint64 NextDangerEmoteTick; // NPC-132: next cower fear animation tick, 0 = none
@@ -742,6 +748,8 @@ namespace KAI_RUNTIME
 			bool RoadHold; // NPC-136: exact spot wander holds the position instead
 			uint32 RoadHoldTicks; // NPC-136: hold duration in ticks (0 = hold forever)
 			std::vector<SWaypoint> PatrolRoute;
+			std::vector<std::string> PatrolRouteNames; // NPC-187: gate route waypoint names
+			std::string PatrolPlanFile; // NPC-187: plan path, crew key for formation
 			KAI_GOSSIP::CKaiGossip Gossip; // NPC-67b: per-NPC digest persisted in the kai_gossip set
 			uint32 LastTargetPlayerId; // NPC-131: last player that clicked/followed this NPC
 			uint64 LastTargetTick; // NPC-131: tick of that click/follow
@@ -787,6 +795,7 @@ namespace KAI_RUNTIME
 				, ViewerEmoteCount(0)
 				, HasPatrol(false)
 				, PatrolRegistered(false)
+				, PatrolPaused(false)
 				, SceneId(0)
 				, DangerThreatAlias(0)
 				, NextDangerEmoteTick(0)
@@ -993,6 +1002,11 @@ namespace KAI_RUNTIME
 		void patrolArrive(CAIInstance &instance, SBinding &binding, uint64 nowTick);
 		static		void patrolCallback(void *context, uint32 alias, uint32 pointIndex, uint8 phase);
 		void handlePatrolPhase(SInstancePatrol &state, uint32 alias, uint32 pointIndex, uint8 phase);
+		bool patrolDutyAllowed(const SBinding &binding) const;
+		void syncPatrolGate(CAIInstance &instance, SBinding &binding, uint64 nowTick);
+		void pausePatrolForFight(CAIInstance &instance, SBinding &binding, uint64 nowTick, const std::string &eventName);
+		void finishPatrolPause(CAIInstance &instance, SBinding &binding, uint64 nowTick);
+		void patrolFormation(const SBinding &binding, uint32 &slot, uint32 &count) const;
 		void handleReactionEvent(CAIInstance &instance, CGroup &group, const std::string &eventName, uint64 nowTick, bool &suppressHandlers);
 		bool witnessActive();
 		void handleWitnessEvent(CAIInstance &instance, CGroup &group, SBinding &binding, const std::string &eventName, uint64 nowTick);

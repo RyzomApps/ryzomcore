@@ -52,6 +52,7 @@
 #include "nel/misc/variable.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -76,10 +77,11 @@ CVariable<bool> KaiRoadsEnable("kai", "KaiRoadsEnable",
 	"KAI: route moves between waypoint zones along the NPC road path (NPC-126).",
 	false, 0, true);
 
-// Patrol assignment table (NPC-60b): group;planFile;waypoint1,waypoint2,...
-// Empty (default): no patrol wired, behavior as before.
+// Patrol assignment table (NPC-60b/NPC-187): group;planFile;waypoint1,waypoint2,...
+// Empty (default): no patrol wired, behavior as before. Patrols run only on
+// work slots whose waypoint belongs to the assigned route.
 CVariable<string> KaiPatrolFile("kai", "KaiPatrolFile",
-	"KAI: patrol assignment table (group;planFile;route), empty = patrol off (NPC-60b).",
+	"KAI: patrol assignment table (group;planFile;route), empty = patrol off (NPC-60b/NPC-187).",
 	"", 0, true);
 
 // Reaction wiring (NPC-61b): off by default, so scripts and click speech
@@ -1448,9 +1450,8 @@ void CKaiScriptRuntime::releaseDangerForThreat(CAIInstance &instance, uint32 thr
 		binding.PendingSit = false;
 		binding.PendingPosture = KAI_POSTURE_NORMAL;
 		binding.BreakAway = false;
+		syncPatrolGate(instance, binding, nowTick);
 		applyRoutineSlot(binding, instance, nowTick);
-		if (binding.HasPatrol)
-			startPatrol(instance, binding, nowTick);
 		nlinfo("KAI danger: group '%s' (%u:%u) resumes routine after fight source %u ended at %02u:%02u tick %llu",
 			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, threatAlias,
 			minute / 60, minute % 60, (unsigned long long)nowTick);
@@ -1773,9 +1774,8 @@ void CKaiScriptRuntime::resumeAfterDeathNotice(CAIInstance &instance, uint32 ali
 	binding->PendingSit = false;
 	binding->PendingPosture = KAI_POSTURE_NORMAL;
 	binding->BreakAway = false;
+	syncPatrolGate(instance, *binding, nowTick);
 	applyRoutineSlot(*binding, instance, nowTick);
-	if (binding->HasPatrol && !binding->PatrolRegistered)
-		startPatrol(instance, *binding, nowTick);
 	nlinfo("KAI death notice: group '%s' (%u:%u) resumes routine after the death notice at tick %llu",
 		binding->GroupName.c_str(), binding->InstanceNumber, binding->GroupAlias, (unsigned long long)nowTick);
 }
@@ -2472,6 +2472,32 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 	if (!row)
 		return;
 
+	// NPC-187: a duty patrol owns the movement while the routine stays on a
+	// route work slot; still reset outfit/posture so entering watch from a
+	// meal or sleep slot stands the guard up before the patrol walk resumes.
+	const string &slotWaypoint = binding.Group.Schedule.waypointName(row->Waypoint);
+	if (binding.PatrolRegistered
+		&& KAI_PATROL::isPatrolDutySlot(row->Activity, slotWaypoint, binding.PatrolRouteNames))
+	{
+		CGroupNpc *patrolNpc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+		if (patrolNpc != NULL)
+		{
+			applyMealOutfit(patrolNpc, false);
+			CAILogicActionSitDownHelper::standUp(patrolNpc);
+		}
+		binding.PendingSit = false;
+		binding.PendingPosture = KAI_POSTURE_NORMAL;
+		binding.BreakAway = false;
+		const uint32 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+		nlinfo("KAI routine: group '%s' (%u:%u) tick %llu minute %02u:%02u slot %02u:%02u-%02u:%02u activity=%s keeps duty patrol waypoint=%s",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick,
+			minute / 60, minute % 60, row->From / 60, row->From % 60, row->To / 60, row->To % 60,
+			KAI_SCHEDULE::activityName(row->Activity), slotWaypoint.c_str());
+		binding.HasApplied = true;
+		binding.LastRow = rowIndex;
+		return;
+	}
+
 	if (!applyActivity(binding, instance, nowTick, binding.BreakAway))
 	{
 		binding.HasApplied = false;
@@ -2574,6 +2600,8 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 		}
 		if (binding.SceneId != 0)
 			continue; // the routine is suspended while the NPC is in a scene
+		if (binding.PatrolPaused)
+			continue; // NPC-187: fight pause owns the routine until group_attack_end
 		if (danger != NULL && danger->inDanger(binding.GroupAlias))
 		{
 			// NPC-132: repeat the cower fear animation at the configured interval
@@ -2620,6 +2648,7 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 		instance.kaiScheduleRunner().unregisterNpc(binding.GroupAlias);
 		binding.Controller.setSchedule(NULL, binding.GroupAlias);
 		instance.kaiAmbient().detachNpc(binding.GroupAlias);
+		syncPatrolGate(instance, binding, nowTick);
 		return;
 	}
 
@@ -2666,6 +2695,8 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 		abortScene(instance, binding->SceneId, nowTick, true, "slot change");
 	if (binding->Watching)
 		return; // the routine clock is derived again at resume (NPC-77)
+	if (binding->PatrolPaused)
+		return; // NPC-187: fight pause owns the routine until group_attack_end
 
 	const KAI_SCRIPT::SKaiCompiledGroup *reloaded = _HotReload.onStateBoundary(instance.getInstanceNumber(), groupAlias, nowTick);
 	if (reloaded != NULL)
@@ -2674,7 +2705,10 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 		binding->HasApplied = false;
 	}
 	if (!binding->Controller.schedule())
+	{
+		syncPatrolGate(instance, *binding, nowTick);
 		return;
+	}
 
 	// NPC-112: the day for the slot and its hash decisions is the boundary's
 	// day. A staggered wake runs up to 8.5 Ryzom minutes after the boundary,
@@ -2694,6 +2728,7 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 			guardIt->second.onBoundary(groupAlias, minute, dayType, nowTick);
 			if (guardIt->second.inFight(groupAlias))
 				return;
+			syncPatrolGate(instance, *binding, nowTick);
 			applyRoutineSlot(*binding, instance, nowTick);
 			tryStartScenes(instance, nowTick);
 			return;
@@ -2705,11 +2740,13 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 		if (danger->inDanger(groupAlias))
 			return;
 		danger->onBoundary(groupAlias, minute, dayType, nowTick);
+		syncPatrolGate(instance, *binding, nowTick);
 		applyRoutineSlot(*binding, instance, nowTick);
 		tryStartScenes(instance, nowTick);
 		return;
 	}
 	binding->Controller.onBoundary(minute, dayType, nowTick);
+	syncPatrolGate(instance, *binding, nowTick);
 	applyRoutineSlot(*binding, instance, nowTick);
 	tryStartScenes(instance, nowTick);
 }
@@ -2794,8 +2831,15 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		else if (eventName == "group_despawned")
 			abortScene(*instance, binding.SceneId, nowTick, false, "despawn");
 	}
-	if (eventName == "group_despawned" && binding.PatrolRegistered)
-		stopPatrol(*instance, binding, nowTick);
+	if (eventName == "group_despawned")
+	{
+		const bool patrolPaused = binding.PatrolPaused;
+		if (binding.PatrolRegistered)
+			stopPatrol(*instance, binding, nowTick);
+		binding.PatrolPaused = false;
+		if (patrolPaused)
+			binding.Controller.stop(nowTick);
+	}
 	KAI_GUARD_POST::CKaiGuardPosts *guards = NULL;
 	if (KaiGuardPostsEnabled.get())
 	{
@@ -2838,6 +2882,9 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 				group->getName().c_str(), instance->getInstanceNumber(), group->getAlias());
 		}
 	}
+	if ((eventName == "bot_begin_fight" || eventName == "group_under_attack")
+		&& binding.PatrolRegistered && !binding.PatrolPaused)
+		pausePatrolForFight(*instance, binding, nowTick, eventName);
 	if (eventName == "player_target_npc")
 		handleHostileEmote(*instance, *group, binding, guards, nowTick);
 	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
@@ -2862,6 +2909,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		if (binding.DeathParticipant && (deathNotices == NULL || !deathNotices->isParticipating(group->getAlias())))
 			resumeAfterDeathNotice(*instance, group->getAlias(), nowTick);
 	}
+	if (eventName == "group_attack_end" && binding.PatrolPaused)
+		finishPatrolPause(*instance, binding, nowTick);
 	if (eventName == "group_despawned")
 	{
 		if (danger != NULL && danger->inDanger(group->getAlias()))
@@ -2887,15 +2936,25 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	{
 		// Scripts may load before spawnInstances; apply the slot that could
 		// not be applied while the group had no spawn object.
+		const bool patrolPaused = binding.PatrolPaused;
 		binding.HasApplied = false;
 		binding.LastRow = 0;
-		applyRoutineSlot(binding, *instance, nowTick);
-		if (binding.HasPatrol && !binding.Watching && binding.SceneId == 0)
+		if (binding.PatrolRegistered)
+			stopPatrol(*instance, binding, nowTick);
+		if (patrolPaused)
 		{
-			if (binding.PatrolRegistered)
-				stopPatrol(*instance, binding, nowTick);
-			startPatrol(*instance, binding, nowTick);
+			binding.PatrolPaused = false;
+			if (binding.Controller.isInterrupted() && binding.Controller.schedule() != NULL)
+			{
+				const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+				const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+				const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+				binding.Controller.setRyzomDay(day);
+				binding.Controller.resume(minute, dayType, nowTick);
+			}
 		}
+		syncPatrolGate(*instance, binding, nowTick);
+		applyRoutineSlot(binding, *instance, nowTick);
 	}
 	const bool arrival = (eventName == "destination_reached" || eventName == "destination_reached_first"
 		|| eventName == "destination_reached_all");
@@ -3865,6 +3924,11 @@ bool CKaiScriptRuntime::loadPatrolAssignments(string &error)
 bool CKaiScriptRuntime::configurePatrol(SBinding &binding)
 {
 	ensurePatrolAssignments();
+	binding.HasPatrol = false;
+	binding.PatrolRoute.clear();
+	binding.PatrolRouteNames.clear();
+	binding.PatrolPlanFile.clear();
+	binding.PatrolPaused = false;
 	const string aliasText = toString(binding.GroupAlias);
 	for (size_t i = 0; i < _PatrolAssignments.size(); ++i)
 	{
@@ -3905,9 +3969,11 @@ bool CKaiScriptRuntime::configurePatrol(SBinding &binding)
 			}
 			binding.PatrolRoute.push_back(*waypoint);
 		}
+		binding.PatrolRouteNames = assignment.Route;
+		binding.PatrolPlanFile = assignment.PlanFile;
 		binding.PatrolPlan = plan;
 		binding.HasPatrol = true;
-		nlinfo("KAI patrol: group '%s' (%u) assigned plan '%s' points=%u (NPC-60b)",
+		nlinfo("KAI patrol: group '%s' (%u) assigned plan '%s' points=%u gate=work-route (NPC-60b/NPC-187)",
 			binding.GroupName.c_str(), binding.GroupAlias, assignment.PlanFile.c_str(),
 			(uint32)plan.Points.size());
 		return true;
@@ -3943,6 +4009,9 @@ bool CKaiScriptRuntime::startPatrol(CAIInstance &instance, SBinding &binding, ui
 	}
 	binding.PatrolRegistered = true;
 	state.Runner.registerNpc(binding.GroupAlias, &binding.PatrolPlan, nowTick);
+	nlinfo("KAI patrol: group '%s' (%u:%u) starts duty patrol on '%s' points=%u tick=%llu (NPC-187)",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
+		binding.PatrolPlanFile.c_str(), (uint32)binding.PatrolRoute.size(), (unsigned long long)nowTick);
 	return true;
 }
 
@@ -3954,6 +4023,149 @@ void CKaiScriptRuntime::stopPatrol(CAIInstance &instance, SBinding &binding, uin
 	if (it != _PatrolInstances.end())
 		it->second.Runner.unregisterNpc(binding.GroupAlias, nowTick, &it->second.Spots);
 	binding.PatrolRegistered = false;
+	binding.PatrolPaused = false;
+	nlinfo("KAI patrol: group '%s' (%u:%u) stops patrol, routine owns movement tick=%llu (NPC-187)",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick);
+}
+
+bool CKaiScriptRuntime::patrolDutyAllowed(const SBinding &binding) const
+{
+	if (!binding.HasPatrol || binding.PatrolRouteNames.empty())
+		return false;
+	if (binding.Watching || binding.SceneId != 0)
+		return false;
+	if (!binding.Controller.hasSlot() || binding.Controller.isInterrupted())
+		return false;
+	const KAI_SCHEDULE::SKaiSlotRow *row = binding.Controller.slot().Row;
+	if (row == NULL)
+		return false;
+	const string &slotWaypoint = binding.Group.Schedule.waypointName(row->Waypoint);
+	if (!KAI_PATROL::isPatrolDutySlot(row->Activity, slotWaypoint, binding.PatrolRouteNames))
+		return false;
+	map<uint32, KAI_DANGER::CKaiDangerResponses>::const_iterator dangerIt = _Dangers.find(binding.InstanceNumber);
+	if (dangerIt != _Dangers.end() && dangerIt->second.inDanger(binding.GroupAlias))
+		return false;
+	return true;
+}
+
+void CKaiScriptRuntime::syncPatrolGate(CAIInstance &instance, SBinding &binding, uint64 nowTick)
+{
+	if (!binding.HasPatrol)
+	{
+		if (binding.PatrolRegistered)
+			stopPatrol(instance, binding, nowTick);
+		return;
+	}
+	if (binding.PatrolPaused)
+		return;
+	if (patrolDutyAllowed(binding))
+	{
+		if (!binding.PatrolRegistered)
+			startPatrol(instance, binding, nowTick);
+		return;
+	}
+	if (binding.PatrolRegistered)
+		stopPatrol(instance, binding, nowTick);
+}
+
+void CKaiScriptRuntime::pausePatrolForFight(CAIInstance &instance, SBinding &binding, uint64 nowTick, const string &eventName)
+{
+	if (!binding.PatrolRegistered || binding.PatrolPaused)
+		return;
+	binding.PatrolPaused = true;
+	map<uint32, SInstancePatrol>::iterator it = _PatrolInstances.find(instance.getInstanceNumber());
+	if (it != _PatrolInstances.end())
+		it->second.Runner.interrupt(binding.GroupAlias, nowTick, &it->second.Spots);
+	if (!binding.Controller.isInterrupted())
+		binding.Controller.interrupt(nowTick);
+	binding.HasApplied = false;
+	binding.LastRow = 0;
+	binding.PendingSit = false;
+	binding.PendingPosture = KAI_POSTURE_NORMAL;
+	binding.BreakAway = false;
+	nlinfo("KAI patrol: group '%s' (%u:%u) pauses duty patrol on %s tick=%llu (NPC-187)",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, eventName.c_str(),
+		(unsigned long long)nowTick);
+}
+
+void CKaiScriptRuntime::finishPatrolPause(CAIInstance &instance, SBinding &binding, uint64 nowTick)
+{
+	if (!binding.PatrolPaused)
+		return;
+	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+	const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
+	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+	if (binding.Controller.isInterrupted() && binding.Controller.schedule() != NULL)
+	{
+		binding.Controller.setRyzomDay(day);
+		binding.Controller.resume(minute, dayType, nowTick);
+	}
+	binding.PatrolPaused = false;
+	binding.HasApplied = false;
+	binding.LastRow = 0;
+	binding.PendingSit = false;
+	binding.PendingPosture = KAI_POSTURE_NORMAL;
+	binding.BreakAway = false;
+	if (patrolDutyAllowed(binding))
+	{
+		const bool wasRegistered = binding.PatrolRegistered;
+		if (!wasRegistered)
+			startPatrol(instance, binding, nowTick);
+		else
+		{
+			map<uint32, SInstancePatrol>::iterator it = _PatrolInstances.find(instance.getInstanceNumber());
+			if (it != _PatrolInstances.end()
+				&& it->second.Runner.phaseOf(binding.GroupAlias) == KAI_PATROL::KAI_PATROL_INTERRUPTED)
+				it->second.Runner.resume(binding.GroupAlias);
+		}
+		applyRoutineSlot(binding, instance, nowTick);
+		nlinfo("KAI patrol: group '%s' (%u:%u) resumes duty patrol after fight at %02u:%02u tick=%llu (NPC-187)",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
+			minute / 60, minute % 60, (unsigned long long)nowTick);
+		return;
+	}
+	if (binding.PatrolRegistered)
+		stopPatrol(instance, binding, nowTick);
+	applyRoutineSlot(binding, instance, nowTick);
+	nlinfo("KAI patrol: group '%s' (%u:%u) returns to routine after fight at %02u:%02u tick=%llu (NPC-187)",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
+		minute / 60, minute % 60, (unsigned long long)nowTick);
+}
+
+void CKaiScriptRuntime::patrolFormation(const SBinding &binding, uint32 &slot, uint32 &count) const
+{
+	slot = 0;
+	count = 0;
+	if (!binding.PatrolRegistered || binding.PatrolPlanFile.empty())
+	{
+		count = 1;
+		return;
+	}
+	const vector<uint32> *indices = instanceBindingIndices(binding.InstanceNumber);
+	if (indices == NULL)
+	{
+		count = 1;
+		return;
+	}
+	uint32 rank = 0;
+	for (size_t i = 0; i < indices->size(); ++i)
+	{
+		const SBinding &other = _Bindings[(*indices)[i]];
+		if (!other.PatrolRegistered || other.PatrolPaused)
+			continue;
+		if (other.PatrolPlanFile != binding.PatrolPlanFile)
+			continue;
+		if (other.GroupAlias < binding.GroupAlias)
+			++rank;
+		++count;
+	}
+	if (count == 0)
+	{
+		count = 1;
+		slot = 0;
+		return;
+	}
+	slot = rank;
 }
 
 void CKaiScriptRuntime::updatePatrol(CAIInstance &instance, uint64 nowTick)
@@ -4276,7 +4488,32 @@ void CKaiScriptRuntime::handlePatrolPhase(SInstancePatrol &state, uint32 alias, 
 	if (spawnGroup != NULL)
 	{
 		if (phase == KAI_PATROL::KAI_PATROL_TRAVEL && pointIndex < binding->PatrolRoute.size())
-			moveGroupTo(group, binding->PatrolRoute[pointIndex], 1.0);
+		{
+			SWaypoint target = binding->PatrolRoute[pointIndex];
+			uint32 slot = 0;
+			uint32 count = 0;
+			patrolFormation(*binding, slot, count);
+			double radius = 1.0;
+			if (count > 1 && binding->PatrolRoute.size() >= 2)
+			{
+				const size_t prevIndex = pointIndex == 0 ? binding->PatrolRoute.size() - 1 : pointIndex - 1;
+				const SWaypoint &prev = binding->PatrolRoute[prevIndex];
+				const double dx = target.X - prev.X;
+				const double dy = target.Y - prev.Y;
+				const double length = std::sqrt(dx * dx + dy * dy);
+				if (length > 0.001)
+				{
+					const double lateral = KAI_PATROL::formationLateralOffset(slot, count, 1.8);
+					if (lateral != 0.0)
+					{
+						target.X += (-dy / length) * lateral;
+						target.Y += (dx / length) * lateral;
+					}
+					radius = 0.5;
+				}
+			}
+			moveGroupTo(group, target, radius);
+		}
 		else
 			spawnGroup->movingProfile().setAIProfile(new CGrpProfileIdle(spawnGroup));
 	}
@@ -4421,13 +4658,13 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		(uint32)compiled.Group.Schedule.Rows.size(), (uint32)compiled.Group.Handlers.size(),
 		(uint32)jitterMinutes, (uint32)antiRepeat);
 
+	if (configurePatrol(binding))
+		syncPatrolGate(instance, binding, nowTick);
 	if (compiled.Group.HasRoutine)
 	{
 		applyRoutineSlot(binding, instance, nowTick);
 		refreshBreakPlan(binding, day);
 	}
-	if (configurePatrol(binding))
-		startPatrol(instance, binding, nowTick);
 
 	// the group may have spawned before the script was loaded: run the
 	// spawn handler now.

@@ -143,6 +143,17 @@ namespace KAI_PATROL
 	/// by +- DwellJitterTicks from the day hash, at least 1 tick.
 	uint32 dwellTicksFor(const SKaiPatrolPlan &plan, uint32 alias, uint32 ryzomDay, size_t pointIndex);
 
+	/// NPC-187 routine gate: true when the slot is work duty on one of the
+	/// patrol route waypoints. Eat, sleep, free time and off-route work rows
+	/// never run a patrol.
+	bool isPatrolDutySlot(uint8 activity, const std::string &slotWaypoint,
+		const std::vector<std::string> &routeWaypoints);
+
+	/// NPC-187 formation: lateral offset in metres for one member of a patrol
+	/// crew of `count` guards walking the same route. Solo or centered member
+	/// 0; pairs get -spacing/2 and +spacing/2; larger crews spread evenly.
+	double formationLateralOffset(uint32 index, uint32 count, double spacing);
+
 	/// Per-instance patrol loop manager. Callbacks fire synchronously from
 	/// register/arrive/interrupt/resume/update; the callback must not call
 	/// back into the runner.

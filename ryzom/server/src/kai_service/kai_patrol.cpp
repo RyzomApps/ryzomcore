@@ -276,6 +276,28 @@ uint32 dwellTicksFor(const SKaiPatrolPlan &plan, uint32 alias, uint32 ryzomDay, 
 	return dwell;
 }
 
+bool isPatrolDutySlot(uint8 activity, const string &slotWaypoint, const vector<string> &routeWaypoints)
+{
+	if (activity != KAI_SCHEDULE::KAI_ACT_WORK)
+		return false;
+	if (slotWaypoint.empty())
+		return false;
+	for (size_t i = 0; i < routeWaypoints.size(); ++i)
+	{
+		if (routeWaypoints[i] == slotWaypoint)
+			return true;
+	}
+	return false;
+}
+
+double formationLateralOffset(uint32 index, uint32 count, double spacing)
+{
+	if (count <= 1 || index >= count)
+		return 0.0;
+	const double center = ((double)count - 1.0) * 0.5;
+	return ((double)index - center) * spacing;
+}
+
 // ----------------------------------------------------------------------
 // Runner
 // ----------------------------------------------------------------------
