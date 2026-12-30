@@ -93,7 +93,7 @@ namespace KAI_RUNTIME
 			CSpawnBot *spawnBot = bot->getSpawnObj();
 			if (spawnBot == NULL || !spawnBot->isAlive())
 				continue;
-			const NLMISC::CEntityId botId = spawnBot->getEntityId();
+			NLMISC::CEntityId botId = spawnBot->getEntityId();
 			if (botId == NLMISC::CEntityId::Unknown)
 				continue;
 
