@@ -74,6 +74,68 @@ namespace KAI_GUARD_ASSIST
 	// on-post minimum yields no responders.
 	SSelection selectAssistants(const std::map<uint32, SCandidate> &candidates,
 		uint32 maxResponders, uint32 minOnPost);
+
+	/*
+	 * Victim-side aggressor attribution (NPC-208)
+	 * ============================================
+	 *
+	 * An attacked guard group often has no usable attacker entry of its own:
+	 * the engine drops bot aggro rows for attackers it does not see as a valid
+	 * physical target, while the group keeps fighting through its return
+	 * place. Witness attribution and guard-assist arming must therefore resolve
+	 * the attacker from the evidence that is left: first the live player entry
+	 * of the group's own aggro list, then the attacker recorded from the last
+	 * combat event against the group, then the last player the group targeted.
+	 * A group is never its own aggressor.
+	 */
+
+	enum EAggressorSource
+	{
+		KAI_AGGRESSOR_NONE = 0,
+		KAI_AGGRESSOR_AGGRO_ROW,     // live entry in the group's own bot aggro list
+		KAI_AGGRESSOR_COMBAT_RECORD, // attacker of the last combat event against the group
+		KAI_AGGRESSOR_TARGET_MEMORY, // last player the group targeted (witness memory)
+	};
+
+	struct SEvidence
+	{
+		uint32 AggroPlayerId;       // 0 when the group's aggro list has no player entry
+		uint32 CombatPlayerId;      // 0 when no combat event recorded an attacker
+		uint64 CombatTick;          // tick the combat record was taken
+		uint32 MemoryPlayerId;      // 0 when the group has no target memory
+		uint64 MemoryTick;          // tick the target memory was taken
+		std::vector<uint32> OwnPlayerIds; // rows owned by the group itself
+
+		SEvidence() : AggroPlayerId(0), CombatPlayerId(0), CombatTick(0),
+			MemoryPlayerId(0), MemoryTick(0)
+		{
+		}
+	};
+
+	// Resolve the aggressor of the victim group from its evidence, most direct
+	// source first. A combat record or a memory entry older than its maximum
+	// age no longer counts. `sourceOut` reports where the answer came from;
+	// 0 with KAI_AGGRESSOR_NONE means nobody could be attributed.
+	uint32 resolveAggressor(const SEvidence &evidence, uint64 nowTick,
+		uint64 combatMaxAgeTicks, uint64 memoryMaxAgeTicks, EAggressorSource &sourceOut);
+
+	// Aggro arming guard (NPC-208): the attacker row armed for an assistant
+	// must be the aggressor itself. A guard never aggroes itself or the group
+	// it comes to help: a candidate row equal to the assistant's own row or to
+	// the victim group's own row yields 0.
+	uint32 attackerRowForAssistant(uint32 attackerRow, uint32 assistantOwnRow, uint32 victimOwnRow);
+
+	// Assistant entry lifetime (NPC-208): keep the runtime entry of a
+	// dispatched assistant while it really fights, even without an attacker
+	// row, so a later refresh can arm it once a row shows up; drop it when it
+	// neither fights nor has a row.
+	bool keepAssistantEntry(bool assistantFighting, bool hasAttackerRow);
+
+	// Duplicate dispatch suppression (NPC-208): an assistant already
+	// dispatched for one source's fight is not dispatched again for that same
+	// fight; a new fight from another source group may pull it again.
+	bool allowAssistantDispatch(bool alreadyDispatched, uint32 dispatchedSourceAlias,
+		uint32 newSourceAlias);
 }
 
 #endif

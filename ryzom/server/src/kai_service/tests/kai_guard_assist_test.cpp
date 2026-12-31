@@ -17,6 +17,10 @@
 // NPC-193: an attacked guard recruits its nearest colleagues, bounded by a
 // responder cap and a minimum that must stay on post; a guard on its duty
 // patrol is recruited through the patrol pause instead of being skipped.
+// NPC-208: the attacked group resolves its attacker from the evidence that is
+// left (own aggro row, combat record, target memory), never from its own
+// rows; an assistant entry survives without an attacker row while the
+// assistant fights, and a fight dispatches each assistant only once.
 
 #include "stdpch.h"
 #include "kai_guard_assist.h"
@@ -160,4 +164,101 @@ TEST(KaiGuardAssist, EmptyOrDisabledYieldsNobody)
 	const SSelection off = selectAssistants(candidates, 0, 0);
 	ASSERT_TRUE(off.Responders.empty());
 	ASSERT_EQ(off.Candidates, 2u);
+}
+
+TEST(KaiGuardAssist, ResolvesAggressorMostDirectFirst)
+{
+	SEvidence evidence;
+	evidence.AggroPlayerId = 700;
+	evidence.CombatPlayerId = 701;
+	evidence.CombatTick = 100;
+	evidence.MemoryPlayerId = 702;
+	evidence.MemoryTick = 90;
+
+	EAggressorSource source = KAI_AGGRESSOR_NONE;
+	// The live aggro row wins over everything else.
+	ASSERT_EQ(resolveAggressor(evidence, 110, 50, 50, source), 700u);
+	ASSERT_EQ(source, KAI_AGGRESSOR_AGGRO_ROW);
+
+	// No aggro row (the NPC-208 case): the recorded combat attacker is used.
+	evidence.AggroPlayerId = 0;
+	ASSERT_EQ(resolveAggressor(evidence, 110, 50, 50, source), 701u);
+	ASSERT_EQ(source, KAI_AGGRESSOR_COMBAT_RECORD);
+
+	// No combat record either: the witness target memory closes the gap.
+	evidence.CombatPlayerId = 0;
+	ASSERT_EQ(resolveAggressor(evidence, 110, 50, 50, source), 702u);
+	ASSERT_EQ(source, KAI_AGGRESSOR_TARGET_MEMORY);
+}
+
+TEST(KaiGuardAssist, StaleRecordsAreNotAggressors)
+{
+	SEvidence evidence;
+	evidence.CombatPlayerId = 701;
+	evidence.CombatTick = 10;
+	evidence.MemoryPlayerId = 702;
+	evidence.MemoryTick = 20;
+
+	EAggressorSource source = KAI_AGGRESSOR_NONE;
+	// Both records out of date: nobody is attributed, no bogus attacker.
+	ASSERT_EQ(resolveAggressor(evidence, 200, 100, 100, source), 0u);
+	ASSERT_EQ(source, KAI_AGGRESSOR_NONE);
+
+	// The memory is back in range while the combat record stays stale.
+	ASSERT_EQ(resolveAggressor(evidence, 110, 50, 100, source), 702u);
+	ASSERT_EQ(source, KAI_AGGRESSOR_TARGET_MEMORY);
+}
+
+TEST(KaiGuardAssist, GroupIsNeverItsOwnAggressor)
+{
+	// The victim's own rows must not surface as its attacker: that is how a
+	// group with an emptied attacker list used to blame itself.
+	SEvidence evidence;
+	evidence.AggroPlayerId = 500;
+	evidence.CombatPlayerId = 500;
+	evidence.CombatTick = 100;
+	evidence.MemoryPlayerId = 501;
+	evidence.MemoryTick = 100;
+	evidence.OwnPlayerIds.push_back(500);
+	evidence.OwnPlayerIds.push_back(501);
+
+	EAggressorSource source = KAI_AGGRESSOR_NONE;
+	ASSERT_EQ(resolveAggressor(evidence, 110, 50, 50, source), 0u);
+	ASSERT_EQ(source, KAI_AGGRESSOR_NONE);
+
+	// A foreign row behind the own rows is still found.
+	evidence.MemoryPlayerId = 702;
+	ASSERT_EQ(resolveAggressor(evidence, 110, 50, 50, source), 702u);
+	ASSERT_EQ(source, KAI_AGGRESSOR_TARGET_MEMORY);
+}
+
+TEST(KaiGuardAssist, AttackerRowNeverArmsSelfOrVictim)
+{
+	// The assistant aggroes the attacker only: its own row and the victim
+	// group's row are rejected so guards never fight each other.
+	ASSERT_EQ(attackerRowForAssistant(700, 800, 900), 700u);
+	ASSERT_EQ(attackerRowForAssistant(800, 800, 900), 0u);
+	ASSERT_EQ(attackerRowForAssistant(900, 800, 900), 0u);
+	ASSERT_EQ(attackerRowForAssistant(0, 800, 900), 0u);
+}
+
+TEST(KaiGuardAssist, AssistantEntrySurvivesWithoutRowWhileFighting)
+{
+	// A dispatched assistant that fights without a resolved attacker row is
+	// kept so a later refresh can arm it once the row shows up.
+	ASSERT_TRUE(keepAssistantEntry(true, false));
+	ASSERT_TRUE(keepAssistantEntry(true, true));
+	// An assistant that neither fights nor has a row is dropped.
+	ASSERT_FALSE(keepAssistantEntry(false, false));
+}
+
+TEST(KaiGuardAssist, DispatchSuppressesDuplicatesOnlyForSameFight)
+{
+	// Fresh dispatch always passes.
+	ASSERT_TRUE(allowAssistantDispatch(false, 0, 30));
+	// The same fight reported twice (bot_begin_fight plus group_under_attack
+	// from the same source) does not dispatch the assistant a second time.
+	ASSERT_FALSE(allowAssistantDispatch(true, 30, 30));
+	// A new fight from another source group pulls the assistant again.
+	ASSERT_TRUE(allowAssistantDispatch(true, 30, 31));
 }

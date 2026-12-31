@@ -57,4 +57,54 @@ SSelection selectAssistants(const std::map<uint32, SCandidate> &candidates,
 	return selection;
 }
 
+uint32 resolveAggressor(const SEvidence &evidence, uint64 nowTick,
+	uint64 combatMaxAgeTicks, uint64 memoryMaxAgeTicks, EAggressorSource &sourceOut)
+{
+	sourceOut = KAI_AGGRESSOR_NONE;
+
+	// A group never reads its own rows as its aggressor.
+	auto owned = [&evidence](uint32 row)
+	{
+		return std::find(evidence.OwnPlayerIds.begin(), evidence.OwnPlayerIds.end(), row)
+			!= evidence.OwnPlayerIds.end();
+	};
+
+	if (evidence.AggroPlayerId != 0 && !owned(evidence.AggroPlayerId))
+	{
+		sourceOut = KAI_AGGRESSOR_AGGRO_ROW;
+		return evidence.AggroPlayerId;
+	}
+	if (evidence.CombatPlayerId != 0 && !owned(evidence.CombatPlayerId)
+		&& evidence.CombatTick <= nowTick && nowTick - evidence.CombatTick <= combatMaxAgeTicks)
+	{
+		sourceOut = KAI_AGGRESSOR_COMBAT_RECORD;
+		return evidence.CombatPlayerId;
+	}
+	if (evidence.MemoryPlayerId != 0 && !owned(evidence.MemoryPlayerId)
+		&& evidence.MemoryTick <= nowTick && nowTick - evidence.MemoryTick <= memoryMaxAgeTicks)
+	{
+		sourceOut = KAI_AGGRESSOR_TARGET_MEMORY;
+		return evidence.MemoryPlayerId;
+	}
+	return 0;
+}
+
+uint32 attackerRowForAssistant(uint32 attackerRow, uint32 assistantOwnRow, uint32 victimOwnRow)
+{
+	if (attackerRow == 0 || attackerRow == assistantOwnRow || attackerRow == victimOwnRow)
+		return 0;
+	return attackerRow;
+}
+
+bool keepAssistantEntry(bool assistantFighting, bool hasAttackerRow)
+{
+	return assistantFighting || hasAttackerRow;
+}
+
+bool allowAssistantDispatch(bool alreadyDispatched, uint32 dispatchedSourceAlias,
+	uint32 newSourceAlias)
+{
+	return !alreadyDispatched || dispatchedSourceAlias != newSourceAlias;
+}
+
 }
