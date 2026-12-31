@@ -53,18 +53,18 @@ TEST(KaiGuardPost, FightFromPostReturnsToPost)
 	CKaiGuardPosts posts;
 	posts.registerGuard(42, &guard);
 
-	// At the post (work slot 08:00-12:00, spot 1).
-	ASSERT_EQ(guard.deriveAt(360, KAI_DAY_WORKDAY, 10800), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	// At the post: 10:30 (18900) lies inside the work slot 08:00-12:00, spot 1.
+	ASSERT_EQ(guard.deriveAt(630, KAI_DAY_WORKDAY, 18900), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
 	ASSERT_EQ(guard.heldSpot(), (uint32)1);
 
 	// Fight starts: leaves the post, spot goes into retention grace.
-	ASSERT_EQ(posts.fightBegin(42, 11000), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
+	ASSERT_EQ(posts.fightBegin(42, 19000), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
 	ASSERT_TRUE(posts.inFight(42));
 	ASSERT_FALSE(guard.hasSlot());
 	ASSERT_EQ(guard.heldSpot(), (uint32)0);
-	ASSERT_TRUE(spots.isReservedBy(100, 1, 42, 11000));
+	ASSERT_TRUE(spots.isReservedBy(100, 1, 42, 19000));
 	// A second fight event is a no-op.
-	ASSERT_EQ(posts.fightBegin(42, 11050), CKaiRoutineController::KAI_ROUTINE_NONE);
+	ASSERT_EQ(posts.fightBegin(42, 19050), CKaiRoutineController::KAI_ROUTINE_NONE);
 
 	// Boundaries do nothing while engaged (12:00 eat slot not entered).
 	ASSERT_EQ(posts.onBoundary(42, 720, KAI_DAY_WORKDAY, 21600), CKaiRoutineController::KAI_ROUTINE_NONE);
@@ -108,10 +108,10 @@ TEST(KaiGuardPost, FightInGapReturnsToNothing)
 	ASSERT_EQ(guard.deriveAt(780, KAI_DAY_WORKDAY, 23400), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT); // chat slot
 
 	// Fight from the chat spot; attack ends at 18:30, after the last slot:
-	// the guard is engaged but resumes into no slot and holds no spot.
+	// the guard resumes (RESUMED) but into no slot, so it holds no spot.
 	ASSERT_EQ(posts.fightBegin(42, 23450), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
 	ASSERT_TRUE(spots.isReservedBy(100, 3, 42, 23450));
-	ASSERT_EQ(posts.fightEnd(42, 1110, KAI_DAY_WORKDAY, 33300), CKaiRoutineController::KAI_ROUTINE_NONE);
+	ASSERT_EQ(posts.fightEnd(42, 1110, KAI_DAY_WORKDAY, 33300), CKaiRoutineController::KAI_ROUTINE_RESUMED);
 	ASSERT_FALSE(posts.inFight(42));
 	ASSERT_FALSE(guard.hasSlot());
 	ASSERT_EQ(guard.heldSpot(), (uint32)0);
@@ -134,21 +134,21 @@ TEST(KaiGuardPost, DespawnReleasesPostAndClearsFight)
 
 	CKaiGuardPosts posts;
 	posts.registerGuard(42, &guard);
-	ASSERT_EQ(guard.deriveAt(360, KAI_DAY_WORKDAY, 10800), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
-	ASSERT_EQ(posts.fightBegin(42, 11000), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
+	ASSERT_EQ(guard.deriveAt(630, KAI_DAY_WORKDAY, 18900), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	ASSERT_EQ(posts.fightBegin(42, 19000), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
 
 	// Despawn while engaged: routine stopped, engaged flag cleared, the post
 	// spot is reserved by grace and frees afterwards.
-	ASSERT_EQ(posts.despawn(42, 11200), CKaiRoutineController::KAI_ROUTINE_STOPPED);
+	ASSERT_EQ(posts.despawn(42, 19200), CKaiRoutineController::KAI_ROUTINE_STOPPED);
 	ASSERT_FALSE(posts.inFight(42));
 	ASSERT_TRUE(posts.isRegistered(42));
-	ASSERT_TRUE(spots.isReservedBy(100, 1, 42, 11200));
-	ASSERT_EQ(spots.ownerOf(100, 1, 11501), KAI_FREEPOINT_FREE);
+	ASSERT_TRUE(spots.isReservedBy(100, 1, 42, 19200));
+	ASSERT_EQ(spots.ownerOf(100, 1, 19501), KAI_FREEPOINT_FREE);
 
 	// Unknown aliases do nothing; unregister drops the guard.
-	ASSERT_EQ(posts.fightBegin(7, 11200), CKaiRoutineController::KAI_ROUTINE_NONE);
-	ASSERT_EQ(posts.fightEnd(7, 630, KAI_DAY_WORKDAY, 11200), CKaiRoutineController::KAI_ROUTINE_NONE);
-	ASSERT_EQ(posts.despawn(7, 11200), CKaiRoutineController::KAI_ROUTINE_NONE);
+	ASSERT_EQ(posts.fightBegin(7, 19200), CKaiRoutineController::KAI_ROUTINE_NONE);
+	ASSERT_EQ(posts.fightEnd(7, 630, KAI_DAY_WORKDAY, 19200), CKaiRoutineController::KAI_ROUTINE_NONE);
+	ASSERT_EQ(posts.despawn(7, 19200), CKaiRoutineController::KAI_ROUTINE_NONE);
 	posts.unregisterGuard(42);
 	ASSERT_FALSE(posts.isRegistered(42));
 	ASSERT_EQ(posts.registeredCount(), (size_t)0);

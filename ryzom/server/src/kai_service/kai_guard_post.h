@@ -72,8 +72,9 @@ namespace KAI_GUARD_POST
 
 		/// group_attack_end at nowTick: return to the nearest valid slot for
 		/// minuteOfDay (the duty slot at the post while it is running) and
-		/// re-claim its spot. NONE when the guard is not engaged; the resume
-		/// event (RESUMED, or NONE when the clock is in a gap) is returned.
+		/// re-claim its spot. NONE when the guard is not engaged; otherwise the
+		/// resume event (RESUMED, also when the clock is in a gap: then no slot
+		/// is entered and no spot held).
 		KAI_SCHEDULE::CKaiRoutineController::EEvent fightEnd(uint32 alias, uint16 minuteOfDay, uint8 dayType, uint64 nowTick);
 
 		/// Schedule boundary: nothing while engaged; otherwise the controller
