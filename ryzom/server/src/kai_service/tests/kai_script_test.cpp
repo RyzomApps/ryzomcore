@@ -1954,7 +1954,7 @@ routine
 )KAI";
 	const SKaiCompileResult rejected = compileScript(anchored, "anchored.kai");
 	ASSERT_FALSE(rejected.ok());
-	EXPECT_NE(string::npos, firstDiagnosticText(rejected).find("may only work at"));
+	EXPECT_NE(string::npos, compileDiagnosticText(rejected).find("may only work at"));
 
 	const SParseResult bad = parseScript("npc chief\n  role giver\n  post wp_post\n  allow_free maybe\n", "badallowfree.kai");
 	EXPECT_FALSE(bad.ok());
@@ -2132,7 +2132,8 @@ on start_of_state
 
 TEST(KaiScriptCompile, GuardLeavesTheHandlerBodyEarly)
 {
-	const char *source = "npc helper\n  sheet s
+	const char *source = R"KAI(npc helper
+  sheet s
 
 fn twice(v)
   return v * 2
@@ -2140,8 +2141,8 @@ fn twice(v)
 on start_of_state
   x = 5
   guard x > 3
-  say \"low\"
-";
+  say "low"
+)KAI";
 
 	SKaiCompiledGroup expected;
 	expected.Alias = "helper";
@@ -2198,7 +2199,7 @@ on start_of_state
 
 TEST(KaiScriptCompile, DefaultParametersLowerToStorageWrites)
 {
-	const char *source = "npc helper
+	const char *source = R"KAI(npc helper
   sheet s
 
 fn twice(v, factor = 2)
@@ -2207,7 +2208,7 @@ fn twice(v, factor = 2)
 on start_of_state
   n = twice(3)
   m = twice(3, 4)
-";
+)KAI";
 
 	SKaiCompiledGroup expected;
 	expected.Alias = "helper";
