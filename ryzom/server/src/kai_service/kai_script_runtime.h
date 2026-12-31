@@ -1075,6 +1075,7 @@ namespace KAI_RUNTIME
 		SInstanceScenes &scenesFor(CAIInstance &instance);
 		void updateScenes(CAIInstance &instance, uint64 nowTick);
 		void tryStartScenes(CAIInstance &instance, uint64 nowTick);
+		bool isSceneParticipantAt(uint32 alias, uint64 nowTick) const;
 		void abortScene(CAIInstance &instance, uint32 sceneId, uint64 nowTick, bool resumeRoutine, const char *reason);
 		void applySceneBeat(CAIInstance &instance, const KAI_SCENE::SKaiSceneBeat &event, uint64 nowTick);
 		static void sceneCallback(const KAI_SCENE::SKaiSceneBeat &event);

@@ -1102,6 +1102,22 @@ void CKaiScriptRuntime::endSceneCrowd(CAIInstance &instance, uint32 sceneId, uin
 	nlinfo("KAI scene: scene '%s' (%u) closes crowd event %u", def.Name.c_str(), sceneId, eventId);
 }
 
+bool CKaiScriptRuntime::isSceneParticipantAt(uint32 alias, uint64 nowTick) const
+{
+	for (size_t i = 0; i < _SceneDefs.size(); ++i)
+	{
+		const KAI_SCENE::SKaiSceneDef &def = _SceneDefs[i];
+		if (!KAI_SCENE::sceneAllowedAt(def, nowTick))
+			continue;
+		for (size_t p = 0; p < def.Participants.size(); ++p)
+		{
+			if (def.Participants[p] == alias)
+				return true;
+		}
+	}
+	return false;
+}
+
 void CKaiScriptRuntime::updateScenes(CAIInstance &instance, uint64 nowTick)
 {
 	ensureScenesLoaded();
@@ -1130,6 +1146,7 @@ void CKaiScriptRuntime::tryStartScenes(CAIInstance &instance, uint64 nowTick)
 		buildSceneDefOrder(state);
 		state.SceneDefOrderRanked = true;
 	}
+	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instanceNumber);
 	for (size_t o = 0; o < state.SceneDefOrder.size(); ++o)
 	{
 		const uint32 defIndex = state.SceneDefOrder[o];
@@ -1151,6 +1168,16 @@ void CKaiScriptRuntime::tryStartScenes(CAIInstance &instance, uint64 nowTick)
 				free = false;
 				break;
 			}
+			// The per-tick scene retry bypasses the schedule-boundary gates, so
+			// every higher-priority state must block a scene here as well.
+			if (binding->SleepDespawned || binding->DeathParticipant || binding->DeathNoticed
+				|| binding->GuardResponding || binding->GuardResponseResumePending
+				|| binding->PatrolPaused
+				|| (danger != NULL && danger->inDanger(binding->GroupAlias)))
+			{
+				free = false;
+				break;
+			}
 			if (!binding->Controller.hasSlot() || binding->Controller.isInterrupted())
 			{
 				free = false;
@@ -1168,7 +1195,7 @@ void CKaiScriptRuntime::tryStartScenes(CAIInstance &instance, uint64 nowTick)
 				break;
 			}
 			CGroupNpc *group = dynamic_cast<CGroupNpc*>(instance.findGroup(def.Participants[p]));
-			if (group == NULL || !group->isSpawned() || group->getSpawnObj() == NULL)
+			if (group == NULL || !group->isSpawned() || group->getSpawnObj() == NULL || groupInFight(group))
 			{
 				free = false;
 				break;
@@ -3374,6 +3401,10 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	ensureScenesLoaded();
 	updateScenes(instance, nowRyzomTick);
 	updateAttractions(instance, nowRyzomTick);
+	// Scenes must not wait for the next routine boundary: attraction viewer
+	// releases and free slots happen between boundaries. A scene whose window
+	// is open starts as soon as every participant is free.
+	tryStartScenes(instance, nowRyzomTick);
 	updatePatrol(instance, nowRyzomTick);
 	updateChains(instance, nowRyzomTick);
 	updateGossip(instance, nowRyzomTick);
@@ -4438,15 +4469,22 @@ bool CKaiScriptRuntime::processEntry(const TKaiBudgetEntry &entry)
 
 void CKaiScriptRuntime::collectAttractionCandidates(CAIInstance &instance, vector<KAI_ATTRACTION::SKaiAttractionCandidate> &out)
 {
+	ensureScenesLoaded();
 	const uint32 instanceNumber = instance.getInstanceNumber();
 	KAI_ATTRACTION::CKaiAttractionManager &attractions = instance.kaiAttractions();
 	const vector<uint32> *bindings = instanceBindingIndices(instanceNumber);
 	if (bindings == NULL)
 		return;
+	const uint64 nowTick = currentRyzomTick();
 	for (size_t i = 0; i < bindings->size(); ++i)
 	{
 		const SBinding &binding = _Bindings[(*bindings)[i]];
 		if (binding.Watching || binding.SceneId != 0)
+			continue;
+		// A free-time NPC reserved for an open scene window must not be
+		// pulled away as an attraction viewer; otherwise the scene never sees
+		// all participants free at once.
+		if (isSceneParticipantAt(binding.GroupAlias, nowTick))
 			continue;
 		if (!binding.Controller.hasSlot() || binding.Controller.isInterrupted())
 			continue;
