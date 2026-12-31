@@ -35,6 +35,7 @@
 #include "kai_emote.h"
 #include "kai_emote_events.h"
 #include "kai_emote_runtime.h"
+#include "kai_guard_assist.h"
 #include "kai_outfit.h"
 #include "kai_roads.h"
 #include "kai_stat.h"
@@ -286,11 +287,26 @@ CVariable<uint32> KaiDangerEmoteIntervalSeconds("kai", "KaiDangerEmoteIntervalSe
 // Guard assist (NPC-185): nearest free guard runs to a nearby fight and returns
 // to its routine after group_attack_end. Off by default.
 CVariable<bool> KaiGuardAssistEnabled("kai", "KaiGuardAssistEnabled",
-	"KAI: nearest free guard runs to a nearby fight and returns after group_attack_end (NPC-185). Off by default.",
+	"KAI: free guards run to a nearby fight and return after group_attack_end (NPC-185/NPC-193). Off by default.",
 	false, 0, true);
 CVariable<uint32> KaiGuardAssistRadius("kai", "KaiGuardAssistRadius",
 	"KAI: guard assist search radius in metres around a fight (0 = default 30, NPC-185).",
 	30, 0, true);
+// Multi-guard assist (NPC-193): an attacked guard recruits its nearest colleagues
+// up to a cap, keeps a minimum on post and arms every responder on the attacker
+// so the engine fight profile takes it to the fight and back to its own post.
+CVariable<uint32> KaiGuardAssistMaxResponders("kai", "KaiGuardAssistMaxResponders",
+	"KAI: max guards one fight recruits from the assist radius (0 = default 2, NPC-193).",
+	2, 0, true);
+CVariable<uint32> KaiGuardAssistMinOnPost("kai", "KaiGuardAssistMinOnPost",
+	"KAI: guards that must stay on post after an assist dispatch (NPC-193).",
+	1, 0, true);
+CVariable<float> KaiGuardAssistAggro("kai", "KaiGuardAssistAggro",
+	"KAI: attacker aggro an assisting guard is armed with, in [0;1] (0 = default 1, NPC-193).",
+	1.0f, 0, true);
+CVariable<uint32> KaiGuardAssistRefreshSeconds("kai", "KaiGuardAssistRefreshSeconds",
+	"KAI: seconds between attacker aggro refreshes of an assisting guard (0 = default 5, NPC-193).",
+	5, 0, true);
 
 // Death notice and mourning (NPC-189): off by default. Nearby free NPCs gather
 // around a freshly dead body; one civilian reports it and one guard responds.
@@ -1454,6 +1470,62 @@ void CKaiScriptRuntime::resetRunBoost(CAIInstance &instance, SBinding &binding,
 		(unsigned long long)nowTick);
 }
 
+// NPC-193: who is attacking a group under attack - the strongest live entry of
+// the group's own bot aggro lists, plus the place that attacker last hit from.
+static bool fightAttackerRow(CGroupNpc *npc, TDataSetRow &attacker, CSmartPtr<CAIPlace const> &place)
+{
+	if (npc == NULL)
+		return false;
+	float bestAggro = 0.0f;
+	bool found = false;
+	for (CCont<CBot>::iterator it = npc->bots().begin(), itEnd = npc->bots().end(); it != itEnd; ++it)
+	{
+		CBot *bot = *it;
+		if (bot == NULL || !bot->isSpawned())
+			continue;
+		CSpawnBot *spawnBot = bot->getSpawnObj();
+		if (spawnBot == NULL)
+			continue;
+		const CBotAggroOwner::TBotAggroList &aggroList = spawnBot->getBotAggroList();
+		for (CBotAggroOwner::TBotAggroList::const_iterator itAggro = aggroList.begin();
+			itAggro != aggroList.end(); ++itAggro)
+		{
+			const CBotAggroEntry &entry = *itAggro->second;
+			const TDataSetRow &row = entry.getBot();
+			if (!CBotAggroOwner::isAggroable(row) || CAIS::instance().getEntityPhysical(row) == NULL)
+				continue;
+			const float aggro = entry.finalAggro();
+			if (aggro <= bestAggro)
+				continue;
+			bestAggro = aggro;
+			attacker = row;
+			place = entry.getLastHitPlace();
+			found = true;
+		}
+	}
+	return found;
+}
+
+// NPC-193: arm an assisting guard on the attacker. The aggro makes the group
+// flip into the engine fight profile (CGrpProfileNormal::updateProfile sees
+// haveAggroOrReturnPlace) and the first-hit place anchors the chase on the
+// guard's own post: _ReturnPos is the guard position at the first call and the
+// D1 leash bounds the chase, so the guard walks back to its post once the
+// attacker is gone. Forced return aggro: a group in the fight bot profile
+// ignores non-forced return aggro.
+static void armGuardResponseAggro(CSpawnGroupNpc *spawn, const TDataSetRow &attacker,
+	const CSmartPtr<CAIPlace const> &place)
+{
+	if (spawn == NULL || attacker.isNull())
+		return;
+	float aggro = KaiGuardAssistAggro.get();
+	if (aggro <= 0.0f)
+		aggro = 1.0f;
+	else if (aggro > 1.0f)
+		aggro = 1.0f;
+	spawn->setAggroMinimumFor(attacker, aggro, true, place);
+}
+
 void CKaiScriptRuntime::resumeRoutineAfterGuardResponse(CAIInstance &instance, SBinding &binding,
 	uint64 nowTick, const char *reason)
 {
@@ -1483,6 +1555,12 @@ void CKaiScriptRuntime::resumeRoutineAfterGuardResponse(CAIInstance &instance, S
 	binding.PendingSit = false;
 	binding.PendingPosture = KAI_POSTURE_NORMAL;
 	binding.BreakAway = false;
+	// NPC-193: an assistant that left its duty patrol goes back onto the route.
+	if (binding.PatrolPaused)
+	{
+		finishPatrolPause(instance, binding, nowTick);
+		return;
+	}
 	syncPatrolGate(instance, binding, nowTick);
 	applyRoutineSlot(binding, instance, nowTick);
 	nlinfo("KAI guard assist: group '%s' (%u:%u) resumes routine (%s) tick %llu",
@@ -1498,6 +1576,7 @@ void CKaiScriptRuntime::releaseGuardResponseForBinding(CAIInstance &instance, SB
 	const uint32 sourceAlias = binding.GuardResponseSourceAlias;
 	binding.GuardResponding = false;
 	binding.GuardResponseSourceAlias = 0;
+	binding.NextGuardResponseAggroTick = 0;
 	endRunBoost(instance, binding, KAI_RUN::KAI_RUN_REASON_GUARD_RESPONSE, inFight, "guard_response", nowTick);
 	nlinfo("KAI guard assist: group '%s' (%u:%u) leaves fight response at group %u (%s) tick %llu",
 		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, sourceAlias, reason,
@@ -1535,6 +1614,24 @@ void CKaiScriptRuntime::releaseGuardResponses(CAIInstance &instance, uint32 sour
 	}
 }
 
+void CKaiScriptRuntime::refreshGuardResponseAggro(CAIInstance &instance, SBinding &binding,
+	CGroupNpc &source, uint64 nowTick, uint32 refreshSeconds)
+{
+	const uint32 seconds = refreshSeconds == 0 ? 5u : refreshSeconds;
+	if (binding.NextGuardResponseAggroTick != 0 && nowTick < binding.NextGuardResponseAggroTick)
+		return;
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+	CSpawnGroupNpc *spawn = npc != NULL ? npc->getSpawnObj() : NULL;
+	if (spawn == NULL || !spawn->haveAggro())
+		return; // NPC-193: the assistant has no attacker to hold; the chase is over
+	TDataSetRow attacker;
+	CSmartPtr<CAIPlace const> place(NULL);
+	if (!fightAttackerRow(&source, attacker, place))
+		return;
+	binding.NextGuardResponseAggroTick = nowTick + (uint64)seconds * 10;
+	armGuardResponseAggro(spawn, attacker, place);
+}
+
 void CKaiScriptRuntime::updateGuardResponses(CAIInstance &instance, uint64 nowTick)
 {
 	if (!KaiGuardAssistEnabled.get())
@@ -1542,22 +1639,26 @@ void CKaiScriptRuntime::updateGuardResponses(CAIInstance &instance, uint64 nowTi
 	const vector<uint32> *bindings = instanceBindingIndices(instance.getInstanceNumber());
 	if (bindings == NULL)
 		return;
+	const uint32 refreshSeconds = KaiGuardAssistRefreshSeconds.get();
 	vector<uint32> stale;
 	vector<uint32> pendingReady;
 	for (size_t i = 0; i < bindings->size(); ++i)
 	{
-		const SBinding &binding = _Bindings[(*bindings)[i]];
+		SBinding &binding = _Bindings[(*bindings)[i]];
 		if (binding.GuardResponding)
 		{
 			CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
 			const bool responderAlive = npc != NULL && npc->isSpawned() && countLivingBots(npc) > 0;
 			if (responderAlive && groupInFight(npc))
 				continue; // own fight owns the response and resumes it at group_attack_end
-			if (responderAlive)
+			CGroupNpc *source = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GuardResponseSourceAlias));
+			if (responderAlive && source != NULL && source->isSpawned() && countLivingBots(source) > 0
+				&& groupInFight(source))
 			{
-				CGroupNpc *source = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GuardResponseSourceAlias));
-				if (source != NULL && source->isSpawned() && countLivingBots(source) > 0 && groupInFight(source))
-					continue;
+				// NPC-193: keep the assistant on the attacker while the fight it
+				// ran to is still on; the aggro holds it, not the walk command.
+				refreshGuardResponseAggro(instance, binding, *source, nowTick, refreshSeconds);
+				continue;
 			}
 			stale.push_back(binding.GroupAlias);
 			continue;
@@ -1595,6 +1696,10 @@ void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &sour
 	SBinding *sourceBinding = findBinding(instanceNumber, source.getAlias());
 	if (sourceBinding == NULL || sourceBinding->GuardResponseDispatched)
 		return;
+	// NPC-193: an assisting guard is a terminal responder. Its own fight must
+	// not recruit the next post, or one attack walks the whole guard row away.
+	if (sourceBinding->GuardResponding)
+		return;
 	CGroupNpc *sourceNpc = dynamic_cast<CGroupNpc*>(&source);
 	CSpawnGroupNpc *sourceSpawn = sourceNpc != NULL ? sourceNpc->getSpawnObj() : NULL;
 	if (sourceSpawn == NULL || countLivingBots(sourceNpc) == 0)
@@ -1611,15 +1716,19 @@ void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &sour
 	const vector<uint32> *bindings = instanceBindingIndices(instanceNumber);
 	if (bindings == NULL)
 		return;
-	SBinding *bestBinding = NULL;
-	double bestDistSq = 0.0;
+	// NPC-193: collect every guard that can reach the fight, then let the
+	// selection helper pick the responders and keep the posts manned.
+	std::map<uint32, KAI_GUARD_ASSIST::SCandidate> candidates;
 	for (size_t i = 0; i < bindings->size(); ++i)
 	{
 		SBinding &other = _Bindings[(*bindings)[i]];
 		if (other.GroupAlias == source.getAlias() || other.GroupAlias == 0)
 			continue;
+		// NPC-193: a guard on its duty patrol is eligible now (it is paused onto
+		// the fight and put back on the route afterwards, NPC-187). A guard whose
+		// patrol is already paused by another reaction stays busy.
 		if (other.GuardResponding || other.Watching || other.SceneId != 0 || other.DeathParticipant
-			|| other.PatrolRegistered || other.PatrolPaused || other.GuardResponseResumePending)
+			|| other.PatrolPaused || other.GuardResponseResumePending)
 			continue;
 		if (!other.Group.HasRoutine)
 			continue; // free agents and bandits use role guard too
@@ -1648,42 +1757,95 @@ void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &sour
 		const double distSq = dx * dx + dy * dy;
 		if (distSq > radiusSq)
 			continue;
-		if (bestBinding == NULL || distSq < bestDistSq)
-		{
-			bestBinding = &other;
-			bestDistSq = distSq;
-		}
+		KAI_GUARD_ASSIST::SCandidate entry;
+		entry.Alias = other.GroupAlias;
+		entry.InstanceNumber = other.InstanceNumber;
+		entry.Distance = (float)std::sqrt(distSq);
+		// NPC-193: a guard on its duty patrol is not excluded any more, it is
+		// paused onto the fight and put back on the route afterwards (NPC-187).
+		entry.PatrolEligible = other.PatrolRegistered;
+		candidates[other.GroupAlias] = entry;
 	}
-	if (bestBinding == NULL)
+	uint32 maxResponders = KaiGuardAssistMaxResponders.get();
+	if (maxResponders == 0)
+		maxResponders = 2;
+	const KAI_GUARD_ASSIST::SSelection selection =
+		KAI_GUARD_ASSIST::selectAssistants(candidates, maxResponders, KaiGuardAssistMinOnPost.get());
+	if (selection.Responders.empty())
+	{
+		if (!candidates.empty())
+			nlinfo("KAI guard assist: fight at group '%s' (%u:%u) recruits nobody, %u guards on post "
+				"(max %u, min on post %u) tick %llu",
+				source.getName().c_str(), instanceNumber, source.getAlias(), selection.OnPost, maxResponders,
+				KaiGuardAssistMinOnPost.get(), (unsigned long long)nowTick);
 		return;
-	CGroupNpc *candidate = dynamic_cast<CGroupNpc*>(instance.findGroup(bestBinding->GroupAlias));
-	if (candidate == NULL || !candidate->isSpawned() || candidate->getSpawnObj() == NULL)
-		return;
-	bestBinding->GuardResponding = true;
-	bestBinding->GuardResponseSourceAlias = source.getAlias();
+	}
+	for (size_t i = 0; i < selection.Responders.size(); ++i)
+	{
+		const KAI_GUARD_ASSIST::SCandidate &candidate = selection.Responders[i];
+		SBinding *responder = findBinding(instanceNumber, candidate.Alias);
+		if (responder == NULL || responder->GuardResponding)
+			continue;
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(candidate.Alias));
+		if (npc == NULL || !npc->isSpawned() || npc->getSpawnObj() == NULL)
+			continue;
+		dispatchGuardResponse(instance, *responder, *npc, source, candidate.Distance, nowTick);
+	}
+}
+
+void CKaiScriptRuntime::dispatchGuardResponse(CAIInstance &instance, SBinding &binding, CGroupNpc &npc,
+	CGroup &source, float distanceMetres, uint64 nowTick)
+{
+	binding.GuardResponding = true;
+	binding.GuardResponseSourceAlias = source.getAlias();
+	binding.NextGuardResponseAggroTick = 0;
 	if (KaiGuardPostsEnabled.get())
 	{
-		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
-		if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(bestBinding->GroupAlias))
-			guardIt->second.fightBegin(bestBinding->GroupAlias, nowTick);
+		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(binding.InstanceNumber);
+		if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(binding.GroupAlias))
+			guardIt->second.fightBegin(binding.GroupAlias, nowTick);
 	}
-	if (!bestBinding->Controller.isInterrupted())
-		bestBinding->Controller.interrupt(nowTick);
-	bestBinding->HasApplied = false;
-	bestBinding->LastRow = 0;
-	bestBinding->PendingSit = false;
-	bestBinding->PendingPosture = KAI_POSTURE_NORMAL;
-	bestBinding->BreakAway = false;
-	applyMealOutfit(candidate, false);
+	// NPC-193: a guard that is on its duty patrol leaves the route through the
+	// NPC-187 fight pause, which puts it back on the route when the fight ends.
+	pausePatrolForFight(instance, binding, nowTick, "guard assist");
+	if (!binding.Controller.isInterrupted())
+		binding.Controller.interrupt(nowTick);
+	binding.HasApplied = false;
+	binding.LastRow = 0;
+	binding.PendingSit = false;
+	binding.PendingPosture = KAI_POSTURE_NORMAL;
+	binding.BreakAway = false;
+	applyMealOutfit(&npc, false);
 	// NPC-186: a guard running to a fight is in its armor look.
-	applyGuardOutfit(*bestBinding, candidate, true, 0, true);
-	CAILogicActionSitDownHelper::standUp(candidate);
-	beginRunBoost(instance, *bestBinding, KAI_RUN::KAI_RUN_REASON_GUARD_RESPONSE, "guard_response", nowTick);
-	SWaypoint target(sx, sy);
-	moveGroupTo(candidate, target, 3.0);
-	nlinfo("KAI guard assist: group '%s' (%u:%u) responds to fight at group '%s' (%u:%u) distance %.1f m, running tick %llu",
-		bestBinding->GroupName.c_str(), bestBinding->InstanceNumber, bestBinding->GroupAlias,
-		source.getName().c_str(), source.getAlias(), std::sqrt(bestDistSq), (unsigned long long)nowTick);
+	applyGuardOutfit(binding, &npc, true, 0, true);
+	CAILogicActionSitDownHelper::standUp(&npc);
+	beginRunBoost(instance, binding, KAI_RUN::KAI_RUN_REASON_GUARD_RESPONSE, "guard_response", nowTick);
+	// NPC-193: arming the guard on the attacker is what makes it fight. The
+	// engine fight profile takes it to the attacker and, through the first-hit
+	// place anchored on the guard's own post, back to that post again. The walk
+	// command only closes the distance while the guard has nothing to hit.
+	CSpawnGroupNpc *spawn = npc.getSpawnObj();
+	CGroupNpc *sourceNpc = dynamic_cast<CGroupNpc*>(&source);
+	TDataSetRow attacker;
+	CSmartPtr<CAIPlace const> attackerPlace(NULL);
+	bool armed = false;
+	if (fightAttackerRow(sourceNpc, attacker, attackerPlace))
+	{
+		armGuardResponseAggro(spawn, attacker, attackerPlace);
+		armed = true;
+	}
+	CSpawnGroupNpc *sourceSpawn = sourceNpc != NULL ? sourceNpc->getSpawnObj() : NULL;
+	CAIVector sourcePos;
+	if (sourceSpawn != NULL && sourceSpawn->calcCenterPos(sourcePos))
+	{
+		SWaypoint target(sourcePos.x().asDouble(), sourcePos.y().asDouble());
+		moveGroupTo(&npc, target, 3.0);
+	}
+	nlinfo("KAI guard assist: group '%s' (%u:%u) responds to fight at group '%s' (%u:%u) distance %.1f m, "
+		"%s, running tick %llu",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
+		source.getName().c_str(), source.getAlias(), distanceMetres, armed ? "armed on attacker" : "no attacker row",
+		(unsigned long long)nowTick);
 }
 
 void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uint64 nowTick)
@@ -3417,6 +3579,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		binding.GuardResponseSourceAlias = 0;
 		binding.GuardResponseResumePending = false;
 		binding.GuardResponseDispatched = false;
+		binding.NextGuardResponseAggroTick = 0;
 		releaseGuardResponses(*instance, group->getAlias(), nowTick);
 	}
 	KAI_GUARD_POST::CKaiGuardPosts *guards = NULL;
@@ -3538,6 +3701,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		binding.GuardResponseSourceAlias = 0;
 		binding.GuardResponseResumePending = false;
 		binding.GuardResponseDispatched = false;
+		binding.NextGuardResponseAggroTick = 0;
 		binding.WitnessEpisodeActive = false;
 		binding.WitnessEpisodePlayerId = 0;
 		binding.WitnessEpisodeTick = 0;

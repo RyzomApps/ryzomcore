@@ -142,11 +142,18 @@ class CStateInstance;
  *   KaiDangerEmoteIntervalSeconds  seconds between cower fear animations
  *                           (default 15; 0 = one emotion per danger episode,
  *                           NPC-132)
- *   KaiGuardAssistEnabled   nearest free guard runs to a nearby fight and
- *                           returns after group_attack_end (default off,
- *                           NPC-185)
+ *   KaiGuardAssistEnabled   free guards run to a nearby fight and return
+ *                           after group_attack_end (default off, NPC-185)
  *   KaiGuardAssistRadius    guard assist search radius in metres around a
  *                           fight (default 30, NPC-185)
+ *   KaiGuardAssistMaxResponders  max guards one fight recruits from that
+ *                           radius (default 2, NPC-193)
+ *   KaiGuardAssistMinOnPost guards that must stay on post after a dispatch
+ *                           (default 1, NPC-193)
+ *   KaiGuardAssistAggro     attacker aggro an assisting guard is armed with,
+ *                           in [0;1] (default 1, NPC-193)
+ *   KaiGuardAssistRefreshSeconds  seconds between attacker aggro refreshes of
+ *                           an assisting guard (default 5, NPC-193)
  *   KaiDeathNoticeEnabled   poll dead bound groups and let free NPCs mourn,
  *                           report the death and have a guard respond
  *                           (default off, NPC-189)
@@ -772,8 +779,9 @@ namespace KAI_RUNTIME
 			KAI_RUN::CKaiRunState RunBoost; // NPC-185: owned `running` parameter reasons
 			bool GuardResponding; // NPC-185: guard is running to a nearby fight
 			uint32 GuardResponseSourceAlias; // NPC-185: fight source alias the guard responds to
-			bool GuardResponseDispatched; // NPC-185: source binding already sent one guard
+			bool GuardResponseDispatched; // NPC-185: source binding already sent its responders
 			bool GuardResponseResumePending; // NPC-185: resume routine after responder fight end
+			uint64 NextGuardResponseAggroTick; // NPC-193: next attacker aggro refresh of the response, 0 = arm now
 			bool FightKilled; // NPC-133: the group killed a target in this fight
 			uint32 FightKills; // NPC-133: kills counted in this fight
 			uint32 FightStartAlive; // NPC-133: living bots at fight start, 0 = no snapshot
@@ -846,6 +854,7 @@ namespace KAI_RUNTIME
 				, GuardResponseSourceAlias(0)
 				, GuardResponseDispatched(false)
 				, GuardResponseResumePending(false)
+				, NextGuardResponseAggroTick(0)
 				, FightKilled(false)
 				, FightKills(0)
 				, FightStartAlive(0)
@@ -998,7 +1007,7 @@ namespace KAI_RUNTIME
 		void releaseDangerForThreat(CAIInstance &instance, uint32 threatAlias, uint64 nowTick);
 		void sendDangerEmote(SBinding &binding, CGroup *group, bool fear, uint64 nowTick);
 
-		// Run boost and guard assist wiring (NPC-185).
+		// Run boost and guard assist wiring (NPC-185/NPC-193).
 		void beginRunBoost(CAIInstance &instance, SBinding &binding,
 			KAI_RUN::EKaiRunReason reason, const char *why, uint64 nowTick);
 		void endRunBoost(CAIInstance &instance, SBinding &binding,
@@ -1006,6 +1015,10 @@ namespace KAI_RUNTIME
 		void flushRunBoost(CAIInstance &instance, SBinding &binding, const char *why, uint64 nowTick);
 		void resetRunBoost(CAIInstance &instance, SBinding &binding, const char *why, uint64 nowTick);
 		void triggerGuardResponse(CAIInstance &instance, CGroup &source, uint64 nowTick);
+		void dispatchGuardResponse(CAIInstance &instance, SBinding &binding, CGroupNpc &npc,
+			CGroup &source, float distanceMetres, uint64 nowTick);
+		void refreshGuardResponseAggro(CAIInstance &instance, SBinding &binding, CGroupNpc &source,
+			uint64 nowTick, uint32 refreshSeconds);
 		void releaseGuardResponses(CAIInstance &instance, uint32 sourceAlias, uint64 nowTick);
 		void releaseGuardResponseForBinding(CAIInstance &instance, SBinding &binding, uint64 nowTick,
 			bool inFight, const char *reason);
