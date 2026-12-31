@@ -919,8 +919,8 @@ void	CAITauntImp::callback (const std::string &name, NLNET::TServiceId id)
 		CAIInstance *instance = bot.getGroup().getAIInstance();
 		if (instance != NULL)
 		{
-			CKaiScriptRuntime::instance().witnessTaunt(*instance, bot.getGroup().getAlias(),
-				(uint32)PlayerRowId.getIndex(), CKaiScriptRuntime::currentRyzomTick());
+			KAI_RUNTIME::CKaiScriptRuntime::instance().witnessTaunt(*instance, bot.getGroup().getAlias(),
+				(uint32)PlayerRowId.getIndex(), KAI_RUNTIME::CKaiScriptRuntime::currentRyzomTick());
 		}
 	}
 }
