@@ -97,9 +97,12 @@ TEST(KaiReaction, CallForHelpGatesAndDedupesNeighbours)
 	EXPECT_EQ(out[0], (uint32)43);
 	EXPECT_EQ(out[1], (uint32)44);
 
-	// Within the NPC help cooldown: quiet, out untouched.
+	// Within the NPC help cooldown: quiet, out untouched: the gated path
+	// leaves the caller's vector alone (see the callForHelp contract).
 	EXPECT_FALSE(reactions.callForHelp(42, neighbours, out, 1299));
-	EXPECT_TRUE(out.empty());
+	EXPECT_EQ(out.size(), (size_t)2);
+	EXPECT_EQ(out[0], (uint32)43);
+	EXPECT_EQ(out[1], (uint32)44);
 
 	// Cooldown expired: burst again.
 	ASSERT_TRUE(reactions.callForHelp(42, neighbours, out, 1300));

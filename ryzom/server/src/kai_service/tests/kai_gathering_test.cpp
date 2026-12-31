@@ -154,13 +154,19 @@ TEST(KaiGathering, StartAndEndAtWindowEdges)
 	// A late start lasts until the window end: (960-900)*30 ticks.
 	EXPECT_EQ(event->EndTick - event->StartTick, (uint64)1800);
 
-	// Window end stops the event.
+	// Window end stops the event. The clock here (630) is outside the festival
+	// window as well, and a row outside its window ends its event, so the
+	// festival event is gone too.
 	gatherings.update(2000, 630, KAI_DAY_WORKDAY, rows, manager, released);
 	EXPECT_FALSE(manager.hasEvent(1));
+	EXPECT_FALSE(manager.hasEvent(2));
+
+	// On a festival day it starts again, inside its window.
+	gatherings.update(2100, 910, KAI_DAY_FESTIVAL, rows, manager, released);
 	EXPECT_TRUE(manager.hasEvent(2));
 
 	// Day type change mid-window stops the festival event.
-	gatherings.update(2100, 910, KAI_DAY_WORKDAY, rows, manager, released);
+	gatherings.update(2150, 910, KAI_DAY_WORKDAY, rows, manager, released);
 	EXPECT_FALSE(manager.hasEvent(2));
 
 	// The next festival day starts it again.

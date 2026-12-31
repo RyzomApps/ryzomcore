@@ -250,20 +250,28 @@ TEST(KaiRelief, FullDayTwoGuardsFourSwapsLateAndMissing)
 		EXPECT_EQ(spots.ownerOf(cell, spot, arrivalTick), outgoing) << "shift " << i;
 		if (!late)
 		{
+			// Early arrival waits: the update before the boundary does nothing.
+			events.clear();
+			EXPECT_EQ(relief.update(arrivalTick, spots, &events, lease), (uint32)0) << "shift " << i;
+			EXPECT_TRUE(events.empty()) << "shift " << i;
 			EXPECT_EQ(relief.update(boundary - 25, spots, &events, lease), (uint32)0) << "shift " << i;
 			EXPECT_EQ(relief.state(postId), KAI_RELIEF_INCOMING_WAITING) << "shift " << i;
 			EXPECT_EQ(spots.ownerOf(cell, spot, boundary - 1), outgoing) << "shift " << i;
 		}
+		// The swap happens on the boundary tick; a late relief swaps when it
+		// shows up (inside maxWait).
+		const uint64 swapTick = late ? arrivalTick : boundary;
 		events.clear();
-		EXPECT_EQ(relief.update(arrivalTick, spots, &events, lease), (uint32)1) << "shift " << i;
+		EXPECT_EQ(relief.update(swapTick, spots, &events, lease), (uint32)1) << "shift " << i;
 		ASSERT_EQ(events.size(), (size_t)1) << "shift " << i;
 		EXPECT_EQ(events[0].Event, late ? KAI_RELIEF_LATE_SWAPPED : KAI_RELIEF_SWAPPED) << "shift " << i;
 		EXPECT_EQ(events[0].Outgoing, outgoing) << "shift " << i;
 		EXPECT_EQ(events[0].Incoming, incoming) << "shift " << i;
 		EXPECT_EQ(events[0].Late, late) << "shift " << i;
-		EXPECT_EQ(spots.ownerOf(cell, spot, arrivalTick), incoming) << "shift " << i;
-		EXPECT_TRUE(spots.isHeldBy(cell, spot, incoming, arrivalTick)) << "shift " << i;
-		EXPECT_FALSE(spots.release(cell, spot, outgoing, arrivalTick, 0)) << "shift " << i;
+		EXPECT_EQ(events[0].Tick, swapTick) << "shift " << i;
+		EXPECT_EQ(spots.ownerOf(cell, spot, swapTick), incoming) << "shift " << i;
+		EXPECT_TRUE(spots.isHeldBy(cell, spot, incoming, swapTick)) << "shift " << i;
+		EXPECT_FALSE(spots.release(cell, spot, outgoing, swapTick, 0)) << "shift " << i;
 		EXPECT_EQ(relief.state(postId), KAI_RELIEF_COVERED) << "shift " << i;
 		EXPECT_EQ(relief.holder(postId), incoming) << "shift " << i;
 		expectedHolder = incoming;
