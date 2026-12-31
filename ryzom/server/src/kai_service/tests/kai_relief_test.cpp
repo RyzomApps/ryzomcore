@@ -23,6 +23,7 @@
 
 using namespace KAI_FREEPOINT;
 using namespace KAI_RELIEF;
+using namespace KAI_SCHEDULE;
 
 TEST(KaiRelief, SharedReliefShiftSamePostAndClamped)
 {

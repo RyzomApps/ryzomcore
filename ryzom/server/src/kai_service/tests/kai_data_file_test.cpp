@@ -29,6 +29,7 @@
 #include <string>
 
 using namespace KAI_DATAFILE;
+using namespace std;
 
 namespace
 {

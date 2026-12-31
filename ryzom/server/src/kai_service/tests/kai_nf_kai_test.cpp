@@ -33,6 +33,7 @@
 #include <gtest/gtest.h>
 
 using namespace KAI_SCHEDULE;
+using namespace KAI_AMBIENT;
 
 namespace
 {

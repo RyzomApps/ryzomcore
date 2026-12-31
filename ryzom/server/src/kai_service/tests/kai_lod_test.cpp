@@ -69,7 +69,7 @@ TEST(KaiLod, CandidateMapping)
 
 TEST(KaiLod, DisabledStaysClose)
 {
-	KaiLodEnabled.setValue(false);
+	KaiLodEnabled.set(false);
 	CKaiBudgetQueue queue = makeQueue(32);
 	CKaiLod lod;
 	lod.attachQueue(&queue);
@@ -82,9 +82,9 @@ TEST(KaiLod, DisabledStaysClose)
 
 TEST(KaiLod, DropHysteresis)
 {
-	KaiLodEnabled.setValue(true);
-	KaiLodDropSeconds.setValue(4); // 40 ticks
-	KaiLodWakeSeconds.setValue(2);  // 20 ticks
+	KaiLodEnabled.set(true);
+	KaiLodDropSeconds.set(4); // 40 ticks
+	KaiLodWakeSeconds.set(2);  // 20 ticks
 	CKaiLod lod;
 
 	// First classification takes the candidate immediately.
@@ -107,9 +107,9 @@ TEST(KaiLod, DropHysteresis)
 
 TEST(KaiLod, FlappingAtVisionEdgeNeverSwitches)
 {
-	KaiLodEnabled.setValue(true);
-	KaiLodDropSeconds.setValue(4);
-	KaiLodWakeSeconds.setValue(2);
+	KaiLodEnabled.set(true);
+	KaiLodDropSeconds.set(4);
+	KaiLodWakeSeconds.set(2);
 	CKaiLod lod;
 
 	EXPECT_EQ(lod.update(9, CKaiUpdateClass::Visible, true, 0), CKaiLod::Close);
@@ -125,9 +125,9 @@ TEST(KaiLod, FlappingAtVisionEdgeNeverSwitches)
 
 TEST(KaiLod, WakeWindowAndTransitionEvents)
 {
-	KaiLodEnabled.setValue(true);
-	KaiLodDropSeconds.setValue(4);
-	KaiLodWakeSeconds.setValue(2);
+	KaiLodEnabled.set(true);
+	KaiLodDropSeconds.set(4);
+	KaiLodWakeSeconds.set(2);
 	CKaiBudgetQueue queue = makeQueue(32);
 	CKaiLod lod;
 	lod.attachQueue(&queue);
@@ -161,9 +161,9 @@ TEST(KaiLod, WakeWindowAndTransitionEvents)
 
 TEST(KaiLod, FightHoldsClose)
 {
-	KaiLodEnabled.setValue(true);
-	KaiLodDropSeconds.setValue(0); // immediate drops
-	KaiLodWakeSeconds.setValue(0);
+	KaiLodEnabled.set(true);
+	KaiLodDropSeconds.set(0); // immediate drops
+	KaiLodWakeSeconds.set(0);
 	CKaiLod lod;
 
 	lod.update(3, CKaiUpdateClass::Far, false, 0);
@@ -178,9 +178,9 @@ TEST(KaiLod, FightHoldsClose)
 
 TEST(KaiLod, CountersAndDetach)
 {
-	KaiLodEnabled.setValue(true);
-	KaiLodDropSeconds.setValue(0);
-	KaiLodWakeSeconds.setValue(0);
+	KaiLodEnabled.set(true);
+	KaiLodDropSeconds.set(0);
+	KaiLodWakeSeconds.set(0);
 	CKaiLod lod;
 
 	lod.update(1, CKaiUpdateClass::Visible, true, 0);

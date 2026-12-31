@@ -1179,10 +1179,11 @@ TEST(KaiScheduleRunner, JitteredBoundaryTicks)
 	// minute 0 (offline: day 4 window set [0, 364, 717, 724, 777, 786,
 	// 1075, 1086, 1195, 1202, 1322, 1382, 1390]), then 06:04.
 	const uint64 day4 = 4 * KAI_DAY_IN_TICKS;
-	ASSERT_TRUE(nextJitteredBoundaryTick(table, 112, 10, wake, minute));
+	ASSERT_TRUE(nextJitteredBoundaryTick(table, 112, 10, from, wake, minute));
 	EXPECT_EQ(minute, (uint16)0);
 	EXPECT_EQ(wake, day4);
-	ASSERT_TRUE(nextJitteredBoundaryTick(table, 112, 10, wake, minute));
+	from = wake;
+	ASSERT_TRUE(nextJitteredBoundaryTick(table, 112, 10, from, wake, minute));
 	EXPECT_EQ(minute, (uint16)364);
 	EXPECT_EQ(wake, day4 + 364 * KAI_TICKS_PER_MINUTE);
 

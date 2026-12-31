@@ -374,7 +374,7 @@ TEST(KaiBandInterrupt, FightReleasesTheStopButASleepingMemberKeepsItsSlot)
 
 	// the fight ends: the leg resumes
 	fired.clear();
-	bands.resume(7);
+	bands.resume(7, morning + 20);
 	ASSERT_EQ(countPhase(fired, KAI_BAND_TRAVEL), 1u);
 
 	// asleep: a fight does not wake the member, and resume does not walk it
@@ -385,7 +385,7 @@ TEST(KaiBandInterrupt, FightReleasesTheStopButASleepingMemberKeepsItsSlot)
 	ASSERT_EQ(countPhase(fired, KAI_BAND_INTERRUPTED), 0u);
 	ASSERT_TRUE(bands.parked(7));
 	fired.clear();
-	bands.resume(7);
+	bands.resume(7, minuteTick(Day, 22 * 60 + 10));
 	ASSERT_EQ(countPhase(fired, KAI_BAND_TRAVEL), 0u);
 }
 

@@ -477,7 +477,7 @@ namespace KAI_BENCH
 
 			const uint32 close = _Scene.LodClose;
 			const uint32 middle = _Scene.LodMiddle;
-			const uint32 far = _Scene.LodFar;
+			const uint32 farCount = _Scene.LodFar;
 			const uint64 start = _Tick;
 			const sint64 begin = CTime::getPerformanceTime();
 			for (uint32 i = 1; i <= ticks; ++i)
@@ -500,13 +500,13 @@ namespace KAI_BENCH
 				for (uint32 alias = close + 1; alias <= close + middle; ++alias)
 					_Lod.update(alias, CKaiUpdateClass::Far, true, _Tick);
 				const sint64 t2 = CTime::getPerformanceTime();
-				for (uint32 alias = close + middle + 1; alias <= close + middle + far; ++alias)
+				for (uint32 alias = close + middle + 1; alias <= close + middle + farCount; ++alias)
 					_Lod.update(alias, CKaiUpdateClass::Far, false, _Tick);
 				const sint64 t3 = CTime::getPerformanceTime();
 				_LodMs[0] += CTime::ticksToSecond(t1 - t0) * 1000.0;
 				_LodMs[1] += CTime::ticksToSecond(t2 - t1) * 1000.0;
 				_LodMs[2] += CTime::ticksToSecond(t3 - t2) * 1000.0;
-				_LodUpdates += close + middle + far;
+				_LodUpdates += close + middle + farCount;
 
 				_Budget.runBudget(0, *this);
 			}
@@ -680,7 +680,7 @@ namespace KAI_BENCH
 		{
 			const uint32 close = _Scene.LodClose;
 			const uint32 middle = _Scene.LodMiddle;
-			const uint32 far = _Scene.LodFar;
+			const uint32 farCount = _Scene.LodFar;
 
 			const sint64 t0 = CTime::getPerformanceTime();
 			for (uint32 alias = 1; alias <= close; ++alias)
@@ -689,14 +689,14 @@ namespace KAI_BENCH
 			for (uint32 alias = close + 1; alias <= close + middle; ++alias)
 				_Lod.update(alias, CKaiUpdateClass::Far, true, tick);
 			const sint64 t2 = CTime::getPerformanceTime();
-			for (uint32 alias = close + middle + 1; alias <= close + middle + far; ++alias)
+			for (uint32 alias = close + middle + 1; alias <= close + middle + farCount; ++alias)
 				_Lod.update(alias, CKaiUpdateClass::Far, false, tick);
 			const sint64 t3 = CTime::getPerformanceTime();
 
 			_LodMs[0] += CTime::ticksToSecond(t1 - t0) * 1000.0;
 			_LodMs[1] += CTime::ticksToSecond(t2 - t1) * 1000.0;
 			_LodMs[2] += CTime::ticksToSecond(t3 - t2) * 1000.0;
-			_LodUpdates += close + middle + far;
+			_LodUpdates += close + middle + farCount;
 		}
 
 		// NPC-127: path find cost of 100 groups at one slot boundary. The
@@ -914,9 +914,9 @@ TEST(KaiBench, BudgetBurstStaysInsideBudget)
 // fixed scene's. The per-tier ms/tick lines are the acceptance numbers.
 TEST(KaiBench, LodTierSplitScene)
 {
-	KaiLodEnabled.setValue(true);
-	KaiLodDropSeconds.setValue(8);
-	KaiLodWakeSeconds.setValue(3);
+	KaiLodEnabled.set(true);
+	KaiLodDropSeconds.set(8);
+	KaiLodWakeSeconds.set(3);
 
 	CKaiBench bench;
 	string error;
@@ -950,9 +950,9 @@ TEST(KaiBench, LodTierSplitScene)
 // switches, so the budget queue sees no oscillation burst.
 TEST(KaiBench, LodVisionEdgeHysteresis)
 {
-	KaiLodEnabled.setValue(true);
-	KaiLodDropSeconds.setValue(8); // 80 ticks
-	KaiLodWakeSeconds.setValue(3); // 30 ticks
+	KaiLodEnabled.set(true);
+	KaiLodDropSeconds.set(8); // 80 ticks
+	KaiLodWakeSeconds.set(3); // 30 ticks
 
 	CKaiBench bench;
 	string error;

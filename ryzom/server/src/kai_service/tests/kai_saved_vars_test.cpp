@@ -41,6 +41,14 @@ static std::string firstDiagnosticText(const SParseResult &result)
 	return out;
 }
 
+static std::string firstDiagnosticText(const SKaiCompileResult &result)
+{
+	std::string out;
+	for (size_t i = 0; i < result.Diagnostics.size(); ++i)
+		out += result.Diagnostics[i].format() + "\n";
+	return out;
+}
+
 static bool hasDiagnosticMentioning(const SParseResult &result, const std::string &needle)
 {
 	for (size_t i = 0; i < result.Diagnostics.size(); ++i)
@@ -116,8 +124,8 @@ on player_target_npc
 	EXPECT_DOUBLE_EQ(result.File.Saveds[3].Number, 30.0);
 
 	// the saved name is an ordinary group variable: the type table covers it
-	EXPECT_EQ(result.File.VariableTypes["greetings"], EValueType::Num);
-	EXPECT_EQ(result.File.VariableTypes["last_words"], EValueType::Str);
+	EXPECT_EQ(result.File.VariableTypes.at("greetings"), EValueType::Num);
+	EXPECT_EQ(result.File.VariableTypes.at("last_words"), EValueType::Str);
 }
 
 TEST(KaiSavedVars, RejectsBadSavedDeclarations)

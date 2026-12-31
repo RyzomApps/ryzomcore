@@ -24,6 +24,7 @@
 
 using namespace KAI_SCHEDULE;
 using namespace KAI_FREEPOINT;
+using namespace KAI_GUARD_POST;
 
 namespace
 {
@@ -66,7 +67,7 @@ TEST(KaiGuardPost, FightFromPostReturnsToPost)
 	ASSERT_EQ(posts.fightBegin(42, 11050), CKaiRoutineController::KAI_ROUTINE_NONE);
 
 	// Boundaries do nothing while engaged (12:00 eat slot not entered).
-	ASSERT_EQ(posts.onBoundary(720, KAI_DAY_WORKDAY, 21600), CKaiRoutineController::KAI_ROUTINE_NONE);
+	ASSERT_EQ(posts.onBoundary(42, 720, KAI_DAY_WORKDAY, 21600), CKaiRoutineController::KAI_ROUTINE_NONE);
 	ASSERT_FALSE(guard.hasSlot());
 	ASSERT_EQ(spots.ownerOf(100, 2, 21600), KAI_FREEPOINT_FREE);
 
