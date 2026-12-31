@@ -3142,6 +3142,44 @@ TEST(KaiSleepDespawn, GateAndRespawnDue)
 	EXPECT_TRUE(kaiSleepRespawnDue(true, true, true, KAI_SCHEDULE::KAI_ACT_WORK));
 }
 
+// NPC-223: async apartment sleep wake state machine.
+TEST(KaiSleepDespawn, PendingWakeStateMachine)
+{
+	using namespace KAI_RUNTIME;
+	SKaiSleepWakeState state;
+	state.Despawned = true;
+	// Spawn requested, then still empty: wait until the retry tick, then retry.
+	EXPECT_EQ(KAI_SLEEP_WAKE_REQUEST, kaiSleepWakeStep(state, 100, true, 0, 10));
+	EXPECT_TRUE(state.Pending);
+	EXPECT_EQ(1u, state.Attempts);
+	EXPECT_EQ(110ull, state.NextRetryTick);
+	EXPECT_FALSE(kaiSleepWakeWarnDue(state, 2));
+	EXPECT_EQ(KAI_SLEEP_WAKE_WAIT, kaiSleepWakeStep(state, 101, true, 0, 10));
+	EXPECT_EQ(1u, state.Attempts);
+	EXPECT_EQ(KAI_SLEEP_WAKE_RETRY, kaiSleepWakeStep(state, 110, true, 0, 10));
+	EXPECT_EQ(2u, state.Attempts);
+	EXPECT_EQ(120ull, state.NextRetryTick);
+	// The slow-wake warning fires once, not on every retry.
+	EXPECT_TRUE(kaiSleepWakeWarnDue(state, 2));
+	EXPECT_TRUE(state.Warned);
+	EXPECT_FALSE(kaiSleepWakeWarnDue(state, 2));
+	EXPECT_EQ(KAI_SLEEP_WAKE_WAIT, kaiSleepWakeStep(state, 119, true, 0, 10));
+	// Bots arrived: finish once and reset the state.
+	EXPECT_EQ(KAI_SLEEP_WAKE_FINISH, kaiSleepWakeStep(state, 120, true, 3, 10));
+	EXPECT_FALSE(state.Despawned);
+	EXPECT_FALSE(state.Pending);
+	EXPECT_EQ(0u, state.Attempts);
+	EXPECT_FALSE(state.Warned);
+	EXPECT_EQ(KAI_SLEEP_WAKE_NONE, kaiSleepWakeStep(state, 121, true, 3, 10));
+	// Group vanished while pending: drop the wake.
+	state.Despawned = true;
+	state.Pending = true;
+	state.Attempts = 1;
+	EXPECT_EQ(KAI_SLEEP_WAKE_DROP, kaiSleepWakeStep(state, 130, false, 0, 10));
+	EXPECT_FALSE(state.Despawned);
+	EXPECT_FALSE(state.Pending);
+}
+
 TEST(KaiSpeechGate, DeadAndSleepingPredicate)
 {
 	using namespace KAI_RUNTIME;

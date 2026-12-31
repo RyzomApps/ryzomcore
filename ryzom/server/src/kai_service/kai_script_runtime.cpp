@@ -1977,6 +1977,10 @@ void CKaiScriptRuntime::finalizeGuardWake(CAIInstance &instance, SBinding &bindi
 	if (npc == NULL || spawnGroup == NULL || living == 0)
 		return; // the spawn service has not delivered the bots yet
 	binding.SleepDespawned = false;
+	binding.SleepWakePending = false;
+	binding.SleepWakeNextRetryTick = 0;
+	binding.SleepWakeAttempts = 0;
+	binding.SleepWakeWarned = false;
 	binding.GuardWakePending = false;
 	binding.GuardWakeNextRetryTick = 0;
 	binding.PendingSit = false;
@@ -2054,7 +2058,7 @@ void CKaiScriptRuntime::requestGuardWake(CAIInstance &instance, uint32 sourceAli
 		SBinding &other = _Bindings[(*bindings)[i]];
 		if (other.GroupAlias == 0 || other.GroupAlias == sourceAlias)
 			continue;
-		if (!other.Group.HasRoutine || !other.SleepDespawned)
+		if (!other.Group.HasRoutine || !other.SleepDespawned || other.SleepWakePending)
 			continue;
 		if (other.GuardWakePending || other.GuardWakeSourceAlias != 0 || wakes.isWoken(other.GroupAlias))
 			continue;
@@ -2096,7 +2100,7 @@ void CKaiScriptRuntime::requestGuardWake(CAIInstance &instance, uint32 sourceAli
 	{
 		const uint32 guardAlias = selection.Guards[i];
 		SBinding *guard = findBinding(instanceNumber, guardAlias);
-		if (guard == NULL || !guard->SleepDespawned || guard->GuardWakePending)
+		if (guard == NULL || !guard->SleepDespawned || guard->GuardWakePending || guard->SleepWakePending)
 			continue;
 		if (!wakes.addWoken(sourceAlias, guardAlias))
 			continue;
@@ -3747,6 +3751,10 @@ void CKaiScriptRuntime::despawnSleepGroup(CAIInstance &instance, SBinding &bindi
 		return;
 	}
 	binding.SleepDespawned = true;
+	binding.SleepWakePending = false;
+	binding.SleepWakeNextRetryTick = 0;
+	binding.SleepWakeAttempts = 0;
+	binding.SleepWakeWarned = false;
 	binding.PendingSit = false;
 	binding.PendingPosture = KAI_POSTURE_NORMAL;
 	binding.HasApplied = false;
@@ -3764,6 +3772,10 @@ void CKaiScriptRuntime::despawnSleepGroup(CAIInstance &instance, SBinding &bindi
 				botNpc->clearSleepRespawnPos();
 		}
 		binding.SleepDespawned = false;
+		binding.SleepWakePending = false;
+		binding.SleepWakeNextRetryTick = 0;
+		binding.SleepWakeAttempts = 0;
+		binding.SleepWakeWarned = false;
 		nlwarning("KAI routine: group '%s' (%u:%u) sleep despawn refused by the group service, bots stay awake tick %llu",
 			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick);
 	}
@@ -3771,30 +3783,54 @@ void CKaiScriptRuntime::despawnSleepGroup(CAIInstance &instance, SBinding &bindi
 
 void CKaiScriptRuntime::respawnSleepGroup(CAIInstance &instance, SBinding &binding, uint64 nowTick)
 {
-	if (!binding.SleepDespawned)
+	if (!binding.SleepDespawned || binding.GuardWakePending)
 		return;
+	KAI_RUNTIME::SKaiSleepWakeState state;
+	state.Despawned = binding.SleepDespawned;
+	state.Pending = binding.SleepWakePending;
+	state.NextRetryTick = binding.SleepWakeNextRetryTick;
+	state.Attempts = binding.SleepWakeAttempts;
+	state.Warned = binding.SleepWakeWarned;
 	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
 	CSpawnGroupNpc *spawnGroup = npc != NULL ? npc->getSpawnObj() : NULL;
-	if (npc == NULL || spawnGroup == NULL)
+	const bool canSpawn = npc != NULL && spawnGroup != NULL;
+	uint32 living = countLivingBots(npc);
+	KAI_RUNTIME::EKaiSleepWakeAction action = KAI_RUNTIME::kaiSleepWakeStep(state, nowTick,
+		canSpawn, living, KAI_RUNTIME::KAI_SLEEP_WAKE_RETRY_TICKS);
+	bool requested = false;
+	if (action == KAI_RUNTIME::KAI_SLEEP_WAKE_REQUEST || action == KAI_RUNTIME::KAI_SLEEP_WAKE_RETRY)
 	{
-		binding.SleepDespawned = false;
+		spawnGroup->spawnBots();
+		requested = action == KAI_RUNTIME::KAI_SLEEP_WAKE_REQUEST;
+		living = countLivingBots(npc);
+		action = KAI_RUNTIME::kaiSleepWakeStep(state, nowTick, canSpawn, living,
+			KAI_RUNTIME::KAI_SLEEP_WAKE_RETRY_TICKS);
+	}
+	const bool warn = KAI_RUNTIME::kaiSleepWakeWarnDue(state, KAI_RUNTIME::KAI_SLEEP_WAKE_WARN_ATTEMPTS);
+	binding.SleepDespawned = state.Despawned;
+	binding.SleepWakePending = state.Pending;
+	binding.SleepWakeNextRetryTick = state.NextRetryTick;
+	binding.SleepWakeAttempts = state.Attempts;
+	binding.SleepWakeWarned = state.Warned;
+	if (warn)
+	{
+		nlwarning("KAI routine: group '%s' (%u:%u) apartment sleep respawn still pending after %u attempts tick %llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
+			binding.SleepWakeAttempts, (unsigned long long)nowTick);
+	}
+	if (action == KAI_RUNTIME::KAI_SLEEP_WAKE_FINISH || (!binding.SleepDespawned && living > 0))
+	{
+		binding.PendingSit = false;
+		binding.PendingPosture = KAI_POSTURE_NORMAL;
+		binding.HasApplied = false;
+		binding.LastRow = 0;
+		nlinfo("KAI routine: group '%s' (%u:%u) wakes from apartment sleep with %u bots at the portal tick %llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, living, (unsigned long long)nowTick);
 		return;
 	}
-	spawnGroup->spawnBots();
-	const uint32 living = countLivingBots(npc);
-	if (living == 0)
-	{
-		nlwarning("KAI routine: group '%s' (%u:%u) could not respawn from apartment sleep tick %llu",
+	if (requested && binding.SleepDespawned)
+		nlinfo("KAI routine: group '%s' (%u:%u) apartment sleep respawn requested, waiting for the spawn service tick %llu",
 			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, (unsigned long long)nowTick);
-		return;
-	}
-	binding.SleepDespawned = false;
-	binding.PendingSit = false;
-	binding.PendingPosture = KAI_POSTURE_NORMAL;
-	binding.HasApplied = false;
-	binding.LastRow = 0;
-	nlinfo("KAI routine: group '%s' (%u:%u) wakes from apartment sleep with %u bots at the portal tick %llu",
-		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, living, (unsigned long long)nowTick);
 }
 
 void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instance, uint64 nowTick)
@@ -3981,7 +4017,16 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 		if (binding.SceneId != 0)
 			continue; // the routine is suspended while the NPC is in a scene
 		if (binding.SleepDespawned)
-			continue; // SLEEP-DESPAWN: the NPC is asleep inside, woken by the next routine slot
+		{
+			if (!binding.SleepWakePending)
+				continue; // SLEEP-DESPAWN: the NPC is asleep inside, woken by the next routine slot
+			// NPC-223: retry the async wake; once the bots exist apply the routine now.
+			respawnSleepGroup(instance, binding, nowRyzomTick);
+			if (binding.SleepDespawned)
+				continue;
+			applyRoutineSlot(binding, instance, nowRyzomTick);
+			continue;
+		}
 		if (binding.PatrolPaused)
 			continue; // NPC-187: fight pause owns the routine until group_attack_end
 		if (binding.GuardResponding || binding.GuardResponseResumePending)

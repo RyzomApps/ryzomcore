@@ -568,6 +568,77 @@ namespace KAI_RUNTIME
 		return activity != KAI_SCHEDULE::KAI_ACT_SLEEP;
 	}
 
+	/// NPC-223: async apartment sleep wake state machine. The group service
+	/// spawns bots asynchronously, so a spawn request can return with zero
+	/// living bots. The state stays pending, retries on a tick interval and
+	/// finishes exactly once when bots exist.
+	const uint64 KAI_SLEEP_WAKE_RETRY_TICKS = 10; // 1 s
+	const uint32 KAI_SLEEP_WAKE_WARN_ATTEMPTS = 30;
+
+	enum EKaiSleepWakeAction
+	{
+		KAI_SLEEP_WAKE_NONE,
+		KAI_SLEEP_WAKE_REQUEST,
+		KAI_SLEEP_WAKE_WAIT,
+		KAI_SLEEP_WAKE_RETRY,
+		KAI_SLEEP_WAKE_FINISH,
+		KAI_SLEEP_WAKE_DROP
+	};
+
+	struct SKaiSleepWakeState
+	{
+		bool Despawned;
+		bool Pending;
+		uint64 NextRetryTick;
+		uint32 Attempts;
+		bool Warned;
+
+		SKaiSleepWakeState()
+			: Despawned(false)
+			, Pending(false)
+			, NextRetryTick(0)
+			, Attempts(0)
+			, Warned(false)
+		{
+		}
+	};
+
+	inline EKaiSleepWakeAction kaiSleepWakeStep(SKaiSleepWakeState &state, uint64 nowTick,
+		bool canSpawn, uint32 livingBots, uint64 retryTicks)
+	{
+		if (!state.Despawned)
+			return KAI_SLEEP_WAKE_NONE;
+		if (!canSpawn)
+		{
+			state = SKaiSleepWakeState();
+			return KAI_SLEEP_WAKE_DROP;
+		}
+		if (livingBots > 0)
+		{
+			state = SKaiSleepWakeState();
+			return KAI_SLEEP_WAKE_FINISH;
+		}
+		if (state.Pending && nowTick < state.NextRetryTick)
+			return KAI_SLEEP_WAKE_WAIT;
+		const bool retry = state.Pending;
+		state.Pending = true;
+		state.NextRetryTick = nowTick + retryTicks;
+		++state.Attempts;
+		return retry ? KAI_SLEEP_WAKE_RETRY : KAI_SLEEP_WAKE_REQUEST;
+	}
+
+	/// True once when a pending wake used up its attempts without a living bot;
+	/// the caller logs one warning and then stays quiet.
+	inline bool kaiSleepWakeWarnDue(SKaiSleepWakeState &state, uint32 warnAfterAttempts)
+	{
+		if (!state.Despawned || !state.Pending || state.Warned)
+			return false;
+		if (state.Attempts < warnAfterAttempts)
+			return false;
+		state.Warned = true;
+		return true;
+	}
+
 	/// NPC-183: a bot whose world position lies on the water map flag must
 	/// not play KAI animation emotes. An invalid position counts as land so
 	/// missing map data keeps the previous behavior.
@@ -895,6 +966,10 @@ namespace KAI_RUNTIME
 			uint32 LastLivingCount; // NPC-189: living bots seen at the last death scan
 			bool DeathNoticed; // NPC-189: death reaction already started for the current death
 			bool SleepDespawned; // SLEEP-DESPAWN: bots despawned at the sleep waypoint, waiting to wake
+			bool SleepWakePending; // NPC-223: async sleep wake requested, waiting for the bots
+			uint64 SleepWakeNextRetryTick; // NPC-223: next spawn retry tick while a wake is pending
+			uint32 SleepWakeAttempts; // NPC-223: spawn requests sent for the current wake
+			bool SleepWakeWarned; // NPC-223: slow-wake warning already logged
 			bool GuardWakePending; // NPC-226: alarm wake requested, waiting for the quarter spawn
 			uint32 GuardWakeSourceAlias; // NPC-226: alarm episode source that woke this guard
 			uint64 GuardWakeNextRetryTick; // NPC-226: next spawn retry tick while pending
@@ -972,6 +1047,10 @@ namespace KAI_RUNTIME
 				, LastLivingCount(0)
 				, DeathNoticed(false)
 				, SleepDespawned(false)
+				, SleepWakePending(false)
+				, SleepWakeNextRetryTick(0)
+				, SleepWakeAttempts(0)
+				, SleepWakeWarned(false)
 				, GuardWakePending(false)
 				, GuardWakeSourceAlias(0)
 				, GuardWakeNextRetryTick(0)
