@@ -100,6 +100,13 @@ CVariable<bool> KaiGuardPostsEnabled("kai", "KaiGuardPostsEnabled",
 	"KAI: guards leave the post on a fight and return after group_attack_end (NPC-64b).",
 	false, 0, true);
 
+// Guard relief wiring (NPC-206): handover between the guards of one post from
+// the post table (KaiPostFile). Off by default; with the CVar off the runtime
+// keeps the per-alias jitter and the old behaviour. Requires KaiPostFile.
+CVariable<bool> KaiGuardReliefEnabled("kai", "KaiGuardReliefEnabled",
+	"KAI: guard relief handover on shared posts (NPC-206). Off by default, requires KaiPostFile.",
+	false, 0, true);
+
 // Gossip wiring (NPC-67b): off by default, so scripts and reactions behave
 // exactly as before the wiring.
 CVariable<bool> KaiGossipEnabled("kai", "KaiGossipEnabled",
@@ -2623,6 +2630,7 @@ void CKaiScriptRuntime::clear()
 	_WorldStateLogged = false;
 	_Reactions.clear();
 	_GuardPosts.clear();
+	_ReliefStates.clear();
 	_EventChains.clear();
 	_ChainDefs.clear();
 	_ChainsLoaded = false;
@@ -3371,6 +3379,7 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	updateGossip(instance, nowRyzomTick);
 	updateDeathNotices(instance, nowRyzomTick);
 	updateGuardResponses(instance, nowRyzomTick);
+	updateRelief(instance, nowRyzomTick);
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
 	const vector<uint32> *bindings = instanceBindingIndices(instance.getInstanceNumber());
 	if (bindings == NULL)
@@ -3440,6 +3449,7 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 
 	if (!binding.Group.HasRoutine)
 	{
+		reliefUnbind(instance.getInstanceNumber(), binding.GroupAlias);
 		instance.kaiScheduleRunner().unregisterNpc(binding.GroupAlias);
 		binding.Controller.setSchedule(NULL, binding.GroupAlias);
 		instance.kaiAmbient().detachNpc(binding.GroupAlias);
@@ -3449,9 +3459,20 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 		return;
 	}
 
-	instance.kaiScheduleRunner().registerNpc(binding.GroupAlias, &binding.Group.Schedule, nowTick, jitterMinutes, 0);
-	binding.Controller.setSchedule(&binding.Group.Schedule, binding.GroupAlias);
-	binding.Controller.setSlotJitter(jitterMinutes);
+	const uint16 reliefPost = reliefPostForGroup(instance, binding);
+	if (reliefPost != 0)
+	{
+		// NPC-206: both guards of a post share the post-keyed relief jitter
+		instance.kaiScheduleRunner().registerNpc(binding.GroupAlias, &binding.Group.Schedule, nowTick, jitterMinutes, 0, 0, reliefPost, KAI_SCHEDULE::KAI_HASH_STREAM_RELIEF);
+		binding.Controller.setSchedule(&binding.Group.Schedule, binding.GroupAlias);
+		binding.Controller.setSharedReliefJitter(reliefPost, jitterMinutes);
+	}
+	else
+	{
+		instance.kaiScheduleRunner().registerNpc(binding.GroupAlias, &binding.Group.Schedule, nowTick, jitterMinutes, 0);
+		binding.Controller.setSchedule(&binding.Group.Schedule, binding.GroupAlias);
+		binding.Controller.setSlotJitter(jitterMinutes);
+	}
 	binding.Controller.setAntiRepeatPercent(antiRepeat);
 	// AUDIT-150: refresh the ambient registration with the reloaded role and
 	// schedule (the stable binding keeps its address, the copy of the role
@@ -3519,6 +3540,8 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 	KAI_STAT::CKaiStat::routineSlotChecked();
 	binding->Controller.setRyzomDay(day);
 	const uint16 minute = KAI_SCHEDULE::normalizeDayMinute(minuteOfDay);
+	if (reliefDeferOutgoingBoundary(instance, *binding, minute, dayType))
+		return; // NPC-206: outgoing guard waits at the post until the handover resolves
 	if (KaiGuardPostsEnabled.get())
 	{
 		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instance.getInstanceNumber());
@@ -3798,6 +3821,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	}
 	const bool arrival = (eventName == "destination_reached" || eventName == "destination_reached_first"
 		|| eventName == "destination_reached_all");
+	if (arrival && KaiGuardReliefEnabled.get())
+		reliefOnArrival(*instance, binding, nowTick);
 	if (arrival && KAI_EMOTE_EVENTS::viewerArrivalDue(binding.Watching, binding.WatchingArrived))
 		sendAttractionViewerEmote(*instance, binding, true, nowTick);
 	if (arrival && binding.HasRoadContinuation)
@@ -4263,6 +4288,7 @@ void CKaiScriptRuntime::releaseBinding(CAIInstance &instance, uint32 bindingInde
 	map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
 	if (guardIt != _GuardPosts.end())
 		guardIt->second.unregisterGuard(alias);
+	reliefUnbind(instanceNumber, alias);
 	{
 		const uint64 releaseTick = currentRyzomTick();
 		resetRunBoost(instance, _Bindings[bindingIndex], reason, releaseTick);
@@ -4308,6 +4334,7 @@ void CKaiScriptRuntime::forgetInstance(CAIInstance &instance)
 	_PatrolInstances.erase(instanceNumber);
 	_Reactions.erase(instanceNumber);
 	_GuardPosts.erase(instanceNumber);
+	_ReliefStates.erase(instanceNumber);
 	_SceneInstances.erase(instanceNumber);
 	_EventChains.erase(instanceNumber);
 	_Dangers.erase(instanceNumber);
@@ -5153,6 +5180,408 @@ KAI_GUARD_POST::CKaiGuardPosts &CKaiScriptRuntime::guardsFor(uint32 instanceNumb
 	return _GuardPosts[instanceNumber];
 }
 
+// ---------------------------------------------------------------------------
+// Guard relief wiring (NPC-206)
+// ---------------------------------------------------------------------------
+
+CKaiScriptRuntime::SInstanceRelief *CKaiScriptRuntime::findRelief(uint32 instanceNumber)
+{
+	map<uint32, SInstanceRelief>::iterator it = _ReliefStates.find(instanceNumber);
+	if (it == _ReliefStates.end())
+		return NULL;
+	return &it->second;
+}
+
+CKaiScriptRuntime::SInstanceRelief &CKaiScriptRuntime::reliefFor(uint32 instanceNumber)
+{
+	return _ReliefStates[instanceNumber];
+}
+
+uint16 CKaiScriptRuntime::reliefPostForGroup(CAIInstance &instance, SBinding &binding)
+{
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	const uint32 alias = binding.GroupAlias;
+	reliefUnbind(instanceNumber, alias); // rebind: drop the old post mapping of the alias
+	if (!KaiGuardReliefEnabled.get())
+		return 0;
+	if (binding.Group.Post.empty())
+		return 0;
+	const KAI_SCHEDULE::SKaiPostTable &table = KAI_SCHEDULE::sharedPostTable();
+	if (table.empty())
+		return 0;
+	const uint16 postId = table.findPost(binding.Group.Post);
+	if (postId == 0)
+		return 0;
+
+	SInstanceRelief &state = reliefFor(instanceNumber);
+	if (!state.Configured)
+	{
+		state.Posts.configure(table);
+		for (size_t id = 1; id < table.Posts.size(); ++id)
+		{
+			const KAI_SCHEDULE::SKaiPost &post = table.Posts[id];
+			state.Spots.addSpot(post.Cell, post.Spot);
+		}
+		state.Configured = true;
+		nlinfo("KAI relief: %u posts configured for instance %u (KaiPostFile)",
+			(uint32)table.postCount(), instanceNumber);
+	}
+	state.AliasPost[alias] = postId;
+	state.PostRuntime[postId]; // creates the transient runtime entry of the post
+	return postId;
+}
+
+void CKaiScriptRuntime::reliefUnbind(uint32 instanceNumber, uint32 alias)
+{
+	SInstanceRelief *state = findRelief(instanceNumber);
+	if (state == NULL)
+		return;
+	map<uint32, uint32>::iterator aliasIt = state->AliasPost.find(alias);
+	if (aliasIt == state->AliasPost.end())
+		return;
+	const uint32 postId = aliasIt->second;
+	state->AliasPost.erase(aliasIt);
+	map<uint32, SReliefPostRuntime>::iterator rtIt = state->PostRuntime.find(postId);
+	if (rtIt == state->PostRuntime.end())
+		return;
+	if (rtIt->second.Coverer == alias)
+		rtIt->second.Coverer = 0;
+	if (rtIt->second.DeferredAlias == alias)
+	{
+		rtIt->second.HasDeferredBoundary = false;
+		rtIt->second.DeferredAlias = 0;
+	}
+}
+
+// True while the binding's active routine slot is a work row at the post
+// waypoint (the same rule as KAI_ROLES addPostCoverage).
+static bool kaiReliefOnPostDuty(const KAI_SCHEDULE::CKaiRoutineController &controller, const std::string &postWaypoint)
+{
+	if (!controller.hasSlot())
+		return false;
+	const KAI_SCHEDULE::SKaiSlotRow *row = controller.slot().Row;
+	if (row == NULL || row->Activity != KAI_SCHEDULE::KAI_ACT_WORK)
+		return false;
+	const KAI_SCHEDULE::SKaiSchedule *schedule = controller.schedule();
+	if (schedule == NULL)
+		return false;
+	return schedule->waypointName(row->Waypoint) == postWaypoint;
+}
+
+bool CKaiScriptRuntime::reliefNextDutyStart(const SBinding &binding, uint32 postId, uint16 jitterMinutes,
+	uint64 nowTick, uint64 &boundaryTick) const
+{
+	const KAI_SCHEDULE::SKaiSchedule *schedule = binding.Controller.schedule();
+	if (schedule == NULL)
+		return false;
+	const std::string &postWaypoint = KAI_SCHEDULE::sharedPostTable().postWaypoint((uint16)postId);
+	if (postWaypoint.empty())
+		return false;
+	const uint32 nowDay = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+	uint64 best = 0;
+	for (size_t s = 0; s < schedule->Slots.size(); ++s)
+	{
+		const KAI_SCHEDULE::SKaiCompiledSlot &slot = schedule->Slots[s];
+		for (uint32 d = 0; d < 2; ++d)
+		{
+			const uint32 day = nowDay + d;
+			const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
+			bool duty = false;
+			for (uint32 k = slot.RowStart; k < slot.RowStart + slot.RowCount && !duty; ++k)
+			{
+				const uint32 rowIndex = schedule->SlotRows[k].RowIndex;
+				if (rowIndex >= schedule->Rows.size())
+					continue;
+				const KAI_SCHEDULE::SKaiSlotRow &row = schedule->Rows[rowIndex];
+				duty = (row.Activity == KAI_SCHEDULE::KAI_ACT_WORK
+					&& schedule->waypointName(row.Waypoint) == postWaypoint
+					&& KAI_SCHEDULE::dayMaskMatches(row.DayMask, dayType));
+			}
+			if (!duty)
+				continue;
+			// the start boundary of the post work slot, shared shift per (post,
+			// day, slot index) like the runner's wake tick (NPC-120)
+			const uint64 tick = KAI_RELIEF::kaiReliefBoundaryTick(day, slot.From, postId, (uint16)s, jitterMinutes);
+			if (tick >= nowTick && (best == 0 || tick < best))
+				best = tick;
+		}
+	}
+	if (best == 0)
+		return false;
+	boundaryTick = best;
+	return true;
+}
+
+bool CKaiScriptRuntime::reliefDeferOutgoingBoundary(CAIInstance &instance, const SBinding &binding,
+	uint16 minuteOfDay, uint8 dayType)
+{
+	if (!KaiGuardReliefEnabled.get())
+		return false;
+	SInstanceRelief *state = findRelief(instance.getInstanceNumber());
+	if (state == NULL || !state->Configured)
+		return false;
+	map<uint32, uint32>::const_iterator aliasIt = state->AliasPost.find(binding.GroupAlias);
+	if (aliasIt == state->AliasPost.end())
+		return false;
+	const uint32 postId = aliasIt->second;
+	const KAI_RELIEF::SPostRelief *post = state->Posts.post(postId);
+	if (post == NULL || post->Incoming == 0 || post->Holder != binding.GroupAlias)
+		return false;
+	// The outgoing guard waits at the post while the handover is pending;
+	// updateRelief applies the deferred slot change when the handover resolves.
+	SReliefPostRuntime &rt = state->PostRuntime[postId];
+	rt.HasDeferredBoundary = true;
+	rt.DeferredAlias = binding.GroupAlias;
+	rt.DeferredMinute = minuteOfDay;
+	rt.DeferredDayType = dayType;
+	return true;
+}
+
+void CKaiScriptRuntime::reliefApplyDeferredBoundary(CAIInstance &instance, uint32 postId, uint64 nowTick)
+{
+	SInstanceRelief *state = findRelief(instance.getInstanceNumber());
+	if (state == NULL)
+		return;
+	map<uint32, SReliefPostRuntime>::iterator rtIt = state->PostRuntime.find(postId);
+	if (rtIt == state->PostRuntime.end() || !rtIt->second.HasDeferredBoundary)
+		return;
+	const uint32 alias = rtIt->second.DeferredAlias;
+	const uint16 minute = rtIt->second.DeferredMinute;
+	const uint8 dayType = rtIt->second.DeferredDayType;
+	rtIt->second.HasDeferredBoundary = false;
+	rtIt->second.DeferredAlias = 0;
+	SBinding *binding = findBinding(instance.getInstanceNumber(), alias);
+	if (binding == NULL || binding->Controller.schedule() == NULL)
+		return;
+	if (binding->Watching || binding->PatrolPaused || binding->GuardResponding || binding->GuardResponseResumePending
+		|| binding->SceneId != 0 || binding->DeathParticipant || binding->DeathNoticed)
+		return; // a higher-priority state owns the routine; its resume derives the slot again
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	binding->Controller.setRyzomDay(KAI_SCHEDULE::ryzomDayOfTick(nowTick));
+	// the same dispatch as onScheduleBoundary after the deferral point
+	if (KaiGuardPostsEnabled.get())
+	{
+		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
+		if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(alias))
+		{
+			guardIt->second.onBoundary(alias, minute, dayType, nowTick);
+			if (guardIt->second.inFight(alias))
+				return;
+			syncPatrolGate(instance, *binding, nowTick);
+			applyRoutineSlot(*binding, instance, nowTick);
+			tryStartScenes(instance, nowTick);
+			return;
+		}
+	}
+	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instanceNumber);
+	if (danger != NULL && danger->isRegistered(alias))
+	{
+		if (danger->inDanger(alias))
+			return;
+		danger->onBoundary(alias, minute, dayType, nowTick);
+		syncPatrolGate(instance, *binding, nowTick);
+		applyRoutineSlot(*binding, instance, nowTick);
+		tryStartScenes(instance, nowTick);
+		return;
+	}
+	binding->Controller.onBoundary(minute, dayType, nowTick);
+	syncPatrolGate(instance, *binding, nowTick);
+	applyRoutineSlot(*binding, instance, nowTick);
+	tryStartScenes(instance, nowTick);
+}
+
+void CKaiScriptRuntime::reliefOnArrival(CAIInstance &instance, const SBinding &binding, uint64 nowTick)
+{
+	SInstanceRelief *state = findRelief(instance.getInstanceNumber());
+	if (state == NULL || !state->Configured)
+		return;
+	map<uint32, uint32>::const_iterator aliasIt = state->AliasPost.find(binding.GroupAlias);
+	if (aliasIt == state->AliasPost.end())
+		return;
+	const uint32 postId = aliasIt->second;
+	const KAI_RELIEF::EReliefEvent event = state->Posts.arrive(binding.GroupAlias, nowTick);
+	if (event != KAI_RELIEF::KAI_RELIEF_MAX_WAIT)
+		return; // early, on-time and late arrival swaps are logged with the update() events
+	map<uint32, SReliefPostRuntime>::iterator rtIt = state->PostRuntime.find(postId);
+	if (rtIt != state->PostRuntime.end())
+	{
+		// outgoing keeps the post and its deferred slot is dropped
+		rtIt->second.HasDeferredBoundary = false;
+		rtIt->second.DeferredAlias = 0;
+	}
+	const KAI_SCHEDULE::SKaiPostTable &table = KAI_SCHEDULE::sharedPostTable();
+	nlwarning("KAI relief: post '%s' (%u) arrival of %u after max wait, outgoing keeps the post (late incoming=%u max wait=%u)",
+		table.postName((uint16)postId).c_str(), postId, binding.GroupAlias,
+		state->Posts.lateIncomingTotal(), state->Posts.maxWaitExpiredTotal());
+}
+
+void CKaiScriptRuntime::updateRelief(CAIInstance &instance, uint64 nowTick)
+{
+	if (!KaiGuardReliefEnabled.get())
+		return;
+	SInstanceRelief *statePtr = findRelief(instance.getInstanceNumber());
+	if (statePtr == NULL || !statePtr->Configured)
+		return;
+	SInstanceRelief &state = *statePtr;
+	const KAI_SCHEDULE::SKaiPostTable &table = KAI_SCHEDULE::sharedPostTable();
+	if (table.empty())
+		return;
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	const uint16 jitterMinutes = (uint16)std::min<uint32>((uint32)KAI_SCHEDULE::KAI_MAX_SLOT_JITTER, KaiRoutineJitterMinutes.get());
+	const uint32 leaseTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_LEASE_TICKS;
+	bool pendingAny = false;
+
+	for (map<uint32, SReliefPostRuntime>::iterator rtIt = state.PostRuntime.begin(); rtIt != state.PostRuntime.end(); ++rtIt)
+	{
+		const uint32 postId = rtIt->first;
+		SReliefPostRuntime &rt = rtIt->second;
+		const KAI_SCHEDULE::SKaiPost &post = table.post((uint16)postId);
+		const KAI_RELIEF::SPostRelief *rp = state.Posts.post(postId);
+		if (rp == NULL || post.Cell == 0 || post.Spot == 0)
+			continue;
+		if (rp->Incoming != 0)
+			pendingAny = true; // resolve pending handovers even if no guard is bound now
+		uint32 bound[2] = { 0, 0 };
+		uint32 boundCount = 0;
+		for (map<uint32, uint32>::const_iterator a = state.AliasPost.begin(); a != state.AliasPost.end() && boundCount < 2; ++a)
+		{
+			if (a->second == postId)
+				bound[boundCount++] = a->first;
+		}
+		if (boundCount == 0)
+			continue;
+		const std::string &postWaypoint = table.postWaypoint((uint16)postId);
+
+		if (rp->Incoming != 0)
+		{
+			// handover pending: the outgoing keeps the spot claim until the swap resolves
+			if (rp->Holder != 0)
+			{
+				state.Spots.renew(post.Cell, post.Spot, rp->Holder, nowTick, leaseTicks);
+				rt.Coverer = rp->Holder;
+			}
+			if (!rt.IncomingDispatched && rp->ArrivalTick == 0 && !postWaypoint.empty())
+			{
+				// send the incoming guard to the post early; retried while a
+				// higher-priority state (sleep, scene, ...) owns it
+				SBinding *incomingBinding = findBinding(instanceNumber, rp->Incoming);
+				if (incomingBinding != NULL && !incomingBinding->SleepDespawned && !incomingBinding->Watching
+					&& incomingBinding->SceneId == 0 && !incomingBinding->DeathParticipant && !incomingBinding->DeathNoticed)
+				{
+					CGroupNpc *incomingNpc = dynamic_cast<CGroupNpc*>(instance.findGroup(rp->Incoming));
+					const SWaypoint *postSpot = findWaypoint(postWaypoint);
+					if (incomingNpc != NULL && incomingNpc->getSpawnObj() != NULL && postSpot != NULL)
+					{
+						const bool hold = KaiHoldPositionEnabled.get();
+						const uint32 holdTicks = hold
+							? (uint32)std::min<uint64>((uint64)KaiHoldPositionWaitSeconds.get() * KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND, 0xFFFFFFFFu)
+							: 0;
+						moveGroupTo(incomingNpc, *postSpot, 0.5, hold, holdTicks);
+						rt.IncomingDispatched = true;
+					}
+				}
+			}
+			continue;
+		}
+
+		// coverer: the bound guard on post duty that holds the post spot claim
+		uint32 coverer = rt.Coverer;
+		if (coverer != 0 && !state.Spots.isHeldBy(post.Cell, post.Spot, coverer, nowTick))
+			coverer = 0;
+		if (coverer == 0)
+		{
+			// startup, after a refused transfer or after an unbind: adopt the on-duty guard
+			for (uint32 i = 0; i < boundCount; ++i)
+			{
+				SBinding *candidate = findBinding(instanceNumber, bound[i]);
+				if (candidate == NULL || !kaiReliefOnPostDuty(candidate->Controller, postWaypoint))
+					continue;
+				const KAI_FREEPOINT::EKaiClaimResult claimed = state.Spots.claim(post.Cell, post.Spot, bound[i], nowTick, leaseTicks, 0);
+				if (claimed == KAI_FREEPOINT::KAI_CLAIM_OK || claimed == KAI_FREEPOINT::KAI_CLAIM_RENEWED)
+				{
+					coverer = bound[i];
+					break;
+				}
+			}
+		}
+		else
+		{
+			state.Spots.renew(post.Cell, post.Spot, coverer, nowTick, leaseTicks);
+		}
+		rt.Coverer = coverer;
+		if (coverer == 0 || boundCount < 2)
+			continue;
+
+		// lead window: arm the handover to the other bound guard at the shared
+		// boundary of its next post work slot and send it to the post early
+		const uint32 incoming = (bound[0] == coverer) ? bound[1] : bound[0];
+		SBinding *incomingBinding = findBinding(instanceNumber, incoming);
+		uint64 boundaryTick = 0;
+		if (incomingBinding == NULL
+			|| !reliefNextDutyStart(*incomingBinding, postId, jitterMinutes, nowTick, boundaryTick))
+			continue;
+		const uint64 leadTicks = (uint64)post.ReliefLeadTicks;
+		if (boundaryTick < nowTick || boundaryTick - nowTick > leadTicks)
+			continue;
+		if (!state.Posts.beginRelief(postId, coverer, incoming, boundaryTick, nowTick, state.Spots))
+			continue;
+		pendingAny = true;
+		rt.IncomingDispatched = false;
+		const uint32 boundaryDay = KAI_SCHEDULE::ryzomDayOfTick(boundaryTick);
+		const uint32 boundaryMinute = KAI_SCHEDULE::ryzomMinuteOfTick(boundaryTick);
+		nlinfo("KAI relief: post '%s' (%u) handover %u -> %u armed at tick %llu, swap boundary day %u %02u:%02u (tick %llu)",
+			table.postName((uint16)postId).c_str(), postId, coverer, incoming,
+			(unsigned long long)nowTick, boundaryDay, boundaryMinute / 60, boundaryMinute % 60,
+			(unsigned long long)boundaryTick);
+	}
+
+	if (pendingAny)
+	{
+		vector<KAI_RELIEF::SReliefEvent> events;
+		state.Posts.update(nowTick, state.Spots, &events, leaseTicks);
+		for (size_t i = 0; i < events.size(); ++i)
+		{
+			const KAI_RELIEF::SReliefEvent &event = events[i];
+			map<uint32, SReliefPostRuntime>::iterator rtIt = state.PostRuntime.find(event.PostId);
+			if (rtIt == state.PostRuntime.end())
+				continue;
+			SReliefPostRuntime &rt = rtIt->second;
+			const std::string &postName = table.postName((uint16)event.PostId);
+			const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(event.Tick);
+			const uint32 minute = KAI_SCHEDULE::ryzomMinuteOfTick(event.Tick);
+			if (event.Event == KAI_RELIEF::KAI_RELIEF_SWAPPED || event.Event == KAI_RELIEF::KAI_RELIEF_LATE_SWAPPED)
+			{
+				rt.Coverer = event.Incoming;
+				rt.IncomingDispatched = false;
+				nlinfo("KAI relief: post '%s' (%u) %s %u -> %u at day %u %02u:%02u (reliefs done=%u late incoming=%u max wait=%u)",
+					postName.c_str(), event.PostId,
+					event.Event == KAI_RELIEF::KAI_RELIEF_LATE_SWAPPED ? "late swap" : "swap",
+					event.Outgoing, event.Incoming, day, minute / 60, minute % 60,
+					state.Posts.swapsTotal(), state.Posts.lateIncomingTotal(), state.Posts.maxWaitExpiredTotal());
+				reliefApplyDeferredBoundary(instance, event.PostId, nowTick);
+			}
+			else if (event.Event == KAI_RELIEF::KAI_RELIEF_MAX_WAIT)
+			{
+				// the outgoing guard keeps the post and stays on its post slot
+				rt.IncomingDispatched = false;
+				rt.HasDeferredBoundary = false;
+				rt.DeferredAlias = 0;
+				nlwarning("KAI relief: post '%s' (%u) max wait expired, incoming %u did not arrive, outgoing %u keeps the post (late incoming=%u max wait=%u)",
+					postName.c_str(), event.PostId, event.Incoming, event.Outgoing,
+					state.Posts.lateIncomingTotal(), state.Posts.maxWaitExpiredTotal());
+			}
+			else if (event.Event == KAI_RELIEF::KAI_RELIEF_TRANSFER_FAILED)
+			{
+				rt.Coverer = 0;
+				rt.IncomingDispatched = false;
+				nlwarning("KAI relief: post '%s' (%u) transfer %u -> %u refused, post uncovered",
+					postName.c_str(), event.PostId, event.Outgoing, event.Incoming);
+				reliefApplyDeferredBoundary(instance, event.PostId, nowTick);
+			}
+		}
+	}
+}
+
 bool CKaiScriptRuntime::witnessActive()
 {
 	if (!KaiWitnessEnabled.get())
@@ -5741,9 +6170,20 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 
 	if (compiled.Group.HasRoutine)
 	{
-		instance.kaiScheduleRunner().registerNpc(alias, &binding.Group.Schedule, nowTick, jitterMinutes, 0);
-		binding.Controller.setSchedule(&binding.Group.Schedule, alias);
-		binding.Controller.setSlotJitter(jitterMinutes);
+		const uint16 reliefPost = reliefPostForGroup(instance, binding);
+		if (reliefPost != 0)
+		{
+			// NPC-206: both guards of a post share the post-keyed relief jitter
+			instance.kaiScheduleRunner().registerNpc(alias, &binding.Group.Schedule, nowTick, jitterMinutes, 0, 0, reliefPost, KAI_SCHEDULE::KAI_HASH_STREAM_RELIEF);
+			binding.Controller.setSchedule(&binding.Group.Schedule, alias);
+			binding.Controller.setSharedReliefJitter(reliefPost, jitterMinutes);
+		}
+		else
+		{
+			instance.kaiScheduleRunner().registerNpc(alias, &binding.Group.Schedule, nowTick, jitterMinutes, 0);
+			binding.Controller.setSchedule(&binding.Group.Schedule, alias);
+			binding.Controller.setSlotJitter(jitterMinutes);
+		}
 		binding.Controller.setAntiRepeatPercent(antiRepeat);
 		binding.Controller.deriveFromTick(nowTick, dayType);
 		// AUDIT-150: ambient chatter reads the pool rows of the bound routine,
@@ -5756,6 +6196,10 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		instance.kaiAmbient().setSpeechBusyCheck(&CKaiScriptRuntime::ambientGroupBusyForSpeech);
 		if (KaiGuardPostsEnabled.get() && role == KAI_ROLES::KAI_ROLE_GUARD)
 			guardsFor(instanceNumber).registerGuard(alias, &binding.Controller);
+	}
+	else
+	{
+		reliefUnbind(instanceNumber, alias);
 	}
 
 	nlinfo("KAI script: group '%s' (%u:%u) loaded from '%s' role=%s routineRows=%u handlers=%u jitter=%u antiRepeat=%u",

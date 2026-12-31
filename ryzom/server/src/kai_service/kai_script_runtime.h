@@ -30,6 +30,7 @@
 #include "kai_reaction.h"
 #include "kai_event_chain.h"
 #include "kai_guard_post.h"
+#include "kai_relief.h"
 #include "kai_gossip.h"
 #include "kai_hot_reload.h"
 #include "kai_scene.h"
@@ -129,6 +130,9 @@ class CStateInstance;
  *                           on neighbour groups
  *   KaiGuardPostsEnabled    guards leave the post on a fight and return
  *                           after group_attack_end (default off, NPC-64b)
+ *   KaiGuardReliefEnabled   guard relief handover on shared posts from the
+ *                           post table (default off; requires KaiPostFile,
+ *                           NPC-206)
  *   KaiDangerEnabled        civilians flee from a nearby fight and cower
  *                           (default off, NPC-86b)
  *   KaiDangerRadius         civilian danger response radius in metres
@@ -1014,6 +1018,42 @@ namespace KAI_RUNTIME
 		// Guard post wiring (NPC-64b): one guard table per instance.
 		std::map<uint32, KAI_GUARD_POST::CKaiGuardPosts> _GuardPosts;
 		KAI_GUARD_POST::CKaiGuardPosts &guardsFor(uint32 instanceNumber);
+
+		// Guard relief wiring (NPC-206): per-instance handover state over the
+		// shared post table (KaiPostFile), keyed by post id (1..postCount).
+		struct SReliefPostRuntime
+		{
+			uint32 Coverer;            // alias covering the post and holding its spot claim
+			bool IncomingDispatched;   // incoming was sent to the post in the lead window
+			bool HasDeferredBoundary;  // outgoing boundary deferred while the handover is pending
+			uint32 DeferredAlias;
+			uint16 DeferredMinute;
+			uint8 DeferredDayType;
+			SReliefPostRuntime()
+				: Coverer(0), IncomingDispatched(false), HasDeferredBoundary(false)
+				, DeferredAlias(0), DeferredMinute(0), DeferredDayType(0)
+			{
+			}
+		};
+		struct SInstanceRelief
+		{
+			KAI_RELIEF::CKaiReliefPosts Posts;
+			KAI_FREEPOINT::CKaiFreepoints Spots;
+			std::map<uint32, uint32> AliasPost;          // bound alias -> post id
+			std::map<uint32, SReliefPostRuntime> PostRuntime;
+			bool Configured;
+			SInstanceRelief() : Configured(false) {}
+		};
+		std::map<uint32, SInstanceRelief> _ReliefStates;
+		SInstanceRelief *findRelief(uint32 instanceNumber);
+		SInstanceRelief &reliefFor(uint32 instanceNumber);
+		uint16 reliefPostForGroup(CAIInstance &instance, SBinding &binding);
+		void reliefUnbind(uint32 instanceNumber, uint32 alias);
+		void updateRelief(CAIInstance &instance, uint64 nowTick);
+		bool reliefDeferOutgoingBoundary(CAIInstance &instance, const SBinding &binding, uint16 minuteOfDay, uint8 dayType);
+		void reliefApplyDeferredBoundary(CAIInstance &instance, uint32 postId, uint64 nowTick);
+		void reliefOnArrival(CAIInstance &instance, const SBinding &binding, uint64 nowTick);
+		bool reliefNextDutyStart(const SBinding &binding, uint32 postId, uint16 jitterMinutes, uint64 nowTick, uint64 &boundaryTick) const;
 
 		// Scene wiring (NPC-68b).
 		struct SInstanceScenes
