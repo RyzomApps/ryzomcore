@@ -117,8 +117,6 @@ TEST(KaiDeathNotice, ReactionLifecycleActionsAndCooldown)
 	plan.CooldownTicks = 50;
 
 	CKaiDeathNotices notices;
-	EXPECT_FALSE(notices.startReaction(plan, 1000));
-	notices.setEnabled(true);
 	EXPECT_TRUE(notices.canStart(100, 1000));
 	ASSERT_TRUE(notices.startReaction(plan, 1000));
 	EXPECT_TRUE(notices.hasActiveReaction(100));
@@ -166,7 +164,6 @@ TEST(KaiDeathNotice, ActionCapAndMemberReleasePaths)
 {
 	SKaiDeathPlan plan = makePlan(100, 2);
 	CKaiDeathNotices notices;
-	notices.setEnabled(true);
 	ASSERT_TRUE(notices.startReaction(plan, 100));
 
 	std::vector<SKaiDeathAction> actions;
@@ -208,14 +205,11 @@ TEST(KaiDeathNotice, ActionCapAndMemberReleasePaths)
 
 	notices.clear();
 	EXPECT_TRUE(notices.canStart(202, 500));
-	notices.setEnabled(false);
-	EXPECT_FALSE(notices.startReaction(makePlan(301, 31), 500));
 }
 
 TEST(KaiDeathNotice, ActiveCap)
 {
 	CKaiDeathNotices notices;
-	notices.setEnabled(true);
 	for (uint32 i = 0; i < KAI_DEATH_NOTICE_MAX_ACTIVE; ++i)
 		ASSERT_TRUE(notices.startReaction(makePlan(1000 + i, 2000 + i), 100));
 	SKaiDeathPlan extra = makePlan(9999, 9998);

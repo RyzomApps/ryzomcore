@@ -120,17 +120,16 @@ namespace KAI_ROADS
 	/// wander profile; FOLLOW_PATH uses CGrpProfileDynFollowPath.
 	enum EKaiRoadMoveDecision
 	{
-		KAI_ROAD_MOVE_WANDER_OFF,
 		KAI_ROAD_MOVE_WANDER_NO_ZONE,
 		KAI_ROAD_MOVE_WANDER_SAME_ZONE,
 		KAI_ROAD_MOVE_WANDER_NO_PATH,
 		KAI_ROAD_MOVE_FOLLOW_PATH
 	};
 
-	/// Pure route move decision: with roads disabled, a missing start or end
-	/// zone, or start zone equal to end zone the move stays on the present
-	/// wander; otherwise it follows the road path only when a path exists.
-	EKaiRoadMoveDecision chooseRoadMove(bool enabled, bool haveZoneFrom, bool haveZoneTo,
+	/// Pure route move decision: with a missing start or end zone, or a start
+	/// zone equal to the end zone the move stays on the present wander; otherwise
+	/// it follows the road path only when a path exists.
+	EKaiRoadMoveDecision chooseRoadMove(bool haveZoneFrom, bool haveZoneTo,
 		bool sameZone, bool pathNonEmpty);
 
 	/// Shortest route cost between two zones over the weighted road graph

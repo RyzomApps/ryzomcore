@@ -53,11 +53,9 @@ namespace KAI_ROADS
 		}
 	}
 
-	EKaiRoadMoveDecision chooseRoadMove(bool enabled, bool haveZoneFrom, bool haveZoneTo,
+	EKaiRoadMoveDecision chooseRoadMove(bool haveZoneFrom, bool haveZoneTo,
 		bool sameZone, bool pathNonEmpty)
 	{
-		if (!enabled)
-			return KAI_ROAD_MOVE_WANDER_OFF;
 		if (!haveZoneFrom || !haveZoneTo)
 			return KAI_ROAD_MOVE_WANDER_NO_ZONE;
 		if (sameZone)

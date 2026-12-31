@@ -38,9 +38,6 @@
 using namespace std;
 using namespace NLMISC;
 
-CVariable<bool> KaiGazeEnabled("kai", "KaiGazeEnabled",
-	"KAI: idle NPCs look at nearby players and NPCs (default off).",
-	false, 0, true);
 CVariable<uint32> KaiGazePlayerRadius("kai", "KaiGazePlayerRadius",
 	"KAI: look-at radius for players in metres (0 = off).",
 	10, 0, true);
@@ -259,13 +256,6 @@ namespace KAI_GAZE
 void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 {
 	const TDataSetRow row = bot.dataSetRow();
-	if (!KaiGazeEnabled.get())
-	{
-		std::map<TDataSetRow, SBotGazeState>::iterator it = GazeStates.find(row);
-		if (it != GazeStates.end())
-			clearGazeTarget(bot, it->second, false, CTimeInterface::gameCycle());
-		return;
-	}
 	if (!row.isValid())
 		return;
 

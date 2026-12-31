@@ -21,15 +21,6 @@
 using namespace std;
 using namespace NLMISC;
 
-// Duty outfit swaps (NPC-186): a guard with an `offduty <look sheet>` property
-// in its npc block wears that look in its free-time routine slots and its
-// armor look in work slots, gaps and fights. Visual only: the swap writes the
-// client look sheet mirror property in place (see kai_outfit.h). Off by
-// default, so guard behavior is exactly as before this CVar.
-CVariable<bool> KaiGuardOutfitEnabled("kai", "KaiGuardOutfitEnabled",
-	"KAI: guards swap to their offduty look sheet in free-time routine slots (NPC-186).",
-	false, 0, true);
-
 namespace
 {
 	// Resolved `offduty` sheet names, one entry per name (the script count is
@@ -40,11 +31,6 @@ namespace
 
 namespace KAI_OUTFIT
 {
-
-bool guardOutfitEnabled()
-{
-	return KaiGuardOutfitEnabled.get();
-}
 
 bool resolveOffDutySheet(const string &name, CSheetId &sheet)
 {

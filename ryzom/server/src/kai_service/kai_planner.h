@@ -47,7 +47,6 @@ class CSpawnBotNpc;
  * watching-attraction NPCs are skipped; their needs keep growing).
  *
  * All tuning lives in CVars in the "kai" group:
- *   KaiPlannerEnabled              master switch (default off)
  *   KaiPlannerThinkIntervalTicks   ticks between evaluations (10 = 1 s)
  *   KaiPlannerGroups               comma-separated group alias numbers,
  *                                  empty = every group
@@ -265,9 +264,8 @@ namespace KAI_PLANNER
 	};
 
 	/// Update one NPC. Called every time the bot update runs; the planner is
-	/// gated internally by KaiPlannerEnabled, the group allowlist and the
-	/// gaze free gate. playerControlled is false when no player steers the
-	/// bot.
+	/// gated internally by the group allowlist and the gaze free gate.
+	/// playerControlled is false when no player steers the bot.
 	void updateNpc(CSpawnBotNpc &bot, bool playerControlled);
 
 	/// Drop the planner state of a bot that left its group for good, called

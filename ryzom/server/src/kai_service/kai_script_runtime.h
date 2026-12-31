@@ -95,10 +95,6 @@ class CStateInstance;
  *
  * CVars (group "kai"):
  *   KaiWaypointsFile          waypoint table path (default empty = no file)
- *   KaiRoadsEnable            route moves between waypoint zones along the
- *                             NPC road path (default off, NPC-126); road
- *                             counters routed/no path/no zone appear in the
- *                             routine line and the cost log (NPC-127)
  *   kaiRoadsReport            console command, no CVar: report zones, roads
  *                             and waypoint zones of the AI instances (NPC-124)
  *   KaiMealLadleSheet         item sheet held while eating (default louche.sitem;
@@ -106,37 +102,17 @@ class CStateInstance;
  *   KaiRoutineJitterMinutes   slot jitter in minutes (default 15; 0 = off)
  *   KaiRoutineAntiRepeatPercent  anti-repeat percentage (default 0 = off)
  *   KaiSleepPose              sleep slot posture: `rest` (default) or `sit` (NPC-128)
- *   KaiSleepDespawn           routine NPCs leave the world at their sleep
- *                             waypoint and return there at the next wake
- *                             (default off, SLEEP-DESPAWN)
- *   KaiGuardOutfitEnabled   guards with an `offduty` look sheet swap to it
- *                             in free-time routine slots and back to their
- *                             armor look in work slots, gaps and fights
- *                             (default off, NPC-186)
- *   KaiAttractionFight        start viewer events on NPC fights (default off)
  *   KaiAttractionRadius / Capacity / DurationSeconds / WatchSeconds /
  *   CooldownSeconds / StandRadius   viewer attraction tuning (NPC-77)
- *   KaiAttractionEmotes     watchers point/fear at the event with catalog
- *                           animations (default off, NPC-133)
  *   KaiAttractionEmoteIntervalSeconds  seconds between viewer reactions
  *                           (default 15; 0 = arrival only, NPC-133)
- *   KaiFightEmotes          victory and grief catalog animations at
- *                           group_attack_end (default off, NPC-133)
  *   KaiBudgetWiring         route chatter and attraction work through the
  *                           budget queue (default 0 = off, NPC-58b)
  *   KaiPatrolFile           patrol assignment table path (empty = off,
  *                           NPC-60b); each row names group;plan;route.
  *                           NPC-187 gates patrol to work slots on the route
- *   KaiReactionsEnabled     gate player target/follow/zone/help reactions
- *                           (default off, NPC-61b); help fires user event 5
- *                           on neighbour groups
- *   KaiGuardPostsEnabled    guards leave the post on a fight and return
- *                           after group_attack_end (default off, NPC-64b)
- *   KaiGuardReliefEnabled   guard relief handover on shared posts from the
- *                           post table (default off; requires KaiPostFile,
- *                           NPC-206)
- *   KaiDangerEnabled        civilians flee from a nearby fight and cower
- *                           (default off, NPC-86b)
+ *   KaiPostFile             guard shared post table path (empty = off,
+ *                           NPC-206); keyed by post id 1..postCount.
  *   KaiDangerRadius         civilian danger response radius in metres
  *                           (default 25, NPC-86b)
  *   KaiDangerRefugeFile     refuge table path (empty = cower in place,
@@ -144,13 +120,9 @@ class CStateInstance;
  *   KaiDangerFleeMaxMetres  metres a fleeing civilian walks toward its
  *                           refuge (default 60; 0 = walk all the way to the
  *                           refuge waypoint, NPC-145 S1)
- *   KaiDangerEmotes         play FEAR/RELIEF catalog animations for cowering
- *                           civilians (default off, NPC-132)
  *   KaiDangerEmoteIntervalSeconds  seconds between cower fear animations
  *                           (default 15; 0 = one emotion per danger episode,
  *                           NPC-132)
- *   KaiGuardAssistEnabled   free guards run to a nearby fight and return
- *                           after group_attack_end (default off, NPC-185)
  *   KaiGuardAssistRadius    guard assist search radius in metres around a
  *                           fight (default 30, NPC-185)
  *   KaiGuardAssistMaxResponders  max guards one fight recruits from that
@@ -161,11 +133,6 @@ class CStateInstance;
  *                           in [0;1] (default 1, NPC-193)
  *   KaiGuardAssistRefreshSeconds  seconds between attacker aggro refreshes of
  *                           an assisting guard (default 5, NPC-193)
- *   KaiSpeechThrottleEnabled  gate script speech of the fight, panic and
- *                           user-event handlers so one episode speaks one
- *                           clear call plus spaced follow-ups (default off,
- *                           NPC-196); click dialogue and shop speech keep the
- *                           NPC-137 interaction gate
  *   KaiSpeechEpisodeSeconds   seconds one speech episode stays open
  *                           (default 90, NPC-196)
  *   KaiSpeechFollowupSeconds  seconds between two follow-up lines of one
@@ -177,41 +144,26 @@ class CStateInstance;
  *   KaiSpeechGroupSpeakers  group bots that speak one `say` line at once
  *                           (default 1, NPC-196; the native spoke every
  *                           spawned bot before)
- *   KaiDeathNoticeEnabled   poll dead bound groups and let free NPCs mourn,
- *                           report the death and have a guard respond
- *                           (default off, NPC-189)
  *   KaiDeathNoticePollIntervalSeconds / Radius / GuardRadius / StandRadius /
  *   MaxMourners / MinDutyGuards / DurationSeconds / CooldownSeconds /
  *   EmoteIntervalSeconds    death notice tuning (NPC-189)
- *   KaiSocialEmotes         free standing NPCs greet nearby players
- *                           (default off, NPC-132)
  *   KaiSocialRadius         social greeting radius in metres (default 8;
  *                           0 = off, NPC-132)
  *   KaiSocialCooldownSeconds  seconds between greetings of one NPC for one
  *                           player (default 120, NPC-132)
  *   KaiSocialThinkIntervalTicks  ticks between social scans (default 10 = 1 s,
  *                           NPC-132)
- *   KaiSceneEmotes          play scene `emote;` catalog animations after the
- *                           say line (default off, NPC-130)
- *   KaiAmbientAnimations    play ambient `anim=` catalog animations after
- *                           the chatter line (default off, NPC-130)
  *   KaiMaxSavedVars         saved script variables one script may declare
  *                           (default 8; 0 rejects any `saved` declaration,
  *                           NPC-109)
- *   KaiWitnessEnabled       wire KAI witness memory into fight events
- *                           (default off; requires KaiGossipEnabled, NPC-131)
  *   KaiWitnessRadius        witness FightInSight radius in metres
  *                           (default 20, NPC-131)
  *   KaiWitnessTargetMemorySeconds  seconds a player click stays the recent
  *                           targeter for fight events (default 10; 0 = only
  *                           an active TempPlayer, NPC-131)
- *   KaiHostileEmotes        play a HOSTILE catalog animation when a hostile
- *                           player targets the NPC (default off, NPC-131)
  *   KaiHostileEmoteCooldownSeconds  seconds between hostile gestures of one
  *                           NPC for one player (default 30; 0 = no cooldown,
  *                           NPC-131)
- *   KaiHoldPositionEnabled  routine slots hold the position instead of
- *                           wandering (default off, NPC-136)
  *   KaiHoldPositionWaitSeconds  seconds an NPC stays at its routine position
  *                           before it takes a new step (default 300; 0 = hold
  *                           until the next routine slot, NPC-136)
@@ -235,14 +187,14 @@ class CStateInstance;
  * updateInstance() (the existing CAIInstance::update() call), so no new timer
  * or extra instance call is needed.
  *
- * Guard post wiring (NPC-64b): with KaiGuardPostsEnabled set, guards with a
- * routine register in the per-instance guard table, schedule boundaries go
+ * Guard post wiring (NPC-64b): guards with a routine register in the
+ * per-instance guard table, schedule boundaries go
  * through the guard table (suppressed while engaged), bot_begin_fight and
  * group_under_attack interrupt the post routine, group_attack_end resumes the
  * slot valid at the fight-end minute and re-claims the post spot, and
  * group_despawned stops the routine and releases the post.
  *
- * Gossip wiring (NPC-67b): with KaiGossipEnabled set, every binding owns one
+ * Gossip wiring (NPC-67b): every binding owns one
  * CKaiGossip digest loaded from the existing persistent variable set
  * `kai_gossip` (CAIScriptDataManager) and saved after every score change.
  * The reaction events player_target_npc and player_follow_npc add score when
@@ -250,9 +202,6 @@ class CStateInstance;
  * stored score, and two NPCs in a chat slot within KaiGossipExchangeRadius
  * swap rumors (collectRumors/applyRumors) every
  * KaiGossipExchangeIntervalSeconds. Guards use the NPC-87 guard decay.
- * Gossip piggybacks on the reaction gates, so KaiReactionsEnabled must also
- * be on for score updates; with KaiGossipEnabled 0 the runtime behaves as
- * before the wiring.
  *
  * Viewer attractions (NPC-77) are driven by the pure manager in
  * kai_attraction.h; the command kaiAttract starts an event by hand.
@@ -282,8 +231,8 @@ class CStateInstance;
  * their viewers through processAttractionReleases. A gathering row's
  * waypoint is either a numeric id or a shared waypoint name.
  *
- * Danger wiring (NPC-86b): with KaiDangerEnabled set (default off) every
- * civilian binding (role npc or merchant) registers one CKaiDangerResponses
+ * Danger wiring (NPC-86b): every civilian binding (role npc or merchant)
+ * registers one CKaiDangerResponses
  * per instance; KaiDangerRefugeFile supplies the from;refuge;zone table. A
  * fight start on a bound NPC makes calm civilians within KaiDangerRadius
  * metres interrupt their routine and walk toward refugeOf, bounded by
@@ -294,8 +243,8 @@ class CStateInstance;
  * resumes the slot valid at release. Attraction viewers stay put via
  * setAttractionViewer. Guards, givers and trainers are not registered.
  *
- * Death notice wiring (NPC-189): with KaiDeathNoticeEnabled set (default off)
- * updateInstance polls bound groups at the configured interval for a living
+ * Death notice wiring (NPC-189): updateInstance polls bound groups at the
+ * configured interval for a living
  * to dead transition. Nearby free NPCs (non-anchored, not busy in a scene,
  * fight, danger, patrol, sleep or another notification) are selected by
  * kai_death_notice.h, moved to a ring around the corpse, interrupted from
@@ -305,8 +254,8 @@ class CStateInstance;
  * despawn, fight or unbind; participants then resume the routine slot valid
  * at release. The dead victim itself stays silent through the NPC-182 gates.
  *
- * Speech throttle wiring (NPC-196): with KaiSpeechThrottleEnabled set (default
- * off) every script `say` line outside a player interaction runs through the
+ * Speech throttle wiring (NPC-196): every script `say` line outside a player
+ * interaction runs through the
  * pure KAI_SPEECH::CKaiSpeechThrottle gate. dispatchStateEvent picks the
  * episode kind of the handler run from the event and the state of the group
  * (fight start on group_under_attack / bot_begin_fight, fight end on
@@ -549,11 +498,11 @@ namespace KAI_RUNTIME
 	}
 
 	/// SLEEP-DESPAWN: a routine NPC may leave the world at its sleep waypoint only
-	/// with the option on, in a sleep slot, and while no higher layer owns it.
-	inline bool kaiSleepDespawnAllowed(bool enabled, bool hasSlot, uint8 activity,
+	/// in a sleep slot, and while no higher layer owns it.
+	inline bool kaiSleepDespawnAllowed(bool hasSlot, uint8 activity,
 		bool interrupted, bool busy, bool inFight)
 	{
-		return enabled && hasSlot && activity == KAI_SCHEDULE::KAI_ACT_SLEEP
+		return hasSlot && activity == KAI_SCHEDULE::KAI_ACT_SLEEP
 			&& !interrupted && !busy && !inFight;
 	}
 
@@ -774,13 +723,13 @@ namespace KAI_RUNTIME
 		/// greeting: routine slot is free-time or gap, not interrupted, and the
 		/// group is not watching, in a scene or in danger.
 		bool isGroupFreeForSocial(uint32 instanceNumber, uint32 groupAlias) const;
-		/// NPC-132: true when witness memory (NPC-131) is active and holds a
-		/// hostile score for the player; neutral when witness or gossip is off.
+		/// NPC-132: true when witness memory (NPC-131) holds a hostile
+		/// score for the player.
 		bool isPlayerHostileToGroup(uint32 instanceNumber, uint32 groupAlias,
 			uint32 playerIndex, uint64 nowTick);
 		/// NPC-172: the gossip and witness score this group holds of a player,
 		/// decayed to nowTick (the raw impression, thresholds in kai_witness.h).
-		/// 0 when witness or gossip is off and for a group without binding; the
+		/// 0 for a group without binding; the
 		/// script layer reads it as kaiPlayerTone (nf_kai.cpp).
 		sint32 playerWitnessScore(uint32 instanceNumber, uint32 groupAlias,
 			uint32 playerIndex, uint64 nowTick);
@@ -791,8 +740,8 @@ namespace KAI_RUNTIME
 		/// one too - guards and citizens agree on who provoked the fight. The
 		/// impression decays with the digest; repeated taunts accumulate up to
 		/// the witness cap, bounded by KaiWitnessTauntCooldownSeconds per NPC
-		/// and player. Returns the new score of the taunted NPC, 0 when witness
-		/// memory is off, the group has no binding or the taunt is in cooldown.
+		/// and player. Returns the new score of the taunted NPC, 0 when the
+		/// group has no binding or the taunt is in cooldown.
 		sint32 witnessTaunt(CAIInstance &instance, uint32 groupAlias,
 			uint32 playerId, uint64 nowTick);
 
@@ -1107,7 +1056,6 @@ namespace KAI_RUNTIME
 		bool _WaypointsLoaded;
 		std::map<SInteractionKey, uint64> _HostileEmoteTicks; // NPC-131: per NPC/player hostile gesture cooldown
 		std::map<SInteractionKey, uint64> _TauntWitnessTicks; // NPC-194: per NPC/player taunt witness cooldown
-		bool _WitnessDisabledLogged; // NPC-131: warn once when witness runs without gossip
 
 		// Budget wiring (NPC-58b): one global queue, pool allocated once on
 		// the first enqueue, drained per tick inside CAIInstance::update().
@@ -1337,7 +1285,6 @@ namespace KAI_RUNTIME
 		void finishPatrolPause(CAIInstance &instance, SBinding &binding, uint64 nowTick);
 		void patrolFormation(const SBinding &binding, uint32 &slot, uint32 &count) const;
 		void handleReactionEvent(CAIInstance &instance, CGroup &group, const std::string &eventName, uint64 nowTick, bool &suppressHandlers);
-		bool witnessActive();
 		void handleWitnessEvent(CAIInstance &instance, CGroup &group, SBinding &binding, const std::string &eventName, uint64 nowTick);
 		void handleWitnessFightEnd(CAIInstance &instance, SBinding &binding, uint64 nowTick);
 		void handleHostileEmote(CAIInstance &instance, CGroup &group, SBinding &binding, const KAI_GUARD_POST::CKaiGuardPosts *guards, uint64 nowTick);

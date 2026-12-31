@@ -228,7 +228,6 @@ namespace KAI_DEATH_NOTICE
 	}
 
 	CKaiDeathNotices::CKaiDeathNotices()
-		: _Enabled(false)
 	{
 	}
 
@@ -242,7 +241,7 @@ namespace KAI_DEATH_NOTICE
 
 	bool CKaiDeathNotices::canStart(uint32 victimAlias, uint64 nowTick) const
 	{
-		if (!_Enabled || victimAlias == 0)
+		if (victimAlias == 0)
 			return false;
 		if (_Reactions.find(victimAlias) != _Reactions.end())
 			return false;
@@ -256,7 +255,7 @@ namespace KAI_DEATH_NOTICE
 
 	bool CKaiDeathNotices::startReaction(const SKaiDeathPlan &plan, uint64 nowTick)
 	{
-		if (!_Enabled || !plan.Valid || plan.VictimAlias == 0 || plan.Participants.empty())
+		if (!plan.Valid || plan.VictimAlias == 0 || plan.Participants.empty())
 			return false;
 		if (!canStart(plan.VictimAlias, nowTick))
 			return false;
@@ -436,7 +435,7 @@ namespace KAI_DEATH_NOTICE
 	size_t CKaiDeathNotices::collectActions(uint64 nowTick, uint64 intervalTicks, uint32 maxActions,
 		vector<SKaiDeathAction> &out)
 	{
-		if (!_Enabled || maxActions == 0)
+		if (maxActions == 0)
 			return 0;
 		size_t count = 0;
 		for (map<uint32, SKaiDeathParticipant>::iterator it = _Participants.begin();

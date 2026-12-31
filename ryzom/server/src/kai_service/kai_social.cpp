@@ -42,9 +42,6 @@
 using namespace std;
 using namespace NLMISC;
 
-CVariable<bool> KaiSocialEmotes("kai", "KaiSocialEmotes",
-	"KAI: free standing NPCs greet nearby players with catalog animations (default off, NPC-132).",
-	false, 0, true);
 CVariable<uint32> KaiSocialRadius("kai", "KaiSocialRadius",
 	"KAI: social greeting radius in metres (default 8, 0 = off, NPC-132).",
 	8, 0, true);
@@ -207,7 +204,7 @@ namespace KAI_SOCIAL
 	void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 	{
 		const TDataSetRow row = bot.dataSetRow();
-		if (!KaiSocialEmotes.get() || KaiSocialRadius.get() == 0)
+		if (KaiSocialRadius.get() == 0)
 		{
 			if (!BotStates.empty() || !Tracker.empty() || !PendingGreets.empty())
 				clearState();

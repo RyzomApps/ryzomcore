@@ -63,7 +63,6 @@ TEST(KaiDanger, CivilianFleesCowersAndResumes)
 	npc.setFreepoints(&spots, 100);
 
 	CKaiDangerResponses danger;
-	danger.setEnabled(true);
 	danger.setRefugeTable(&refuges);
 	danger.registerNpc(42, &npc, KAI_ROLE_NPC);
 
@@ -113,7 +112,6 @@ TEST(KaiDanger, AnchoredRolesAndViewersStayPut)
 	viewer.setSchedule(&table, 12);
 
 	CKaiDangerResponses danger;
-	danger.setEnabled(true);
 	danger.setRefugeTable(&refuges);
 	danger.registerNpc(10, &guard, KAI_ROLE_GUARD);
 	danger.registerNpc(11, &giver, KAI_ROLE_GIVER);
@@ -144,30 +142,6 @@ TEST(KaiDanger, AnchoredRolesAndViewersStayPut)
 	ASSERT_FALSE(viewer.hasSlot());
 }
 
-TEST(KaiDanger, FeatureOffByDefault)
-{
-	SKaiSchedule table;
-	std::string error;
-	ASSERT_TRUE(parseTable(TableCivilian, "npc.sched", table, error)) << error;
-
-	CKaiRoutineController npc;
-	npc.setSchedule(&table, 42);
-
-	CKaiDangerResponses danger; // off by default
-	danger.registerNpc(42, &npc, KAI_ROLE_NPC);
-	ASSERT_FALSE(danger.enabled());
-
-	ASSERT_EQ(npc.deriveAt(360, KAI_DAY_WORKDAY, 10800), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
-	// Fight events change nothing while the feature is off...
-	ASSERT_EQ(danger.fightBegin(42, 11000), CKaiRoutineController::KAI_ROUTINE_NONE);
-	ASSERT_FALSE(danger.inDanger(42));
-	ASSERT_TRUE(npc.hasSlot());
-	// ...and boundaries keep entering slots like without this module.
-	ASSERT_EQ(danger.onBoundary(42, 720, KAI_DAY_WORKDAY, 21600), CKaiRoutineController::KAI_ROUTINE_SWITCH_SLOT);
-	ASSERT_TRUE(npc.hasSlot());
-	ASSERT_EQ(npc.slot().Row->Activity, (uint8)KAI_ACT_EAT);
-}
-
 TEST(KaiDanger, GapFleeUsesAnyWaypointRefugeAndGapResumeIsNothing)
 {
 	SKaiSchedule table;
@@ -180,7 +154,6 @@ TEST(KaiDanger, GapFleeUsesAnyWaypointRefugeAndGapResumeIsNothing)
 	npc.setSchedule(&table, 42);
 
 	CKaiDangerResponses danger;
-	danger.setEnabled(true);
 	danger.setRefugeTable(&refuges);
 	danger.registerNpc(42, &npc, KAI_ROLE_NPC);
 
@@ -209,7 +182,6 @@ TEST(KaiDanger, ExactZoneRowWinsOverAnyZoneRow)
 	npc.setSchedule(&table, 42);
 
 	CKaiDangerResponses danger;
-	danger.setEnabled(true);
 	danger.setRefugeTable(&refuges);
 	danger.registerNpc(42, &npc, KAI_ROLE_MERCHANT);
 
@@ -288,7 +260,6 @@ TEST(KaiDanger, DespawnAndRegistrationHousekeeping)
 	npc.setFreepoints(&spots, 100);
 
 	CKaiDangerResponses danger;
-	danger.setEnabled(true);
 	danger.setRefugeTable(&refuges);
 	danger.registerNpc(42, &npc, KAI_ROLE_NPC);
 	ASSERT_EQ(npc.deriveAt(360, KAI_DAY_WORKDAY, 10800), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);

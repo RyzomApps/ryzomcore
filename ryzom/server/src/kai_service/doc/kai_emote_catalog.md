@@ -106,17 +106,17 @@ value is only known at runtime, where the same catalog check applies.
 ## 6. Data-file animations (NPC-130)
 
 KAI-only data files can attach a catalog animation to an ambient line or a
-scene line. Both forms are validated at load time against the same 79 names;
-the CVars only gate playing them, default off.
+scene line. Both forms are validated at load time against the same 79 names,
+and they play by default.
 
-Ambient pool (`KaiAmbientFile`, CVar `KaiAmbientAnimations`):
+Ambient pool (`KaiAmbientFile`):
 
 ```
 chat;NPC_AMB_TAVERN_LAUGH;say;role=merchant;anim=laugh;prio=15
 work;NPC_AMB_FORGE_YAWN;shout;anim=sleepy_yawn_tired
 ```
 
-Scene file (`KaiSceneFile`, CVar `KaiSceneEmotes`):
+Scene file (`KaiSceneFile`):
 
 ```
 scene;market;1200
@@ -138,17 +138,17 @@ duty): the duty line stays speech-only (NPC-184).
 
 ## 7. Runtime reactions (NPC-132)
 
-Passive social greeting, CVars default off: `KaiSocialEmotes` (master switch),
-`KaiSocialRadius` (8 m, 0 = off), `KaiSocialCooldownSeconds` (120) and
-`KaiSocialThinkIntervalTicks` (10 ticks = 1 s). Free standing NPCs in a
+Passive social greeting, CVars: `KaiSocialRadius` (8 m, 0 = off),
+`KaiSocialCooldownSeconds` (120) and `KaiSocialThinkIntervalTicks`
+(10 ticks = 1 s). Free standing NPCs in a
 free-time activity (`chat`, `look`, `wander`) or gap greet a player entering
 range once with a `KAI_EMOTE::GREET` name via `sendGroupAnimationEmote(...,
 "social")`; staying in range never repeats, leaving and re-entering does after
 the cooldown, hostile witness scores are skipped and the nearest NPC wins per
-player in one scan tick. Works independently of `KaiGazeEnabled`.
+player in one scan tick.
 
-Danger fear and relief, CVars default off: `KaiDangerEmotes` (master switch)
-and `KaiDangerEmoteIntervalSeconds` (15, 0 = one emotion per episode). A
+Danger fear and relief, CVar `KaiDangerEmoteIntervalSeconds`
+(15, 0 = one emotion per episode). A
 cowering civilian (NPC-86b danger response) plays a `KAI_EMOTE::FEAR` name on
 trigger/arrival and repeats it at the interval while cowering; when the fight
 source ends it plays one `KAI_EMOTE::RELIEF` name before the routine resumes.
@@ -156,8 +156,8 @@ Logs `KAI emote: group '...' ... danger fear/relief '...'`.
 
 ## 8. Event reactions (NPC-133)
 
-Attraction viewers, CVars default off: `KaiAttractionEmotes` (master switch)
-and `KaiAttractionEmoteIntervalSeconds` (15, 0 = arrival only). When a watching
+Attraction viewers, CVar `KaiAttractionEmoteIntervalSeconds`
+(15, 0 = arrival only). When a watching
 NPC reaches its spot (`destination_reached*`) it plays one `KAI_EMOTE::POINT`
 name via `sendGroupAnimationEmote(..., "attraction")` and logs `KAI emote:
 group '...' ... attraction point '<name>' event=<id>`. While it stays at the
@@ -165,7 +165,7 @@ spot it repeats every interval, alternating deterministically between
 `KAI_EMOTE::POINT` and `KAI_EMOTE::FEAR` (hash of alias/event id); nothing is
 played while walking to the spot or after the event ends.
 
-Fight outcome, CVar `KaiFightEmotes` (default off): on `group_attack_end` a
+Fight outcome: on `group_attack_end` a
 group that killed a target (`bot_target_killed`) and still has a living bot
 plays a `KAI_EMOTE::WIN` name and logs `... victory '<name>' kills=<n>`; a group
 that started the fight with living bots and lost at least one but still has a

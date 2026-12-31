@@ -25,7 +25,6 @@ Tests: `tests/kai_planner_test.cpp` (`ryzom_kai_planner_test`, core only, links 
 
 | CVar | Default | Meaning |
 |---|---|---|
-| KaiPlannerEnabled | false | master switch (off keeps no planner state) |
 | KaiPlannerThinkIntervalTicks | 50 (min 10) | ticks between evaluations, jittered by bot alias |
 | KaiPlannerGroups | empty | comma-separated group alias numbers, empty = all |
 | KaiPlannerLogDecisions | false | nlwarning on action start/switch (no idle logs) |

@@ -222,7 +222,6 @@ void clampFleeTarget(double fromX, double fromY, double refugeX, double refugeY,
 
 CKaiDangerResponses::CKaiDangerResponses()
 	: _Table(NULL)
-	, _Enabled(false)
 {
 }
 
@@ -303,8 +302,6 @@ const string &CKaiDangerResponses::refugeOf(uint32 alias) const
 
 KAI_SCHEDULE::CKaiRoutineController::EEvent CKaiDangerResponses::fightBegin(uint32 alias, uint64 nowTick)
 {
-	if (!_Enabled)
-		return KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_NONE;
 	map<uint32, SDangerNpc>::iterator it = _Npcs.find(alias);
 	if (it == _Npcs.end())
 		return KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_NONE;
@@ -340,8 +337,6 @@ void CKaiDangerResponses::arrival(uint32 alias, uint64)
 
 KAI_SCHEDULE::CKaiRoutineController::EEvent CKaiDangerResponses::fightEnd(uint32 alias, uint16 minuteOfDay, uint8 dayType, uint64 nowTick)
 {
-	if (!_Enabled)
-		return KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_NONE;
 	map<uint32, SDangerNpc>::iterator it = _Npcs.find(alias);
 	if (it == _Npcs.end() || it->second.State == KAI_DANGER_CALM)
 		return KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_NONE;
@@ -363,7 +358,7 @@ KAI_SCHEDULE::CKaiRoutineController::EEvent CKaiDangerResponses::onBoundary(uint
 	map<uint32, SDangerNpc>::iterator it = _Npcs.find(alias);
 	if (it == _Npcs.end())
 		return KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_NONE;
-	if (_Enabled && it->second.State != KAI_DANGER_CALM)
+	if (it->second.State != KAI_DANGER_CALM)
 		return KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_NONE;
 	return it->second.Controller->onBoundary(minuteOfDay, dayType, nowTick);
 }

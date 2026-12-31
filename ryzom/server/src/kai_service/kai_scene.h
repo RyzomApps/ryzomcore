@@ -73,7 +73,7 @@
  * An `emote;` directive must be immediately followed by a `say;` line in the
  * same scene; the name must be a catalog animation (doc/kai_emote_catalog.md).
  * The beat carries it in SKaiSceneBeat::Emote and the runtime plays it after
- * the line when KaiSceneEmotes is on. Max lines counts say lines only.
+ * the line. Max lines counts say lines only.
  *
  * Lines starting with `#` are comments. Points and participants pair up by
  * order: participant i stands on point i. A point is either a numeric

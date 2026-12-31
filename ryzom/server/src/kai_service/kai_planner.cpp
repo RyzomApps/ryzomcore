@@ -36,9 +36,6 @@
 using namespace std;
 using namespace NLMISC;
 
-CVariable<bool> KaiPlannerEnabled("kai", "KaiPlannerEnabled",
-	"KAI: needs + action planner for showcase NPCs (default off).",
-	false, 0, true);
 CVariable<uint32> KaiPlannerThinkIntervalTicks("kai", "KaiPlannerThinkIntervalTicks",
 	"KAI: ticks between planner evaluations (10 ticks = 1 s).",
 	50, 10, true);
@@ -140,13 +137,6 @@ namespace KAI_PLANNER
 void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 {
 	const TDataSetRow row = bot.dataSetRow();
-	if (!KaiPlannerEnabled.get())
-	{
-		std::map<TDataSetRow, SPlannerNpcState>::iterator it = PlannerStates.find(row);
-		if (it != PlannerStates.end())
-			PlannerStates.erase(it);
-		return;
-	}
 	if (!row.isValid())
 		return;
 

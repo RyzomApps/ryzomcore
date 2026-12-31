@@ -75,9 +75,6 @@ namespace KAI_OUTFIT
 		return leisureOutfitSlot(activity) ? KAI_OUTFIT_LEISURE : KAI_OUTFIT_ARMOR;
 	}
 
-	/// True when the KaiGuardOutfitEnabled gate (kai_outfit.cpp) is on.
-	bool guardOutfitEnabled();
-
 	/// Resolves one `offduty <look sheet>` name to its sheet id, warning once
 	/// per unknown name. Returns false for an unknown sheet.
 	bool resolveOffDutySheet(const std::string &name, NLMISC::CSheetId &sheet);

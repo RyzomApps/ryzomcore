@@ -192,11 +192,6 @@ TEST(KaiAmbient, ParseAnimToken)
 	ASSERT_EQ(work.size(), (size_t)1);
 	EXPECT_EQ(work[0].Anim, "sleepy_yawn_tired");
 
-	// The gate is off unless the CVar is on, and an empty Anim never plays.
-	EXPECT_TRUE(shouldPlayAmbientAnimation(chat[1], true));
-	EXPECT_FALSE(shouldPlayAmbientAnimation(chat[1], false));
-	EXPECT_FALSE(shouldPlayAmbientAnimation(chat[0], true));
-
 	// Matching and picking stay unchanged and keep the animation with the row.
 	const std::string *noLast = NULL;
 	const SAmbientEntry *picked = pickEntry(pool, KAI_SCHEDULE::KAI_ACT_CHAT,
@@ -305,11 +300,4 @@ TEST(KaiAmbient, DutyGuardAnimationGate)
 	EXPECT_TRUE(ambientAnimationAllowedForRole("merchant", KAI_SCHEDULE::KAI_ACT_WORK));
 	EXPECT_TRUE(ambientAnimationAllowedForRole("giver", KAI_SCHEDULE::KAI_ACT_WORK));
 	EXPECT_TRUE(ambientAnimationAllowedForRole("npc", KAI_SCHEDULE::KAI_ACT_WORK));
-	// shouldPlayAmbientAnimation stays unchanged: gate and Anim stay separate.
-	SAmbientEntry entry;
-	entry.Anim = "alert";
-	EXPECT_TRUE(shouldPlayAmbientAnimation(entry, true));
-	EXPECT_FALSE(shouldPlayAmbientAnimation(entry, false));
-	entry.Anim = "";
-	EXPECT_FALSE(shouldPlayAmbientAnimation(entry, true));
 }

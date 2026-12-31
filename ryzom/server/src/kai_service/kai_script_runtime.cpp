@@ -76,12 +76,6 @@ CVariable<string> KaiWaypointsFile("kai", "KaiWaypointsFile",
 	"Waypoint table for KAI routines (name;x;y[;zone]). Empty: no waypoints.",
 	"", 0, true);
 
-// Road routing (NPC-126): off by default, routine moves stay on the present
-// wander profile until the CVar is enabled and both waypoint zones are known.
-CVariable<bool> KaiRoadsEnable("kai", "KaiRoadsEnable",
-	"KAI: route moves between waypoint zones along the NPC road path (NPC-126).",
-	false, 0, true);
-
 // Patrol assignment table (NPC-60b/NPC-187): group;planFile;waypoint1,waypoint2,...
 // Empty (default): no patrol wired, behavior as before. Patrols run only on
 // work slots whose waypoint belongs to the assigned route.
@@ -89,30 +83,7 @@ CVariable<string> KaiPatrolFile("kai", "KaiPatrolFile",
 	"KAI: patrol assignment table (group;planFile;route), empty = patrol off (NPC-60b/NPC-187).",
 	"", 0, true);
 
-// Reaction wiring (NPC-61b): off by default, so scripts and click speech
-// behave exactly as before the wiring.
-CVariable<bool> KaiReactionsEnabled("kai", "KaiReactionsEnabled",
-	"KAI: gate player target/follow/zone reactions and help calls (NPC-61b).",
-	false, 0, true);
-
-// Guard post wiring (NPC-64b): off by default, so guards behave exactly as
-// before the wiring.
-CVariable<bool> KaiGuardPostsEnabled("kai", "KaiGuardPostsEnabled",
-	"KAI: guards leave the post on a fight and return after group_attack_end (NPC-64b).",
-	false, 0, true);
-
-// Guard relief wiring (NPC-206): handover between the guards of one post from
-// the post table (KaiPostFile). Off by default; with the CVar off the runtime
-// keeps the per-alias jitter and the old behaviour. Requires KaiPostFile.
-CVariable<bool> KaiGuardReliefEnabled("kai", "KaiGuardReliefEnabled",
-	"KAI: guard relief handover on shared posts (NPC-206). Off by default, requires KaiPostFile.",
-	false, 0, true);
-
-// Gossip wiring (NPC-67b): off by default, so scripts and reactions behave
-// exactly as before the wiring.
-CVariable<bool> KaiGossipEnabled("kai", "KaiGossipEnabled",
-	"KAI: per-NPC gossip memory from reactions and pair chat (NPC-67b).",
-	false, 0, true);
+// Gossip wiring (NPC-67b): per-NPC gossip memory from reactions and pair chat.
 // AUDIT-144 R4: the pairing scan is quadratic in the chat-slot NPCs of one
 // instance, so it runs once per interval, not once per tick. One Ryzom minute is
 // three real seconds, so 60 real seconds are twenty Ryzom minutes: a rumor still
@@ -125,10 +96,7 @@ CVariable<uint32> KaiGossipExchangeRadius("kai", "KaiGossipExchangeRadius",
 	8, 0, true);
 
 // Witness wiring (NPC-131): a fight with a known player id writes Attack on
-// the fighting group and FightInSight on neighbours. Requires gossip on.
-CVariable<bool> KaiWitnessEnabled("kai", "KaiWitnessEnabled",
-	"KAI: wire witness memory into fight events (default off, requires KaiGossipEnabled, NPC-131).",
-	false, 0, true);
+// the fighting group and FightInSight on neighbours.
 CVariable<uint32> KaiWitnessRadius("kai", "KaiWitnessRadius",
 	"KAI: witness FightInSight radius in metres (0 = default 20, NPC-131).",
 	20, 0, true);
@@ -146,9 +114,6 @@ CVariable<uint32> KaiWitnessTauntCooldownSeconds("kai", "KaiWitnessTauntCooldown
 
 // Hostile gesture (NPC-131): a hostile player (witness memory) targeting the
 // NPC plays a HOSTILE catalog animation, with a per-NPC/player cooldown.
-CVariable<bool> KaiHostileEmotes("kai", "KaiHostileEmotes",
-	"KAI: play a HOSTILE catalog animation when a hostile player targets the NPC (default off, NPC-131).",
-	false, 0, true);
 CVariable<uint32> KaiHostileEmoteCooldownSeconds("kai", "KaiHostileEmoteCooldownSeconds",
 	"KAI: seconds between hostile gestures of one NPC for one player (0 = no cooldown, NPC-131).",
 	30, 0, true);
@@ -164,12 +129,6 @@ CVariable<uint32> KaiRoutineJitterMinutes("kai", "KaiRoutineJitterMinutes",
 	"Routine slot jitter in minutes (0 = off).",
 	15, 0, true);
 
-// Routine slot posture option (NPC-135): off by default, the option parses
-// but is ignored; on, the row's posture option overrides the activity default.
-CVariable<bool> KaiRoutineSlotPosture("kai", "KaiRoutineSlotPosture",
-	"KAI: routine slot posture option on/off (NPC-135).",
-	false, 0, true);
-
 // Anti-repeat percentage for KAI routine variant picks.
 CVariable<uint32> KaiRoutineAntiRepeatPercent("kai", "KaiRoutineAntiRepeatPercent",
 	"Routine anti-repeat percentage, 0..100 (0 = off).",
@@ -180,12 +139,6 @@ CVariable<uint32> KaiRoutineAntiRepeatPercent("kai", "KaiRoutineAntiRepeatPercen
 CVariable<string> KaiSleepPose("kai", "KaiSleepPose",
 	"KAI: sleep slot posture, 'rest' (default) or 'sit' (NPC-128).",
 	"rest", 0, true);
-
-// Sleep despawn (SLEEP-DESPAWN): an NPC that reached its sleep waypoint leaves the
-// world and spawns again at the same spot when the next routine slot starts.
-CVariable<bool> KaiSleepDespawn("kai", "KaiSleepDespawn",
-	"KAI: routine NPCs despawn at their sleep waypoint and respawn there at the next wake (SLEEP-DESPAWN).",
-	false, 0, true);
 
 // Seconds before the same NPC speaks to the same player again after a click
 // interaction (player_target_npc / player_follow_npc). 0 = off. NPC-137:
@@ -201,11 +154,8 @@ CVariable<uint32> KaiInteractionSpeechChance("kai", "KaiInteractionSpeechChance"
 	"KAI: percent chance a click interaction speaks, 0..100 (100 = always).",
 	100, 0, true);
 
-// Viewer attraction points (NPC-77). Automatic fight events stay off until
-// KaiAttractionFight is set; the kaiAttract command can always start one.
-CVariable<bool> KaiAttractionFight("kai", "KaiAttractionFight",
-	"KAI: start a viewer attraction at a fighting NPC group (NPC-77). Off by default.",
-	false, 0, true);
+// Viewer attraction points (NPC-77): a fight at an NPC group starts one, and
+// the kaiAttract command can start one too.
 CVariable<uint32> KaiAttractionRadius("kai", "KaiAttractionRadius",
 	"KAI: viewer attraction radius in metres (0 = default 25).",
 	25, 0, true);
@@ -227,15 +177,9 @@ CVariable<uint32> KaiAttractionStandRadius("kai", "KaiAttractionStandRadius",
 
 // Event emotions (NPC-133): attraction watchers react with catalog animations
 // and fight groups play victory/grief animations at group_attack_end.
-CVariable<bool> KaiAttractionEmotes("kai", "KaiAttractionEmotes",
-	"KAI: attraction watchers point/fear at the event with catalog animations (default off, NPC-133).",
-	false, 0, true);
 CVariable<uint32> KaiAttractionEmoteIntervalSeconds("kai", "KaiAttractionEmoteIntervalSeconds",
 	"KAI: seconds between viewer reactions while watching (default 15; 0 = arrival only, NPC-133).",
 	15, 0, true);
-CVariable<bool> KaiFightEmotes("kai", "KaiFightEmotes",
-	"KAI: victory and grief catalog animations at group_attack_end (default off, NPC-133).",
-	false, 0, true);
 
 // Budget wiring (NPC-58b): route the ambient chatter update and the
 // attraction candidate scan / claim search through the global KAI budget
@@ -270,15 +214,9 @@ CVariable<string> KaiSceneFile("kai", "KaiSceneFile",
 	"", 0, true);
 
 // Scene emotes (NPC-130): play the catalog animation of a scene beat's
-// `emote;<name>` directive after its say line. Off by default.
-CVariable<bool> KaiSceneEmotes("kai", "KaiSceneEmotes",
-	"KAI: play scene emote; catalog animations after the say line (NPC-130). Off by default.",
-	false, 0, true);
+// `emote;<name>` directive after its say line.
 
-// Danger wiring (NPC-86b): civilians flee from a nearby fight; off by default.
-CVariable<bool> KaiDangerEnabled("kai", "KaiDangerEnabled",
-	"KAI: civilians flee to a refuge while a fight is nearby (NPC-86b). Off by default.",
-	false, 0, true);
+// Danger wiring (NPC-86b): civilians flee to a refuge while a fight is nearby.
 CVariable<uint32> KaiDangerRadius("kai", "KaiDangerRadius",
 	"KAI: radius in metres for the civilian danger response (0 = default 25, NPC-86b).",
 	25, 0, true);
@@ -292,19 +230,13 @@ CVariable<uint32> KaiDangerFleeMaxMetres("kai", "KaiDangerFleeMaxMetres",
 	60, 0, true);
 
 // Danger emotions (NPC-132): cowering civilians play FEAR catalog animations,
-// released civilians play RELIEF once. Off by default.
-CVariable<bool> KaiDangerEmotes("kai", "KaiDangerEmotes",
-	"KAI: cowering civilians play FEAR animations and released civilians play RELIEF (default off, NPC-132).",
-	false, 0, true);
+// released civilians play RELIEF once.
 CVariable<uint32> KaiDangerEmoteIntervalSeconds("kai", "KaiDangerEmoteIntervalSeconds",
 	"KAI: seconds between cower fear animations (default 15; 0 = one emotion per danger episode, NPC-132).",
 	15, 0, true);
 
 // Guard assist (NPC-185): nearest free guard runs to a nearby fight and returns
-// to its routine after group_attack_end. Off by default.
-CVariable<bool> KaiGuardAssistEnabled("kai", "KaiGuardAssistEnabled",
-	"KAI: free guards run to a nearby fight and return after group_attack_end (NPC-185/NPC-193). Off by default.",
-	false, 0, true);
+// to its routine after group_attack_end.
 CVariable<uint32> KaiGuardAssistRadius("kai", "KaiGuardAssistRadius",
 	"KAI: guard assist search radius in metres around a fight (0 = default 30, NPC-185).",
 	30, 0, true);
@@ -345,11 +277,8 @@ CVariable<uint32> KaiGuardWakeHoldSeconds("kai", "KaiGuardWakeHoldSeconds",
 // Speech throttle (NPC-196): one combat episode fires its say handlers again on
 // every re-firing event, so the same alarm line landed on the chat channel once
 // per firing and once per spawned bot. The gate turns one episode into one clear
-// call plus spaced follow-ups. Off by default; click dialogue keeps the NPC-137
-// interaction gate.
-CVariable<bool> KaiSpeechThrottleEnabled("kai", "KaiSpeechThrottleEnabled",
-	"KAI: gate script speech so one episode speaks one clear call plus spaced follow-ups (NPC-196). Off by default.",
-	false, 0, true);
+// call plus spaced follow-ups; click dialogue keeps the NPC-137 interaction
+// gate.
 CVariable<uint32> KaiSpeechEpisodeSeconds("kai", "KaiSpeechEpisodeSeconds",
 	"KAI: seconds one speech episode stays open (0 = default 90, NPC-196).",
 	90, 0, true);
@@ -366,11 +295,8 @@ CVariable<uint32> KaiSpeechGroupSpeakers("kai", "KaiSpeechGroupSpeakers",
 	"KAI: group bots that speak one say line at once (0 = default 1, NPC-196; the native spoke every spawned bot before).",
 	1, 0, true);
 
-// Death notice and mourning (NPC-189): off by default. Nearby free NPCs gather
-// around a freshly dead body; one civilian reports it and one guard responds.
-CVariable<bool> KaiDeathNoticeEnabled("kai", "KaiDeathNoticeEnabled",
-	"KAI: nearby free NPCs gather and mourn a dead NPC, report it and a guard responds (NPC-189). Off by default.",
-	false, 0, true);
+// Death notice and mourning (NPC-189): nearby free NPCs gather around a
+// freshly dead body; one civilian reports it and one guard responds.
 CVariable<uint32> KaiDeathNoticePollIntervalSeconds("kai", "KaiDeathNoticePollIntervalSeconds",
 	"KAI: seconds between death scans (0 = every tick, default 1, NPC-189).",
 	1, 0, true);
@@ -401,9 +327,6 @@ CVariable<uint32> KaiDeathNoticeEmoteIntervalSeconds("kai", "KaiDeathNoticeEmote
 
 // Hold position at routine slots (NPC-136): non-wander routine activities keep
 // the NPC on its waypoint spot instead of pacing the local wander zone.
-CVariable<bool> KaiHoldPositionEnabled("kai", "KaiHoldPositionEnabled",
-	"KAI: routine slots hold the position instead of wandering (NPC-136).",
-	false, 0, true);
 CVariable<uint32> KaiHoldPositionWaitSeconds("kai", "KaiHoldPositionWaitSeconds",
 	"KAI: seconds an NPC stays at its routine position before it takes a new step (NPC-136; 0 = hold until the next routine slot).",
 	300, 0, true);
@@ -774,7 +697,6 @@ CKaiScriptRuntime::CKaiScriptRuntime()
 , _InteractionSpeechAllowed(false)
 , _SpeechEpisodeKind(KAI_SPEECH::KAI_SPEECH_EPISODE_GENERAL)
 , _WaypointsLoaded(false)
-, _WitnessDisabledLogged(false)
 , _BudgetReady(false)
 , _BudgetFirstTask(false)
 , _PatrolAssignmentsLoaded(false)
@@ -1415,7 +1337,7 @@ void CKaiScriptRuntime::applySceneBeat(CAIInstance &instance, const KAI_SCENE::S
 				ucstring line = event.Line;
 				npcChatToChannelSentence(speakerBot->dataSetRow(), CChatGroup::say, line);
 			}
-			if (!event.Emote.empty() && KaiSceneEmotes.get() && speakerGroup != NULL)
+			if (!event.Emote.empty() && speakerGroup != NULL)
 				KAI_RUNTIME::sendGroupAnimationEmote(speakerGroup, event.Emote, "scene");
 		}
 		if (speakerGroup != NULL)
@@ -1510,14 +1432,13 @@ KAI_DANGER::CKaiDangerResponses &CKaiScriptRuntime::dangerFor(uint32 instanceNum
 	if (it != _Dangers.end())
 		return it->second;
 	KAI_DANGER::CKaiDangerResponses &danger = _Dangers[instanceNumber];
-	danger.setEnabled(KaiDangerEnabled.get());
 	danger.setRefugeTable(_DangerRefugeTable.empty() ? NULL : &_DangerRefugeTable);
 	if (!_DangerLogged)
 	{
 		_DangerLogged = true;
 		const uint32 radius = KaiDangerRadius.get() == 0 ? 25u : KaiDangerRadius.get();
-		nlinfo("KAI danger: wiring %s, radius %u m, %u refuge rows (NPC-86b)",
-			KaiDangerEnabled.get() ? "on" : "off", radius, (uint32)_DangerRefugeTable.rowCount());
+		nlinfo("KAI danger: wired, radius %u m, %u refuge rows (NPC-86b)",
+			radius, (uint32)_DangerRefugeTable.rowCount());
 	}
 	return danger;
 }
@@ -1689,12 +1610,9 @@ void CKaiScriptRuntime::resumeRoutineAfterGuardResponse(CAIInstance &instance, S
 	const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
 	const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
 	const uint8 dayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(day);
-	if (KaiGuardPostsEnabled.get())
-	{
-		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(binding.InstanceNumber);
-		if (guardIt != _GuardPosts.end() && guardIt->second.inFight(binding.GroupAlias))
-			guardIt->second.fightEnd(binding.GroupAlias, minute, dayType, nowTick);
-	}
+	map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(binding.InstanceNumber);
+	if (guardIt != _GuardPosts.end() && guardIt->second.inFight(binding.GroupAlias))
+		guardIt->second.fightEnd(binding.GroupAlias, minute, dayType, nowTick);
 	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
 	if (npc == NULL || !npc->isSpawned() || countLivingBots(npc) == 0)
 	{
@@ -1797,8 +1715,6 @@ void CKaiScriptRuntime::refreshGuardResponseAggro(CAIInstance &instance, SBindin
 
 void CKaiScriptRuntime::updateGuardResponses(CAIInstance &instance, uint64 nowTick)
 {
-	if (!KaiGuardAssistEnabled.get())
-		return;
 	const vector<uint32> *bindings = instanceBindingIndices(instance.getInstanceNumber());
 	if (bindings == NULL)
 		return;
@@ -2205,8 +2121,6 @@ void CKaiScriptRuntime::updateGuardWakes(CAIInstance &instance, uint64 nowTick)
 
 void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &source, uint64 nowTick)
 {
-	if (!KaiGuardAssistEnabled.get())
-		return;
 	const uint32 instanceNumber = instance.getInstanceNumber();
 	SBinding *sourceBinding = findBinding(instanceNumber, source.getAlias());
 	if (sourceBinding == NULL || sourceBinding->GuardResponseDispatched)
@@ -2262,12 +2176,9 @@ void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &sour
 		CSpawnGroupNpc *spawn = candidate->getSpawnObj();
 		if (spawn == NULL || groupInFight(candidate))
 			continue;
-		if (KaiGuardPostsEnabled.get())
-		{
-			map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::const_iterator guardIt = _GuardPosts.find(instanceNumber);
-			if (guardIt != _GuardPosts.end() && guardIt->second.inFight(other.GroupAlias))
-				continue;
-		}
+		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::const_iterator guardIt = _GuardPosts.find(instanceNumber);
+		if (guardIt != _GuardPosts.end() && guardIt->second.inFight(other.GroupAlias))
+			continue;
 		CAIVector pos;
 		if (!spawn->calcCenterPos(pos))
 			continue;
@@ -2318,12 +2229,9 @@ void CKaiScriptRuntime::dispatchGuardResponse(CAIInstance &instance, SBinding &b
 	binding.GuardResponding = true;
 	binding.GuardResponseSourceAlias = source.getAlias();
 	binding.NextGuardResponseAggroTick = 0;
-	if (KaiGuardPostsEnabled.get())
-	{
-		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(binding.InstanceNumber);
-		if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(binding.GroupAlias))
-			guardIt->second.fightBegin(binding.GroupAlias, nowTick);
-	}
+	map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(binding.InstanceNumber);
+	if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(binding.GroupAlias))
+		guardIt->second.fightBegin(binding.GroupAlias, nowTick);
 	// NPC-193: a guard that is on its duty patrol leaves the route through the
 	// NPC-187 fight pause, which puts it back on the route when the fight ends.
 	pausePatrolForFight(instance, binding, nowTick, "guard assist");
@@ -2369,8 +2277,6 @@ void CKaiScriptRuntime::dispatchGuardResponse(CAIInstance &instance, SBinding &b
 
 void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uint64 nowTick)
 {
-	if (!KaiDangerEnabled.get())
-		return;
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
 	if (danger == NULL)
 		return;
@@ -2465,7 +2371,7 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 			(unsigned long long)nowTick);
 		sendDangerEmote(binding, npc, true, nowTick);
 		const uint32 interval = KaiDangerEmoteIntervalSeconds.get();
-		if (KaiDangerEmotes.get() && interval > 0)
+		if (interval > 0)
 			binding.NextDangerEmoteTick = nowTick + (uint64)interval * 10;
 	}
 }
@@ -2487,7 +2393,7 @@ void CKaiScriptRuntime::arriveDanger(CAIInstance &instance, SBinding &binding, u
 		danger->refugeOf(binding.GroupAlias).c_str(), (unsigned long long)nowTick);
 	sendDangerEmote(binding, npc, true, nowTick);
 	const uint32 interval = KaiDangerEmoteIntervalSeconds.get();
-	if (KaiDangerEmotes.get() && interval > 0)
+	if (interval > 0)
 		binding.NextDangerEmoteTick = nowTick + (uint64)interval * 10;
 }
 
@@ -2537,7 +2443,7 @@ void CKaiScriptRuntime::releaseDangerForThreat(CAIInstance &instance, uint32 thr
 
 void CKaiScriptRuntime::sendDangerEmote(SBinding &binding, CGroup *group, bool fear, uint64 nowTick)
 {
-	if (!KaiDangerEmotes.get() || group == NULL)
+	if (group == NULL)
 		return;
 	const uint32 hash = (uint32)binding.GroupAlias * 2654435761u ^ (uint32)(nowTick & 0xFFFFFFFFu);
 	const string *emote = KAI_EMOTE::pickEmote(fear ? KAI_EMOTE::FEAR : KAI_EMOTE::RELIEF, hash, NULL);
@@ -2559,14 +2465,10 @@ KAI_DEATH_NOTICE::CKaiDeathNotices &CKaiScriptRuntime::deathNoticesFor(uint32 in
 {
 	map<uint32, KAI_DEATH_NOTICE::CKaiDeathNotices>::iterator it = _DeathNotices.find(instanceNumber);
 	if (it != _DeathNotices.end())
-	{
-		it->second.setEnabled(KaiDeathNoticeEnabled.get());
 		return it->second;
-	}
 	KAI_DEATH_NOTICE::CKaiDeathNotices &notices = _DeathNotices[instanceNumber];
-	notices.setEnabled(KaiDeathNoticeEnabled.get());
-	nlinfo("KAI death notice: wiring %s for instance %u (NPC-189)",
-		KaiDeathNoticeEnabled.get() ? "on" : "off", instanceNumber);
+	nlinfo("KAI death notice: wired for instance %u (NPC-189)",
+		instanceNumber);
 	return notices;
 }
 
@@ -2693,8 +2595,6 @@ void CKaiScriptRuntime::sendDeathNoticeAction(CAIInstance &instance,
 void CKaiScriptRuntime::triggerDeathNotice(CAIInstance &instance, uint32 victimAlias,
 	double corpseX, double corpseY, uint64 nowTick)
 {
-	if (!KaiDeathNoticeEnabled.get())
-		return;
 	const uint32 instanceNumber = instance.getInstanceNumber();
 	KAI_DEATH_NOTICE::CKaiDeathNotices &notices = deathNoticesFor(instanceNumber);
 	if (!notices.canStart(victimAlias, nowTick))
@@ -2881,12 +2781,9 @@ void CKaiScriptRuntime::processDeathReleases(CAIInstance &instance, uint64 nowTi
 void CKaiScriptRuntime::updateDeathNotices(CAIInstance &instance, uint64 nowTick)
 {
 	const uint32 instanceNumber = instance.getInstanceNumber();
-	const bool enabled = KaiDeathNoticeEnabled.get();
 	KAI_DEATH_NOTICE::CKaiDeathNotices *existing = findDeathNotices(instanceNumber);
-	if (existing == NULL && !enabled)
+	if (existing == NULL)
 		return;
-	if (existing != NULL)
-		existing->setEnabled(enabled);
 
 	const uint32 pollSeconds = KaiDeathNoticePollIntervalSeconds.get();
 	const uint64 pollTicks = pollSeconds > 0 ? (uint64)pollSeconds * 10u : 1u;
@@ -2895,15 +2792,12 @@ void CKaiScriptRuntime::updateDeathNotices(CAIInstance &instance, uint64 nowTick
 		return;
 	_DeathNextPollTick[instanceNumber] = nowTick + pollTicks;
 
-	KAI_DEATH_NOTICE::CKaiDeathNotices &notices = existing != NULL ? *existing : deathNoticesFor(instanceNumber);
-	notices.setEnabled(enabled);
+	KAI_DEATH_NOTICE::CKaiDeathNotices &notices = *existing;
 
 	vector<KAI_DEATH_NOTICE::SKaiDeathRelease> released;
 	notices.update(nowTick, released);
 	if (!released.empty())
 		processDeathReleases(instance, nowTick, released, 0);
-	if (!enabled)
-		return;
 
 	const uint32 intervalSeconds = KaiDeathNoticeEmoteIntervalSeconds.get();
 	const uint64 intervalTicks = intervalSeconds > 0 ? (uint64)intervalSeconds * 10u : 0;
@@ -2973,14 +2867,12 @@ void CKaiScriptRuntime::sendAttractionViewerEmote(CAIInstance &instance, SBindin
 	{
 		binding.WatchingArrived = true;
 		binding.ViewerEmoteCount = 0;
-		binding.NextViewerEmoteTick = (KaiAttractionEmotes.get() && interval > 0) ? nowTick + (uint64)interval * 10 : 0;
+		binding.NextViewerEmoteTick = interval > 0 ? nowTick + (uint64)interval * 10 : 0;
 	}
 	else
 	{
 		binding.NextViewerEmoteTick = interval > 0 ? nowTick + (uint64)interval * 10 : 0;
 	}
-	if (!KaiAttractionEmotes.get())
-		return;
 	CGroup *group = instance.findGroup(binding.GroupAlias);
 	if (group == NULL || countLivingBots(group) == 0 || groupInFight(group))
 		return;
@@ -3018,24 +2910,21 @@ void CKaiScriptRuntime::handleFightEmote(SBinding &binding, CGroup &group, uint6
 		KAI_EMOTE_EVENTS::decideFightEmotes(binding.FightKilled, binding.FightStartAlive, alive);
 	const uint32 lost = binding.FightStartAlive > alive ? binding.FightStartAlive - alive : 0;
 	const uint32 kills = binding.FightKills;
-	if (KaiFightEmotes.get())
+	if (decision.Victory)
 	{
-		if (decision.Victory)
-		{
-			const uint32 hash = ((uint32)binding.GroupAlias * 2654435761u ^ 0x9E3779B9u) ^ (uint32)(nowTick & 0xFFFFFFFFu);
-			const string *emote = KAI_EMOTE::pickEmote(KAI_EMOTE::WIN, hash, NULL);
-			if (emote != NULL && KAI_RUNTIME::sendGroupAnimationEmote(&group, *emote, "victory"))
-				nlinfo("KAI emote: group '%s' (%u:%u) victory '%s' kills=%u",
-					binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, emote->c_str(), kills);
-		}
-		if (decision.Grief)
-		{
-			const uint32 hash = (uint32)binding.GroupAlias * 2654435761u ^ (uint32)(nowTick & 0xFFFFFFFFu);
-			const string *emote = KAI_EMOTE::pickEmote(KAI_EMOTE::GRIEF, hash, NULL);
-			if (emote != NULL && KAI_RUNTIME::sendGroupAnimationEmote(&group, *emote, "grief"))
-				nlinfo("KAI emote: group '%s' (%u:%u) grief '%s' lost=%u alive=%u",
-					binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, emote->c_str(), lost, alive);
-		}
+		const uint32 hash = ((uint32)binding.GroupAlias * 2654435761u ^ 0x9E3779B9u) ^ (uint32)(nowTick & 0xFFFFFFFFu);
+		const string *emote = KAI_EMOTE::pickEmote(KAI_EMOTE::WIN, hash, NULL);
+		if (emote != NULL && KAI_RUNTIME::sendGroupAnimationEmote(&group, *emote, "victory"))
+			nlinfo("KAI emote: group '%s' (%u:%u) victory '%s' kills=%u",
+				binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, emote->c_str(), kills);
+	}
+	if (decision.Grief)
+	{
+		const uint32 hash = (uint32)binding.GroupAlias * 2654435761u ^ (uint32)(nowTick & 0xFFFFFFFFu);
+		const string *emote = KAI_EMOTE::pickEmote(KAI_EMOTE::GRIEF, hash, NULL);
+		if (emote != NULL && KAI_RUNTIME::sendGroupAnimationEmote(&group, *emote, "grief"))
+			nlinfo("KAI emote: group '%s' (%u:%u) grief '%s' lost=%u alive=%u",
+				binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, emote->c_str(), lost, alive);
 	}
 	binding.FightKilled = false;
 	binding.FightKills = 0;
@@ -3178,13 +3067,10 @@ void CKaiScriptRuntime::clear()
 	_HostileEmoteTicks.clear();
 	_TauntWitnessTicks.clear();
 	_SpeechThrottle.clear(); // NPC-196: drop the script speech memory of all groups
-	_WitnessDisabledLogged = false;
 }
 
 void CKaiScriptRuntime::loadGossip(SBinding &binding)
 {
-	if (!KaiGossipEnabled.get())
-		return;
 	CAIScriptDataManager *data = CAIScriptDataManager::getInstance();
 	const string key = gossipKey(binding.InstanceNumber, binding.GroupAlias);
 	const string saved = data != NULL ? data->getVar_s(key) : string();
@@ -3208,8 +3094,6 @@ void CKaiScriptRuntime::loadGossip(SBinding &binding)
 
 void CKaiScriptRuntime::saveGossip(const SBinding &binding) const
 {
-	if (!KaiGossipEnabled.get())
-		return;
 	CAIScriptDataManager *data = CAIScriptDataManager::getInstance();
 	if (data == NULL)
 		return;
@@ -3244,8 +3128,6 @@ void CKaiScriptRuntime::exchangeGossip(SBinding &a, SBinding &b, uint64 nowTick)
 
 void CKaiScriptRuntime::updateGossip(CAIInstance &instance, uint64 nowRyzomTick)
 {
-	if (!KaiGossipEnabled.get())
-		return;
 	const uint32 intervalSeconds = KaiGossipExchangeIntervalSeconds.get();
 	const uint32 radiusMetres = KaiGossipExchangeRadius.get();
 	if (intervalSeconds == 0 || radiusMetres == 0)
@@ -3491,10 +3373,10 @@ void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, dou
 		binding->LastWaypointZone = spot.ZoneId;
 
 	bool pathNonEmpty = false;
-	if (KaiRoadsEnable.get() && startZone != NULL && endZone != NULL && startZone != endZone)
+	if (startZone != NULL && endZone != NULL && startZone != endZone)
 		pathNonEmpty = pathExistsBetween(startZone, endZone);
 	const KAI_ROADS::EKaiRoadMoveDecision decision = KAI_ROADS::chooseRoadMove(
-		KaiRoadsEnable.get(), startZone != NULL, endZone != NULL,
+		startZone != NULL, endZone != NULL,
 		startZone != NULL && startZone == endZone, pathNonEmpty);
 	if (decision == KAI_ROADS::KAI_ROAD_MOVE_FOLLOW_PATH && binding != NULL)
 	{
@@ -3531,7 +3413,7 @@ void CKaiScriptRuntime::applyGuardOutfit(SBinding &binding, CGroupNpc *npc, bool
 	// Only the mirror look is written, so a respawn or reload needs no reset:
 	// the spawn already writes the armor look (CBot::finalizeSpawn), and a
 	// slotless gap resolves to armor too.
-	if (npc == NULL || !KAI_OUTFIT::guardOutfitEnabled())
+	if (npc == NULL)
 		return;
 	if (binding.Group.Role != "guard" || !binding.Group.HasOffDuty)
 		return;
@@ -3580,7 +3462,7 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 	const bool eat = (row->Activity == KAI_SCHEDULE::KAI_ACT_EAT);
 	const EKaiRoutinePosture sleepPosture = kaiSleepPostureFromSetting(KaiSleepPose.get());
 	EKaiRoutinePosture posture = kaiRoutinePosture(row->Activity, sleepPosture);
-	if (KaiRoutineSlotPosture.get() && row->HasPosture)
+	if (row->HasPosture)
 		posture = kaiRoutinePostureFromSlot(row->Posture);
 	const bool sit = (posture != KAI_POSTURE_NORMAL);
 	binding.PendingSit = sit;
@@ -3645,7 +3527,7 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 				}
 			}
 		}
-		const bool hold = (row->Activity != KAI_SCHEDULE::KAI_ACT_WANDER) && KaiHoldPositionEnabled.get();
+		const bool hold = (row->Activity != KAI_SCHEDULE::KAI_ACT_WANDER);
 		// The wait is configured in seconds and the profile takes ticks: multiply
 		// in 64 bit so a large configured value cannot wrap the uint32 tick count.
 		const uint32 holdTicks = (uint32)std::min<uint64>((uint64)KaiHoldPositionWaitSeconds.get() * KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND, 0xFFFFFFFFu);
@@ -3683,7 +3565,7 @@ bool CKaiScriptRuntime::sleepDespawnAllowed(const SBinding &binding, CGroup *gro
 		|| binding.PatrolRegistered || binding.PatrolPaused;
 	const bool interrupted = binding.Controller.isInterrupted()
 		|| (danger != NULL && danger->inDanger(binding.GroupAlias));
-	return kaiSleepDespawnAllowed(KaiSleepDespawn.get(), true,
+	return kaiSleepDespawnAllowed(binding.Controller.hasSlot(),
 		binding.Controller.slot().Row->Activity, interrupted, busy, groupInFight(group));
 }
 
@@ -4008,8 +3890,7 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 		if (binding.Watching)
 		{
 			// NPC-133: viewer reaction repeats while the NPC stays at the spot.
-			if (KaiAttractionEmotes.get()
-				&& KAI_EMOTE_EVENTS::viewerRepeatDue(binding.Watching, binding.WatchingArrived,
+				if (KAI_EMOTE_EVENTS::viewerRepeatDue(binding.Watching, binding.WatchingArrived,
 					binding.NextViewerEmoteTick, nowRyzomTick, KaiAttractionEmoteIntervalSeconds.get()))
 				sendAttractionViewerEmote(instance, binding, false, nowRyzomTick);
 			continue; // the routine is suspended while the NPC watches
@@ -4035,8 +3916,7 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 		{
 			// NPC-132: repeat the cower fear animation at the configured interval
 			// while the civilian stays cowering; 0 = one emotion per episode.
-			if (KaiDangerEmotes.get()
-				&& danger->dangerState(binding.GroupAlias) == KAI_DANGER::KAI_DANGER_COWERING
+				if (danger->dangerState(binding.GroupAlias) == KAI_DANGER::KAI_DANGER_COWERING
 				&& binding.NextDangerEmoteTick != 0
 				&& nowRyzomTick >= binding.NextDangerEmoteTick)
 			{
@@ -4108,8 +3988,7 @@ void CKaiScriptRuntime::applyReloadedGroup(CAIInstance &instance, SBinding &bind
 	binding.Controller.deriveFromTick(nowTick, dayType);
 	refreshBreakPlan(binding, day);
 
-	const bool guard = KaiGuardPostsEnabled.get()
-		&& hasRole && role == KAI_ROLES::KAI_ROLE_GUARD;
+	const bool guard = hasRole && role == KAI_ROLES::KAI_ROLE_GUARD;
 	if (guard)
 	{
 		guardsFor(instance.getInstanceNumber()).registerGuard(binding.GroupAlias, &binding.Controller);
@@ -4167,19 +4046,16 @@ void CKaiScriptRuntime::onScheduleBoundary(CAIInstance &instance, uint32 groupAl
 	const uint16 minute = KAI_SCHEDULE::normalizeDayMinute(minuteOfDay);
 	if (reliefDeferOutgoingBoundary(instance, *binding, minute, dayType))
 		return; // NPC-206: outgoing guard waits at the post until the handover resolves
-	if (KaiGuardPostsEnabled.get())
+	map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instance.getInstanceNumber());
+	if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(groupAlias))
 	{
-		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instance.getInstanceNumber());
-		if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(groupAlias))
-		{
-			guardIt->second.onBoundary(groupAlias, minute, dayType, nowTick);
-			if (guardIt->second.inFight(groupAlias))
-				return;
-			syncPatrolGate(instance, *binding, nowTick);
-			applyRoutineSlot(*binding, instance, nowTick);
-			tryStartScenes(instance, nowTick);
+		guardIt->second.onBoundary(groupAlias, minute, dayType, nowTick);
+		if (guardIt->second.inFight(groupAlias))
 			return;
-		}
+		syncPatrolGate(instance, *binding, nowTick);
+		applyRoutineSlot(*binding, instance, nowTick);
+		tryStartScenes(instance, nowTick);
+		return;
 	}
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
 	if (danger != NULL && danger->isRegistered(groupAlias))
@@ -4302,12 +4178,9 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		releaseGuardResponses(*instance, group->getAlias(), nowTick);
 	}
 	KAI_GUARD_POST::CKaiGuardPosts *guards = NULL;
-	if (KaiGuardPostsEnabled.get())
-	{
-		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instance->getInstanceNumber());
-		if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(group->getAlias()))
-			guards = &guardIt->second;
-	}
+	map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instance->getInstanceNumber());
+	if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(group->getAlias()))
+		guards = &guardIt->second;
 	if (guards != NULL)
 	{
 		if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
@@ -4455,7 +4328,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	}
 	const bool arrival = (eventName == "destination_reached" || eventName == "destination_reached_first"
 		|| eventName == "destination_reached_all");
-	if (arrival && KaiGuardReliefEnabled.get())
+	if (arrival)
 		reliefOnArrival(*instance, binding, nowTick);
 	if (arrival && KAI_EMOTE_EVENTS::viewerArrivalDue(binding.Watching, binding.WatchingArrived))
 		sendAttractionViewerEmote(*instance, binding, true, nowTick);
@@ -4648,8 +4521,6 @@ bool CKaiScriptRuntime::isGroupFreeForSocial(uint32 instanceNumber, uint32 group
 sint32 CKaiScriptRuntime::playerWitnessScore(uint32 instanceNumber, uint32 groupAlias,
 	uint32 playerIndex, uint64 nowTick)
 {
-	if (!KaiWitnessEnabled.get() || !KaiGossipEnabled.get())
-		return 0;
 	SBinding *binding = findBinding(instanceNumber, groupAlias);
 	if (binding == NULL)
 		return 0;
@@ -4713,7 +4584,7 @@ bool CKaiScriptRuntime::gateScriptLine(const SBinding &binding, const string &li
 
 const CKaiScriptRuntime::SBinding *CKaiScriptRuntime::speechGateBinding(CStateInstance *stateInstance)
 {
-	if (!KaiSpeechThrottleEnabled.get() || stateInstance == NULL)
+	if (stateInstance == NULL)
 		return NULL;
 	CGroup *group = stateInstance->getGroup();
 	if (group == NULL)
@@ -4758,8 +4629,6 @@ uint32 CKaiScriptRuntime::scriptSpeechSpeakers(CStateInstance *stateInstance, co
 
 bool CKaiScriptRuntime::ambientGroupBusyForSpeech(CAIInstance &aiInstance, uint32 groupAlias)
 {
-	if (!KaiSpeechThrottleEnabled.get())
-		return false;
 	const uint32 instanceNumber = aiInstance.getInstanceNumber();
 	CKaiScriptRuntime &self = instance();
 	const SBinding *binding = self.findBinding(instanceNumber, groupAlias);
@@ -4898,49 +4767,6 @@ void CKaiScriptRuntime::releaseBinding(CAIInstance &instance, uint32 bindingInde
 	if (bindingIndex >= _Bindings.size())
 		return;
 	const uint32 instanceNumber = instance.getInstanceNumber();
-	const uint32 alias = _Bindings[bindingIndex].GroupAlias;
-	if (_Bindings[bindingIndex].SceneId != 0)
-		abortScene(instance, _Bindings[bindingIndex].SceneId, currentRyzomTick(), resumeRoutine, reason);
-	{
-		KAI_DEATH_NOTICE::CKaiDeathNotices *deathNotices = findDeathNotices(instanceNumber);
-		if (deathNotices != NULL)
-		{
-			const uint64 deathTick = currentRyzomTick();
-			vector<KAI_DEATH_NOTICE::SKaiDeathRelease> released;
-			if (deathNotices->isParticipating(alias))
-				deathNotices->removeParticipant(alias, deathTick, released);
-			if (!released.empty())
-				processDeathReleases(instance, deathTick, released, alias);
-			released.clear();
-			deathNotices->cleanupCorpse(alias, deathTick, released);
-			if (!released.empty())
-				processDeathReleases(instance, deathTick, released, alias);
-		}
-	}
-	// find, not reactionsFor: teardown must not create a gate that was never used.
-	map<uint32, KAI_REACTION::CKaiReactions>::iterator reactionIt = _Reactions.find(instanceNumber);
-	if (reactionIt != _Reactions.end())
-		reactionIt->second.unregisterNpc(alias);
-	{
-		KAI_DANGER::CKaiDangerResponses *oldDanger = findDanger(instanceNumber);
-		if (oldDanger != NULL)
-			oldDanger->unregisterNpc(alias);
-	}
-	map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
-	if (guardIt != _GuardPosts.end())
-		guardIt->second.unregisterGuard(alias);
-	reliefUnbind(instanceNumber, alias);
-	{
-		const uint64 releaseTick = currentRyzomTick();
-		resetRunBoost(instance, _Bindings[bindingIndex], reason, releaseTick);
-		KAI_GUARD_WAKE::CKaiGuardWakes *wakes = findGuardWakes(instanceNumber);
-		if (wakes != NULL)
-			wakes->forgetGuard(alias);
-		releaseGuardResponses(instance, alias, releaseTick);
-	}
-	stopPatrol(instance, _Bindings[bindingIndex], currentRyzomTick());
-	// NPC-214: a bound group leaving takes its seat with it
-	releaseSeat(_Bindings[bindingIndex], currentRyzomTick());
 	instance.kaiScheduleRunner().unregisterNpc(alias);
 	vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
 	instance.kaiAttractions().removeNpc(alias, currentRyzomTick(), dropped);
@@ -5158,11 +4984,9 @@ void CKaiScriptRuntime::processAttractionAssignments(CAIInstance &instance, uint
 		binding->WatchingArrived = false;
 		binding->NextViewerEmoteTick = 0;
 		binding->ViewerEmoteCount = 0;
-		{
-			KAI_DANGER::CKaiDangerResponses *danger = findDanger(binding->InstanceNumber);
-			if (danger != NULL)
-				danger->setAttractionViewer(binding->GroupAlias, true);
-		}
+		KAI_DANGER::CKaiDangerResponses *danger = findDanger(binding->InstanceNumber);
+		if (danger != NULL)
+			danger->setAttractionViewer(binding->GroupAlias, true);
 		binding->HasApplied = false;
 		binding->LastRow = 0;
 		binding->PendingSit = false;
@@ -5190,11 +5014,9 @@ void CKaiScriptRuntime::processAttractionReleases(CAIInstance &instance, uint64 
 		binding->WatchingArrived = false;
 		binding->NextViewerEmoteTick = 0;
 		binding->ViewerEmoteCount = 0;
-		{
-			KAI_DANGER::CKaiDangerResponses *danger = findDanger(binding->InstanceNumber);
-			if (danger != NULL)
-				danger->setAttractionViewer(binding->GroupAlias, false);
-		}
+		KAI_DANGER::CKaiDangerResponses *danger = findDanger(binding->InstanceNumber);
+		if (danger != NULL)
+			danger->setAttractionViewer(binding->GroupAlias, false);
 
 		const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
 		const uint16 minute = KAI_SCHEDULE::ryzomMinuteOfTick(nowTick);
@@ -5237,19 +5059,15 @@ void CKaiScriptRuntime::handleAttractionEvent(CAIInstance &instance, CGroup &gro
 			binding->WatchingArrived = false;
 			binding->NextViewerEmoteTick = 0;
 			binding->ViewerEmoteCount = 0;
-			{
-				KAI_DANGER::CKaiDangerResponses *danger = findDanger(binding->InstanceNumber);
-				if (danger != NULL)
-					danger->setAttractionViewer(binding->GroupAlias, false);
-			}
+			KAI_DANGER::CKaiDangerResponses *danger = findDanger(binding->InstanceNumber);
+			if (danger != NULL)
+				danger->setAttractionViewer(binding->GroupAlias, false);
 			binding->Controller.stop(nowTick);
 			binding->HasApplied = false;
 			binding->LastRow = 0;
 		}
 		return;
 	}
-	if (!KaiAttractionFight.get())
-		return;
 	if (eventName != "bot_begin_fight" && eventName != "group_under_attack")
 		return;
 
@@ -5856,8 +5674,6 @@ uint16 CKaiScriptRuntime::reliefPostForGroup(CAIInstance &instance, SBinding &bi
 	const uint32 instanceNumber = instance.getInstanceNumber();
 	const uint32 alias = binding.GroupAlias;
 	reliefUnbind(instanceNumber, alias); // rebind: drop the old post mapping of the alias
-	if (!KaiGuardReliefEnabled.get())
-		return 0;
 	if (binding.Group.Post.empty())
 		return 0;
 	const KAI_SCHEDULE::SKaiPostTable &table = KAI_SCHEDULE::sharedPostTable();
@@ -5969,8 +5785,6 @@ bool CKaiScriptRuntime::reliefNextDutyStart(const SBinding &binding, uint32 post
 bool CKaiScriptRuntime::reliefDeferOutgoingBoundary(CAIInstance &instance, const SBinding &binding,
 	uint16 minuteOfDay, uint8 dayType)
 {
-	if (!KaiGuardReliefEnabled.get())
-		return false;
 	SInstanceRelief *state = findRelief(instance.getInstanceNumber());
 	if (state == NULL || !state->Configured)
 		return false;
@@ -6013,19 +5827,16 @@ void CKaiScriptRuntime::reliefApplyDeferredBoundary(CAIInstance &instance, uint3
 	const uint32 instanceNumber = instance.getInstanceNumber();
 	binding->Controller.setRyzomDay(KAI_SCHEDULE::ryzomDayOfTick(nowTick));
 	// the same dispatch as onScheduleBoundary after the deferral point
-	if (KaiGuardPostsEnabled.get())
+	map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
+	if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(alias))
 	{
-		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
-		if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(alias))
-		{
-			guardIt->second.onBoundary(alias, minute, dayType, nowTick);
-			if (guardIt->second.inFight(alias))
-				return;
-			syncPatrolGate(instance, *binding, nowTick);
-			applyRoutineSlot(*binding, instance, nowTick);
-			tryStartScenes(instance, nowTick);
+		guardIt->second.onBoundary(alias, minute, dayType, nowTick);
+		if (guardIt->second.inFight(alias))
 			return;
-		}
+		syncPatrolGate(instance, *binding, nowTick);
+		applyRoutineSlot(*binding, instance, nowTick);
+		tryStartScenes(instance, nowTick);
+		return;
 	}
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instanceNumber);
 	if (danger != NULL && danger->isRegistered(alias))
@@ -6071,8 +5882,6 @@ void CKaiScriptRuntime::reliefOnArrival(CAIInstance &instance, const SBinding &b
 
 void CKaiScriptRuntime::updateRelief(CAIInstance &instance, uint64 nowTick)
 {
-	if (!KaiGuardReliefEnabled.get())
-		return;
 	SInstanceRelief *statePtr = findRelief(instance.getInstanceNumber());
 	if (statePtr == NULL || !statePtr->Configured)
 		return;
@@ -6126,11 +5935,8 @@ void CKaiScriptRuntime::updateRelief(CAIInstance &instance, uint64 nowTick)
 					const SWaypoint *postSpot = findWaypoint(postWaypoint);
 					if (incomingNpc != NULL && incomingNpc->getSpawnObj() != NULL && postSpot != NULL)
 					{
-						const bool hold = KaiHoldPositionEnabled.get();
-						const uint32 holdTicks = hold
-							? (uint32)std::min<uint64>((uint64)KaiHoldPositionWaitSeconds.get() * KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND, 0xFFFFFFFFu)
-							: 0;
-						moveGroupTo(incomingNpc, *postSpot, 0.5, hold, holdTicks);
+						const uint32 holdTicks = (uint32)std::min<uint64>((uint64)KaiHoldPositionWaitSeconds.get() * KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND, 0xFFFFFFFFu);
+						moveGroupTo(incomingNpc, *postSpot, 0.5, true, holdTicks);
 						rt.IncomingDispatched = true;
 					}
 				}
@@ -6236,26 +6042,8 @@ void CKaiScriptRuntime::updateRelief(CAIInstance &instance, uint64 nowTick)
 	}
 }
 
-bool CKaiScriptRuntime::witnessActive()
-{
-	if (!KaiWitnessEnabled.get())
-		return false;
-	if (!KaiGossipEnabled.get())
-	{
-		if (!_WitnessDisabledLogged)
-		{
-			_WitnessDisabledLogged = true;
-			nlwarning("KAI witness: KaiWitnessEnabled requires KaiGossipEnabled, witness memory inactive (NPC-131)");
-		}
-		return false;
-	}
-	return true;
-}
-
 void CKaiScriptRuntime::handleWitnessEvent(CAIInstance &instance, CGroup &group, SBinding &binding, const string &eventName, uint64 nowTick)
 {
-	if (!witnessActive())
-		return;
 	if (eventName != "bot_begin_fight" && eventName != "group_under_attack")
 		return;
 	// bot_begin_fight fires per bot and group_under_attack once per group
@@ -6351,7 +6139,6 @@ void CKaiScriptRuntime::handleWitnessEvent(CAIInstance &instance, CGroup &group,
 
 void CKaiScriptRuntime::handleWitnessFightEnd(CAIInstance &instance, SBinding &binding, uint64 nowTick)
 {
-	const bool active = witnessActive();
 	const bool episode = binding.WitnessEpisodeActive;
 	const uint32 playerId = binding.WitnessEpisodePlayerId;
 	const uint64 episodeTick = binding.WitnessEpisodeTick;
@@ -6361,7 +6148,7 @@ void CKaiScriptRuntime::handleWitnessFightEnd(CAIInstance &instance, SBinding &b
 	binding.WitnessEpisodeTick = 0;
 	if (!episode || playerId == 0)
 		return;
-	if (active && !killed)
+	if (!killed)
 	{
 		const sint32 before = KAI_WITNESS::witnessScoreOf(binding.Gossip, playerId, nowTick);
 		const sint32 after = KAI_WITNESS::softenNoKill(binding.Gossip, playerId, KAI_WITNESS::Attack,
@@ -6385,7 +6172,7 @@ void CKaiScriptRuntime::handleWitnessFightEnd(CAIInstance &instance, SBinding &b
 			continue;
 		other.WitnessWatchedPlayerId = 0;
 		other.WitnessWatchedTick = 0;
-		if (!active || killed)
+		if (killed)
 			continue;
 		const sint32 before = KAI_WITNESS::witnessScoreOf(other.Gossip, playerId, nowTick);
 		const sint32 after = KAI_WITNESS::softenNoKill(other.Gossip, playerId, KAI_WITNESS::FightInSight,
@@ -6401,7 +6188,7 @@ void CKaiScriptRuntime::handleWitnessFightEnd(CAIInstance &instance, SBinding &b
 
 sint32 CKaiScriptRuntime::witnessTaunt(CAIInstance &instance, uint32 groupAlias, uint32 playerId, uint64 nowTick)
 {
-	if (!witnessActive() || playerId == 0)
+	if (playerId == 0)
 		return 0;
 	SBinding *binding = findBinding(instance.getInstanceNumber(), groupAlias);
 	if (binding == NULL)
@@ -6484,8 +6271,6 @@ sint32 CKaiScriptRuntime::witnessTaunt(CAIInstance &instance, uint32 groupAlias,
 
 void CKaiScriptRuntime::handleHostileEmote(CAIInstance &instance, CGroup &group, SBinding &binding, const KAI_GUARD_POST::CKaiGuardPosts *guards, uint64 nowTick)
 {
-	if (!KaiHostileEmotes.get() || !witnessActive())
-		return;
 	if (TempPlayer == NULL)
 		return;
 	const uint32 playerId = (uint32)TempPlayer->dataSetRow().getIndex();
@@ -6534,15 +6319,13 @@ void CKaiScriptRuntime::handleHostileEmote(CAIInstance &instance, CGroup &group,
 
 void CKaiScriptRuntime::handleReactionEvent(CAIInstance &instance, CGroup &group, const string &eventName, uint64 nowTick, bool &suppressHandlers)
 {
-	if (!KaiReactionsEnabled.get())
-		return;
 	const uint32 alias = group.getAlias();
 	KAI_REACTION::CKaiReactions &reactions = reactionsFor(instance.getInstanceNumber());
 	if (!reactions.isRegistered(alias))
 		return;
 	const uint64 playerId = TempPlayer != NULL ? (uint64)TempPlayer->dataSetRow().getIndex() : 0;
 	SBinding *gossipBinding = findBinding(instance.getInstanceNumber(), alias);
-	const bool gossipOn = KaiGossipEnabled.get() && gossipBinding != NULL;
+	const bool gossipOn = gossipBinding != NULL;
 	if (eventName == "player_target_npc" && playerId != 0)
 	{
 		// queryEgs results are asynchronous; where no result is available the
@@ -6786,11 +6569,8 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	binding.FilePath = path;
 	binding.Group = compiled.Group;
 	binding.Controller.setRole(role, compiled.Group.AllowFree);
-	if (KaiGossipEnabled.get())
-	{
-		binding.Gossip = gossipForRole(role);
-		loadGossip(binding);
-	}
+	binding.Gossip = gossipForRole(role);
+	loadGossip(binding);
 	// NPC-109: seed the saved variables of the script or reload their values
 	// from the persistent store.
 	initSavedVars(binding, stateInstance);
@@ -6848,7 +6628,7 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		// NPC-196: chatter stays quiet while the group fights or a panic danger
 		// response owns it, so an alarm call is not buried under camp talk.
 		instance.kaiAmbient().setSpeechBusyCheck(&CKaiScriptRuntime::ambientGroupBusyForSpeech);
-		if (KaiGuardPostsEnabled.get() && role == KAI_ROLES::KAI_ROLE_GUARD)
+		if (role == KAI_ROLES::KAI_ROLE_GUARD)
 			guardsFor(instanceNumber).registerGuard(alias, &binding.Controller);
 	}
 	else

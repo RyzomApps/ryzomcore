@@ -60,8 +60,6 @@ stay participant-only.
 
 1. Set `kai.KaiWaypointsFile` to `doc/showcase/kai_waypoints_dyron.txt` in the
    KAI service cfg.
-2. Enable the road router: `kai.KaiRoadsEnable = 1` (NPC-126), otherwise the
-   wander rows fall back to the plain wander profile.
-3. After the primitive group is spawned: `kaiLoadScript <aiInstanceNumber>
+2. After the primitive group is spawned: `kaiLoadScript <aiInstanceNumber>
    <groupName> <script>`, one script per group.
-4. In-game acceptance is owner-side (no agent client runs).
+3. In-game acceptance is owner-side (no agent client runs).

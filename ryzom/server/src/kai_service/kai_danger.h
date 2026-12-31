@@ -53,8 +53,7 @@
  *     inside one kind the first matching row wins; a duplicate
  *     (from, zone) pair is a load error
  *   - 1..KAI_DANGER_MAX_REFUGE_ROWS rows; an empty file parses to an
- *     empty table (no refuge target exists, the feature stays off anyway
- *     until the integrator enables it)
+ *     empty table (no refuge target exists)
  *   - load errors are reported as "<source>:<line>: <message>", the whole
  *     table is rejected
  *
@@ -67,9 +66,6 @@
  *   - after fightBegin it walks the NPC toward refugeOf(alias), bounded by
  *     clampFleeTarget (NPC-145 S1), and calls arrival() when it gets there
  *   - setAttractionViewer on attraction start/stop (NPC-77)
- *   - setEnabled from the feature CVar, default off: with the feature off
- *   every entry point changes nothing and boundaries pass through, so the
- *   routine behaves exactly like without this module.
  *
  * The class is pure state: no EGS messages, no movement, no timers.
  */
@@ -139,11 +135,6 @@ namespace KAI_DANGER
 	{
 	public:
 		CKaiDangerResponses();
-
-		/// Feature switch (the integrator sets it from the CVar; default
-		/// off). With it off no entry point changes anything.
-		void setEnabled(bool enabled) { _Enabled = enabled; }
-		bool enabled() const { return _Enabled; }
 
 		/// Refuge table to pick flee targets from (NULL = no target, the
 		/// NPC still interrupts and cowers in place). The table must stay
@@ -228,7 +219,6 @@ namespace KAI_DANGER
 		std::map<uint32, SDangerNpc> _Npcs;
 		const CKaiRefugeTable *_Table;
 		const std::string _EmptyRefuge; // refugeOf fallback for calm NPCs
-		bool _Enabled;
 	};
 
 } // namespace KAI_DANGER

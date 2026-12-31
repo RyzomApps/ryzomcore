@@ -41,15 +41,13 @@ class CSpawnBotNpc;
  * The pure tracker and the selection helpers live in this header so the unit
  * test target links without the AI service. The runtime part (vision scan,
  * emote send, witness hostile gate) is in kai_social.cpp and is updated from
- * CSpawnBotNpc::update next to KAI_GAZE::updateNpc, independently of the gaze
- * CVar.
+ * CSpawnBotNpc::update next to KAI_GAZE::updateNpc.
  *
  * The tracker state is grouped per (instance, group) and the runtime runs its
  * bookkeeping (drain of the pending greets, tracker prune) once per game tick,
  * not once per bot: the cost of the hook is what one NPC sees (NPC-141).
  *
  * CVars (group "kai"):
- *   KaiSocialEmotes             master switch (default off)
  *   KaiSocialRadius             greet radius in metres (default 8, 0 = off)
  *   KaiSocialCooldownSeconds    cooldown per NPC/player pair (default 120)
  *   KaiSocialThinkIntervalTicks ticks between scans (default 10 = 1 s)
@@ -318,11 +316,11 @@ namespace KAI_SOCIAL
 			^ (uint32)(nowTick & 0xFFFFFFFFu);
 	}
 
-	/// Drop all runtime social state (CVar off or service clear).
+	/// Drop all runtime social state (radius 0 or service clear).
 	void clearState();
 
 	/// Per-bot runtime hook, called from CSpawnBotNpc::update next to the gaze
-	/// hook. Independent of KaiGazeEnabled.
+	/// hook.
 	void updateNpc(CSpawnBotNpc &bot, bool playerControlled);
 
 	/// Drop the think stagger state of a bot that left its group for good,

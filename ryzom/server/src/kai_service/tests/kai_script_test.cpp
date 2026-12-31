@@ -3128,13 +3128,12 @@ TEST(KaiSleepPose, WakeupClearsBothPostures)
 TEST(KaiSleepDespawn, GateAndRespawnDue)
 {
 	using namespace KAI_RUNTIME;
-	EXPECT_TRUE(kaiSleepDespawnAllowed(true, true, KAI_SCHEDULE::KAI_ACT_SLEEP, false, false, false));
-	EXPECT_FALSE(kaiSleepDespawnAllowed(false, true, KAI_SCHEDULE::KAI_ACT_SLEEP, false, false, false));
-	EXPECT_FALSE(kaiSleepDespawnAllowed(true, false, KAI_SCHEDULE::KAI_ACT_SLEEP, false, false, false));
-	EXPECT_FALSE(kaiSleepDespawnAllowed(true, true, KAI_SCHEDULE::KAI_ACT_WORK, false, false, false));
-	EXPECT_FALSE(kaiSleepDespawnAllowed(true, true, KAI_SCHEDULE::KAI_ACT_SLEEP, true, false, false));
-	EXPECT_FALSE(kaiSleepDespawnAllowed(true, true, KAI_SCHEDULE::KAI_ACT_SLEEP, false, true, false));
-	EXPECT_FALSE(kaiSleepDespawnAllowed(true, true, KAI_SCHEDULE::KAI_ACT_SLEEP, false, false, true));
+	EXPECT_TRUE(kaiSleepDespawnAllowed(true, KAI_SCHEDULE::KAI_ACT_SLEEP, false, false, false));
+	EXPECT_FALSE(kaiSleepDespawnAllowed(false, KAI_SCHEDULE::KAI_ACT_SLEEP, false, false, false));
+	EXPECT_FALSE(kaiSleepDespawnAllowed(true, KAI_SCHEDULE::KAI_ACT_WORK, false, false, false));
+	EXPECT_FALSE(kaiSleepDespawnAllowed(true, KAI_SCHEDULE::KAI_ACT_SLEEP, true, false, false));
+	EXPECT_FALSE(kaiSleepDespawnAllowed(true, KAI_SCHEDULE::KAI_ACT_SLEEP, false, true, false));
+	EXPECT_FALSE(kaiSleepDespawnAllowed(true, KAI_SCHEDULE::KAI_ACT_SLEEP, false, false, true));
 	EXPECT_FALSE(kaiSleepRespawnDue(false, true, true, KAI_SCHEDULE::KAI_ACT_WORK));
 	EXPECT_TRUE(kaiSleepRespawnDue(true, false, false, KAI_SCHEDULE::KAI_ACT_SLEEP));
 	EXPECT_TRUE(kaiSleepRespawnDue(true, true, false, KAI_SCHEDULE::KAI_ACT_SLEEP));
@@ -3253,7 +3252,7 @@ TEST(KaiScriptCompile, RoutineSlotPostureReachesCompiledRow)
 	EXPECT_EQ((unsigned)KAI_SLOT_POSTURE_REST, (unsigned)compiled.Group.Schedule.Rows[1].Posture);
 	EXPECT_NE(dumpCompiledGroup(compiled.Group).find("posture=sit"), string::npos);
 
-	// posture=normal on an eat row compiles too and forces standing when KaiRoutineSlotPosture is on.
+	// posture=normal on an eat row compiles too and forces standing.
 	const char *standing = "npc b\n  role npc\nroutine\n  12:00-13:00 eat wp_f - posture=normal\n";
 	const SKaiCompileResult eatCompiled = compileScript(standing, "posture_eat.kai");
 	ASSERT_TRUE(eatCompiled.ok()) << compileDiagnosticText(eatCompiled);

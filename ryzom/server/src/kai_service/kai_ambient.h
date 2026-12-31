@@ -61,8 +61,7 @@
  *                       the caller's random value picks the entry.
  *         anim=<name>   NPC-130 animation emote played with the line; an
  *                       exact name of the KAI_EMOTE catalog (NPC-129).
- *                       Validated in every file, played only when the
- *                       KaiAmbientAnimations cvar is on.
+ *                       Validated in every file.
  *         txt=<text>    NPC-168 literal phrase content. A shard without
  *                       deployed translation files has no phrase
  *                       dictionary, so such ids would resolve to
@@ -160,12 +159,6 @@ struct SAmbientEntry
 	std::string Anim;       // NPC-130: optional catalog animation, empty = none
 	std::string Txt;        // NPC-168: literal text; say/shout speak it as a raw sentence, emot= registers it with SET_PHRASE; empty = phrase id lookup
 };
-
-/// True when the entry carries an animation and the KaiAmbientAnimations gate is on.
-inline bool shouldPlayAmbientAnimation(const SAmbientEntry &entry, bool animationsEnabled)
-{
-	return animationsEnabled && !entry.Anim.empty();
-}
 
 /// NPC-184: an on-duty guard plays no ambient animation. A guard in a work slot
 /// (watch, post, patrol duty) speaks its ambient lines restrained; free-time

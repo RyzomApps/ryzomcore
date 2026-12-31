@@ -42,7 +42,6 @@ class CSpawnBotNpc;
  * whether a player currently controls the bot.
  *
  * All tuning lives in CVars in the "kai" group:
- *   KaiGazeEnabled                 master switch (default off)
  *   KaiGazePlayerRadius            player look-at radius in metres
  *   KaiGazeNpcRadius               NPC look-at radius in metres
  *   KaiGazeThinkIntervalTicks      ticks between target scans (10 = 1 s)

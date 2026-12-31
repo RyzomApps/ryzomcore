@@ -229,17 +229,11 @@ namespace KAI_DEATH_NOTICE
 	public:
 		CKaiDeathNotices();
 
-		/// Feature switch (the integrator sets it from the CVar; default off).
-		void setEnabled(bool enabled) { _Enabled = enabled; }
-		bool enabled() const { return _Enabled; }
-
 		/// Drop all reactions, participants, cooldowns and handled marks.
-		/// The enabled flag is configuration and stays unchanged.
 		void clear();
 
-		/// True when a reaction for victimAlias may start at nowTick: enabled,
-		/// no active reaction, not handled for this death episode and not in
-		/// cooldown.
+		/// True when a reaction for victimAlias may start at nowTick: no active
+		/// reaction, not handled for this death episode and not in cooldown.
 		bool canStart(uint32 victimAlias, uint64 nowTick) const;
 
 		/// Start a selected plan at nowTick. The victim gets its handled mark
@@ -310,7 +304,6 @@ namespace KAI_DEATH_NOTICE
 		std::map<uint32, SKaiDeathParticipant> _Participants;
 		std::map<uint32, uint64> _CooldownUntil;
 		std::set<uint32> _Handled;
-		bool _Enabled;
 
 		bool releaseReactionMembers(uint32 victimAlias, std::vector<SKaiDeathRelease> &released);
 		void eraseParticipant(uint32 alias);

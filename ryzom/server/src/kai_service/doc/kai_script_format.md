@@ -241,8 +241,7 @@ header is a load error.
 - `sheet <sheet>`: creature sheet name of the group's bots.
 - `offduty <look sheet>` (guard role only): the civilian look sheet the guard
   swaps to in its free-time routine slots, back to its armor look in work
-  slots, gaps and fights; visual only, gated by `KaiGuardOutfitEnabled`
-  (NPC-186). Requires `role guard`.
+  slots, gaps and fights; visual only (NPC-186). Requires `role guard`.
 - `allow_free true|false`: lifts the anchored-role rule for this script
   (default `false`), so a `giver` or `trainer` may have free-time rows away
   from the post for an authored exception such as the guard chief's
@@ -308,14 +307,12 @@ table format"), in script syntax:
 - `posture=` (NPC-135) overrides the posture the activity implies for the
   row: `sit` sits at the waypoint, `rest` is the AFK-style pose, `normal`
   forces standing (also on an `eat` or `sleep` row). The row option wins over
-  the activity default only while the CVar `KaiRoutineSlotPosture` (group
-  `kai`, default off) is on; off, the option parses but is ignored and
-  behavior is unchanged. A duplicate option is a load error at the option's
+  the activity default. A duplicate option is a load error at the option's
   script position. `sit` and `rest` are modes set on the bots of the group,
   applied by `applyRoutinePosture` (`kai_script_runtime.cpp`) once the group
   has been sent to the waypoint: `sit` sets `MBEHAV::SIT` through
-  `CAILogicActionSitDownHelper::sitDown`, `rest` sets `MBEHAV::REST`, `normal`
-  (or the switch being off) keeps the standing mode. KAI does not look for a
+  `CAILogicActionSitDownHelper::sitDown`, `rest` sets `MBEHAV::REST`,
+  `normal` keeps the standing mode. KAI does not look for a
   seat spot: the sit pose plays wherever the NPC stands, the client has the
   pose and no furniture concept. The freepoint spot claims of NPC-42/NPC-66
   (`kai_freepoint.h`) reserve named spots for scripts and are a separate
@@ -325,8 +322,7 @@ table format"), in script syntax:
   ```
   19:00-21:00   chat   wp_tavern_table_1   dyron   posture=sit
   ```
-- Hold position (NPC-136): with the CVar `KaiHoldPositionEnabled` (group
-  `kai`, default off) on, a routine row whose activity is not `wander` parks
+- Hold position (NPC-136): a routine row whose activity is not `wander` parks
   the NPC on a 0.5 m spot at the waypoint instead of pacing the 1 m wander
   zone. The NPC stays put until `KaiHoldPositionWaitSeconds` (default 300)
   elapse; then it takes one new random step inside the destination zone and
@@ -818,8 +814,8 @@ schedule gap. A `say` from such a handler is dropped; the rest of the handler
 (saved vars, emotes) still runs. A refused interaction does not record the
 cooldown tick.
 
-Script speech of the other handlers is throttled by the episode gate (NPC-196,
-`KaiSpeechThrottleEnabled`, default off): the runtime groups the handler runs of
+Script speech of the other handlers is throttled by the episode gate (NPC-196):
+the runtime groups the handler runs of
 one episode by kind (fight start on `group_under_attack` and `bot_begin_fight`,
 fight end on `group_attack_end`, fight while the group fights, danger while a
 panic response owns it, general otherwise) and lets one episode speak one clear

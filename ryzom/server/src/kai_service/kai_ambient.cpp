@@ -41,12 +41,6 @@ CVariable<string> KaiAmbientFile("kai", "KaiAmbientFile",
     "Phrase pool file for ambient chatter (routine activity;phraseId;say|shout|emot; txt= optional). Empty: no chatter.",
     "", 0, true);
 
-// NPC-130: optional anim= catalog animation on an ambient entry, played after
-// the line/shout/emot text. Off by default, parsing and validation stay on.
-CVariable<bool> KaiAmbientAnimations("kai", "KaiAmbientAnimations",
-    "KAI: play anim= catalog animations on ambient chatter (NPC-130). Off by default.",
-    false, 0, true);
-
 namespace KAI_AMBIENT {
 
 size_t SKaiAmbientPool::entryCount() const
@@ -607,8 +601,7 @@ bool CKaiAmbient::chatterFor(const SNpc &npc, CAIInstance &instance, uint32 ryzo
 		    entry.Mode == KAI_AMB_SHOUT ? "shout" : "say", entry.PhraseId.c_str(), npc.Alias,
 		    KAI_SCHEDULE::activityName(row.Activity));
 	}
-	if (shouldPlayAmbientAnimation(entry, KaiAmbientAnimations.get())
-		&& ambientAnimationAllowedForRole(npc.Role, row.Activity))
+	if (!entry.Anim.empty() && ambientAnimationAllowedForRole(npc.Role, row.Activity))
 	{
 		if (KAI_RUNTIME::sendGroupAnimationEmote(grp, entry.Anim, "ambient"))
 			nlinfo("KAI ambient: animation '%s' on group alias %u (%s)", entry.Anim.c_str(), npc.Alias,
