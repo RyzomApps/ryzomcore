@@ -2223,12 +2223,20 @@ void npcSay_css_(CStateInstance* entity, CScriptStack& stack)
 	string text = (string)stack.top(); stack.pop();	
 	string botname = (string)stack.top(); stack.pop();	
 	CGroupNpc* const group = dynamic_cast<CGroupNpc*>( (IScriptContext*)stack.top() ); stack.pop();	
-	if (!KAI_RUNTIME::CKaiScriptRuntime::instance().consumeInteractionSpeech(entity))
+	KAI_RUNTIME::CKaiScriptRuntime &runtime = KAI_RUNTIME::CKaiScriptRuntime::instance();
+	if (!runtime.consumeInteractionSpeech(entity))
 		return;
-		
+
 	CSpawnBot* spawnBot = getSpawnBotFromGroupByName(group, botname);
 
 	if (!KAI_RUNTIME::isLivingBot(spawnBot)) { return; }
+
+	// NPC-196: a script line of a bound group goes through the speech throttle
+	// (inside a player interaction the interaction gate above owns the speech).
+	// The gate runs after the bot check, so a line that could not be spoken
+	// does not spend the episode's line budget.
+	if (!runtime.consumeScriptSpeech(entity, text))
+		return;
 
 	execSayHelper(spawnBot, text);
 }
@@ -2255,37 +2263,51 @@ void npcSay_ss_(CStateInstance* entity, CScriptStack& stack)
 {
 	std::string sMode = (std::string)stack.top(); stack.pop();
 	std::string text = (std::string)stack.top(); stack.pop();
-	if (!KAI_RUNTIME::CKaiScriptRuntime::instance().consumeInteractionSpeech(entity))
+	KAI_RUNTIME::CKaiScriptRuntime &runtime = KAI_RUNTIME::CKaiScriptRuntime::instance();
+	if (!runtime.consumeInteractionSpeech(entity))
 		return;
 
 	CChatGroup::TGroupType mode = CChatGroup::say;
 	mode = CChatGroup::stringToGroupType(sMode);
 	CGroup* group = entity->getGroup();
 
-	if (group->isSpawned())
+	if (!group->isSpawned())
+		return;
+
+	// NPC-196: the living bots of the group first, so the gate decision and the
+	// speaker window work on the bots that can actually speak. One line is one
+	// utterance, not one chat bubble per spawned bot.
+	std::vector<CSpawnBot*> livingBots;
+	FOREACH(itBot, CCont<CBot>, group->bots())
 	{
-		FOREACH(itBot, CCont<CBot>, group->bots())
-		{
-			CBot* bot = *itBot;
-			if (bot)
-			{
-				if (bot->isSpawned())
-				{
-					CSpawnBot *spawnBot = bot->getSpawnObj();
-					if (!KAI_RUNTIME::isLivingBot(spawnBot))
-						continue;
-					std::string prefix = NLMISC::CSString(text).left(3);
-					if (NLMISC::nlstricmp(prefix.c_str(), "id:") == 0) {
-						text = NLMISC::CSString(text).right(text.length()-3);
-						execSayHelper(spawnBot, text, mode);
-					}
-					else {
-						execSayHelper(spawnBot, "RAW " + text, mode);
-					}
-				}
-			}
-		}
+		CBot* bot = *itBot;
+		if (bot == NULL || !bot->isSpawned())
+			continue;
+		CSpawnBot *spawnBot = bot->getSpawnObj();
+		if (!KAI_RUNTIME::isLivingBot(spawnBot))
+			continue;
+		livingBots.push_back(spawnBot);
 	}
+	if (livingBots.empty())
+		return;
+
+	// NPC-196: the throttle decides the line and how many bots speak it in one
+	// step (gate off or unbound group: every bot speaks, as before).
+	uint32 startBot = 0;
+	const uint32 speakers = runtime.scriptSpeechSpeakers(entity, text, (uint32)livingBots.size(), startBot);
+	if (speakers == 0)
+		return;
+
+	// NPC-196: the `ID:` decision belongs to the line, not to every bot. The old
+	// loop re-tested the already stripped text, so only the first bot used the
+	// phrase id and the others spoke it as a raw sentence.
+	const NLMISC::CSString fullText(text);
+	const bool isPhraseId = NLMISC::nlstricmp(fullText.left(3).c_str(), "id:") == 0;
+	const NLMISC::CSString line = isPhraseId ? fullText.right(text.length() - 3)
+	                                         : NLMISC::CSString("RAW " + text);
+
+	for (uint32 i = 0; i < speakers; ++i)
+		execSayHelper(livingBots[(startBot + i) % livingBots.size()], line, mode);
 }
 
 

@@ -445,6 +445,7 @@ static SKaiAmbientPool _GlobalPool;
 static bool _PoolLoaded = false;
 
 CKaiAmbient::CKaiAmbient()
+: _SpeechBusyCheck(NULL)
 {
 	_Timer.set(0);
 }
@@ -559,6 +560,12 @@ bool CKaiAmbient::chatterFor(const SNpc &npc, CAIInstance &instance, uint32 ryzo
 		return false;
 	CSpawnBot *spawn = KAI_RUNTIME::firstLivingBot(grp);
 	if (spawn == NULL)
+		return false;
+
+	// NPC-196: a group busy in a fight or in a panic danger response stays quiet:
+	// its alarm call must not be buried under camp talk. Without an installed
+	// check (no script runtime) the chatter runs as before.
+	if (_SpeechBusyCheck != NULL && _SpeechBusyCheck(instance, npc.Alias))
 		return false;
 
 	// Conditions, priority and last-line memory.

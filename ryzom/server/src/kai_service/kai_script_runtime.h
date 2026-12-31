@@ -39,6 +39,7 @@
 #include "kai_relations.h"
 #include "kai_emote.h"
 #include "kai_run.h"
+#include "kai_speech_throttle.h"
 
 #include <map>
 #include <memory>
@@ -154,6 +155,22 @@ class CStateInstance;
  *                           in [0;1] (default 1, NPC-193)
  *   KaiGuardAssistRefreshSeconds  seconds between attacker aggro refreshes of
  *                           an assisting guard (default 5, NPC-193)
+ *   KaiSpeechThrottleEnabled  gate script speech of the fight, panic and
+ *                           user-event handlers so one episode speaks one
+ *                           clear call plus spaced follow-ups (default off,
+ *                           NPC-196); click dialogue and shop speech keep the
+ *                           NPC-137 interaction gate
+ *   KaiSpeechEpisodeSeconds   seconds one speech episode stays open
+ *                           (default 90, NPC-196)
+ *   KaiSpeechFollowupSeconds  seconds between two follow-up lines of one
+ *                           episode (default 20; 0 = no gap, NPC-196)
+ *   KaiSpeechEpisodeMaxLines  lines one episode may speak (default 3;
+ *                           0 = unlimited, NPC-196)
+ *   KaiSpeechDuplicateSeconds seconds in which the same line never plays
+ *                           twice (default 120; 0 = off, NPC-196)
+ *   KaiSpeechGroupSpeakers  group bots that speak one `say` line at once
+ *                           (default 1, NPC-196; the native spoke every
+ *                           spawned bot before)
  *   KaiDeathNoticeEnabled   poll dead bound groups and let free NPCs mourn,
  *                           report the death and have a guard respond
  *                           (default off, NPC-189)
@@ -281,6 +298,20 @@ class CStateInstance;
  * duty. The reaction ends after the configured duration or on respawn,
  * despawn, fight or unbind; participants then resume the routine slot valid
  * at release. The dead victim itself stays silent through the NPC-182 gates.
+ *
+ * Speech throttle wiring (NPC-196): with KaiSpeechThrottleEnabled set (default
+ * off) every script `say` line outside a player interaction runs through the
+ * pure KAI_SPEECH::CKaiSpeechThrottle gate. dispatchStateEvent picks the
+ * episode kind of the handler run from the event and the state of the group
+ * (fight start on group_under_attack / bot_begin_fight, fight end on
+ * group_attack_end, fight while the group is in a fight, danger while a panic
+ * response owns it, general otherwise); the `say` natives ask the gate for the
+ * line and for how many group bots speak it at once (KaiSpeechGroupSpeakers,
+ * rotating over the living bots). Scene beats and death notice lines keep
+ * their designed order and are only bounded by the repeat window. Ambient
+ * chatter stays quiet while its group fights or panics, so an alarm call is
+ * not buried under camp talk. Groups without a KAI script binding, click
+ * dialogue, greetings and shop speech are untouched.
  *
  * Saved variable wiring (NPC-109): a file-level `saved name = <constant>`
  * declaration is an ordinary group variable the handlers read and write like
@@ -671,6 +702,22 @@ namespace KAI_RUNTIME
 		/// together and repeated clicks stay quiet.
 		bool consumeInteractionSpeech(CStateInstance *stateInstance);
 
+		/// NPC-196: gate for script speech outside a player interaction, called
+		/// by the `say` natives with the line they are about to speak. Returns
+		/// false when the episode throttle drops the line. Click dialogue keeps
+		/// the NPC-137 interaction gate and groups without a KAI script binding
+		/// (legacy BRAF sheets) are not gated at all.
+		bool consumeScriptSpeech(CStateInstance *stateInstance, const std::string &lineKey);
+
+		/// NPC-196: how many bots of the group speak one `say` line, decided in
+		/// the same step as the line itself so one utterance runs one gate
+		/// decision. Returns 0 when the line is dropped, `botCount` when the
+		/// gate is off or the group is not bound (the behavior before the gate),
+		/// else 1..KaiSpeechGroupSpeakers. `outStartBot` is the rotating index
+		/// of the first speaking bot inside the living bots of the group.
+		uint32 scriptSpeechSpeakers(CStateInstance *stateInstance, const std::string &lineKey,
+			uint32 botCount, uint32 &outStartBot);
+
 		/// Road move counters for the routine log and bench (NPC-126).
 		const SKaiRoadCounters &roadCounters() const { return _RoadCounters; }
 
@@ -905,6 +952,22 @@ namespace KAI_RUNTIME
 		SInteractionKey _CurrentInteraction;
 		bool _InteractionSpeechActive;
 		bool _InteractionSpeechAllowed;
+		// NPC-196: the script speech gate of the bound groups, and the episode
+		// kind dispatchStateEvent picked for the handler run speaking now.
+		KAI_SPEECH::CKaiSpeechThrottle _SpeechThrottle;
+		KAI_SPEECH::EEpisodeKind _SpeechEpisodeKind;
+		KAI_SPEECH::SThrottleConfig speechThrottleConfig() const;
+		// The binding whose script speech the gate judges, NULL when the gate is
+		// off, the group is not bound, or a player interaction owns the speech.
+		const SBinding *speechGateBinding(CStateInstance *stateInstance);
+		// One gate decision for one line of one bound group. episodeGate false
+		// bounds the line only by the repeat window, so scripted lines (scene
+		// beats, death notice) keep their designed order.
+		bool gateScriptLine(const SBinding &binding, const std::string &lineKey,
+			KAI_SPEECH::EEpisodeKind kind, bool episodeGate);
+		// NPC-196: busy check the ambient chatter asks (KAI_AMBIENT's
+		// GroupSpeechBusy), installed with the ambient registration.
+		static bool ambientGroupBusyForSpeech(CAIInstance &aiInstance, uint32 groupAlias);
 		bool _WaypointsLoaded;
 		std::map<SInteractionKey, uint64> _HostileEmoteTicks; // NPC-131: per NPC/player hostile gesture cooldown
 		bool _WitnessDisabledLogged; // NPC-131: warn once when witness runs without gossip

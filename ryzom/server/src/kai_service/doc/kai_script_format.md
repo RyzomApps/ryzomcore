@@ -818,6 +818,18 @@ schedule gap. A `say` from such a handler is dropped; the rest of the handler
 (saved vars, emotes) still runs. A refused interaction does not record the
 cooldown tick.
 
+Script speech of the other handlers is throttled by the episode gate (NPC-196,
+`KaiSpeechThrottleEnabled`, default off): the runtime groups the handler runs of
+one episode by kind (fight start on `group_under_attack` and `bot_begin_fight`,
+fight end on `group_attack_end`, fight while the group fights, danger while a
+panic response owns it, general otherwise) and lets one episode speak one clear
+call plus follow-ups spaced by `KaiSpeechFollowupSeconds` up to
+`KaiSpeechEpisodeMaxLines` lines; a line already spoken inside
+`KaiSpeechDuplicateSeconds` never comes back. A dropped `say` costs the rest of
+the handler nothing, and groups without a KAI script binding are not gated. One
+`say` line speaks through `KaiSpeechGroupSpeakers` bots of the group (default 1,
+rotating over its living bots) instead of every spawned bot.
+
 ## 6. Keyword and name tables
 
 The lists in this section are copies of the code tables named under each

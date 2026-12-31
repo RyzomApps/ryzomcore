@@ -221,6 +221,12 @@ bool loadPoolFile(const std::string &path, SKaiAmbientPool &out, std::string &er
 /// after the pool loads (mirror already connected at tick time).
 void registerPoolPhrases(const SKaiAmbientPool &pool);
 
+/// NPC-196: answers whether one group of this instance is busy in a fight or in
+/// a panic danger response. The script runtime installs its own check (it owns
+/// the fight and danger state); chatter stays quiet for a busy group, so an
+/// alarm call is not buried under camp talk.
+typedef bool (*GroupSpeechBusy)(CAIInstance &instance, uint32 groupAlias);
+
 /// Per-instance ambient chatter manager: one timer, one NPC per fire.
 /// Active only when the cfg key KaiAmbientFile is set (empty default).
 class CKaiAmbient
@@ -251,6 +257,10 @@ public:
 	/// or emote channel. `nowRyzomTick` is the absolute Ryzom clock tick.
 	void update(CAIInstance &instance, uint64 nowRyzomTick);
 
+	/// NPC-196: install the busy check of the integrator (NULL = no check, the
+	/// behavior before the speech throttle).
+	void setSpeechBusyCheck(GroupSpeechBusy check) { _SpeechBusyCheck = check; }
+
 private:
 	struct SNpc
 	{
@@ -263,6 +273,7 @@ private:
 	// a map from begin() up to the random index.
 	std::vector<SNpc> _Npcs;
 	CAITimer _Timer;
+	GroupSpeechBusy _SpeechBusyCheck; // NPC-196: busy groups do not do camp talk
 
 	// Last chatter tick and last phrase per NPC (cooldown, last-line memory).
 	std::map<uint32, uint64> _LastChatterTick;
