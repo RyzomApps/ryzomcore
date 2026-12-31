@@ -392,7 +392,8 @@ void registerPoolPhrases(const SKaiAmbientPool &pool)
 			ucstring ucContent;
 			ucContent.fromUtf8(content);
 			NLNET::CMessage msgout("SET_PHRASE");
-			msgout.serial(entry.PhraseId);
+			string phraseId = entry.PhraseId;
+			msgout.serial(phraseId);
 			msgout.serial(ucContent);
 			sendMessageViaMirror("IOS", msgout);
 			++sent;

@@ -117,8 +117,8 @@ CSpawnGroupFauna::CSpawnGroupFauna(CPersistent<CSpawnGroup>& owner, RYAI_MAP_CRU
 		{
 			// no usable place at all: keep the group despawned and idle
 			nlwarning("No spawn place found for fauna group %s, staying despawned", getPersistent().getName().c_str());
-			_TargetPlace = NULL;
-			_CenterPos = CAIVector(0, 0, 0);
+			_TargetPlace = (CAIPlace*)NULL;
+			_CenterPos = CAIVector(0.0, 0.0);
 			setMustDespawnBots(false);
 			return;
 		}
