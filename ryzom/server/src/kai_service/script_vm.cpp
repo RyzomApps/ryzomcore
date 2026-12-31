@@ -1133,11 +1133,13 @@ void CScriptVM::interpretCode(
 			{
 				(string&)stack.top(1) += (string&)stack.top();
 				stack.pop();
+				index++;
 			}
 			continue;
 		case	FTOS:		//	Convert a float to a string
 			{
 				stack.top()=NLMISC::toString("%g", (float&)stack.top());
+				index++;
 			}
 			continue;
 		}

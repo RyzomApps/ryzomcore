@@ -315,6 +315,29 @@ TEST(KaiVmBudget, LimitZeroRunsAsBefore)
 	EXPECT_EQ(0u, countBudgetLines(capture.Lines, budgetText)) << budgetText;
 }
 
+TEST(KaiVmBudget, ConcatAdvancesToNextOpcode)
+{
+	CTestContext context;
+	context.setStrLogicVar(CStringMapper::map("eid"), "1:267");
+
+	// CONCAT used to fall through without advancing index: the same opcode ran
+	// again on a one-entry stack and stopped player_target_npc with an underflow.
+	std::vector<size_t> code;
+	emitOp(code, CScriptVM::PUSH_STRING);
+	code.push_back(stringWord("dyron_citizen_urfo:"));
+	emitOp(code, CScriptVM::PUSH_STR_VAR_VAL);
+	code.push_back(stringWord("eid"));
+	emitOp(code, CScriptVM::CONCAT);
+	emitOp(code, CScriptVM::SET_STR_VAR_VAL);
+	code.push_back(stringWord("key"));
+	emitOp(code, CScriptVM::EOP);
+
+	runByteCode(context, code, 0);
+	KaiScriptMaxOps = KaiScriptDefaultMaxOps;
+
+	EXPECT_EQ(std::string("dyron_citizen_urfo:1:267"), context.getStrLogicVar(CStringMapper::map("key")));
+}
+
 TEST(KaiVmBudget, LimitStopsAfterTupleTargetWrites)
 {
 	KAI_STAT::CKaiStat::resetCounters();

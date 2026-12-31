@@ -236,6 +236,19 @@ namespace
 			_Failed = true;
 		}
 
+		// NPC-225: check one compiled region for stack balance and report every
+		// imbalance as an error at the region's source position, so a script
+		// that would underflow the VM in live fails at load.
+		void checkRegionBalance(const vector<size_t> &code, const SPosition &pos, const string &regionName)
+		{
+			vector<string> errors;
+			if (!checkKaiRegionStackBalance(code, regionName, errors))
+			{
+				for (size_t k = 0; k < errors.size(); ++k)
+					error(pos, errors[k]);
+			}
+		}
+
 		// --------------------------------------------------------------
 		// NPC properties and routine
 		// --------------------------------------------------------------
@@ -1588,6 +1601,10 @@ namespace
 					for (size_t j = 0; j < _ExitJumps.size(); ++j)
 						patchJump(_ExitJumps[j], end);
 					_BehaviourFragments[i].Enter.swap(_Code);
+					checkRegionBalance(_BehaviourFragments[i].Enter, behaviour.Pos,
+					                   "behaviour '" + behaviour.Name + "' enter");
+					if (_Failed)
+						return;
 				}
 				if (behaviour.HasLeave)
 				{
@@ -1604,6 +1621,10 @@ namespace
 					for (size_t j = 0; j < _ExitJumps.size(); ++j)
 						patchJump(_ExitJumps[j], end);
 					_BehaviourFragments[i].Leave.swap(_Code);
+					checkRegionBalance(_BehaviourFragments[i].Leave, behaviour.Pos,
+					                   "behaviour '" + behaviour.Name + "' leave");
+					if (_Failed)
+						return;
 				}
 			}
 		}
@@ -1635,6 +1656,12 @@ namespace
 				for (size_t j = 0; j < _ReturnJumps.size(); ++j)
 					patchJump(_ReturnJumps[j], end);
 				_FunctionFragments.push_back(_Code);
+				checkRegionBalance(_FunctionFragments[i], fn.Pos, "function '" + fn.Name + "'");
+				if (_Failed)
+				{
+					_Function = NULL;
+					return;
+				}
 			}
 			_Function = NULL;
 		}
@@ -1668,6 +1695,15 @@ namespace
 				for (size_t k = 0; k < jumps->size(); ++k)
 					patchJump(head.size() + (*jumps)[k], bodyStart + (*sites)[k].Resume);
 			}
+			// NPC-225: the assembled block is what the VM runs, so its balance
+			// is checked too: the entry dispatch must leave every wait resume
+			// point at a stack depth the body can start from.
+			const SPosition &pos = _CurrentHandler < _File.Handlers.size()
+				? _File.Handlers[_CurrentHandler].Pos
+				: SPosition();
+			checkRegionBalance(_Code, pos, "handler block '" + event + "'");
+			if (_Failed)
+				return;
 			CSmartPtr<CByteCode> byteCode = new CByteCode(_File.SourceName + ":" + event);
 			byteCode->_opcodes = _Code;
 			SKaiCompiledHandler compiled;
@@ -1751,6 +1787,12 @@ namespace
 							patchJumpIn(body, sites->second[k].EndJump, bodyEop);
 					}
 				}
+				// NPC-225: the body is complete (exit and wait-end jumps patched,
+				// final EOP); its stack balance is checked before assembly so an
+				// imbalance fails the load instead of stopping the handler live.
+				checkRegionBalance(body, handler.Pos, "on " + handler.Event);
+				if (_Failed)
+					return;
 
 				// A handler block registers every fn and behaviour callback of the
 				// file before its body runs: CALL resolves through the context
@@ -1817,6 +1859,9 @@ namespace
 					_Code.clear();
 					emitWaitCancelAll();
 					emitOp(CScriptVM::EOP);
+					checkRegionBalance(_Code, SPosition(), "cancel handler '" + string(CancelCauses[c]) + "'");
+					if (_Failed)
+						return;
 					CSmartPtr<CByteCode> byteCode = new CByteCode(_File.SourceName + ":" + CancelCauses[c]);
 					byteCode->_opcodes = _Code;
 					SKaiCompiledHandler compiled;
@@ -1881,6 +1926,9 @@ namespace
 			for (size_t i = 0; i < endJumps.size(); ++i)
 				patchJump(endJumps[i], end);
 			emitOp(CScriptVM::EOP);
+			checkRegionBalance(_Code, SPosition(), "behaviour timer handler");
+			if (_Failed)
+				return;
 			vector<size_t> body;
 			body.swap(_Code);
 			const string event = timerEventName((uint32)_BehaviourTimerSlot);
@@ -1888,6 +1936,9 @@ namespace
 			_Code.clear();
 			_Code.insert(_Code.end(), head.begin(), head.end());
 			_Code.insert(_Code.end(), body.begin(), body.end());
+			checkRegionBalance(_Code, SPosition(), "behaviour timer handler block");
+			if (_Failed)
+				return;
 			CSmartPtr<CByteCode> byteCode = new CByteCode(_File.SourceName + ":" + event);
 			byteCode->_opcodes = _Code;
 			SKaiCompiledHandler compiled;
@@ -2073,6 +2124,236 @@ namespace
 
 namespace KAI_SCRIPT
 {
+	namespace
+	{
+		// NPC-225: code width and stack effect of one opcode, mirroring the
+		// cases of CScriptVM::interpretCode (script_vm.cpp). Width counts the
+		// opcode word plus the operand words the case skips; MinStack is the
+		// number of values the case takes from the value stack and Delta its
+		// net stack change.
+		struct SStackOp
+		{
+			const char *Name;
+			sint32 Width;
+			sint32 MinStack;
+			sint32 Delta;
+			bool Jump;
+		};
+
+		bool stackOpInfo(uint32 opcode, SStackOp &info)
+		{
+			switch (opcode)
+			{
+			case CScriptVM::EOP:
+				info = { "EOP", 1, 0, 0, false };
+				return true;
+			case CScriptVM::EQ:
+			case CScriptVM::NEQ:
+			case CScriptVM::INF:
+			case CScriptVM::INFEQ:
+			case CScriptVM::SUP:
+			case CScriptVM::SUPEQ:
+				info = { "a comparison", 1, 2, -1, false };
+				return true;
+			case CScriptVM::ADD:
+			case CScriptVM::SUB:
+			case CScriptVM::MUL:
+			case CScriptVM::DIV:
+			case CScriptVM::AND:
+			case CScriptVM::OR:
+				info = { "an arithmetic or logic operator", 1, 2, -1, false };
+				return true;
+			case CScriptVM::NOT:
+			case CScriptVM::FTOS:
+				info = { "NOT or FTOS", 1, 1, 0, false };
+				return true;
+			case CScriptVM::INCR:
+			case CScriptVM::DECR:
+				info = { "INCR or DECR", 1, 1, 0, false };
+				return true;
+			case CScriptVM::CONCAT:
+				info = { "CONCAT", 1, 2, -1, false };
+				return true;
+			case CScriptVM::POP:
+				info = { "POP", 1, 1, -1, false };
+				return true;
+			case CScriptVM::PUSH_ON_STACK:
+				info = { "PUSH_ON_STACK", 2, 0, 1, false };
+				return true;
+			case CScriptVM::SET_VAR_VAL:
+			case CScriptVM::SET_STR_VAR_VAL:
+			case CScriptVM::SET_CTX_VAR_VAL:
+				info = { "a variable write", 2, 1, -1, false };
+				return true;
+			case CScriptVM::PUSH_VAR_VAL:
+			case CScriptVM::PUSH_STR_VAR_VAL:
+			case CScriptVM::PUSH_CTX_VAR_VAL:
+				info = { "a variable read", 2, 0, 1, false };
+				return true;
+			case CScriptVM::SET_CONTEXT_VAR_VAL:
+			case CScriptVM::SET_CONTEXT_STR_VAR_VAL:
+			case CScriptVM::SET_CONTEXT_CTX_VAR_VAL:
+				info = { "a group variable write", 2, 2, -2, false };
+				return true;
+			case CScriptVM::PUSH_CONTEXT_VAR_VAL:
+			case CScriptVM::PUSH_CONTEXT_STR_VAR_VAL:
+			case CScriptVM::PUSH_CONTEXT_CTX_VAR_VAL:
+				info = { "a group variable read", 2, 1, 0, false };
+				return true;
+			case CScriptVM::PUSH_PRINT_STRING:
+			case CScriptVM::PUSH_PRINT_VAR:
+			case CScriptVM::PUSH_PRINT_STR_VAR:
+				info = { "a print text part", 2, 0, 0, false };
+				return true;
+			case CScriptVM::PRINT_STRING:
+			case CScriptVM::LOG_STRING:
+				info = { "a print or log", 1, 0, 0, false };
+				return true;
+			case CScriptVM::FUNCTION:
+			case CScriptVM::CALL:
+				// both take the call context the code pushed before them
+				info = { "FUNCTION or CALL", 2, 1, -1, false };
+				return true;
+			case CScriptVM::PUSH_THIS:
+				info = { "PUSH_THIS", 1, 0, 1, false };
+				return true;
+			case CScriptVM::PUSH_GROUP:
+			case CScriptVM::PUSH_STRING:
+				info = { "PUSH_GROUP or PUSH_STRING", 2, 0, 1, false };
+				return true;
+			case CScriptVM::ASSIGN_FUNC_FROM:
+				info = { "ASSIGN_FUNC_FROM", 1, 4, -4, false };
+				return true;
+			case CScriptVM::NATIVE_CALL:
+				// stack effect comes from the parameter signatures: the call
+				// takes the call context and the in-parameters and leaves the
+				// out-parameters on the stack
+				info = { "NATIVE_CALL", 5, 0, 0, false };
+				return true;
+			case CScriptVM::JUMP:
+				info = { "JUMP", 2, 0, 0, true };
+				return true;
+			case CScriptVM::JE:
+			case CScriptVM::JNE:
+				info = { "JE or JNE", 2, 1, -1, true };
+				return true;
+			default:
+				// INVALID_OPCODE, RAND, RANDEND, RET, ONCHILDREN and SWITCH
+				// move the instruction pointer in ways a balance walk cannot
+				// follow; the kai compiler never emits them.
+				return false;
+			}
+		}
+
+		string regionAt(const string &regionName, size_t offset)
+		{
+			return "region '" + regionName + "' at word " + to_string((unsigned long long)offset);
+		}
+	}
+
+	bool checkKaiRegionStackBalance(const vector<size_t> &code, const string &regionName,
+	                                vector<string> &errors)
+	{
+		errors.clear();
+		const size_t n = code.size();
+		if (n == 0)
+			return true;
+
+		// Every run of a region (interpretCode, also through a FUNCTION
+		// callback registered by the preamble) starts with an empty value
+		// stack, so the walk starts at depth 0 and every path must end the
+		// region (EOP or region end) back at depth 0. Offsets reached from
+		// two branches remember their depth: a second arrival at a different
+		// depth would make the live interpreter pop values that the branch
+		// which arrives later did not push.
+		vector<sint32> depths(n, -1);
+		vector<pair<size_t, sint32> > pending;
+		pending.push_back(make_pair((size_t)0, (sint32)0));
+		while (!pending.empty())
+		{
+			const size_t offset = pending.back().first;
+			const sint32 depth = pending.back().second;
+			pending.pop_back();
+			if (offset >= n)
+			{
+				if (depth != 0)
+					errors.push_back(regionAt(regionName, offset) + ": the region ends with " +
+						to_string((long long)depth) + " value(s) left on the stack");
+				continue;
+			}
+			if (depths[offset] >= 0)
+			{
+				if (depths[offset] != depth)
+					errors.push_back(regionAt(regionName, offset) + ": reached at stack depth " +
+						to_string((long long)depth) + " and at stack depth " +
+						to_string((long long)depths[offset]));
+				continue;
+			}
+			depths[offset] = depth;
+
+			const uint32 opcode = (uint32)code[offset];
+			SStackOp op;
+			if (!stackOpInfo(opcode, op))
+			{
+				errors.push_back(regionAt(regionName, offset) + ": operation code " +
+					to_string((unsigned long long)opcode) + " is not an operation the kai compiler emits");
+				continue;
+			}
+			if (offset + (size_t)op.Width > n)
+			{
+				errors.push_back(regionAt(regionName, offset) + ": " + op.Name + " is missing its operand words");
+				continue;
+			}
+
+			if (opcode == (uint32)CScriptVM::EOP)
+			{
+				if (depth != 0)
+					errors.push_back(regionAt(regionName, offset) + ": EOP ends the region with " +
+						to_string((long long)depth) + " value(s) left on the stack");
+				continue;
+			}
+			if (opcode == (uint32)CScriptVM::NATIVE_CALL)
+			{
+				const string inSig = unmapWord(code[offset + 3]);
+				const string outSig = unmapWord(code[offset + 4]);
+				const sint32 needed = 1 + (sint32)inSig.size();
+				if (depth < needed)
+					errors.push_back(regionAt(regionName, offset) + ": NATIVE_CALL of in-parameters '" + inSig +
+						"' needs " + to_string((long long)needed) + " value(s) on the stack, only " +
+						to_string((long long)depth) + " is there");
+				else
+					pending.push_back(make_pair(offset + 5, depth - needed + (sint32)outSig.size()));
+				continue;
+			}
+			if (depth < op.MinStack)
+			{
+				errors.push_back(regionAt(regionName, offset) + ": " + op.Name + " takes " +
+					to_string((long long)op.MinStack) + " value(s) from the stack, only " +
+					to_string((long long)depth) + " is there");
+				continue;
+			}
+			if (op.Jump)
+			{
+				// The compiler stores a backward delta wrapped into the
+				// size_t word; read it back as the 32-bit signed distance
+				// the live interpreter effectively uses.
+				const sint64 jumpOffset = (sint32)(uint32)code[offset + 1];
+				const sint64 target = (sint64)offset + 1 + jumpOffset;
+				if (target < 0 || target > (sint64)n)
+				{
+					errors.push_back(regionAt(regionName, offset) + ": " + op.Name + " jumps outside the region");
+					continue;
+				}
+				pending.push_back(make_pair((size_t)target, depth + op.Delta));
+				if (opcode != (uint32)CScriptVM::JUMP)
+					pending.push_back(make_pair(offset + 2, depth + op.Delta));
+				continue;
+			}
+			pending.push_back(make_pair(offset + (size_t)op.Width, depth + op.Delta));
+		}
+		return errors.empty();
+	}
+
 	SKaiCompileResult compileScript(const string &source, const string &fileName,
 		const KAI_SCHEDULE::IKaiWorldFlagSource *worldFlags)
 	{

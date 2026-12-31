@@ -91,6 +91,19 @@ namespace KAI_SCRIPT
 		bool ok() const { return !hasErrors(Diagnostics); }
 	};
 
+	/// NPC-225: stack balance check for one compiled region (a handler body,
+	/// a function or behaviour fragment). The walk simulates what
+	/// script_vm.cpp interpretCode does with the region's opcodes: no path
+	/// may pop from a stack that does not hold the values, every offset
+	/// reachable from two branches must be reached at the same stack depth,
+	/// and every path must end the region (EOP or region end) with an empty
+	/// stack. An imbalance means the live interpreter would stop the script
+	/// with a CScriptStack underflow; compileScript runs this check on every
+	/// region so such a script fails at load instead of in live.
+	/// Returns false and fills one message per imbalance.
+	bool checkKaiRegionStackBalance(const std::vector<size_t> &code, const std::string &regionName,
+	                                std::vector<std::string> &errors);
+
 	/// Parse, analyze and compile one v1 script. Syntax and semantic errors
 	/// keep their file:line:col diagnostics; routine errors from the
 	/// schedule loader are reported at the script routine row position.
