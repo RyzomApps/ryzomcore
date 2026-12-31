@@ -349,8 +349,13 @@ KAI_SCHEDULE::CKaiRoutineController::EEvent CKaiDangerResponses::fightEnd(uint32
 
 	npc.State = KAI_DANGER_CALM;
 	npc.Refuge.clear();
-	// resume the slot valid at the release minute (NPC-43 resume rules)
-	return npc.Controller->resume(minuteOfDay, dayType, nowTick);
+	// resume the slot valid at the release minute (NPC-43 resume rules);
+	// resuming into a gap is nothing for this module (kai_danger.h)
+	const KAI_SCHEDULE::CKaiRoutineController::EEvent event =
+		npc.Controller->resume(minuteOfDay, dayType, nowTick);
+	if (event == KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_RESUMED && !npc.Controller->hasSlot())
+		return KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_NONE;
+	return event;
 }
 
 KAI_SCHEDULE::CKaiRoutineController::EEvent CKaiDangerResponses::onBoundary(uint32 alias, uint16 minuteOfDay, uint8 dayType, uint64 nowTick)

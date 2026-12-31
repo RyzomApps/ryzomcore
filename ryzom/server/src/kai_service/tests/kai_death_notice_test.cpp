@@ -67,6 +67,7 @@ TEST(KaiDeathNotice, SelectsNearestUnanchoredAndOneGuard)
 
 	SKaiDeathParams params;
 	params.MaxMourners = 2;
+	params.MournRadius = 50.0; // candidate 3 at x = 30 must sit inside the ring
 	params.MinDutyGuardsRemaining = 0;
 	SKaiDeathPlan plan;
 	ASSERT_TRUE(selectDeathPlan(100, 0.0, 0.0, candidates, params, plan));

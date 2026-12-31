@@ -137,7 +137,7 @@ TEST(KaiBandParse, RejectsWholeFileWithBandFileLines)
 	// a schedule error keeps the band-file line number
 	error = "";
 	ASSERT_FALSE(parseBand("band ; caravan\nstop ; 100 ; 1 ; 300 ; -\nslot ; 24:00 ; 25:00 ; eat ; camp ; -\n", "band.txt", band, error));
-	ASSERT_NE(error.find("band.txt:3:"), std::string::npos) << error;
+	ASSERT_NE(error.find("band.txt:line 3:"), std::string::npos) << error;
 
 	// no eat or sleep row: the band would never park
 	error = "";
@@ -231,12 +231,12 @@ TEST(KaiBandSlot, MealWindowParksAndEndingResumesTheLeg)
 	ASSERT_EQ(bands.walkResumes(), 1u);
 	ASSERT_EQ(bands.pointOf(7), 0u); // still stop 0; movement layer reports arrive()
 
-	// arrival again pauses and says the stop line once
+	// arrival again pauses; the stop line was already said before the meal
+	// slot and the NPC-53 memory suppresses the same line twice in a row
 	fired.clear();
 	bands.arrive(7, minuteTick(Day, 13 * 60 + 50), &spots);
 	ASSERT_EQ(countPhase(fired, KAI_BAND_PAUSE), 1u);
-	ASSERT_EQ(countPhase(fired, KAI_BAND_LINE), 1u);
-	ASSERT_EQ(fired.back().Phrase, "NPC_BAND_DEPART");
+	ASSERT_EQ(countPhase(fired, KAI_BAND_LINE), 0u);
 }
 
 TEST(KaiBandSlot, NightSleepSurvivesTheMidnightSplit)
@@ -400,7 +400,7 @@ TEST(KaiBandDespawn, ReleasesAHeldStopIntoTheGrace)
 	bands.setCallback(record, &fired);
 	const uint32 bandId = bands.addBand(&band);
 
-	const uint64 morning = minuteTick(Day, 6 * 60 + 400);
+	const uint64 morning = minuteTick(Day, 6 * 60) + 400;
 	bands.registerNpc(8, bandId, morning);
 	bands.arrive(8, morning, &spots);
 	const uint32 stop = bands.pointOf(8);

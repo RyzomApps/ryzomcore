@@ -134,7 +134,7 @@ TEST(KaiAmbient, PickEntryConditionsAndPriority)
 	picked = pickEntry(pool, KAI_SCHEDULE::KAI_ACT_CHAT, ctx(480, KAI_SCHEDULE::KAI_DAY_WORKDAY, KAI_AMB_SUMMER, "merchant"), noLast, 0);
 	EXPECT_EQ(picked->PhraseId, "P_MARKET");
 	picked = pickEntry(pool, KAI_SCHEDULE::KAI_ACT_CHAT, ctx(720, KAI_SCHEDULE::KAI_DAY_WORKDAY, KAI_AMB_SUMMER, "merchant"), noLast, 0);
-	EXPECT_EQ(picked->PhraseId, "P_ANY");
+	EXPECT_EQ(picked->PhraseId, "P_SUMMER"); // market row out at the edge, season row prio 5 wins
 
 	// Summer without a higher-priority row: the season row wins over the plain row.
 	picked = pickEntry(pool, KAI_SCHEDULE::KAI_ACT_CHAT, ctx(400, KAI_SCHEDULE::KAI_DAY_WORKDAY, KAI_AMB_SUMMER, "guard"), noLast, 0);

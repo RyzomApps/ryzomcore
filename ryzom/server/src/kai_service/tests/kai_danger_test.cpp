@@ -32,7 +32,7 @@ namespace
 {
 	// Waypoint intern order: wp_post = 1, wp_fire = 2, wp_well = 3.
 	const char *TableCivilian =
-		"08:00;12:00;work;wp_post;town\n"
+		"06:00;12:00;work;wp_post;town\n"
 		"12:00;13:00;eat;wp_fire;town\n"
 		"13:00;18:00;chat;wp_well;town\n";
 

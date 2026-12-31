@@ -211,7 +211,7 @@ TEST(KaiSavedVars, UnusedSavedVariableIsAWarningNotAnError)
 {
 	const SParseResult result = analyzeSource("saved quiet = 1\n\nnpc a\n  role npc\n\non start_of_state\n  say \"t\"\n",
 		"unused.kai");
-	ASSERT_FALSE(result.ok()); // the warning shows up, the file stays loadable
+	ASSERT_TRUE(result.ok()); // a warning is not an error: the file stays loadable
 	ASSERT_EQ(result.Diagnostics.size(), (size_t)1);
 	EXPECT_TRUE(result.Diagnostics[0].Warning);
 	EXPECT_EQ(result.Diagnostics[0].format(), "unused.kai:1:1: warning: saved variable 'quiet' is never used");

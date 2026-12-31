@@ -157,18 +157,20 @@ TEST(KaiWitness, HostileMemoryMovesTheGreetingBand)
 	EXPECT_EQ(neutral.LineIndex, (uint8)1);
 
 	// Three witnessed hits plus a cold faction greet in the hostile band.
+	// The memory is capped at -KAI_WITNESS_MEMORY_CAP = -60, so the faction
+	// fame must carry the rest: -60 + -60 = -120 crosses KAI_FAME_HOSTILE.
 	CKaiGossip digest;
 	storeWitness(digest, Attack, 7, 1000);
 	storeWitness(digest, Attack, 7, 1100);
 	storeWitness(digest, FightInSight, 7, 1200);
-	const sint32 combined = combineFame(-20, witnessScoreOf(digest, 7, 1200));
+	const sint32 combined = combineFame(-60, witnessScoreOf(digest, 7, 1200));
 	const SKaiReaction hostileGreet = reactions.greet(40, 7, combined, false, 1200);
 	EXPECT_EQ(hostileGreet.Kind, KAI_REACT_GREET);
 	EXPECT_EQ(hostileGreet.LineIndex, (uint8)0);
 
 	// After the memory decays the greeting returns to the neutral band.
-	const sint32 faded = combineFame(-20, witnessScoreOf(digest, 7, 1200 + 12 * DAY));
-	EXPECT_EQ(faded, (sint32)-20);
+	const sint32 faded = combineFame(-60, witnessScoreOf(digest, 7, 1200 + 12 * DAY));
+	EXPECT_EQ(faded, (sint32)-60);
 	EXPECT_EQ(CKaiReactions::fameBand(faded, false), (uint8)1);
 
 	// The combined fame stays inside the clamp of the module.
@@ -190,7 +192,8 @@ TEST(KaiWitness, NeighbourLearnsItByGossip)
 	CKaiGossip neighbour;
 	EXPECT_EQ(neighbour.applyRumors(rumors, now), (uint32)1);
 	const sint32 heard = witnessScoreOf(neighbour, 7, now);
-	EXPECT_EQ(heard, (sint32)-45 - KAI_GOSSIP_HEARSAY_PENALTY);
+	// collectRumors stamps the penalty into the copy by weakening toward zero
+	EXPECT_EQ(heard, (sint32)-45 + KAI_GOSSIP_HEARSAY_PENALTY);
 	EXPECT_TRUE(hostile(heard));
 
 	// The relay chain fades out: the report is not passed on past the hop limit.
@@ -233,6 +236,7 @@ TEST(KaiWitness, RestartKeepsTheWitnessEntry)
 
 	NLMISC::CMemStream stream;
 	witness.serialize(stream);
+	stream.invert();
 
 	CKaiGossip restored = witnessDigest();
 	ASSERT_TRUE(restored.unserialize(stream));
