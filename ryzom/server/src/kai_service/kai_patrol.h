@@ -6,7 +6,7 @@
 // published by the Free Software Foundation, either version 3 of the
 // License, or (at your option) any later version.
 //
-// This program is distributed in the hope that it will be useful,
+// This program is distributed in the hope that it will be useful
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU Affero General Public License for more details.
@@ -51,6 +51,19 @@
  * schedule runner: update() only compares the heap top, NPCs in TRAVEL cost
  * nothing per tick.
  *
+ * Watch patrol (NPC-210): NPCs registered with the same watch key form one
+ * watch and move together. The watch owns the point index, phase and dwell
+ * timer of its leader; members mirror that state instead of running their own
+ * timer. The leader is the first member of the watch; when it leaves (shift
+ * end, relief, fight) the smallest alias takes over and the watch keeps
+ * running, so a watch splits cleanly around a member's routine and rejoins
+ * when the member is free again (register/resume mirrors the shared state).
+ * Only the leader's arrival drives the watch; follower arrivals are ignored.
+ * The marker lease of a marked point is held and released by the leader only.
+ * The watch key is the explicit string given at registration (the patrol
+ * assignment file of the route); without a key the plan pointer separates
+ * watches, so separate plan objects stay solo.
+ *
  * Plan file format (parsePlan):
  *
  *   - blank lines and text from '#' to the end of the line are comments
@@ -81,7 +94,8 @@
  *                plan point in the same order
  *
  *   The file is rejected as a whole when a line is malformed, a group is
- *   listed twice or the route is empty.
+ *   listed twice or the route is empty. Groups with the same planFile share
+ *   one watch (NPC-210).
  */
 
 namespace KAI_PATROL
@@ -162,6 +176,7 @@ namespace KAI_PATROL
 	public:
 		/// phase is an EKaiPatrolPhase; TRAVEL asks the movement layer to send
 		/// the NPC to the point of the plan, PAUSE to stand/sit, INTERRUPTED to stop.
+		/// Watch members fire together on watch transitions (NPC-210).
 		typedef void (*TPatrolCallback)(void *context, uint32 alias, uint32 pointIndex, uint8 phase);
 
 		CKaiPatrolRunner();
@@ -169,51 +184,82 @@ namespace KAI_PATROL
 		void setCallback(TPatrolCallback callback, void *context) { _Callback = callback; _Context = context; }
 
 		/// Register or replace an NPC on a plan (the plan must stay alive).
-		/// Starts at point 0 and fires the callback with TRAVEL.
-		void registerNpc(uint32 alias, const SKaiPatrolPlan *plan, uint64 nowTick);
+		/// Starts at point 0 and fires the callback with TRAVEL; when a watch
+		/// with the same `watchKey` already runs, the NPC joins it and mirrors
+		/// the watch state (point, phase, dwell of the leader) instead of
+		/// starting its own loop. Empty watchKey: the plan pointer separates
+		/// watches.
+		void registerNpc(uint32 alias, const SKaiPatrolPlan *plan, uint64 nowTick, const std::string &watchKey = std::string());
 
 		/// Remove an NPC; releases a held marker into grace when spots and
 		/// nowTick are given (despawn). Heap entries are invalidated lazily.
+		/// A watch member leaving does not stop the watch: the leader role
+		/// moves to the smallest remaining alias (NPC-210).
 		void unregisterNpc(uint32 alias, uint64 nowTick = 0, KAI_FREEPOINT::CKaiFreepoints *spots = NULL, uint32 graceTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
 
 		bool isRegistered(uint32 alias) const;
 		size_t registeredCount() const { return _Npcs.size(); }
 
 		/// Phase/current point of an alias; phase KAI_PATROL_PHASE_COUNT when
-		/// not registered.
+		/// not registered. Watch members share both.
 		uint8 phaseOf(uint32 alias) const;
 		uint32 pointOf(uint32 alias) const;
 
+		/// NPC-210 watch state of an alias: leader alias and member count of
+		/// its watch, formation slot = index among the members sorted by
+		/// alias. leader 0 / size 0 when the alias is not registered; a
+		/// registered solo patrol has watch size 1 and slot 0.
+		uint32 watchLeader(uint32 alias) const;
+		uint32 watchSize(uint32 alias) const;
+		uint32 slotOf(uint32 alias) const;
+
 		/// Movement layer reports the NPC reached its current point: claims
 		/// the marker (lease covers the jittered dwell), pauses, or waits and
-		/// retries when another NPC holds the marker.
+		/// retries when another NPC holds the marker. In a watch only the
+		/// leader drives the watch; follower arrivals are ignored.
 		void arrive(uint32 alias, uint64 nowTick, KAI_FREEPOINT::CKaiFreepoints *spots);
 
 		/// Combat/dialogue interrupts the patrol: releases the held marker
 		/// into retention grace, pending dwell and retries are dropped; the
-		/// callback fires with INTERRUPTED.
+		/// callback fires with INTERRUPTED. The member leaves its watch; the
+		/// watch keeps running with the next leader (NPC-210 split).
 		void interrupt(uint32 alias, uint64 nowTick, KAI_FREEPOINT::CKaiFreepoints *spots, uint32 graceTicks = KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
 
 		/// Resume the patrol: walks to the current point again (callback
 		/// TRAVEL). The NPC does not rewalk a finished leg; the movement layer
-		/// reports arrive() when it is back at the point.
+		/// reports arrive() when it is back at the point. A freed member
+		/// rejoins its watch and mirrors the shared watch state (NPC-210
+		/// rejoin).
 		void resume(uint32 alias);
 
 		/// Advance to nowTick: process due dwell ends (release into grace,
 		/// next point, callback TRAVEL) and claim retries (claim again; OK
 		/// pauses, taken re-arms). Returns true when anything fired.
-		/// No-op per tick while the heap top is in the future.
+		/// No-op per tick while the heap top is in the future. Watch entries
+		/// are armed for the leader and fire all members.
 		bool update(uint64 nowTick, KAI_FREEPOINT::CKaiFreepoints *spots);
 
 	private:
 		struct SNpc
 		{
 			const SKaiPatrolPlan *Plan;
-			uint32 Point;
+			std::string WatchKey; // watch of this NPC (NPC-210)
+			uint32 Point;         // mirror of the watch point
 			uint8 Phase;
 			uint32 Generation;
-			bool Holding;
+			bool Holding;         // leader lease of the watch point
+			uint64 DwellEndTick;  // mirror of the watch dwell
+		};
+		/// Shared state of one watch: point, phase and dwell of the leader.
+		struct SKaiPatrolWatch
+		{
+			const SKaiPatrolPlan *Plan;   // plan of the registering leader
+			uint32 Leader;                // first member; smallest alias on promotion
+			uint32 Point;
+			uint8 Phase;
 			uint64 DwellEndTick;
+			bool Holding;                 // lease held by the leader
+			std::vector<uint32> Members;  // aliases sorted ascending
 		};
 		struct SWakeEntry
 		{
@@ -228,6 +274,7 @@ namespace KAI_PATROL
 		};
 
 		std::map<uint32, SNpc> _Npcs;
+		std::map<std::string, SKaiPatrolWatch> _Watches;
 		std::vector<SWakeEntry> _Heap;
 		uint32 _NextGeneration;
 		TPatrolCallback _Callback;
@@ -237,6 +284,23 @@ namespace KAI_PATROL
 		void arm(uint64 tick, uint32 alias, uint32 generation, bool retry);
 		uint32 dayOf(uint64 nowTick) const;
 		SNpc *findNpc(uint32 alias);
+		const SNpc *findNpc(uint32 alias) const;
+
+		static std::string watchKeyOf(const std::string &key, const SKaiPatrolPlan *plan);
+		SKaiPatrolWatch *findWatch(const std::string &key);
+		const SKaiPatrolWatch *findWatch(const std::string &key) const;
+
+		/// Add a member sorted by alias (leader role stays with the first
+		/// member until it leaves).
+		void addMember(SKaiPatrolWatch &watch, uint32 alias);
+		/// Remove a member; promotes the leader and re-arms pending watch work
+		/// for the new leader; erases an empty watch. Returns true when the
+		/// watch kept running.
+		bool removeMember(const std::string &key, uint32 alias, uint64 nowTick);
+		/// Mirror watch state onto every member and fire `phase` for all.
+		void fireWatch(SKaiPatrolWatch &watch, uint8 phase);
+		/// Mirror watch state onto every member (no callback).
+		void syncWatch(SKaiPatrolWatch &watch);
 	};
 }
 

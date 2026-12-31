@@ -153,6 +153,9 @@ TEST(KaiPatrolMarker, SecondNpcWaitsUntilLeaseAndGraceEnd)
 	SKaiPatrolPlan plan;
 	std::string error;
 	ASSERT_TRUE(parsePlan("10;1;300\n", "plan.patrol", plan, error));
+	// Separate plan copy and no watch key: NPC 2 patrols solo on the same marker.
+	SKaiPatrolPlan otherPlan;
+	ASSERT_TRUE(parsePlan("10;1;300\n", "plan.patrol", otherPlan, error));
 
 	CKaiPatrolRunner runner;
 	std::vector<SRecord> fired;
@@ -165,7 +168,7 @@ TEST(KaiPatrolMarker, SecondNpcWaitsUntilLeaseAndGraceEnd)
 	ASSERT_EQ(runner.phaseOf(1), (uint8)KAI_PATROL_PAUSE);
 	ASSERT_TRUE(spots.isHeldBy(10, 1, 1, T));
 
-	runner.registerNpc(2, &plan, T);
+	runner.registerNpc(2, &otherPlan, T);
 	runner.arrive(2, T, &spots);
 	ASSERT_EQ(runner.phaseOf(2), (uint8)KAI_PATROL_WAIT_SPOT); // marker taken
 	ASSERT_EQ(fired.back().Alias, 2u);
@@ -316,4 +319,135 @@ TEST(KaiPatrolFormation, LateralOffsetsForCrewSizes)
 	EXPECT_DOUBLE_EQ(formationLateralOffset(0, 3, 2.0), -2.0);
 	EXPECT_DOUBLE_EQ(formationLateralOffset(1, 3, 2.0), 0.0);
 	EXPECT_DOUBLE_EQ(formationLateralOffset(2, 3, 2.0), 2.0);
+}
+
+TEST(KaiPatrolWatch, MembersSharePointPhaseAndDwell)
+{
+	// NPC-210: guards of one watch share the leader's point, phase and dwell.
+	SKaiPatrolPlan plan;
+	std::string error;
+	ASSERT_TRUE(parsePlan("0;0;100\n0;0;60\n", "route.patrol", plan, error));
+
+	CKaiPatrolRunner runner;
+	std::vector<SRecord> fired;
+	runner.setCallback(record, &fired);
+	CKaiFreepoints spots;
+
+	runner.registerNpc(1, &plan, T, "patrol/route_1.plan");
+	runner.registerNpc(2, &plan, T + 5, "patrol/route_1.plan"); // joins watch 1
+	ASSERT_EQ(runner.watchSize(1), 2u);
+	ASSERT_EQ(runner.watchLeader(1), 1u);
+	ASSERT_EQ(runner.watchLeader(2), 1u);
+	ASSERT_EQ(runner.slotOf(1), 0u);
+	ASSERT_EQ(runner.slotOf(2), 1u);
+	ASSERT_EQ(runner.phaseOf(2), (uint8)KAI_PATROL_TRAVEL);
+
+	// A follower arriving before the leader does not advance the watch.
+	runner.arrive(2, T + 6, &spots);
+	ASSERT_EQ(runner.phaseOf(2), (uint8)KAI_PATROL_TRAVEL);
+	ASSERT_FALSE(runner.update(T + 60, &spots));
+
+	// The leader's arrival pauses the whole watch on the leader's dwell.
+	runner.arrive(1, T + 10, &spots);
+	ASSERT_EQ(runner.phaseOf(1), (uint8)KAI_PATROL_PAUSE);
+	ASSERT_EQ(runner.phaseOf(2), (uint8)KAI_PATROL_PAUSE);
+	ASSERT_EQ(runner.pointOf(1), 0u);
+	ASSERT_EQ(runner.pointOf(2), 0u);
+
+	// One shared dwell: at T+110 both walk on to point 1.
+	ASSERT_FALSE(runner.update(T + 109, &spots));
+	ASSERT_TRUE(runner.update(T + 110, &spots));
+	ASSERT_EQ(runner.pointOf(1), 1u);
+	ASSERT_EQ(runner.pointOf(2), 1u);
+	ASSERT_EQ(runner.phaseOf(2), (uint8)KAI_PATROL_TRAVEL);
+
+	fired.clear();
+	runner.arrive(1, T + 110, &spots); // leader dwell 60 for point 1
+	ASSERT_EQ(fired.size(), 2u); // watch transition fires every member
+	ASSERT_EQ(fired[0].Alias, 1u);
+	ASSERT_EQ(fired[0].Phase, (uint8)KAI_PATROL_PAUSE);
+	ASSERT_EQ(fired[1].Alias, 2u);
+	ASSERT_EQ(fired[1].Phase, (uint8)KAI_PATROL_PAUSE);
+}
+
+TEST(KaiPatrolWatch, LeaderLeavesAndSmallestAliasTakesOver)
+{
+	// NPC-210 split/rejoin: a member leaving does not stop the watch.
+	SKaiPatrolPlan plan;
+	std::string error;
+	ASSERT_TRUE(parsePlan("0;0;100\n", "route.patrol", plan, error));
+
+	CKaiPatrolRunner runner;
+	std::vector<SRecord> fired;
+	runner.setCallback(record, &fired);
+	CKaiFreepoints spots;
+
+	runner.registerNpc(3, &plan, T, "patrol/route_2.plan");
+	runner.registerNpc(1, &plan, T, "patrol/route_2.plan"); // slot 0, leader stays 3
+	ASSERT_EQ(runner.watchSize(1), 2u);
+	ASSERT_EQ(runner.watchLeader(3), 3u);
+	ASSERT_EQ(runner.slotOf(1), 0u);
+	ASSERT_EQ(runner.slotOf(3), 1u);
+
+	runner.arrive(3, T, &spots);
+	ASSERT_EQ(runner.phaseOf(1), (uint8)KAI_PATROL_PAUSE);
+
+	// Shift end of the leader: the watch keeps running under alias 1.
+	runner.interrupt(3, T + 10, &spots);
+	ASSERT_EQ(runner.phaseOf(3), (uint8)KAI_PATROL_INTERRUPTED);
+	ASSERT_EQ(runner.watchSize(3), 0u); // out of the watch while registered
+	ASSERT_EQ(runner.watchLeader(1), 1u);
+	ASSERT_EQ(runner.watchSize(1), 1u);
+	ASSERT_EQ(runner.phaseOf(1), (uint8)KAI_PATROL_PAUSE);
+
+	// Shared dwell re-armed under the new leader: at T+100 the watch walks on.
+	ASSERT_TRUE(runner.update(T + 100, &spots));
+	ASSERT_EQ(runner.pointOf(1), 0u); // single point loop
+	ASSERT_EQ(runner.phaseOf(1), (uint8)KAI_PATROL_TRAVEL);
+	ASSERT_EQ(runner.phaseOf(3), (uint8)KAI_PATROL_INTERRUPTED); // interrupted member waits
+
+	// Rejoin: the freed member mirrors the shared watch point again.
+	runner.resume(3);
+	ASSERT_EQ(runner.watchSize(3), 2u);
+	ASSERT_EQ(runner.watchLeader(3), 1u);
+	ASSERT_EQ(runner.pointOf(3), 0u);
+	ASSERT_EQ(runner.phaseOf(3), (uint8)KAI_PATROL_TRAVEL);
+
+	// Its arrival is ignored while leader 1 owns the watch.
+	runner.arrive(3, T + 110, &spots);
+	ASSERT_EQ(runner.phaseOf(3), (uint8)KAI_PATROL_TRAVEL);
+	runner.arrive(1, T + 115, &spots);
+	ASSERT_EQ(runner.phaseOf(3), (uint8)KAI_PATROL_PAUSE);
+}
+
+TEST(KaiPatrolWatch, WatchKeySharesPlanCopiesPointerKeyKeepsSolo)
+{
+	// The runtime parses one plan copy per binding; the watch key (the patrol
+	// assignment file) shares the watch across copies.
+	SKaiPatrolPlan plan1;
+	SKaiPatrolPlan plan2;
+	std::string error;
+	ASSERT_TRUE(parsePlan("0;0;100\n", "route.patrol", plan1, error));
+	ASSERT_TRUE(parsePlan("0;0;100\n", "route.patrol", plan2, error));
+
+	CKaiPatrolRunner runner;
+	std::vector<SRecord> fired;
+	runner.setCallback(record, &fired);
+	CKaiFreepoints spots;
+
+	runner.registerNpc(1, &plan1, T, "patrol/route_3.plan");
+	runner.registerNpc(2, &plan2, T, "patrol/route_3.plan");
+	ASSERT_EQ(runner.watchSize(2), 2u);
+	ASSERT_EQ(runner.watchLeader(2), 1u);
+	runner.arrive(1, T, &spots);
+	ASSERT_EQ(runner.phaseOf(2), (uint8)KAI_PATROL_PAUSE); // shared state across copies
+
+	CKaiPatrolRunner solo;
+	solo.setCallback(record, &fired);
+	solo.registerNpc(1, &plan1, T);
+	solo.registerNpc(2, &plan2, T); // no key: plan pointer separates the watches
+	ASSERT_EQ(solo.watchSize(1), 1u);
+	ASSERT_EQ(solo.watchSize(2), 1u);
+	solo.arrive(1, T, &spots);
+	ASSERT_EQ(solo.phaseOf(2), (uint8)KAI_PATROL_TRAVEL); // own timer stays independent
 }

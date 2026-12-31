@@ -20,6 +20,8 @@
 
 #include "kai_schedule.h"
 
+#include <algorithm>
+
 using namespace std;
 using namespace NLMISC;
 
@@ -254,6 +256,7 @@ bool parseAssignments(const string &text, const string &sourceName,
 	if (out.empty())
 	{
 		error = lineError(sourceName, lineNumber, "assignment table is empty");
+		out.clear();
 		return false;
 	}
 	return true;
@@ -344,10 +347,114 @@ CKaiPatrolRunner::SNpc *CKaiPatrolRunner::findNpc(uint32 alias)
 	return it == _Npcs.end() ? NULL : &it->second;
 }
 
-void CKaiPatrolRunner::registerNpc(uint32 alias, const SKaiPatrolPlan *plan, uint64 nowTick)
+const CKaiPatrolRunner::SNpc *CKaiPatrolRunner::findNpc(uint32 alias) const
 {
+	std::map<uint32, SNpc>::const_iterator it = _Npcs.find(alias);
+	return it == _Npcs.end() ? NULL : &it->second;
+}
+
+string CKaiPatrolRunner::watchKeyOf(const string &key, const SKaiPatrolPlan *plan)
+{
+	if (!key.empty())
+		return key;
+	// No explicit key: the plan object separates watches, so distinct plan
+	// copies stay solo patrols.
+	return "#" + toString((uint64)(uintptr_t)plan);
+}
+
+CKaiPatrolRunner::SKaiPatrolWatch *CKaiPatrolRunner::findWatch(const string &key)
+{
+	std::map<std::string, SKaiPatrolWatch>::iterator it = _Watches.find(key);
+	return it == _Watches.end() ? NULL : &it->second;
+}
+
+const CKaiPatrolRunner::SKaiPatrolWatch *CKaiPatrolRunner::findWatch(const string &key) const
+{
+	std::map<std::string, SKaiPatrolWatch>::const_iterator it = _Watches.find(key);
+	return it == _Watches.end() ? NULL : &it->second;
+}
+
+void CKaiPatrolRunner::addMember(SKaiPatrolWatch &watch, uint32 alias)
+{
+	// Sorted by alias: the formation slot of a member is its index, matching
+	// the alias rank the integrator uses for lateral offsets. The leader role
+	// stays with the first member until it leaves.
+	size_t pos = 0;
+	while (pos < watch.Members.size() && watch.Members[pos] < alias)
+		++pos;
+	if (pos < watch.Members.size() && watch.Members[pos] == alias)
+		return; // already a member
+	watch.Members.insert(watch.Members.begin() + pos, alias);
+}
+
+bool CKaiPatrolRunner::removeMember(const string &key, uint32 alias, uint64 nowTick)
+{
+	SKaiPatrolWatch *watch = findWatch(key);
+	if (watch == NULL)
+		return false;
+	vector<uint32>::iterator it = std::find(watch->Members.begin(), watch->Members.end(), alias);
+	if (it == watch->Members.end())
+		return watch->Members.size() > 1; // watch runs, alias was not a member
+	watch->Members.erase(it);
+
+	if (watch->Leader == alias)
+		watch->Holding = false; // the leader released its lease before leaving
+
+	if (watch->Members.empty())
+	{
+		_Watches.erase(key);
+		return false;
+	}
+	if (watch->Leader == alias)
+	{
+		watch->Leader = watch->Members.front(); // smallest alias takes over
+		const SNpc *leader = findNpc(watch->Leader);
+		if (leader != NULL)
+		{
+			if (watch->Phase == KAI_PATROL_PAUSE)
+				arm(watch->DwellEndTick, watch->Leader, leader->Generation, false);
+			else if (watch->Phase == KAI_PATROL_WAIT_SPOT)
+				arm(nowTick + KAI_PATROL_RETRY_TICKS, watch->Leader, leader->Generation, true);
+		}
+	}
+	return true;
+}
+
+void CKaiPatrolRunner::syncWatch(SKaiPatrolWatch &watch)
+{
+	for (size_t i = 0; i < watch.Members.size(); ++i)
+	{
+		SNpc *npc = findNpc(watch.Members[i]);
+		if (npc == NULL)
+			continue;
+		npc->Point = watch.Point;
+		npc->Phase = watch.Phase;
+		npc->DwellEndTick = watch.DwellEndTick;
+		npc->Holding = watch.Members[i] == watch.Leader && watch.Holding;
+	}
+}
+
+void CKaiPatrolRunner::fireWatch(SKaiPatrolWatch &watch, uint8 phase)
+{
+	syncWatch(watch);
+	for (size_t i = 0; i < watch.Members.size(); ++i)
+		fire(watch.Members[i], watch.Point, phase);
+}
+
+void CKaiPatrolRunner::registerNpc(uint32 alias, const SKaiPatrolPlan *plan, uint64 nowTick, const string &watchKey)
+{
+	const string key = watchKeyOf(watchKey, plan);
+	SNpc *old = findNpc(alias);
+	if (old != NULL)
+	{
+		// Replace: drop the old watch membership first; old heap entries drop
+		// by generation and the watch keeps running under its next leader.
+		removeMember(old->WatchKey, alias, nowTick);
+	}
+
 	SNpc npc;
 	npc.Plan = plan;
+	npc.WatchKey = key;
 	npc.Point = 0;
 	npc.Phase = KAI_PATROL_TRAVEL;
 	npc.Generation = ++_NextGeneration;
@@ -359,7 +466,31 @@ void CKaiPatrolRunner::registerNpc(uint32 alias, const SKaiPatrolPlan *plan, uin
 	npc.Holding = false;
 	npc.DwellEndTick = 0;
 	_Npcs[alias] = npc; // replaces an old registration; its heap entries drop by generation
-	fire(alias, 0, KAI_PATROL_TRAVEL);
+
+	SKaiPatrolWatch *watch = findWatch(key);
+	if (watch == NULL)
+	{
+		SKaiPatrolWatch fresh;
+		fresh.Plan = plan;
+		fresh.Leader = alias;
+		fresh.Point = 0;
+		fresh.Phase = KAI_PATROL_TRAVEL;
+		fresh.DwellEndTick = 0;
+		fresh.Holding = false;
+		fresh.Members.push_back(alias);
+		_Watches[key] = fresh;
+		fire(alias, 0, KAI_PATROL_TRAVEL);
+		return;
+	}
+	addMember(*watch, alias);
+	npc.Point = watch->Point;
+	// A member joining a paused watch first walks to the shared point; the
+	// watch phase itself stays with the leader.
+	npc.Phase = watch->Phase == KAI_PATROL_PAUSE ? KAI_PATROL_TRAVEL : watch->Phase;
+	npc.DwellEndTick = watch->DwellEndTick;
+	npc.Holding = alias == watch->Leader && watch->Holding;
+	_Npcs[alias] = npc;
+	fire(alias, watch->Point, npc.Phase); // NPC-210: join the watch at its shared state
 }
 
 void CKaiPatrolRunner::unregisterNpc(uint32 alias, uint64 nowTick, KAI_FREEPOINT::CKaiFreepoints *spots, uint32 graceTicks)
@@ -374,6 +505,7 @@ void CKaiPatrolRunner::unregisterNpc(uint32 alias, uint64 nowTick, KAI_FREEPOINT
 			spots->release(point.CellId, point.SpotId, alias, nowTick, graceTicks);
 		npc->Holding = false;
 	}
+	removeMember(npc->WatchKey, alias, nowTick); // NPC-210: the watch keeps running
 	_Npcs.erase(alias);
 }
 
@@ -384,44 +516,85 @@ bool CKaiPatrolRunner::isRegistered(uint32 alias) const
 
 uint8 CKaiPatrolRunner::phaseOf(uint32 alias) const
 {
-	std::map<uint32, SNpc>::const_iterator it = _Npcs.find(alias);
-	return it == _Npcs.end() ? KAI_PATROL_PHASE_COUNT : it->second.Phase;
+	const SNpc *npc = findNpc(alias);
+	return npc == NULL ? KAI_PATROL_PHASE_COUNT : npc->Phase;
 }
 
 uint32 CKaiPatrolRunner::pointOf(uint32 alias) const
 {
-	std::map<uint32, SNpc>::const_iterator it = _Npcs.find(alias);
-	return it == _Npcs.end() ? 0 : it->second.Point;
+	const SNpc *npc = findNpc(alias);
+	return npc == NULL ? 0 : npc->Point;
+}
+
+uint32 CKaiPatrolRunner::watchLeader(uint32 alias) const
+{
+	const SNpc *npc = findNpc(alias);
+	if (npc == NULL)
+		return 0;
+	const SKaiPatrolWatch *watch = findWatch(npc->WatchKey);
+	return watch == NULL ? 0 : watch->Leader;
+}
+
+uint32 CKaiPatrolRunner::watchSize(uint32 alias) const
+{
+	const SNpc *npc = findNpc(alias);
+	if (npc == NULL)
+		return 0;
+	const SKaiPatrolWatch *watch = findWatch(npc->WatchKey);
+	if (watch == NULL || std::find(watch->Members.begin(), watch->Members.end(), alias) == watch->Members.end())
+		return 0; // interrupted member: out of the watch while registered
+	return (uint32)watch->Members.size();
+}
+
+uint32 CKaiPatrolRunner::slotOf(uint32 alias) const
+{
+	const SNpc *npc = findNpc(alias);
+	if (npc == NULL)
+		return 0;
+	const SKaiPatrolWatch *watch = findWatch(npc->WatchKey);
+	if (watch == NULL)
+		return 0;
+	for (size_t i = 0; i < watch->Members.size(); ++i)
+	{
+		if (watch->Members[i] == alias)
+			return (uint32)i;
+	}
+	return 0;
 }
 
 void CKaiPatrolRunner::arrive(uint32 alias, uint64 nowTick, KAI_FREEPOINT::CKaiFreepoints *spots)
 {
 	SNpc *npc = findNpc(alias);
-	if (!npc || npc->Phase == KAI_PATROL_PAUSE)
+	if (!npc)
 		return;
-	const SKaiPatrolPoint &point = npc->Plan->Points[npc->Point];
-	const uint32 dwell = dwellTicksFor(*npc->Plan, alias, dayOf(nowTick), npc->Point);
-	npc->Holding = false;
+	SKaiPatrolWatch *watch = findWatch(npc->WatchKey);
+	if (watch == NULL || watch->Leader != alias)
+		return; // NPC-210: follower arrivals do not move the watch
+	if (watch->Phase == KAI_PATROL_PAUSE)
+		return;
+	const SKaiPatrolPoint &point = watch->Plan->Points[watch->Point];
+	const uint32 dwell = dwellTicksFor(*watch->Plan, alias, dayOf(nowTick), watch->Point);
+	watch->Holding = false;
 	if (spots && point.CellId != 0 && point.SpotId != KAI_FREEPOINT::KAI_FREEPOINT_FREE)
 	{
-		const uint32 lease = dwell + (uint32)npc->Plan->DwellJitterTicks + KAI_PATROL_LEASE_MARGIN_TICKS;
+		const uint32 lease = dwell + (uint32)watch->Plan->DwellJitterTicks + KAI_PATROL_LEASE_MARGIN_TICKS;
 		const KAI_FREEPOINT::EKaiClaimResult result = spots->claim(point.CellId, point.SpotId, alias, nowTick, lease, KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
 		if (result == KAI_FREEPOINT::KAI_CLAIM_TAKEN)
 		{
 			// marker held by another NPC: wait here and retry the claim
-			npc->Phase = KAI_PATROL_WAIT_SPOT;
+			watch->Phase = KAI_PATROL_WAIT_SPOT;
 			arm(nowTick + KAI_PATROL_RETRY_TICKS, alias, npc->Generation, true);
-			fire(alias, npc->Point, KAI_PATROL_WAIT_SPOT);
+			fireWatch(*watch, KAI_PATROL_WAIT_SPOT);
 			return;
 		}
 		// OK or RENEWED (own retention grace): lease held for the dwell.
 		// NO_SPOT / INVALID (spot gone from the table): pause without a lease.
-		npc->Holding = result == KAI_FREEPOINT::KAI_CLAIM_OK || result == KAI_FREEPOINT::KAI_CLAIM_RENEWED;
+		watch->Holding = result == KAI_FREEPOINT::KAI_CLAIM_OK || result == KAI_FREEPOINT::KAI_CLAIM_RENEWED;
 	}
-	npc->Phase = KAI_PATROL_PAUSE;
-	npc->DwellEndTick = nowTick + dwell;
-	arm(npc->DwellEndTick, alias, npc->Generation, false);
-	fire(alias, npc->Point, KAI_PATROL_PAUSE);
+	watch->Phase = KAI_PATROL_PAUSE;
+	watch->DwellEndTick = nowTick + dwell;
+	arm(watch->DwellEndTick, alias, npc->Generation, false);
+	fireWatch(*watch, KAI_PATROL_PAUSE);
 }
 
 void CKaiPatrolRunner::interrupt(uint32 alias, uint64 nowTick, KAI_FREEPOINT::CKaiFreepoints *spots, uint32 graceTicks)
@@ -438,7 +611,10 @@ void CKaiPatrolRunner::interrupt(uint32 alias, uint64 nowTick, KAI_FREEPOINT::CK
 	npc->Holding = false;
 	npc->Phase = KAI_PATROL_INTERRUPTED;
 	npc->DwellEndTick = 0; // pending dwell and retry entries drop on the phase check in update()
-	fire(alias, npc->Point, KAI_PATROL_INTERRUPTED);
+	const uint32 point = npc->Point;
+	// NPC-210 split: the member leaves the watch, the watch keeps running.
+	removeMember(npc->WatchKey, alias, nowTick);
+	fire(alias, point, KAI_PATROL_INTERRUPTED);
 }
 
 void CKaiPatrolRunner::resume(uint32 alias)
@@ -446,8 +622,28 @@ void CKaiPatrolRunner::resume(uint32 alias)
 	SNpc *npc = findNpc(alias);
 	if (!npc)
 		return;
+	// NPC-210 rejoin: the freed member takes the shared watch state again;
+	// it walks to the watch point itself (TRAVEL) while the watch phase and
+	// dwell stay with the leader.
+	SKaiPatrolWatch *watch = findWatch(npc->WatchKey);
+	if (watch == NULL)
+	{
+		SKaiPatrolWatch fresh;
+		fresh.Plan = npc->Plan;
+		fresh.Leader = alias;
+		fresh.Point = npc->Point;
+		fresh.Phase = KAI_PATROL_TRAVEL;
+		fresh.DwellEndTick = 0;
+		fresh.Holding = false;
+		fresh.Members.push_back(alias);
+		_Watches[npc->WatchKey] = fresh;
+	}
+	else
+		addMember(*watch, alias);
+	npc->Point = watch != NULL ? watch->Point : npc->Point;
 	npc->Phase = KAI_PATROL_TRAVEL;
 	npc->Holding = false;
+	npc->DwellEndTick = 0;
 	fire(alias, npc->Point, KAI_PATROL_TRAVEL);
 }
 
@@ -465,14 +661,17 @@ bool CKaiPatrolRunner::update(uint64 nowTick, KAI_FREEPOINT::CKaiFreepoints *spo
 		SNpc *npc = findNpc(entry.Alias);
 		if (!npc || npc->Generation != entry.Generation)
 			continue; // unregistered or replaced: stale entry
+		SKaiPatrolWatch *watch = findWatch(npc->WatchKey);
+		if (watch == NULL || watch->Leader != entry.Alias)
+			continue; // interrupted or promoted away: stale leader entry
 
 		if (entry.Retry)
 		{
-			if (npc->Phase != KAI_PATROL_WAIT_SPOT)
-				continue; // interrupted or resumed: no longer waiting
-			const SKaiPatrolPoint &point = npc->Plan->Points[npc->Point];
-			const uint32 dwell = dwellTicksFor(*npc->Plan, entry.Alias, dayOf(nowTick), npc->Point);
-			const uint32 lease = dwell + (uint32)npc->Plan->DwellJitterTicks + KAI_PATROL_LEASE_MARGIN_TICKS;
+			if (watch->Phase != KAI_PATROL_WAIT_SPOT)
+				continue; // interrupted or replaced: no longer waiting
+			const SKaiPatrolPoint &point = watch->Plan->Points[watch->Point];
+			const uint32 dwell = dwellTicksFor(*watch->Plan, entry.Alias, dayOf(nowTick), watch->Point);
+			const uint32 lease = dwell + (uint32)watch->Plan->DwellJitterTicks + KAI_PATROL_LEASE_MARGIN_TICKS;
 			const KAI_FREEPOINT::EKaiClaimResult result = spots
 				? spots->claim(point.CellId, point.SpotId, entry.Alias, nowTick, lease, KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_GRACE_TICKS)
 				: KAI_FREEPOINT::KAI_CLAIM_NO_SPOT;
@@ -482,27 +681,27 @@ bool CKaiPatrolRunner::update(uint64 nowTick, KAI_FREEPOINT::CKaiFreepoints *spo
 				continue;
 			}
 			// OK or RENEWED (own grace): lease held; NO_SPOT: pause without lease.
-			npc->Holding = result == KAI_FREEPOINT::KAI_CLAIM_OK || result == KAI_FREEPOINT::KAI_CLAIM_RENEWED;
-			npc->Phase = KAI_PATROL_PAUSE;
-			npc->DwellEndTick = nowTick + dwell;
-			arm(npc->DwellEndTick, entry.Alias, npc->Generation, false);
-			fire(entry.Alias, npc->Point, KAI_PATROL_PAUSE);
+			watch->Holding = result == KAI_FREEPOINT::KAI_CLAIM_OK || result == KAI_FREEPOINT::KAI_CLAIM_RENEWED;
+			watch->Phase = KAI_PATROL_PAUSE;
+			watch->DwellEndTick = nowTick + dwell;
+			arm(watch->DwellEndTick, entry.Alias, npc->Generation, false);
+			fireWatch(*watch, KAI_PATROL_PAUSE);
 			fired = true;
 		}
 		else
 		{
-			if (npc->Phase != KAI_PATROL_PAUSE || npc->DwellEndTick > nowTick)
+			if (watch->Phase != KAI_PATROL_PAUSE || watch->DwellEndTick > nowTick)
 				continue; // interrupted or replaced: stale dwell entry
-			if (spots && npc->Holding)
+			if (spots && watch->Holding)
 			{
-				const SKaiPatrolPoint &point = npc->Plan->Points[npc->Point];
+				const SKaiPatrolPoint &point = watch->Plan->Points[watch->Point];
 				if (point.CellId != 0 && point.SpotId != KAI_FREEPOINT::KAI_FREEPOINT_FREE)
 					spots->release(point.CellId, point.SpotId, entry.Alias, nowTick, KAI_FREEPOINT::KAI_FREEPOINT_DEFAULT_GRACE_TICKS);
 			}
-			npc->Holding = false;
-			npc->Point = (npc->Point + 1u) % (uint32)npc->Plan->Points.size();
-			npc->Phase = KAI_PATROL_TRAVEL;
-			fire(entry.Alias, npc->Point, KAI_PATROL_TRAVEL);
+			watch->Holding = false;
+			watch->Point = (watch->Point + 1u) % (uint32)watch->Plan->Points.size();
+			watch->Phase = KAI_PATROL_TRAVEL;
+			fireWatch(*watch, KAI_PATROL_TRAVEL);
 			fired = true;
 		}
 	}

@@ -5571,7 +5571,9 @@ bool CKaiScriptRuntime::startPatrol(CAIInstance &instance, SBinding &binding, ui
 			state.Spots.addSpot(point.CellId, point.SpotId);
 	}
 	binding.PatrolRegistered = true;
-	state.Runner.registerNpc(binding.GroupAlias, &binding.PatrolPlan, nowTick);
+	// NPC-210: groups assigned to the same patrol file share one watch
+	// (leader point, phase and dwell); the planFile is the watch key.
+	state.Runner.registerNpc(binding.GroupAlias, &binding.PatrolPlan, nowTick, binding.PatrolPlanFile);
 	nlinfo("KAI patrol: group '%s' (%u:%u) starts duty patrol on '%s' points=%u tick=%llu (NPC-187)",
 		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
 		binding.PatrolPlanFile.c_str(), (uint32)binding.PatrolRoute.size(), (unsigned long long)nowTick);
