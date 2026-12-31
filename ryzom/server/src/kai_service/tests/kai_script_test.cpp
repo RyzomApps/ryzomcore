@@ -1961,6 +1961,41 @@ routine
 	EXPECT_NE(string::npos, firstDiagnosticText(bad).find("expected true or false after 'allow_free'"));
 }
 
+TEST(KaiScriptCompile, OffDutyPropertyIsGuardOnly)
+{
+	const char *source = R"KAI(npc guard
+  role guard
+  post wp_post
+  sheet s
+  offduty fyhc2
+
+routine
+  08:00-16:00 work wp_post matis
+  16:00-17:00 eat wp_market citizens
+)KAI";
+	const SKaiCompileResult compiled = compileScript(source, "offduty.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_TRUE(compiled.Group.HasOffDuty);
+	EXPECT_EQ("fyhc2", compiled.Group.OffDutySheet);
+	EXPECT_NE(string::npos, dumpCompiledGroup(compiled.Group).find("offduty fyhc2"));
+
+	// The property belongs to the guard role only.
+	const char *citizen = R"KAI(npc citizen
+  sheet s
+
+routine
+  08:00-16:00 work wp_post matis
+)KAI";
+	const SKaiCompileResult rejected = compileScript(citizen, "offdutycitizen.kai");
+	EXPECT_FALSE(rejected.ok());
+	EXPECT_NE(string::npos, compileDiagnosticText(rejected).find("'offduty' requires role 'guard'"));
+
+	// A value is required, like the other npc properties.
+	const SParseResult bad = parseScript("npc guard\n  role guard\n  offduty\n", "offdutybad.kai");
+	EXPECT_FALSE(bad.ok());
+	EXPECT_NE(string::npos, firstDiagnosticText(bad).find("expected offduty look sheet name"));
+}
+
 TEST(KaiSchedule, ParsesTemplateHeaderLine)
 {
 	SKaiSchedule schedule;

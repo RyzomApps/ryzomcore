@@ -105,6 +105,10 @@ class CStateInstance;
  *   KaiSleepDespawn           routine NPCs leave the world at their sleep
  *                             waypoint and return there at the next wake
  *                             (default off, SLEEP-DESPAWN)
+ *   KaiGuardOutfitEnabled   guards with an `offduty` look sheet swap to it
+ *                             in free-time routine slots and back to their
+ *                             armor look in work slots, gaps and fights
+ *                             (default off, NPC-186)
  *   KaiAttractionFight        start viewer events on NPC fights (default off)
  *   KaiAttractionRadius / Capacity / DurationSeconds / WatchSeconds /
  *   CooldownSeconds / StandRadius   viewer attraction tuning (NPC-77)
@@ -1084,6 +1088,8 @@ namespace KAI_RUNTIME
 		const SWaypoint *findWaypoint(const std::string &name) const;
 
 		void applyRoutineSlot(SBinding &binding, CAIInstance &instance, uint64 nowTick);
+		void applyGuardOutfit(SBinding &binding, CGroupNpc *npc, bool hasSlot,
+			uint8 activity, bool forcedDuty);
 		bool sleepDespawnAllowed(const SBinding &binding, CGroup *group, KAI_DANGER::CKaiDangerResponses *danger) const;
 		void despawnSleepGroup(CAIInstance &instance, SBinding &binding, uint64 nowTick);
 		void respawnSleepGroup(CAIInstance &instance, SBinding &binding, uint64 nowTick);

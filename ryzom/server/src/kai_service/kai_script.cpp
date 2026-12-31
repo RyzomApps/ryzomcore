@@ -993,9 +993,22 @@ namespace
 				prop.ValuePos = posOf(value);
 				advance();
 			}
+			else if (name.Kind == ETokenKind::Identifier && name.Text == "offduty")
+			{
+				// NPC-186: `offduty <look sheet>`: the civilian look sheet a
+				// guard swaps to in its free-time routine slots.
+				prop.Name = "offduty";
+				advance();
+				const SToken &value = peek();
+				if (value.Kind != ETokenKind::Identifier)
+					fail(value, "expected offduty look sheet name");
+				prop.Value = value.Text;
+				prop.ValuePos = posOf(value);
+				advance();
+			}
 			else
 			{
-				fail(name, "expected npc property 'role', 'post', 'sheet' or 'allow_free', or a 'param' line");
+				fail(name, "expected npc property 'role', 'post', 'sheet', 'offduty' or 'allow_free', or a 'param' line");
 			}
 			expectEndOfLine();
 			npc.Properties.push_back(prop);

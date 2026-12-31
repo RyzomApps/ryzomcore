@@ -99,6 +99,7 @@ npc_block       = INDENT npc_property NEWLINE { npc_property NEWLINE } ;
 npc_property    = "role" role_name
                 | "post" IDENT
                 | "sheet" IDENT
+                | "offduty" IDENT
                 | "allow_free" ( "true" | "false" )
                 | "param" IDENT "=" const_value ;
 
@@ -238,6 +239,10 @@ header is a load error.
 - `post <waypoint>`: the waypoint alias of the post. Required for `giver`
   and `trainer` (the role rules of NPC-48 apply); optional otherwise.
 - `sheet <sheet>`: creature sheet name of the group's bots.
+- `offduty <look sheet>` (guard role only): the civilian look sheet the guard
+  swaps to in its free-time routine slots, back to its armor look in work
+  slots, gaps and fights; visual only, gated by `KaiGuardOutfitEnabled`
+  (NPC-186). Requires `role guard`.
 - `allow_free true|false`: lifts the anchored-role rule for this script
   (default `false`), so a `giver` or `trainer` may have free-time rows away
   from the post for an authored exception such as the guard chief's

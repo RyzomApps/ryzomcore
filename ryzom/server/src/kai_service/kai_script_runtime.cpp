@@ -35,6 +35,7 @@
 #include "kai_emote.h"
 #include "kai_emote_events.h"
 #include "kai_emote_runtime.h"
+#include "kai_outfit.h"
 #include "kai_roads.h"
 #include "kai_stat.h"
 #include "kai_witness.h"
@@ -558,6 +559,44 @@ static void applyMealOutfit(CGroup *group, bool active)
 		CBotNpc *const npc = dynamic_cast<CBotNpc*>(group->bots()[i]);
 		if (npc != NULL)
 			npc->setMealOutfit(active, propSheet);
+	}
+}
+
+static void applyGuardGroupOutfit(CGroupNpc *group, const string &offDutySheet,
+	KAI_OUTFIT::EKaiOutfit outfit)
+{
+	if (group == NULL || !group->isSpawned())
+		return;
+	NLMISC::CSheetId leisureSheet = NLMISC::CSheetId::Unknown;
+	if (outfit == KAI_OUTFIT::KAI_OUTFIT_LEISURE && !KAI_OUTFIT::resolveOffDutySheet(offDutySheet, leisureSheet))
+		return;
+	for (CCont<CBot>::iterator it = group->bots().begin(), itEnd = group->bots().end(); it != itEnd; ++it)
+	{
+		CBotNpc *const botNpc = dynamic_cast<CBotNpc*>(*it);
+		if (botNpc == NULL || !botNpc->isSpawned())
+			continue;
+		// A sleep-despawned bot has no mirror row; its look is set by the
+		// respawn spawn (armor) and the next slot applies the outfit again.
+		// A dead or dying bot keeps the look it died in (NPC-182 rule).
+		CSpawnBot *const spawnBot = botNpc->getSpawnObj();
+		if (spawnBot == NULL || !spawnBot->dataSetRow().isValid() || !KAI_RUNTIME::isLivingBot(spawnBot))
+			continue;
+		// The armor look is the bot's spawn look: the primitive client sheet,
+		// the botsheet default when the primitive sets none (CBot::finalizeSpawn).
+		NLMISC::CSheetId target = leisureSheet;
+		if (outfit == KAI_OUTFIT::KAI_OUTFIT_ARMOR)
+		{
+			target = botNpc->getClientSheet();
+			if (target == NLMISC::CSheetId::Unknown || target.asInt() == 0)
+				target = botNpc->getSheet()->SheetId();
+		}
+		if (target == NLMISC::CSheetId::Unknown || target.asInt() == 0)
+			continue;
+		// In-place client look update through the mirror sheet property; the
+		// server combat sheet lives in its own property and never changes.
+		if (CMirrors::sheet(spawnBot->dataSetRow()) == target)
+			continue;
+		CMirrors::initSheet(spawnBot->dataSetRow(), target);
 	}
 }
 
@@ -1636,6 +1675,8 @@ void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &sour
 	bestBinding->PendingPosture = KAI_POSTURE_NORMAL;
 	bestBinding->BreakAway = false;
 	applyMealOutfit(candidate, false);
+	// NPC-186: a guard running to a fight is in its armor look.
+	applyGuardOutfit(*bestBinding, candidate, true, 0, true);
 	CAILogicActionSitDownHelper::standUp(candidate);
 	beginRunBoost(instance, *bestBinding, KAI_RUN::KAI_RUN_REASON_GUARD_RESPONSE, "guard_response", nowTick);
 	SWaypoint target(sx, sy);
@@ -2718,6 +2759,21 @@ void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, dou
 	wanderGroupTo(spawnGroup, spot, radiusMetres, hold, holdTicks);
 }
 
+void CKaiScriptRuntime::applyGuardOutfit(SBinding &binding, CGroupNpc *npc, bool hasSlot,
+	uint8 activity, bool forcedDuty)
+{
+	// NPC-186: duty outfit swap for a guard with an `offduty` look sheet.
+	// Only the mirror look is written, so a respawn or reload needs no reset:
+	// the spawn already writes the armor look (CBot::finalizeSpawn), and a
+	// slotless gap resolves to armor too.
+	if (npc == NULL || !KAI_OUTFIT::guardOutfitEnabled())
+		return;
+	if (binding.Group.Role != "guard" || !binding.Group.HasOffDuty)
+		return;
+	const KAI_OUTFIT::EKaiOutfit outfit = KAI_OUTFIT::outfitForSlot(activity, hasSlot, forcedDuty);
+	applyGuardGroupOutfit(npc, binding.Group.OffDutySheet, outfit);
+}
+
 bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, uint64 nowTick, bool breakAway)
 {
 	if (!binding.Controller.hasSlot())
@@ -2744,6 +2800,8 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 	// A new routine decision always starts from the normal outfit; the meal
 	// outfit is applied again when the NPC sits down for an eat slot.
 	applyMealOutfit(group, false);
+	// NPC-186: the duty outfit swap follows the slot this move serves.
+	applyGuardOutfit(binding, group, true, row->Activity, false);
 
 	const string &waypointName = binding.Group.Schedule.waypointName(row->Waypoint);
 	const SWaypoint *waypoint = findWaypoint(waypointName);
@@ -2954,6 +3012,8 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 				if (spawnGroup)
 					spawnGroup->movingProfile().setAIProfile(new CGrpProfileIdle(spawnGroup));
 				applyMealOutfit(group, false);
+				// NPC-186: a guard in a slotless gap stands armed at the post.
+				applyGuardOutfit(binding, group, false, 0, false);
 				CAILogicActionSitDownHelper::standUp(group);
 				binding.PendingPosture = kaiPostureAfterWakeup(binding.PendingPosture);
 			}
@@ -2985,6 +3045,8 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 		if (patrolNpc != NULL)
 		{
 			applyMealOutfit(patrolNpc, false);
+			// NPC-186: a duty patrol slot is a work slot: the guard is armed.
+			applyGuardOutfit(binding, patrolNpc, true, row->Activity, false);
 			CAILogicActionSitDownHelper::standUp(patrolNpc);
 		}
 		binding.PendingSit = false;
@@ -3374,6 +3436,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 			{
 				binding.HasApplied = false;
 				binding.LastRow = 0;
+				// NPC-186: a guard entering combat is always in its armor look.
+				applyGuardOutfit(binding, dynamic_cast<CGroupNpc*>(group), true, 0, true);
 				nlinfo("KAI guard post: group '%s' (%u:%u) leaves post on %s (event=%d tick=%llu)",
 					group->getName().c_str(), instance->getInstanceNumber(), group->getAlias(), eventName.c_str(),
 					(int)guardEvent, (unsigned long long)nowTick);
@@ -4645,6 +4709,8 @@ void CKaiScriptRuntime::pausePatrolForFight(CAIInstance &instance, SBinding &bin
 	binding.PendingSit = false;
 	binding.PendingPosture = KAI_POSTURE_NORMAL;
 	binding.BreakAway = false;
+	// NPC-186: a guard whose patrol is interrupted by a fight arms for combat.
+	applyGuardOutfit(binding, dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias)), true, 0, true);
 	nlinfo("KAI patrol: group '%s' (%u:%u) pauses duty patrol on %s tick=%llu (NPC-187)",
 		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, eventName.c_str(),
 		(unsigned long long)nowTick);

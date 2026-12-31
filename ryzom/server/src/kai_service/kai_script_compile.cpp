@@ -261,6 +261,11 @@ namespace
 					_Group->HasSheet = true;
 					_Group->Sheet = prop.Value;
 				}
+				else if (prop.Name == "offduty")
+				{
+					_Group->HasOffDuty = true;
+					_Group->OffDutySheet = prop.Value;
+				}
 				else if (prop.Name == "allow_free")
 					_Group->AllowFree = prop.Value == "true";
 			}
@@ -2094,6 +2099,8 @@ namespace KAI_SCRIPT
 		out += "sheet " + (group.HasSheet ? group.Sheet : string("-")) + "\n";
 		if (group.AllowFree)
 			out += "allow_free true\n";
+		if (group.HasOffDuty)
+			out += "offduty " + group.OffDutySheet + "\n";
 		out += string("routine ") + (group.HasRoutine ? "yes" : "no") + "\n";
 		if (group.HasRoutine)
 		{
