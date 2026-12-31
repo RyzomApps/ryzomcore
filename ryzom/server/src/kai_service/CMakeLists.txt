@@ -42,6 +42,9 @@ IF (WITH_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_world_state.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/ai_script_data_manager.cpp)
     target_include_directories(ryzom_kai_schedule_test
             PRIVATE
@@ -98,7 +101,12 @@ IF (WITH_TESTING)
     add_test_executable(ryzom_kai_relief_test
             tests/kai_relief_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_relief.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp)
     target_include_directories(ryzom_kai_relief_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
@@ -106,8 +114,11 @@ IF (WITH_TESTING)
             ${CMAKE_SOURCE_DIR}/ryzom/common/src)
     target_link_libraries(ryzom_kai_relief_test
             PRIVATE
+            Ryzom::aishare
             Ryzom::gameshare
-            NeL::misc)
+            NeL::misc
+            NeL::net
+            NeL::ligo)
     add_test_executable(ryzom_kai_script_test
             tests/kai_script_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_script.cpp
@@ -117,7 +128,10 @@ IF (WITH_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_hot_reload.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp)
     target_include_directories(ryzom_kai_script_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
@@ -139,6 +153,9 @@ IF (WITH_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/ai_script_data_manager.cpp)
     target_include_directories(ryzom_kai_saved_vars_test
             PRIVATE
@@ -221,6 +238,10 @@ IF (WITH_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_bench.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_budget.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_lod.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_roads.cpp)
@@ -240,7 +261,11 @@ IF (WITH_TESTING)
             tests/kai_patrol_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_patrol.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp)
     target_include_directories(ryzom_kai_patrol_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
@@ -257,7 +282,11 @@ IF (WITH_TESTING)
             tests/kai_guard_post_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_guard_post.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp)
     target_include_directories(ryzom_kai_guard_post_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
@@ -267,7 +296,9 @@ IF (WITH_TESTING)
             PRIVATE
             Ryzom::aishare
             Ryzom::gameshare
-            NeL::misc)
+            NeL::misc
+            NeL::net
+            NeL::ligo)
     add_test_executable(ryzom_kai_run_test
             tests/kai_run_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_run.cpp)
@@ -319,6 +350,11 @@ IF (WITH_TESTING)
             tests/kai_event_chain_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_event_chain.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/ai_script_data_manager.cpp)
     target_include_directories(ryzom_kai_event_chain_test
             PRIVATE
@@ -336,7 +372,8 @@ IF (WITH_TESTING)
             tests/kai_gathering_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_gathering.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_attraction.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp)
     target_include_directories(ryzom_kai_gathering_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
@@ -350,7 +387,11 @@ IF (WITH_TESTING)
             tests/kai_danger_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_danger.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp)
     target_include_directories(ryzom_kai_danger_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
@@ -360,7 +401,9 @@ IF (WITH_TESTING)
             PRIVATE
             Ryzom::aishare
             Ryzom::gameshare
-            NeL::misc)
+            NeL::misc
+            NeL::net
+            NeL::ligo)
     add_test_executable(ryzom_kai_death_notice_test
             tests/kai_death_notice_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_death_notice.cpp)
@@ -377,7 +420,14 @@ IF (WITH_TESTING)
             tests/kai_ambient_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_ambient.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote_runtime.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote_runtime.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp
+            tests/kai_test_server_stubs.cpp)
     target_include_directories(ryzom_kai_ambient_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
@@ -425,7 +475,12 @@ IF (WITH_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_scene.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_gossip.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp)
     target_include_directories(ryzom_kai_relations_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
@@ -433,8 +488,11 @@ IF (WITH_TESTING)
             ${CMAKE_SOURCE_DIR}/ryzom/common/src)
     target_link_libraries(ryzom_kai_relations_test
             PRIVATE
+            Ryzom::aishare
             Ryzom::gameshare
-            NeL::misc)
+            NeL::misc
+            NeL::net
+            NeL::ligo)
 
     add_test_executable(ryzom_kai_witness_test
             tests/kai_witness_test.cpp
@@ -488,7 +546,11 @@ IF (WITH_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_band.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_patrol.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp)
     target_include_directories(ryzom_kai_band_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
@@ -505,12 +567,16 @@ IF (WITH_TESTING)
             tests/kai_nf_kai_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_stat.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_roles.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_world_state.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_variables.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_ambient.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote_runtime.cpp
-            ${CMAKE_CURRENT_SOURCE_DIR}/ai_script_data_manager.cpp)
+            ${CMAKE_CURRENT_SOURCE_DIR}/ai_script_data_manager.cpp
+            tests/kai_test_server_stubs.cpp)
     target_include_directories(ryzom_kai_nf_kai_test
             PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}
