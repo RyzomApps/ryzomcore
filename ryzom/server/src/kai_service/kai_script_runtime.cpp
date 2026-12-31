@@ -5769,9 +5769,13 @@ bool CKaiScriptRuntime::reliefNextDutyStart(const SBinding &binding, uint32 post
 			}
 			if (!duty)
 				continue;
-			// the start boundary of the post work slot, shared shift per (post,
-			// day, slot index) like the runner's wake tick (NPC-120)
-			const uint64 tick = KAI_RELIEF::kaiReliefBoundaryTick(day, slot.From, postId, (uint16)s, jitterMinutes);
+			// the start boundary of the post work slot, shared shifted edge
+			// per (post, day) like the runner's wake tick (NPC-120/NPC-224)
+			uint16 winFrom = 0, winTo = 0;
+			if (!KAI_SCHEDULE::jitteredSlotWindow(*schedule, postId, KAI_SCHEDULE::KAI_HASH_STREAM_RELIEF, day,
+				slot.From, slot.To, jitterMinutes, winFrom, winTo))
+				continue;
+			const uint64 tick = (uint64)day * KAI_SCHEDULE::KAI_DAY_IN_TICKS + (uint64)winFrom * KAI_SCHEDULE::KAI_TICKS_PER_MINUTE;
 			if (tick >= nowTick && (best == 0 || tick < best))
 				best = tick;
 		}

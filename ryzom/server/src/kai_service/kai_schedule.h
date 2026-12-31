@@ -450,10 +450,10 @@ namespace KAI_SCHEDULE
 	/// the minute of day (0..1439) of that boundary.
 	bool nextBoundaryTick(const SKaiSchedule &schedule, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute);
 
-	/// nextBoundaryTick with per-NPC jitter (NPC-46): the wake set of a day
-	/// is the set of jittered window starts and ends of that day (clamped to
-	/// the day, 24:00 rolled to 0), computed from (alias, Ryzom day of
-	/// nowRyzomTick, slot).
+	/// nextBoundaryTick with per-NPC jitter (NPC-46/NPC-224): the wake set of
+	/// a day is the set of shifted shared boundaries of that day (24:00
+	/// rolled to 0), computed from (alias, Ryzom day of nowRyzomTick,
+	/// boundary minute).
 	bool nextJitteredBoundaryTick(const SKaiSchedule &schedule, uint32 alias, uint16 jitterMinutes, uint64 nowRyzomTick, uint64 &wakeRyzomTick, uint16 &boundaryMinute);
 
 	/// nextJitteredBoundaryTick with a caller-chosen jitter hash key and
@@ -587,7 +587,7 @@ namespace KAI_SCHEDULE
 		/// Register or replace an NPC with a compiled schedule. The first
 		/// wake-up is the next boundary strictly after nowRyzomTick. The
 		/// schedule must stay alive while the alias is registered.
-		/// jitterMinutes > 0 arms at the NPC's jittered boundaries (NPC-46).
+		/// jitterMinutes > 0 arms at the NPC's jittered boundaries (NPC-46/NPC-224).
 		/// staggerTicks > 0 spreads the transitions of many NPCs over up to
 		/// staggerTicks ticks (NPC-52): an NPC fires that far after its
 		/// boundary, the callback still reports the boundary minute.
@@ -753,10 +753,10 @@ namespace KAI_SCHEDULE
 	bool slotIndexOfPair(const SKaiSchedule &schedule, uint16 from, uint16 to, size_t &slotIndex);
 
 	/// Index of the slot (compiled-slots array index, matching
-	/// slotIndexOfPair) whose jittered window (NPC-46) contains this tick:
-	/// the window of slot s is [From+j, To+j) with j = kaiSlotJitter(alias,
-	/// day, s), clamped to the day; empty windows are skipped. False when no
-	/// slot covers the tick (night gap). Used by the backstage occupancy
+	/// slotIndexOfPair) whose jittered window (NPC-46/NPC-224) contains this
+	/// tick: the window of slot s is [shift(From), shift(To)) using the
+	/// shared shifted boundaries of the day. False when no slot covers the
+	/// tick (an intentional table gap). Used by the backstage occupancy
 	/// bookkeeping (NPC-69), which needs the current slot at a tick without
 	/// walking the wake heap.
 	bool kaiSlotIndexAtTick(const SKaiSchedule &schedule, uint32 alias,
@@ -795,33 +795,38 @@ namespace KAI_SCHEDULE
 	// when other candidates remain). This cuts same-variant repeats without
 	// storing yesterday's pick.
 	//
-	// Jitter: the (from, to) slot window of one NPC is shifted as a whole by
-	// a deterministic +/- jitterMinutes value from (alias, Ryzom day, slot):
-	// the window becomes [From + j, To + j), clamped to the day (an opposite
-	// shift can make the slot empty for this NPC on this day). Overlapping
-	// windows resolve in table order, first match wins. With jitter active a
-	// gap can appear between two shifted windows; the routine controller
-	// treats it like a table gap. The runner arms wakes at the jittered
-	// boundaries of the NPC so the switch fires at the NPC's own boundary
-	// minute, not at the raw table boundary. Both features are off by
-	// default (percent 0, jitter 0).
+	// Jitter (NPC-224): the boundaries of one NPC's day are shifted as shared
+	// edges, not each slot independently. Every unique table boundary minute
+	// b (slot starts and ends) gets a deterministic offset in
+	// [-jitterMinutes, +jitterMinutes] from (alias, Ryzom day, b); 00:00 and
+	// 24:00 stay anchored when the table carries them. Shifted boundaries are
+	// clamped to stay strictly increasing (at least one minute per slot), so
+	// adjacent slots keep sharing their edge and a gapless table stays
+	// gapless; intentional table gaps only shift. The window of a slot is
+	// [shift(From), shift(To)). Overlapping windows (disjoint day types)
+	// resolve in table order, first match wins. The runner arms wakes at the
+	// jittered boundaries of the NPC so the switch fires at the NPC's own
+	// boundary minute, not at the raw table boundary. Both features are off
+	// by default (percent 0, jitter 0).
 
 	/// Upper bound for the slot jitter (12 h); setSlotJitter clamps to it.
 	const uint16 KAI_MAX_SLOT_JITTER = 720;
 
-	/// Deterministic slot jitter with an explicit hash key and stream
-	/// (NPC-46/NPC-120): same formula as kaiSlotJitter, key is the NPC alias
-	/// or the post id for shared relief jitter.
-	sint16 kaiSlotJitterFor(uint32 hashKey, uint32 ryzomDay, uint16 slotIndex, uint16 jitterMinutes, uint16 stream);
+	/// Deterministic boundary jitter with an explicit hash key and stream
+	/// (NPC-46/NPC-120/NPC-224): key is the NPC alias or the post id for
+	/// shared relief jitter. 0 for jitterMinutes 0 and for the anchored
+	/// midnight boundaries 00:00 / 24:00.
+	sint16 kaiBoundaryJitterFor(uint32 hashKey, uint32 ryzomDay, uint16 boundaryMinute, uint16 jitterMinutes, uint16 stream);
 
-	/// Deterministic slot jitter in [-jitterMinutes, +jitterMinutes] from
-	/// stream KAI_HASH_STREAM_JITTER; 0 when jitterMinutes is 0.
-	sint16 kaiSlotJitter(uint32 alias, uint32 ryzomDay, uint16 slotIndex, uint16 jitterMinutes);
+	/// Deterministic boundary jitter in [-jitterMinutes, +jitterMinutes] from
+	/// stream KAI_HASH_STREAM_JITTER; 0 when jitterMinutes is 0 or the
+	/// boundary is anchored at midnight.
+	sint16 kaiBoundaryJitter(uint32 alias, uint32 ryzomDay, uint16 boundaryMinute, uint16 jitterMinutes);
 
-	/// Jittered window [winFrom, winTo) of the (from, to) slot for this NPC
-	/// on this Ryzom day (see the jitter note). False if the table has no
-	/// such slot or the jitter made the window empty on this day.
-	bool slotJitterWindow(const SKaiSchedule &schedule, uint32 alias, uint32 ryzomDay, uint16 from, uint16 to, uint16 jitterMinutes, uint16 &winFrom, uint16 &winTo);
+	/// Jittered window [winFrom, winTo) of the (from, to) slot for one NPC
+	/// or shared relief post on this Ryzom day (see the jitter note). False
+	/// only if the table has no such slot; the window is never empty.
+	bool jitteredSlotWindow(const SKaiSchedule &schedule, uint32 jitterKey, uint16 jitterStream, uint32 ryzomDay, uint16 from, uint16 to, uint16 jitterMinutes, uint16 &winFrom, uint16 &winTo);
 
 	/// pickSlotVariant with anti-repeat (see the anti-repeat note): when the
 	/// anti roll passes and yesterday's plain pick (same inputs, ryzomDay - 1)
@@ -891,15 +896,16 @@ namespace KAI_SCHEDULE
 		/// deterministic manual drives).
 		void setRyzomDay(uint32 ryzomDay) { _RyzomDay = ryzomDay; }
 		uint32 ryzomDay() const { return _RyzomDay; }
-		/// Day variation knobs (NPC-46). slotJitter shifts this NPC's slot
-		/// windows by +/- a deterministic per-day value (clamped to
-		/// KAI_MAX_SLOT_JITTER); antiRepeatPercent (0..100) drops yesterday's
-		/// pick from today's candidates. Defaults 0 keep the exact
-		/// NPC-44/45 behavior.
+		/// Day variation knobs (NPC-46/NPC-224). slotJitter shifts this NPC's
+		/// day boundaries as shared edges by +/- deterministic per-day
+		/// offsets (clamped to KAI_MAX_SLOT_JITTER); antiRepeatPercent
+		/// (0..100) drops yesterday's pick from today's candidates. Defaults
+		/// 0 keep the exact NPC-44/45 behavior.
 		void setSlotJitter(uint16 jitterMinutes);
-		/// Shared relief jitter (NPC-120): windows shift by the post-keyed
-		/// KAI_HASH_STREAM_RELIEF shift, so both guards of one post derive the
-		/// same jittered windows. setSlotJitter resets to the per-alias stream.
+		/// Shared relief jitter (NPC-120/NPC-224): day boundaries shift by the
+		/// post-keyed KAI_HASH_STREAM_RELIEF offsets, so both guards of one
+		/// post derive the same jittered windows. setSlotJitter resets to the
+		/// per-alias stream.
 		void setSharedReliefJitter(uint32 postId, uint16 jitterMinutes);
 		void setAntiRepeatPercent(uint8 antiRepeatPercent);
 		uint16 slotJitter() const { return _SlotJitter; }

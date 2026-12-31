@@ -828,10 +828,12 @@ TEST(KaiBench, FixedSceneCounters)
 	EXPECT_GE(r.RoadMsPerBoundaryWorst, r.RoadMsPerBoundaryAvg);
 }
 
-// The same scene with the NPC-46 jitter on (20 minutes): a jittered day has up
-// to twelve boundaries per group, so more wake-ups spread over more ticks with
-// a lower peak. Still exactly reproducible, because the jitter is a pure
-// function of (alias, Ryzom day, slot).
+// The same scene with the NPC-224 shared-boundary jitter on (20 minutes):
+// every group still crosses the same five interior boundaries and the
+// anchored midnight, so the transition total stays 5031, but the wake-ups
+// spread across more ticks (3394 active, peak 31 from the midnight aliases).
+// Still exactly reproducible, because the jitter is a pure function of
+// (alias, Ryzom day, boundary minute).
 TEST(KaiBench, JitteredSceneCounters)
 {
 	CKaiBench bench;
@@ -843,9 +845,9 @@ TEST(KaiBench, JitteredSceneCounters)
 	bench.printReport(stdout);
 
 	const SKaiBenchReport &r = bench.Report;
-	EXPECT_EQ(10921ull, r.Transitions);
-	EXPECT_EQ(5621ull, r.ActiveTicks);
-	EXPECT_EQ(26ull, r.PeakTransitionsPerTick);
+	EXPECT_EQ(5031ull, r.Transitions);
+	EXPECT_EQ(3394ull, r.ActiveTicks);
+	EXPECT_EQ(31ull, r.PeakTransitionsPerTick);
 	EXPECT_EQ(r.Transitions, r.RowPicks);
 	EXPECT_EQ(0ull, r.ClaimFailures);
 

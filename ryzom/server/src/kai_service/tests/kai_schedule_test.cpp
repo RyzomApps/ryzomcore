@@ -115,6 +115,19 @@ const char *TableDayVariation =
 	"22:00;23:00;chat;wp_market;matis;variant=2;weight=1\n"
 	"23:00;24:00;sleep;-;-\n";
 
+// NPC-224: a gapless 24h table with one row per slot, anchored at 00:00 and
+// 24:00. Used to walk every minute of jittered days without a slotless gap.
+const char *TableGaplessDay =
+	"00:00;05:00;sleep;-;-;off=none\n"
+	"05:00;06:00;look;wp_shore;matis\n"
+	"06:00;12:00;work;wp_forge;matis\n"
+	"12:00;13:00;eat;wp_fire;matis\n"
+	"13:00;18:00;chat;wp_well;matis\n"
+	"18:00;20:00;chat;wp_tavern;matis\n"
+	"20:00;22:00;chat;wp_lake;matis\n"
+	"22:00;23:00;chat;wp_shrine;matis\n"
+	"23:00;24:00;sleep;-;-;off=none\n";
+
 struct STransitionLog
 {
 	struct SEvent
@@ -1082,39 +1095,48 @@ TEST(KaiRoutine, DayVariantAcrossDays)
 // are verified offline with the splitmix64 clone (kai_npc46_sim*.py).
 // ----------------------------------------------------------------------
 
-TEST(KaiDayVariation, SlotJitter)
+TEST(KaiDayVariation, BoundaryJitter)
 {
-	// Fixed points: alias 112, day 3, jitter 10, one value per slot index.
-	const sint16 day3[7] = { 0, -5, 5, 6, 7, -10, 9 };
-	for (uint16 slot = 0; slot < 7; ++slot)
-		EXPECT_EQ(kaiSlotJitter(112, 3, slot, 10), day3[slot]) << "slot " << slot;
-	// Jitter 0 means the exact table minute.
-	for (uint16 slot = 0; slot < 7; ++slot)
-		EXPECT_EQ(kaiSlotJitter(112, 3, slot, 0), (sint16)0);
-	// Bigger jitter scales the range (fixed point, day 6 slot 0).
-	EXPECT_EQ(kaiSlotJitter(112, 6, 0, 500), (sint16)-452);
+	// NPC-224 fixed points: alias 112, day 3, jitter 10, one value per
+	// unique table boundary minute (offline-verified with splitmix64).
+	EXPECT_EQ(kaiBoundaryJitter(112, 3, 360, 10), (sint16)1);
+	EXPECT_EQ(kaiBoundaryJitter(112, 3, 720, 10), (sint16)-10);
+	EXPECT_EQ(kaiBoundaryJitter(112, 3, 780, 10), (sint16)6);
+	EXPECT_EQ(kaiBoundaryJitter(112, 3, 1080, 10), (sint16)-3);
+	EXPECT_EQ(kaiBoundaryJitter(112, 3, 1200, 10), (sint16)-7);
+	EXPECT_EQ(kaiBoundaryJitter(112, 3, 1320, 10), (sint16)-5);
+	EXPECT_EQ(kaiBoundaryJitter(112, 3, 1380, 10), (sint16)-2);
+	// Midnight boundaries stay anchored, and jitter 0 means the raw minute.
+	EXPECT_EQ(kaiBoundaryJitter(112, 3, 0, 10), (sint16)0);
+	EXPECT_EQ(kaiBoundaryJitter(112, 3, 1440, 10), (sint16)0);
+	for (uint16 boundary = 360; boundary <= 1380; boundary += 180)
+		EXPECT_EQ(kaiBoundaryJitter(112, 3, boundary, 0), (sint16)0) << "boundary " << boundary;
+	// Bigger jitter scales the range (fixed point, day 6 boundary 06:00).
+	EXPECT_EQ(kaiBoundaryJitter(112, 6, 360, 500), (sint16)109);
+	// Jitter is clamped to the 12 h maximum.
+	EXPECT_EQ(kaiBoundaryJitter(112, 3, 360, 1000), kaiBoundaryJitter(112, 3, 360, KAI_MAX_SLOT_JITTER));
 
-	// Range and spread: 30 consecutive days of one NPC and slot stay in
-	// [-10, +10] and use both signs (15 distinct values offline).
+	// Range and spread: 30 consecutive days of one NPC and boundary stay in
+	// [-10, +10] and use both signs (18 distinct values offline).
 	int minV = 100, maxV = -100;
 	std::set<sint16> values;
 	for (uint32 day = 0; day < 30; ++day)
 	{
-		const sint16 j = kaiSlotJitter(112, day, 2, 10);
+		const sint16 j = kaiBoundaryJitter(112, day, 360, 10);
 		EXPECT_GE(j, (sint16)-10) << "day " << day;
 		EXPECT_LE(j, (sint16)10) << "day " << day;
 		values.insert(j);
 		if ((int)j < minV) minV = (int)j;
 		if ((int)j > maxV) maxV = (int)j;
 	}
-	EXPECT_EQ(values.size(), (size_t)15);
+	EXPECT_EQ(values.size(), (size_t)18);
 	EXPECT_EQ(minV, -10);
 	EXPECT_EQ(maxV, 9);
-	// Different NPCs get different jitters on the same day and slot.
-	EXPECT_NE(kaiSlotJitter(112, 3, 2, 10), kaiSlotJitter(42, 3, 2, 10));
+	// Different NPCs get different jitters on the same day and boundary.
+	EXPECT_NE(kaiBoundaryJitter(112, 3, 360, 10), kaiBoundaryJitter(42, 3, 360, 10));
 }
 
-TEST(KaiDayVariation, SlotJitterWindow)
+TEST(KaiDayVariation, JitteredSlotWindow)
 {
 	SKaiSchedule table;
 	std::string error;
@@ -1122,26 +1144,35 @@ TEST(KaiDayVariation, SlotJitterWindow)
 
 	uint16 a = 0, b = 0;
 	// Jitter 0: the window is the raw slot.
-	ASSERT_TRUE(slotJitterWindow(table, 112, 3, 780, 1080, 0, a, b));
+	ASSERT_TRUE(jitteredSlotWindow(table, 112, KAI_HASH_STREAM_JITTER, 3, 780, 1080, 0, a, b));
 	EXPECT_EQ(a, (uint16)780);
 	EXPECT_EQ(b, (uint16)1080);
-	// Day 3 shifts slot (13:00-18:00) by +5.
-	ASSERT_TRUE(slotJitterWindow(table, 112, 3, 780, 1080, 10, a, b));
-	EXPECT_EQ(a, (uint16)785);
-	EXPECT_EQ(b, (uint16)1085);
-	// Day edge clamp: the sleep slot (23:00-24:00) shifted +9 ends at 24:00.
-	ASSERT_TRUE(slotJitterWindow(table, 112, 3, 1380, 1440, 10, a, b));
-	EXPECT_EQ(a, (uint16)1389);
+	// Day 3 shared edges: boundaries 780 -> 786 and 1080 -> 1077.
+	ASSERT_TRUE(jitteredSlotWindow(table, 112, KAI_HASH_STREAM_JITTER, 3, 780, 1080, 10, a, b));
+	EXPECT_EQ(a, (uint16)786);
+	EXPECT_EQ(b, (uint16)1077);
+	// Day edge: 24:00 stays anchored, the sleep slot shifts to (1378, 1440).
+	ASSERT_TRUE(jitteredSlotWindow(table, 112, KAI_HASH_STREAM_JITTER, 3, 1380, 1440, 10, a, b));
+	EXPECT_EQ(a, (uint16)1378);
 	EXPECT_EQ(b, (uint16)1440);
-	// Clamp at 00:00: day 6 shift -452 with jitter 500 (offline value).
-	ASSERT_TRUE(slotJitterWindow(table, 112, 6, 360, 720, 500, a, b));
-	EXPECT_EQ(a, (uint16)0);
-	EXPECT_EQ(b, (uint16)268);
-	// Shifted past the day end: the slot is empty for this NPC on this day
-	// (day 1 shift +340 moves 23:00-24:00 out of the day, offline value).
-	EXPECT_FALSE(slotJitterWindow(table, 112, 1, 1380, 1440, 500, a, b));
+	// Large jitter: monotonic clamping keeps every slot at least one minute.
+	ASSERT_TRUE(jitteredSlotWindow(table, 112, KAI_HASH_STREAM_JITTER, 3, 720, 780, 500, a, b));
+	EXPECT_EQ(a, (uint16)640);
+	EXPECT_EQ(b, (uint16)641);
+	// Day 6 with jitter 500: the work slot runs (469, 953).
+	ASSERT_TRUE(jitteredSlotWindow(table, 112, KAI_HASH_STREAM_JITTER, 6, 360, 720, 500, a, b));
+	EXPECT_EQ(a, (uint16)469);
+	EXPECT_EQ(b, (uint16)953);
+	// Day 1 jitter 500: the sleep slot is still non-empty before anchored 24:00.
+	ASSERT_TRUE(jitteredSlotWindow(table, 112, KAI_HASH_STREAM_JITTER, 1, 1380, 1440, 500, a, b));
+	EXPECT_EQ(a, (uint16)1439);
+	EXPECT_EQ(b, (uint16)1440);
+	// Shared relief windows use the post id and the relief stream.
+	ASSERT_TRUE(jitteredSlotWindow(table, 1, KAI_HASH_STREAM_RELIEF, 3, 780, 1080, 10, a, b));
+	EXPECT_EQ(a, (uint16)772);
+	EXPECT_EQ(b, (uint16)1082);
 	// Unknown slot pair.
-	EXPECT_FALSE(slotJitterWindow(table, 112, 3, 361, 720, 10, a, b));
+	EXPECT_FALSE(jitteredSlotWindow(table, 112, KAI_HASH_STREAM_JITTER, 3, 361, 720, 10, a, b));
 }
 
 TEST(KaiScheduleRunner, JitteredBoundaryTicks)
@@ -1161,35 +1192,30 @@ TEST(KaiScheduleRunner, JitteredBoundaryTicks)
 		EXPECT_EQ(jitMinute, rawMinute) << "tick " << tick;
 	}
 
-	// Alias 112, jitter 10, asking from 11:40 of day 3: the NPC's own
-	// shifted boundaries (offline-verified day-3 window set).
+	// Alias 112, jitter 10, asking from 11:40 of day 3: the shared shifted
+	// boundary sequence (offline-verified with kai_npc224_sim.py).
 	const uint64 day3 = 3 * KAI_DAY_IN_TICKS;
+	const uint64 day4 = 4 * KAI_DAY_IN_TICKS;
 	uint64 wake = 0;
 	uint16 minute = 0;
-	const uint16 fired112[12] = { 715, 720, 775, 785, 1085, 1086, 1206, 1207, 1310, 1327, 1370, 1389 };
+	const uint16 fired112[12] = { 710, 786, 1077, 1193, 1315, 1378, 0, 353, 713, 773, 1089, 1197 };
 	uint64 from = day3 + 700 * KAI_TICKS_PER_MINUTE;
 	for (size_t i = 0; i < 12; ++i)
 	{
 		ASSERT_TRUE(nextJitteredBoundaryTick(table, 112, 10, from, wake, minute));
 		EXPECT_EQ(minute, fired112[i]) << "index " << i;
-		EXPECT_EQ(wake, day3 + (uint64)fired112[i] * KAI_TICKS_PER_MINUTE) << "index " << i;
+		if (i < 6)
+			EXPECT_EQ(wake, day3 + (uint64)fired112[i] * KAI_TICKS_PER_MINUTE) << "index " << i;
+		else if (i == 6)
+			EXPECT_EQ(wake, day4) << "index " << i;
+		else
+			EXPECT_EQ(wake, day4 + (uint64)fired112[i] * KAI_TICKS_PER_MINUTE) << "index " << i;
 		from = wake;
 	}
-	// After the last day-3 boundary: the next day's jittered set starts at
-	// minute 0 (offline: day 4 window set [0, 364, 717, 724, 777, 786,
-	// 1075, 1086, 1195, 1202, 1322, 1382, 1390]), then 06:04.
-	const uint64 day4 = 4 * KAI_DAY_IN_TICKS;
-	ASSERT_TRUE(nextJitteredBoundaryTick(table, 112, 10, from, wake, minute));
-	EXPECT_EQ(minute, (uint16)0);
-	EXPECT_EQ(wake, day4);
-	from = wake;
-	ASSERT_TRUE(nextJitteredBoundaryTick(table, 112, 10, from, wake, minute));
-	EXPECT_EQ(minute, (uint16)364);
-	EXPECT_EQ(wake, day4 + 364 * KAI_TICKS_PER_MINUTE);
 
-	// Spread: alias 42, same table and jitter, same start minute: first wake
-	// 11:55 too, but the rest of the day follows its own shifted set.
-	const uint16 fired42[12] = { 715, 719, 775, 786, 1081, 1086, 1201, 1210, 1314, 1330, 1374, 1388 };
+	// Spread: alias 42, same table and jitter, same start minute follows its
+	// own shared-boundary set.
+	const uint16 fired42[12] = { 716, 790, 1089, 1201, 1326, 1372, 0, 368, 727, 778, 1089, 1191 };
 	from = day3 + 700 * KAI_TICKS_PER_MINUTE;
 	std::vector<uint16> seq42;
 	for (size_t i = 0; i < 12; ++i)
@@ -1221,7 +1247,7 @@ TEST(KaiScheduleRunner, JitteredTransitionsFire)
 	const uint64 day4 = 4 * KAI_DAY_IN_TICKS;
 	const uint64 start = day3 + 700 * KAI_TICKS_PER_MINUTE;
 	runner.registerNpc(112, &table, start, 10);
-	EXPECT_EQ(runner.nextWakeTick(112), day3 + 715 * KAI_TICKS_PER_MINUTE);
+	EXPECT_EQ(runner.nextWakeTick(112), day3 + 710 * KAI_TICKS_PER_MINUTE);
 
 	struct SExpected
 	{
@@ -1230,24 +1256,20 @@ TEST(KaiScheduleRunner, JitteredTransitionsFire)
 	};
 	const SExpected expected[] =
 	{
-		{ day3 + 715 * KAI_TICKS_PER_MINUTE,  715 },
-		{ day3 + 720 * KAI_TICKS_PER_MINUTE,  720 },
-		{ day3 + 775 * KAI_TICKS_PER_MINUTE,  775 },
-		{ day3 + 785 * KAI_TICKS_PER_MINUTE,  785 },
-		{ day3 + 1085 * KAI_TICKS_PER_MINUTE, 1085 },
-		{ day3 + 1086 * KAI_TICKS_PER_MINUTE, 1086 },
-		{ day3 + 1206 * KAI_TICKS_PER_MINUTE, 1206 },
-		{ day3 + 1207 * KAI_TICKS_PER_MINUTE, 1207 },
-		{ day3 + 1310 * KAI_TICKS_PER_MINUTE, 1310 },
-		{ day3 + 1327 * KAI_TICKS_PER_MINUTE, 1327 },
-		{ day3 + 1370 * KAI_TICKS_PER_MINUTE, 1370 },
-		{ day3 + 1389 * KAI_TICKS_PER_MINUTE, 1389 },
-		{ day4,                                0 },   // day 4 jittered set starts at 0
-		{ day4 + 364 * KAI_TICKS_PER_MINUTE,   364 }, // 06:00 shifted +4 on day 4
+		{ day3 + 710 * KAI_TICKS_PER_MINUTE,  710 },
+		{ day3 + 786 * KAI_TICKS_PER_MINUTE,  786 },
+		{ day3 + 1077 * KAI_TICKS_PER_MINUTE, 1077 },
+		{ day3 + 1193 * KAI_TICKS_PER_MINUTE, 1193 },
+		{ day3 + 1315 * KAI_TICKS_PER_MINUTE, 1315 },
+		{ day3 + 1378 * KAI_TICKS_PER_MINUTE, 1378 },
+		{ day4,                                0 },
+		{ day4 + 353 * KAI_TICKS_PER_MINUTE,   353 },
+		{ day4 + 713 * KAI_TICKS_PER_MINUTE,   713 },
+		{ day4 + 773 * KAI_TICKS_PER_MINUTE,   773 },
 	};
 	const size_t expectedCount = sizeof(expected) / sizeof(expected[0]);
 	size_t nextExpected = 0;
-	for (uint64 tick = start + 1; tick <= day4 + 364 * KAI_TICKS_PER_MINUTE + 1; ++tick)
+	for (uint64 tick = start + 1; tick <= day4 + 773 * KAI_TICKS_PER_MINUTE + 1; ++tick)
 	{
 		log.NowTick = tick;
 		const bool fired = runner.update(tick, &STransitionLog::callback, &log);
@@ -1351,94 +1373,79 @@ TEST(KaiDayVariation, AntiRepeatPick)
 
 TEST(KaiRoutine, JitteredSlotWindows)
 {
-	// The controller resolves the NPC's jittered windows: minutes that are
-	// table slots become gaps, and shifted boundaries move the transitions.
+	// NPC-224: shared shifted boundaries keep the gapless table gapless.
 	SKaiSchedule table;
 	std::string error;
-	ASSERT_TRUE(parseTable(TableDayVariation, "day_variation.sched", table, error)) << error;
-
-	KAI_FREEPOINT::CKaiFreepoints spots;
-	ASSERT_TRUE(spots.addSpot(100, 4));  // wp_fire
-	ASSERT_TRUE(spots.addSpot(100, 5));  // wp_well
-	ASSERT_TRUE(spots.addSpot(100, 8));  // wp_tavern
-	ASSERT_TRUE(spots.addSpot(100, 11)); // wp_lake
-	ASSERT_TRUE(spots.addSpot(100, 15)); // wp_bridge
+	ASSERT_TRUE(parseTable(TableGaplessDay, "gapless.sched", table, error)) << error;
+	ASSERT_EQ(table.slotCount(), (size_t)9);
 
 	const uint32 alias = 112;
 	const uint64 day3 = 3 * KAI_DAY_IN_TICKS;
 
-	// Raw default (jitter 0): 12:55 is in the plain slot 12:00-13:00 (row 3).
-	CKaiRoutineController raw;
-	raw.setSchedule(&table, alias);
-	raw.setFreepoints(&spots, 100);
-	const uint64 t775 = day3 + 775 * KAI_TICKS_PER_MINUTE;
-	EXPECT_EQ(raw.deriveFromTick(t775, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
-	EXPECT_EQ(raw.slot().RowIndex, (size_t)3);
-	EXPECT_EQ(raw.heldSpot(), (uint32)4);
+	// Day 3 windows (offline): (0,293), (293,361), (361,710), (710,786),
+	// (786,1077), (1077,1193), (1193,1315), (1315,1378), (1378,1440).
+	struct SWindow { uint16 From; uint16 To; };
+	const SWindow windows[9] =
+	{
+		{ 0, 293 }, { 293, 361 }, { 361, 710 }, { 710, 786 }, { 786, 1077 },
+		{ 1077, 1193 }, { 1193, 1315 }, { 1315, 1378 }, { 1378, 1440 },
+	};
+	for (size_t s = 0; s < 9; ++s)
+	{
+		uint16 a = 0, b = 0;
+		ASSERT_TRUE(jitteredSlotWindow(table, alias, KAI_HASH_STREAM_JITTER, 3, table.Slots[s].From, table.Slots[s].To, 10, a, b)) << "slot " << s;
+		EXPECT_EQ(a, windows[s].From) << "slot " << s;
+		EXPECT_EQ(b, windows[s].To) << "slot " << s;
+		EXPECT_LT(a, b) << "slot " << s;
+	}
 
-	// Jittered: slot 12:00-13:00 shifted -5 -> (715, 775): 12:55 is a gap.
-	CKaiRoutineController npc;
-	npc.setSchedule(&table, alias);
-	npc.setFreepoints(&spots, 100);
-	npc.setSlotJitter(10);
-	EXPECT_EQ(npc.slotJitter(), (uint16)10);
-	npc.setSlotJitter(1000); // clamped to the maximum (12 h)
-	EXPECT_EQ(npc.slotJitter(), KAI_MAX_SLOT_JITTER);
-	npc.setSlotJitter(10);
-	EXPECT_EQ(npc.deriveFromTick(t775, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
-	EXPECT_FALSE(npc.hasSlot());
+	// Exact transitions at the shared shifted boundaries.
+	CKaiRoutineController step;
+	step.setSchedule(&table, alias);
+	step.setSlotJitter(10);
+	EXPECT_EQ(step.slotJitter(), (uint16)10);
+	step.setSlotJitter(1000); // clamped to the maximum (12 h)
+	EXPECT_EQ(step.slotJitter(), KAI_MAX_SLOT_JITTER);
+	step.setSlotJitter(10);
+	EXPECT_EQ(step.deriveFromTick(day3, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	EXPECT_EQ(step.slot().RowIndex, (size_t)0);
+	EXPECT_EQ(step.slot().Row->From, (uint16)0);
+	for (size_t s = 1; s < 9; ++s)
+	{
+		const uint64 before = day3 + (uint64)(windows[s].From - 1) * KAI_TICKS_PER_MINUTE;
+		const uint64 at = day3 + (uint64)windows[s].From * KAI_TICKS_PER_MINUTE;
+		EXPECT_EQ(step.deriveFromTick(before, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE) << "slot " << s;
+		EXPECT_EQ(step.slot().RowIndex, s - 1) << "slot " << s;
+		EXPECT_EQ(step.deriveFromTick(at, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_SWITCH_SLOT) << "slot " << s;
+		EXPECT_EQ(step.slot().RowIndex, s) << "slot " << s;
+		EXPECT_EQ(step.slot().Row->From, table.Slots[s].From) << "slot " << s;
+	}
+	EXPECT_EQ(step.deriveFromTick(day3 + 1439 * KAI_TICKS_PER_MINUTE, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
+	EXPECT_EQ(step.slot().RowIndex, (size_t)8);
 
-	// Day 3 windows (offline): (785,1085), (1086,1206), (1207,1327),
-	// (1310,1370), (1389,1440). Walk them minute by minute.
-	const uint64 t784 = day3 + 784 * KAI_TICKS_PER_MINUTE;
-	const uint64 t785 = day3 + 785 * KAI_TICKS_PER_MINUTE;
-	const uint64 t1084 = day3 + 1084 * KAI_TICKS_PER_MINUTE;
-	const uint64 t1085 = day3 + 1085 * KAI_TICKS_PER_MINUTE;
-	const uint64 t1086 = day3 + 1086 * KAI_TICKS_PER_MINUTE;
-	const uint64 t1206 = day3 + 1206 * KAI_TICKS_PER_MINUTE;
-	const uint64 t1207 = day3 + 1207 * KAI_TICKS_PER_MINUTE;
-	const uint64 t1310 = day3 + 1310 * KAI_TICKS_PER_MINUTE;
-	const uint64 t1327 = day3 + 1327 * KAI_TICKS_PER_MINUTE;
-	const uint64 t1370 = day3 + 1370 * KAI_TICKS_PER_MINUTE;
-	const uint64 t1389 = day3 + 1389 * KAI_TICKS_PER_MINUTE;
-
-	// 13:04 is in the gap before the shifted slot start.
-	EXPECT_EQ(npc.deriveFromTick(t784, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
-	EXPECT_FALSE(npc.hasSlot());
-	// 13:05 enters the shifted slot: day 3 variant row 4 (wp_well).
-	EXPECT_EQ(npc.deriveFromTick(t785, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
-	EXPECT_EQ(npc.ryzomDay(), (uint32)3);
-	EXPECT_EQ(npc.slot().RowIndex, (size_t)4);
-	EXPECT_EQ(npc.heldSpot(), (uint32)5);
-	// 18:04 still inside the shifted slot.
-	EXPECT_EQ(npc.deriveFromTick(t1084, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
-	EXPECT_EQ(npc.slot().RowIndex, (size_t)4);
-	// 18:05 is the two-minute shifted gap between the slots.
-	EXPECT_EQ(npc.deriveFromTick(t1085, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_LEAVE_SLOT);
-	EXPECT_FALSE(npc.hasSlot());
-	EXPECT_EQ(npc.heldSpot(), (uint32)0);
-	// 18:06 enters the next shifted slot: day 3 variant row 7 (wp_tavern).
-	EXPECT_EQ(npc.deriveFromTick(t1086, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
-	EXPECT_EQ(npc.slot().RowIndex, (size_t)7);
-	EXPECT_EQ(npc.heldSpot(), (uint32)8);
-	// 20:06 gap, 20:07 next slot (row 10, wp_lake).
-	EXPECT_EQ(npc.deriveFromTick(t1206, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_LEAVE_SLOT);
-	EXPECT_EQ(npc.deriveFromTick(t1207, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
-	EXPECT_EQ(npc.slot().RowIndex, (size_t)10);
-	EXPECT_EQ(npc.heldSpot(), (uint32)11);
-	// 21:50 overlaps the (1310,1370) window of the next slot too: table
-	// order keeps the earlier slot (first match wins).
-	EXPECT_EQ(npc.deriveFromTick(t1310, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
-	EXPECT_EQ(npc.slot().RowIndex, (size_t)10);
-	// 22:07 switches into the (1310,1370) slot: day 3 variant row 14 (wp_bridge).
-	EXPECT_EQ(npc.deriveFromTick(t1327, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_SWITCH_SLOT);
-	EXPECT_EQ(npc.slot().RowIndex, (size_t)14);
-	EXPECT_EQ(npc.heldSpot(), (uint32)15);
-	// 22:50 gap, 23:09 the clamped sleep slot (1389, 1440).
-	EXPECT_EQ(npc.deriveFromTick(t1370, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_LEAVE_SLOT);
-	EXPECT_EQ(npc.deriveFromTick(t1389, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
-	EXPECT_EQ(npc.slot().RowIndex, (size_t)16);
-	EXPECT_EQ(npc.heldSpot(), (uint32)0); // sleep row holds no spot
+	// Walk every minute across aliases and days: no slotless gap, and the
+	// backstage slot lookup agrees with the controller's active window.
+	const uint32 aliases[3] = { 1, 42, 112 };
+	for (size_t a = 0; a < 3; ++a)
+	{
+		CKaiRoutineController walk;
+		walk.setSchedule(&table, aliases[a]);
+		walk.setSlotJitter(10);
+		for (uint32 day = 0; day < 6; ++day)
+		{
+			const uint8 dayType = kaiDayTypeFromRyzomDay(day);
+			for (uint32 minute = 0; minute < KAI_MINUTES_PER_DAY; ++minute)
+			{
+				const uint64 tick = (uint64)day * KAI_DAY_IN_TICKS + (uint64)minute * KAI_TICKS_PER_MINUTE;
+				walk.deriveFromTick(tick, dayType);
+				ASSERT_TRUE(walk.hasSlot()) << "alias " << aliases[a] << " day " << day << " minute " << minute;
+				size_t slotIndex = 999;
+				ASSERT_TRUE(kaiSlotIndexAtTick(table, aliases[a], 10, tick, slotIndex)) << "alias " << aliases[a] << " day " << day << " minute " << minute;
+				EXPECT_EQ(walk.slot().Row->From, table.Slots[slotIndex].From) << "alias " << aliases[a] << " day " << day << " minute " << minute;
+				EXPECT_EQ(walk.slot().Row->To, table.Slots[slotIndex].To) << "alias " << aliases[a] << " day " << day << " minute " << minute;
+			}
+		}
+	}
 }
 
 TEST(KaiRoutine, AntiRepeatDayPick)
@@ -1599,26 +1606,26 @@ TEST(KaiScheduleRunner, JitterWakeSetCache)
 
 	CKaiScheduleRunner runner;
 	runner.registerNpc(112, &table, start, 10);
-	EXPECT_EQ(runner.nextWakeTick(112), day3 + 715 * KAI_TICKS_PER_MINUTE);
+	EXPECT_EQ(runner.nextWakeTick(112), day3 + 710 * KAI_TICKS_PER_MINUTE);
 
 	// Inside the same day: the cached set answers, the day 3 boundary after
-	// 13:00 is the shifted slot start 785.
+	// 13:00 is the shared shifted boundary 786.
 	runner.resync(day3 + 780 * KAI_TICKS_PER_MINUTE);
-	EXPECT_EQ(runner.nextWakeTick(112), day3 + 785 * KAI_TICKS_PER_MINUTE);
+	EXPECT_EQ(runner.nextWakeTick(112), day3 + 786 * KAI_TICKS_PER_MINUTE);
 
 	// Re-registering without jitter uses the raw table boundaries.
 	runner.registerNpc(112, &table, start, 0);
 	EXPECT_EQ(runner.nextWakeTick(112), day3 + 720 * KAI_TICKS_PER_MINUTE);
 	// And with jitter again: the wake set is rebuilt, not the stale one.
 	runner.registerNpc(112, &table, start, 10);
-	EXPECT_EQ(runner.nextWakeTick(112), day3 + 715 * KAI_TICKS_PER_MINUTE);
+	EXPECT_EQ(runner.nextWakeTick(112), day3 + 710 * KAI_TICKS_PER_MINUTE);
 
 	// Past the last boundary of day 3 the wake comes from the day 4 set
 	// (its first jittered boundary is 00:00).
 	runner.registerNpc(112, &table, day3 + 1400 * KAI_TICKS_PER_MINUTE, 10);
 	EXPECT_EQ(runner.nextWakeTick(112), day4);
 	runner.resync(day4 + 1);
-	EXPECT_EQ(runner.nextWakeTick(112), day4 + 364 * KAI_TICKS_PER_MINUTE);
+	EXPECT_EQ(runner.nextWakeTick(112), day4 + 353 * KAI_TICKS_PER_MINUTE);
 }
 
 TEST(KaiSchedule, BatchStaggerPhaseShift)
@@ -2101,14 +2108,16 @@ TEST(KaiBackstage, SlotIndexAtTickWindows)
 	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 0, dayStart + 1439 * KAI_TICKS_PER_MINUTE, slot));
 	EXPECT_EQ(slot, (size_t)3);
 
-	// With jitter the window follows the NPC's own slot shift (NPC-46).
-	const sint16 j = kaiSlotJitter(7, 5, 0, 30);
+	// With jitter the window follows the NPC's shared shifted boundary (NPC-224).
+	const sint16 j = kaiBoundaryJitter(7, 5, 360, 30);
+	EXPECT_EQ(j, (sint16)-20);
 	EXPECT_FALSE(kaiSlotIndexAtTick(table, 7, 30, dayStart + (360 + j - 1) * KAI_TICKS_PER_MINUTE, slot));
 	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 30, dayStart + (360 + j) * KAI_TICKS_PER_MINUTE, slot));
 	EXPECT_EQ(slot, (size_t)0);
 
 	// Another Ryzom day, another deterministic jitter for the same NPC.
-	const sint16 j2 = kaiSlotJitter(7, 6, 0, 30);
+	const sint16 j2 = kaiBoundaryJitter(7, 6, 360, 30);
+	EXPECT_EQ(j2, (sint16)7);
 	const uint64 day6 = dayStart + KAI_DAY_IN_TICKS;
 	EXPECT_FALSE(kaiSlotIndexAtTick(table, 7, 30, day6 + (360 + j2 - 1) * KAI_TICKS_PER_MINUTE, slot));
 	ASSERT_TRUE(kaiSlotIndexAtTick(table, 7, 30, day6 + (360 + j2) * KAI_TICKS_PER_MINUTE, slot));
@@ -2705,12 +2714,13 @@ TEST(KaiScheduleRunner, SharedReliefJitterKeepsGuardsTogether)
 	const uint64 start = day3 + 700 * KAI_TICKS_PER_MINUTE;
 
 	// The shared shift uses the relief stream keyed by the post id and
-	// differs from the per-alias stream on the same day and slot (slot 2,
-	// 13:00-18:00: relief -9, alias 112 +5).
-	const sint16 sharedShift = kaiSlotJitterFor(postId, 3, 2, 10, KAI_HASH_STREAM_RELIEF);
-	EXPECT_EQ(sharedShift, (sint16)-9);
-	EXPECT_NE(sharedShift, kaiSlotJitter(guardA, 3, 2, 10));
+	// differs from the per-alias stream on the same day and boundary (13:00,
+	// boundary 780: relief -8, alias 112 +6).
+	const sint16 sharedShift = kaiBoundaryJitterFor(postId, 3, 780, 10, KAI_HASH_STREAM_RELIEF);
+	EXPECT_EQ(sharedShift, (sint16)-8);
+	EXPECT_NE(sharedShift, kaiBoundaryJitter(guardA, 3, 780, 10));
 
+	const uint16 sharedExpected[12] = { 724, 772, 1082, 1200, 1315, 1381, 0, 350, 722, 770, 1073, 1207 };
 	std::vector<uint16> sharedSeq, sharedSeqB, aliasSeq;
 	uint64 fromShared = start, fromAlias = start;
 	for (int i = 0; i < 12; ++i)
@@ -2721,6 +2731,7 @@ TEST(KaiScheduleRunner, SharedReliefJitterKeepsGuardsTogether)
 		ASSERT_TRUE(nextSharedJitteredBoundaryTick(table, postId, KAI_HASH_STREAM_RELIEF, 10, fromShared, wakeB, minB));
 		EXPECT_EQ(wakeA, wakeB) << "index " << i;
 		EXPECT_EQ(minA, minB) << "index " << i;
+		EXPECT_EQ(minA, sharedExpected[i]) << "index " << i;
 		sharedSeq.push_back(minA);
 		sharedSeqB.push_back(minB);
 		fromShared = wakeA;
@@ -2739,18 +2750,18 @@ TEST(KaiScheduleRunner, SharedReliefJitterKeepsGuardsTogether)
 	uint64 sharedWake = 0;
 	uint16 sharedMinute = 0;
 	ASSERT_TRUE(nextSharedJitteredBoundaryTick(table, postId, KAI_HASH_STREAM_RELIEF, 10, start, sharedWake, sharedMinute));
+	EXPECT_EQ(sharedMinute, (uint16)724);
 	EXPECT_EQ(runner.nextWakeTick(guardA), sharedWake);
 
 	// Controllers with the shared relief jitter see the same jittered windows
-	// for both guard aliases at every probed minute of day 3 (overlapping
-	// windows resolve in table order, first match wins).
+	// for both guard aliases at every probed minute of day 3.
 	CKaiRoutineController a, b;
 	a.setSchedule(&table, guardA);
 	a.setSharedReliefJitter(postId, 10);
 	b.setSchedule(&table, guardB);
 	b.setSharedReliefJitter(postId, 10);
 	EXPECT_EQ(a.slotJitter(), (uint16)10);
-	const uint16 probe[] = { 355, 356, 714, 715, 716, 720, 770, 771, 775, 1071, 1085, 1197, 1205, 1317, 1319, 1377, 1379, 1437, 1438 };
+	const uint16 probe[] = { 353, 354, 355, 723, 724, 725, 771, 772, 773, 1081, 1082, 1083, 1199, 1200, 1201, 1314, 1315, 1316, 1380, 1381, 1382, 1439 };
 	for (size_t i = 0; i < sizeof(probe) / sizeof(probe[0]); ++i)
 	{
 		const uint64 tick = day3 + (uint64)probe[i] * KAI_TICKS_PER_MINUTE;
@@ -2765,11 +2776,29 @@ TEST(KaiScheduleRunner, SharedReliefJitterKeepsGuardsTogether)
 			EXPECT_EQ(a.slot().To, b.slot().To) << "minute " << probe[i];
 		}
 	}
-	// Shared windows: 13:00-18:00 shifted -9 is 12:51-17:51 inside the
-	// 12:00-13:00 window end, 17:55 is the gap before 18:00-20:00 (+5),
-	// 18:05 enters again.
-	EXPECT_EQ(a.deriveFromTick(day3 + 1075 * KAI_TICKS_PER_MINUTE, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
-	EXPECT_EQ(a.deriveFromTick(day3 + 1085 * KAI_TICKS_PER_MINUTE, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+
+	// Shared relief windows (day 3, post 1, jitter 10): (354,724), (724,772),
+	// (772,1082), (1082,1200), (1200,1315), (1315,1381), (1381,1440) are
+	// gapless adjacent windows; each boundary switches directly, never a gap.
+	CKaiRoutineController c;
+	c.setSchedule(&table, guardA);
+	c.setSharedReliefJitter(postId, 10);
+	EXPECT_EQ(c.deriveFromTick(day3 + 353 * KAI_TICKS_PER_MINUTE, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
+	EXPECT_FALSE(c.hasSlot());
+	const uint16 starts[7] = { 354, 724, 772, 1082, 1200, 1315, 1381 };
+	EXPECT_EQ(c.deriveFromTick(day3 + 354 * KAI_TICKS_PER_MINUTE, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	EXPECT_EQ(c.slot().From, (uint16)360);
+	for (size_t s = 1; s < 7; ++s)
+	{
+		const uint64 before = day3 + (uint64)(starts[s] - 1) * KAI_TICKS_PER_MINUTE;
+		const uint64 at = day3 + (uint64)starts[s] * KAI_TICKS_PER_MINUTE;
+		EXPECT_EQ(c.deriveFromTick(before, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE) << "slot " << s;
+		EXPECT_TRUE(c.hasSlot()) << "slot " << s;
+		EXPECT_EQ(c.deriveFromTick(at, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_SWITCH_SLOT) << "slot " << s;
+		EXPECT_EQ(c.slot().From, table.Slots[s].From) << "slot " << s;
+	}
+	EXPECT_EQ(c.deriveFromTick(day3 + 1439 * KAI_TICKS_PER_MINUTE, KAI_DAY_WORKDAY), CKaiRoutineController::KAI_ROUTINE_NONE);
+	EXPECT_EQ(c.slot().From, (uint16)1380);
 
 	// setSlotJitter returns to the per-alias stream.
 	a.setSlotJitter(10);
