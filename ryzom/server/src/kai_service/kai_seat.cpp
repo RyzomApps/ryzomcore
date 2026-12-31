@@ -124,8 +124,9 @@ void fallbackSeatPoint(double fireX, double fireY, double radius, uint32 ownerAl
 {
 	// deterministic angle per owner alias (golden-ratio multiplier spreads
 	// consecutive aliases over the circle instead of clustering them)
+	const double pi = 3.14159265358979323846;
 	const uint32 angleDeg = (uint32)(((uint64)ownerAlias * 2654435761u) % 360u);
-	const double angleRad = (double)angleDeg * (M_PI / 180.0);
+	const double angleRad = (double)angleDeg * (pi / 180.0);
 	xOut = fireX + radius * std::cos(angleRad);
 	yOut = fireY + radius * std::sin(angleRad);
 }

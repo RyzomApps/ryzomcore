@@ -1350,7 +1350,8 @@ void CKaiScriptRuntime::applySceneBeat(CAIInstance &instance, const KAI_SCENE::S
 				if (def.Participants[p] == event.Speaker)
 					continue;
 				CGroupNpc *listenerGroup = dynamic_cast<CGroupNpc*>(instance.findGroup(def.Participants[p]));
-				CSpawnBot *listenerBot = listenerGroup != NULL ? KAI_RUNTIME::firstLivingBot(listenerGroup) : NULL;
+				CSpawnBotNpc *listenerBot = dynamic_cast<CSpawnBotNpc*>(
+					listenerGroup != NULL ? KAI_RUNTIME::firstLivingBot(listenerGroup) : NULL);
 				if (listenerBot != NULL)
 					listenerBot->setFacing(listenerBot->pos().angleTo(speakerBot->pos()));
 			}
@@ -4029,7 +4030,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		// NPC-214: a sitter of a fire ring looks towards the fire
 		if (npc != NULL && binding.HasSeatFire)
 		{
-			CSpawnBot *bot = KAI_RUNTIME::firstLivingBot(npc);
+			CSpawnBotNpc *bot = dynamic_cast<CSpawnBotNpc*>(KAI_RUNTIME::firstLivingBot(npc));
 			if (bot != NULL)
 				bot->setFacing(bot->pos().angleTo(CAIVector(binding.SeatFireX, binding.SeatFireY)));
 		}
