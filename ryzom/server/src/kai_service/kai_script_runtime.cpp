@@ -1338,6 +1338,20 @@ void CKaiScriptRuntime::applySceneBeat(CAIInstance &instance, const KAI_SCENE::S
 		CSpawnBot *facingSpawn = facingGroup != NULL ? KAI_RUNTIME::firstLivingBot(facingGroup) : NULL;
 		if (speakerBot != NULL && facingSpawn != NULL)
 			speakerBot->setFacing(speakerBot->pos().angleTo(facingSpawn->pos()));
+		// Everyone in the conversation looks at the current speaker, so the
+		// listeners turn toward the person talking instead of staring away.
+		if (speakerBot != NULL)
+		{
+			for (size_t p = 0; p < def.Participants.size(); ++p)
+			{
+				if (def.Participants[p] == event.Speaker)
+					continue;
+				CGroupNpc *listenerGroup = dynamic_cast<CGroupNpc*>(instance.findGroup(def.Participants[p]));
+				CSpawnBot *listenerBot = listenerGroup != NULL ? KAI_RUNTIME::firstLivingBot(listenerGroup) : NULL;
+				if (listenerBot != NULL)
+					listenerBot->setFacing(listenerBot->pos().angleTo(speakerBot->pos()));
+			}
+		}
 		if (speakerBot != NULL)
 		{
 			// NPC-196: a scene beat chain keeps its designed order: only the
