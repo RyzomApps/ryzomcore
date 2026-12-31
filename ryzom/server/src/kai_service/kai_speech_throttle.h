@@ -6,7 +6,7 @@
 // published by the Free Software Foundation, either version 3 of the
 // License, or (at your option) any later version.
 //
-// This program is distributed in the hope that it will be useful,
+// This program is distributed in the hope that it will be useful
 // but WITHOUT ANY WARRANTY; without even the implied warranty of
 // MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
 // GNU Affero General Public License for more details.
@@ -24,8 +24,8 @@
 #include <vector>
 
 /*
- * KAI script speech throttle (NPC-196)
- * =====================================
+ * KAI script speech throttle (NPC-196, NPC-212)
+ * ============================================
  *
  * Script `say` lines hang on state events, and one combat episode fires those
  * events again and again: a fight re-fires group_under_attack and
@@ -35,23 +35,38 @@
  * every spawned bot of the group - once per bot on top of that. The gate
  * turns one episode into one clear call plus occasional follow-ups.
  *
+ * NPC-212: the gate is shared by every text emitter of a group (script say,
+ * ambient chatter, danger/panic speech, scenes and death notices only use its
+ * duplicate memory) and the fight/alarm kinds share ONE conflict episode:
+ *
+ *  - the conflict kinds (alarm, fight start, fight, fight end, danger) all
+ *    open, spend and expire the same per-group episode, so switching the
+ *    event or the emitting system never resets the speech window or refills
+ *    the line budget;
+ *  - routine speech (general) keeps its own episode, so camp talk and a
+ *    fight do not steal each other's budget;
+ *  - an episode of one phase stays open for EpisodeSeconds and speaks at most
+ *    MaxLines lines (0 = unlimited), the first at once, follow-ups after
+ *    FollowupSeconds;
+ *  - an alarm/call_for_help line fires once per group and attacker inside
+ *    AlarmRetrySeconds; a different attacker is a fresh call even when the
+ *    shared line budget is already spent, and an identical line spoken by a
+ *    non-alarm system inside DuplicateSeconds still suppresses it;
+ *  - a danger/fear line is spaced by FearSeconds on top of the follow-up gap
+ *    (tens of seconds, not the normal follow-up spacing);
+ *  - a line already spoken inside DuplicateSeconds never plays again across
+ *    systems (scene beats and death notice lines included), which catches the
+ *    alternating repeat of two alarm lines;
+ *  - scripted lines (episodeGate false: scene beats, death notice beats) keep
+ *    their designed order: only the repeat window bounds them and they never
+ *    open or reset an episode.
+ *
  * The class is pure: it holds only the per-group speech memory and decides
  * utterances from a config the integrator (kai_script_runtime.cpp) reads from
- * the CVars. The integrator supplies the line key (phrase id or raw sentence)
- * and the episode kind, and it keeps the NPC-137 click-dialogue gate for
- * player interactions: click dialogue, greetings and shop speech never run
- * through this throttle.
- *
- * Rules, per group and episode kind:
- *  - an episode of one kind stays open for `EpisodeSeconds`; a new kind or an
- *    expired episode opens a new episode with a fresh line budget, so the
- *    closing line of a short fight is not silenced by the attack call;
- *  - the first line of an episode is spoken, follow-ups of the same episode
- *    only after `FollowupSeconds`;
- *  - an episode speaks at most `MaxLines` lines (0 = unlimited);
- *  - a line already spoken inside `DuplicateSeconds` never plays again, which
- *    catches the alternating repeat of two alarm lines and outlives the
- *    episode it was spoken in.
+ * the CVars. The integrator supplies the line key (phrase id or raw sentence),
+ * the episode kind and, for alarm lines, the attacker key. It keeps the
+ * NPC-137 click-dialogue gate for player interactions: click dialogue,
+ * greetings and shop speech never run through this throttle.
  *
  * The memory is bounded: entries older than the configured windows are swept
  * when the map grows past KAI_SPEECH_ENTRY_MAX, and the integrator drops the
@@ -60,11 +75,13 @@
 namespace KAI_SPEECH
 {
 	// Which kind of episode a spoken line belongs to. The kinds only name the
-	// episode; the windows and the budget are the shared config.
+	// episode; the windows and the budget are the shared config, and all
+	// conflict kinds share one episode per group.
 	enum EEpisodeKind
 	{
-		KAI_SPEECH_EPISODE_GENERAL = 0,   // routine or user-event speech outside a fight
-		KAI_SPEECH_EPISODE_FIGHT_START,   // group_under_attack / bot_begin_fight handlers
+		KAI_SPEECH_EPISODE_GENERAL = 0,   // routine, ambient or user-event speech outside a fight
+		KAI_SPEECH_EPISODE_ALARM,         // group_under_attack / call_for_help handlers
+		KAI_SPEECH_EPISODE_FIGHT_START,   // bot_begin_fight handlers
 		KAI_SPEECH_EPISODE_FIGHT,         // other script speech while the group fights
 		KAI_SPEECH_EPISODE_FIGHT_END,     // group_attack_end handlers
 		KAI_SPEECH_EPISODE_DANGER,        // speech while a panic response owns the group
@@ -75,13 +92,25 @@ namespace KAI_SPEECH
 
 	const char *episodeKindName(EEpisodeKind kind);
 
+	// True for the kinds that share one fight/alarm episode of a group.
+	inline bool isConflictKind(EEpisodeKind kind)
+	{
+		return kind == KAI_SPEECH_EPISODE_ALARM
+			|| kind == KAI_SPEECH_EPISODE_FIGHT_START
+			|| kind == KAI_SPEECH_EPISODE_FIGHT
+			|| kind == KAI_SPEECH_EPISODE_FIGHT_END
+			|| kind == KAI_SPEECH_EPISODE_DANGER;
+	}
+
 	// Outcome of one gate decision.
 	enum ESpeechGate
 	{
 		KAI_SPEECH_ALLOW = 0,
 		KAI_SPEECH_SUPPRESS_DUPLICATE, // this line was already spoken in the window
 		KAI_SPEECH_SUPPRESS_INTERVAL,  // too close to the previous spoken line
-		KAI_SPEECH_SUPPRESS_BUDGET     // the episode has spoken its share of lines
+		KAI_SPEECH_SUPPRESS_BUDGET,    // the episode has spoken its share of lines
+		KAI_SPEECH_SUPPRESS_ALARM,     // this alarm already called for this attacker
+		KAI_SPEECH_SUPPRESS_FEAR       // fear/cower lines are spaced wider
 	};
 
 	const char *speechGateName(ESpeechGate gate);
@@ -90,18 +119,23 @@ namespace KAI_SPEECH
 	static const uint32 KAI_SPEECH_TICKS_PER_SECOND = 10;
 	// Recent lines remembered per group for the duplicate window.
 	static const uint32 KAI_SPEECH_RECENT_LINES = 4;
+	// Recent alarm calls remembered per group for the per-attacker retry.
+	static const uint32 KAI_SPEECH_ALARM_MAX = 8;
 	// Hard cap of the per-group speech memory before a sweep runs.
 	static const uint32 KAI_SPEECH_ENTRY_MAX = 4096;
 
 	struct SThrottleConfig
 	{
-		uint32 EpisodeSeconds;   // how long one episode of a kind stays open
-		uint32 FollowupSeconds;  // minimum gap between two spoken lines
-		uint32 MaxLines;         // lines per episode, 0 = unlimited
-		uint32 DuplicateSeconds; // window in which a line does not repeat, 0 = off
+		uint32 EpisodeSeconds;    // how long one episode of a phase stays open
+		uint32 FollowupSeconds;   // minimum gap between two spoken lines
+		uint32 MaxLines;          // lines per episode, 0 = unlimited
+		uint32 DuplicateSeconds;  // window in which a line does not repeat, 0 = off
+		uint32 AlarmRetrySeconds; // same alarm line for the same attacker, 0 = off
+		uint32 FearSeconds;       // gap between two danger/fear lines, 0 = off
 
 		SThrottleConfig()
-			: EpisodeSeconds(90), FollowupSeconds(20), MaxLines(3), DuplicateSeconds(120)
+			: EpisodeSeconds(90), FollowupSeconds(20), MaxLines(3), DuplicateSeconds(120),
+			  AlarmRetrySeconds(45), FearSeconds(45)
 		{
 		}
 	};
@@ -113,14 +147,15 @@ namespace KAI_SPEECH
 		CKaiSpeechThrottle() : _AllowedCount(0), _SuppressedCount(0) {}
 
 		// Decide one utterance. `lineKey` is the spoken line (phrase id or raw
-		// sentence), `nowTick` the absolute Ryzom tick. KAI_SPEECH_ALLOW means
-		// the line may go to the chat channel; the other values say why it is
-		// dropped. `episodeGate` false checks only the duplicate window, used
-		// for scripted lines (scene beats, death notice) that must keep their
-		// designed sequence.
+		// sentence), `nowTick` the absolute Ryzom tick, `attackerKey` the alarm
+		// target (dataset row index, 0 = unknown) used for the per-attacker
+		// alarm retry. KAI_SPEECH_ALLOW means the line may go to the chat
+		// channel; the other values say why it is dropped. `episodeGate` false
+		// checks only the duplicate window, used for scripted lines (scene
+		// beats, death notice) that must keep their designed sequence.
 		ESpeechGate allowUtterance(uint32 instanceNumber, uint32 groupAlias, EEpisodeKind kind,
 			const std::string &lineKey, uint64 nowTick, const SThrottleConfig &config,
-			bool episodeGate = true);
+			bool episodeGate = true, uint32 attackerKey = 0);
 
 		// True when the group already spoke `lineKey` inside the duplicate
 		// window, without recording a new utterance.
@@ -145,30 +180,47 @@ namespace KAI_SPEECH
 		size_t entryCount() const { return _Entries.size(); }
 
 	private:
+		struct SPhase
+		{
+			bool HasEpisode;
+			uint64 StartTick;
+			uint32 LinesInEpisode;
+			bool HasSpoken;
+			uint64 LastSpeakTick;
+
+			SPhase() : HasEpisode(false), StartTick(0), LinesInEpisode(0), HasSpoken(false), LastSpeakTick(0) {}
+		};
+
 		struct SRecentLine
 		{
 			std::string Line;
 			uint64 Tick;
+			EEpisodeKind Kind;
+			uint32 AttackerKey;
 
-			SRecentLine() : Tick(0) {}
+			SRecentLine() : Tick(0), Kind(KAI_SPEECH_EPISODE_GENERAL), AttackerKey(0) {}
+		};
+
+		struct SAlarmLine
+		{
+			std::string Line;
+			uint32 AttackerKey;
+			uint64 Tick;
+
+			SAlarmLine() : AttackerKey(0), Tick(0) {}
 		};
 
 		struct SEntry
 		{
-			bool HasEpisode;
-			EEpisodeKind EpisodeKind;
-			uint64 EpisodeStartTick;
-			uint32 LinesInEpisode;
-			bool HasSpoken;
-			uint64 LastSpeakTick;
+			SPhase General;                    // routine/ambient speech episode
+			SPhase Conflict;                   // shared alarm/fight/danger episode
+			bool HasFear;
+			uint64 FearTick;
 			uint32 SpeakerSlot;                // rotation over the bots of the group
 			std::vector<SRecentLine> RecentLines; // newest last
+			std::vector<SAlarmLine> AlarmLines;   // newest last
 
-			SEntry()
-				: HasEpisode(false), EpisodeKind(KAI_SPEECH_EPISODE_GENERAL), EpisodeStartTick(0),
-				  LinesInEpisode(0), HasSpoken(false), LastSpeakTick(0), SpeakerSlot(0)
-			{
-			}
+			SEntry() : HasFear(false), FearTick(0), SpeakerSlot(0) {}
 		};
 
 		// Aliases are unique per instance only, so the memory keys both.
@@ -182,10 +234,16 @@ namespace KAI_SPEECH
 			return (uint64)seconds * KAI_SPEECH_TICKS_PER_SECOND;
 		}
 
-		void openEpisode(SEntry &entry, EEpisodeKind kind, uint64 nowTick);
+		void openPhase(SPhase &phase, uint64 nowTick);
 		void dropStaleEntries(uint64 nowTick, const SThrottleConfig &config);
 		void rememberLine(SEntry &entry, const std::string &lineKey, uint64 nowTick,
-			const SThrottleConfig &config);
+			const SThrottleConfig &config, EEpisodeKind kind, uint32 attackerKey);
+		bool alarmOnCooldown(const SEntry &entry, const std::string &lineKey, uint32 attackerKey,
+			uint64 nowTick, const SThrottleConfig &config) const;
+		bool duplicateNonAlarmLine(const SEntry &entry, const std::string &lineKey,
+			uint64 nowTick, const SThrottleConfig &config) const;
+		void rememberAlarm(SEntry &entry, const std::string &lineKey, uint32 attackerKey,
+			uint64 nowTick, const SThrottleConfig &config);
 
 		std::map<uint64, SEntry> _Entries;
 		uint32 _AllowedCount;

@@ -295,6 +295,12 @@ CVariable<uint32> KaiSpeechEpisodeMaxLines("kai", "KaiSpeechEpisodeMaxLines",
 CVariable<uint32> KaiSpeechDuplicateSeconds("kai", "KaiSpeechDuplicateSeconds",
 	"KAI: seconds in which the same line never plays twice (0 = off, default 120, NPC-196).",
 	120, 0, true);
+CVariable<uint32> KaiSpeechAlarmRetrySeconds("kai", "KaiSpeechAlarmRetrySeconds",
+	"KAI: seconds before the same alarm line calls again for the same attacker (0 = default 45, NPC-212).",
+	45, 0, true);
+CVariable<uint32> KaiSpeechFearSeconds("kai", "KaiSpeechFearSeconds",
+	"KAI: seconds between two danger/fear lines of a group (0 = default 45, NPC-212).",
+	45, 0, true);
 CVariable<uint32> KaiSpeechGroupSpeakers("kai", "KaiSpeechGroupSpeakers",
 	"KAI: group bots that speak one say line at once (0 = default 1, NPC-196; the native spoke every spawned bot before).",
 	1, 0, true);
@@ -525,14 +531,16 @@ static bool groupInFight(CGroup *group)
 	return false;
 }
 
-// NPC-196: the episode kind the speech throttle groups one handler run into.
-// A fight re-fires its events on every new hit, so the kind of the event and
-// the state of the group is what turns those firings into one episode.
+// NPC-196/NPC-212: the episode kind the speech throttle groups one handler run
+// into. A fight re-fires its events on every new hit, so the kind of the event
+// and the state of the group is what turns those firings into one episode. All
+// conflict kinds share one episode; the attack and fight-start events are the
+// alarm/call_for_help lines, which additionally carry the attacker key.
 static KAI_SPEECH::EEpisodeKind speechEpisodeKind(const string &eventName, CGroup *group,
 	KAI_DANGER::CKaiDangerResponses *danger, uint32 groupAlias)
 {
 	if (eventName == "bot_begin_fight" || eventName == "group_under_attack")
-		return KAI_SPEECH::KAI_SPEECH_EPISODE_FIGHT_START;
+		return KAI_SPEECH::KAI_SPEECH_EPISODE_ALARM;
 	if (eventName == "group_attack_end")
 		return KAI_SPEECH::KAI_SPEECH_EPISODE_FIGHT_END;
 	if (groupInFight(group))
@@ -734,6 +742,7 @@ CKaiScriptRuntime::CKaiScriptRuntime()
 , _InteractionSpeechActive(false)
 , _InteractionSpeechAllowed(false)
 , _SpeechEpisodeKind(KAI_SPEECH::KAI_SPEECH_EPISODE_GENERAL)
+, _SpeechAttackerKey(0)
 , _WaypointsLoaded(false)
 , _BudgetReady(false)
 , _BudgetFirstTask(false)
@@ -4554,11 +4563,33 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		}
 	}
 
-	// NPC-196: pick the episode this handler run speaks in and hand it to the
-	// `say` natives, so the re-fired events of one fight speak one clear call
-	// plus spaced follow-ups instead of one bubble per firing.
+	// NPC-196/NPC-212: pick the episode this handler run speaks in and hand it
+	// to the `say` natives, so the re-fired events of one fight speak one clear
+	// call plus spaced follow-ups instead of one bubble per firing. Alarm lines
+	// carry the attacker identity, so a fresh attacker gets its own call while
+	// the same attacker does not trigger the same alarm line again.
 	const KAI_SPEECH::EEpisodeKind previousEpisodeKind = _SpeechEpisodeKind;
+	const uint32 previousSpeechAttackerKey = _SpeechAttackerKey;
 	_SpeechEpisodeKind = speechEpisodeKind(eventName, group, danger, group->getAlias());
+	_SpeechAttackerKey = 0;
+	if (_SpeechEpisodeKind == KAI_SPEECH::KAI_SPEECH_EPISODE_ALARM)
+	{
+		// Same attribution order as the witness: the group's aggro list first,
+		// then the player of the interaction, then the recent target memory.
+		TDataSetRow attackerRow;
+		CSmartPtr<CAIPlace const> attackerPlace(NULL);
+		if (fightAttackerRow(dynamic_cast<CGroupNpc*>(group), attackerRow, attackerPlace) && !attackerRow.isNull())
+			_SpeechAttackerKey = (uint32)attackerRow.getIndex();
+		if (_SpeechAttackerKey == 0 && TempPlayer != NULL)
+			_SpeechAttackerKey = (uint32)TempPlayer->dataSetRow().getIndex();
+		if (_SpeechAttackerKey == 0)
+		{
+			const uint32 memorySeconds = KaiWitnessTargetMemorySeconds.get();
+			if (memorySeconds > 0 && binding.LastTargetPlayerId != 0 && nowTick >= binding.LastTargetTick
+				&& nowTick - binding.LastTargetTick <= (uint64)memorySeconds * 10)
+				_SpeechAttackerKey = binding.LastTargetPlayerId;
+		}
+	}
 
 	if (!suppressHandlers)
 	{
@@ -4571,6 +4602,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		}
 	}
 	_SpeechEpisodeKind = previousEpisodeKind;
+	_SpeechAttackerKey = previousSpeechAttackerKey;
 	// NPC-109: capture what the handler bytecode wrote. Outside the handler
 	// gate, so the group_despawned handlers are captured too.
 	syncSavedVars(binding, stateInstance);
@@ -4674,6 +4706,10 @@ KAI_SPEECH::SThrottleConfig CKaiScriptRuntime::speechThrottleConfig() const
 	config.FollowupSeconds = KaiSpeechFollowupSeconds.get();     // 0 = no gap
 	config.MaxLines = KaiSpeechEpisodeMaxLines.get();            // 0 = unlimited
 	config.DuplicateSeconds = KaiSpeechDuplicateSeconds.get();   // 0 = window off
+	const uint32 alarmRetry = KaiSpeechAlarmRetrySeconds.get();
+	config.AlarmRetrySeconds = alarmRetry == 0 ? KAI_SPEECH::SThrottleConfig().AlarmRetrySeconds : alarmRetry;
+	const uint32 fearSeconds = KaiSpeechFearSeconds.get();
+	config.FearSeconds = fearSeconds == 0 ? KAI_SPEECH::SThrottleConfig().FearSeconds : fearSeconds;
 	return config;
 }
 
@@ -4682,11 +4718,12 @@ bool CKaiScriptRuntime::gateScriptLine(const SBinding &binding, const string &li
 {
 	if (lineKey.empty())
 		return true; // nothing to identify the line with: speak as before
+	const uint32 attackerKey = kind == KAI_SPEECH::KAI_SPEECH_EPISODE_ALARM ? _SpeechAttackerKey : 0;
 	const KAI_SPEECH::ESpeechGate gate = _SpeechThrottle.allowUtterance(binding.InstanceNumber,
-		binding.GroupAlias, kind, lineKey, currentRyzomTick(), speechThrottleConfig(), episodeGate);
+		binding.GroupAlias, kind, lineKey, currentRyzomTick(), speechThrottleConfig(), episodeGate, attackerKey);
 	if (gate != KAI_SPEECH::KAI_SPEECH_ALLOW)
 	{
-		nldebug("KAI speech: group '%s' (%u:%u) drops a line in the %s episode (%s, NPC-196)",
+		nldebug("KAI speech: group '%s' (%u:%u) drops a line in the %s episode (%s, NPC-212)",
 			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
 			KAI_SPEECH::episodeKindName(kind), KAI_SPEECH::speechGateName(gate));
 		return false;
@@ -4750,6 +4787,40 @@ bool CKaiScriptRuntime::ambientGroupBusyForSpeech(CAIInstance &aiInstance, uint3
 		return true;
 	KAI_DANGER::CKaiDangerResponses *danger = self.findDanger(instanceNumber);
 	return danger != NULL && danger->inDanger(groupAlias);
+}
+
+bool CKaiScriptRuntime::ambientSpeechGate(CAIInstance &aiInstance, uint32 groupAlias,
+	const string &lineKey)
+{
+	if (lineKey.empty())
+		return true;
+	CKaiScriptRuntime &self = instance();
+	const uint32 instanceNumber = aiInstance.getInstanceNumber();
+	// Click dialogue keeps the NPC-137 interaction gate, as for script say.
+	if (self._InteractionSpeechActive && self._CurrentInteraction.InstanceNumber == instanceNumber
+		&& self._CurrentInteraction.GroupAlias == groupAlias)
+		return true;
+	CGroup *group = aiInstance.findGroup(groupAlias);
+	if (group == NULL)
+		return true;
+	KAI_SPEECH::EEpisodeKind kind = KAI_SPEECH::KAI_SPEECH_EPISODE_GENERAL;
+	if (groupInFight(group))
+		kind = KAI_SPEECH::KAI_SPEECH_EPISODE_FIGHT;
+	else
+	{
+		KAI_DANGER::CKaiDangerResponses *danger = self.findDanger(instanceNumber);
+		if (danger != NULL && danger->inDanger(groupAlias))
+			kind = KAI_SPEECH::KAI_SPEECH_EPISODE_DANGER;
+	}
+	const KAI_SPEECH::ESpeechGate gate = self._SpeechThrottle.allowUtterance(instanceNumber,
+		groupAlias, kind, lineKey, self.currentRyzomTick(), self.speechThrottleConfig(), true);
+	if (gate != KAI_SPEECH::KAI_SPEECH_ALLOW)
+	{
+		nldebug("KAI speech: group alias %u (%u) drops an ambient line (%s, NPC-212)",
+			groupAlias, instanceNumber, KAI_SPEECH::speechGateName(gate));
+		return false;
+	}
+	return true;
 }
 
 CKaiScriptRuntime::SBinding *CKaiScriptRuntime::findBinding(uint32 instanceNumber, uint32 alias)
@@ -6753,9 +6824,11 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		// pool file is empty: KaiAmbientFile can be set on a running service,
 		// and only the bind path gets a chance to register the NPC list.
 		instance.kaiAmbient().attachNpc(alias, &binding.Group.Schedule, compiled.Group.Role);
-		// NPC-196: chatter stays quiet while the group fights or a panic danger
-		// response owns it, so an alarm call is not buried under camp talk.
+		// NPC-196/NPC-212: chatter stays quiet while the group fights or a panic
+		// danger response owns it, and its lines share the group's speech budget
+		// and duplicate memory with the script say lines and the scene lines.
 		instance.kaiAmbient().setSpeechBusyCheck(&CKaiScriptRuntime::ambientGroupBusyForSpeech);
+		instance.kaiAmbient().setSpeechGate(&CKaiScriptRuntime::ambientSpeechGate);
 		if (role == KAI_ROLES::KAI_ROLE_GUARD)
 			guardsFor(instanceNumber).registerGuard(alias, &binding.Controller);
 	}

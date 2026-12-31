@@ -20,6 +20,7 @@
 
 #include "stdpch.h"
 #include "kai_danger.h"
+#include "kai_speech_throttle.h"
 
 #include <gtest/gtest.h>
 
@@ -282,6 +283,25 @@ TEST(KaiDanger, DespawnAndRegistrationHousekeeping)
 	danger.unregisterNpc(42);
 	ASSERT_FALSE(danger.isRegistered(42));
 	ASSERT_EQ(danger.registeredCount(), (size_t)0);
+}
+
+TEST(KaiDanger, PanicSpeechSharesTheGroupBudget)
+{
+	// NPC-212: danger speech runs through the shared conflict episode: the same
+	// cry from another emitter is suppressed by the duplicate window, a new
+	// cower line is spaced by the fear window, and a fresh episode resets both.
+	KAI_SPEECH::CKaiSpeechThrottle throttle;
+	const KAI_SPEECH::SThrottleConfig cfg;
+	const uint64 sec = KAI_SPEECH::KAI_SPEECH_TICKS_PER_SECOND;
+	ASSERT_EQ(throttle.allowUtterance(1, 7, KAI_SPEECH::KAI_SPEECH_EPISODE_DANGER, "The guards! Run!", 0, cfg),
+		KAI_SPEECH::KAI_SPEECH_ALLOW);
+	ASSERT_EQ(throttle.allowUtterance(1, 7, KAI_SPEECH::KAI_SPEECH_EPISODE_DANGER, "The guards! Run!", 20 * sec, cfg),
+		KAI_SPEECH::KAI_SPEECH_SUPPRESS_DUPLICATE);
+	ASSERT_EQ(throttle.allowUtterance(1, 7, KAI_SPEECH::KAI_SPEECH_EPISODE_DANGER, "Back to the refuge!", 25 * sec, cfg),
+		KAI_SPEECH::KAI_SPEECH_SUPPRESS_FEAR);
+	// After the episode and the repeat window the group speaks freely again.
+	ASSERT_EQ(throttle.allowUtterance(1, 7, KAI_SPEECH::KAI_SPEECH_EPISODE_GENERAL, "Back to the refuge!", 130 * sec, cfg),
+		KAI_SPEECH::KAI_SPEECH_ALLOW);
 }
 
 TEST(KaiDanger, FleeTargetClamp)

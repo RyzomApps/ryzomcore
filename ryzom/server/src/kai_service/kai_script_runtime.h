@@ -141,6 +141,10 @@ class CStateInstance;
  *                           0 = unlimited, NPC-196)
  *   KaiSpeechDuplicateSeconds seconds in which the same line never plays
  *                           twice (default 120; 0 = off, NPC-196)
+ *   KaiSpeechAlarmRetrySeconds seconds before the same alarm line calls again
+ *                           for the same attacker (default 45, NPC-212)
+ *   KaiSpeechFearSeconds    seconds between two danger/fear lines of a group
+ *                           (default 45, NPC-212)
  *   KaiSpeechGroupSpeakers  group bots that speak one `say` line at once
  *                           (default 1, NPC-196; the native spoke every
  *                           spawned bot before)
@@ -254,19 +258,23 @@ class CStateInstance;
  * despawn, fight or unbind; participants then resume the routine slot valid
  * at release. The dead victim itself stays silent through the NPC-182 gates.
  *
- * Speech throttle wiring (NPC-196): every script `say` line outside a player
- * interaction runs through the
- * pure KAI_SPEECH::CKaiSpeechThrottle gate. dispatchStateEvent picks the
- * episode kind of the handler run from the event and the state of the group
- * (fight start on group_under_attack / bot_begin_fight, fight end on
- * group_attack_end, fight while the group is in a fight, danger while a panic
- * response owns it, general otherwise); the `say` natives ask the gate for the
- * line and for how many group bots speak it at once (KaiSpeechGroupSpeakers,
- * rotating over the living bots). Scene beats and death notice lines keep
- * their designed order and are only bounded by the repeat window. Ambient
- * chatter stays quiet while its group fights or panics, so an alarm call is
- * not buried under camp talk. Groups without a KAI script binding, click
- * dialogue, greetings and shop speech are untouched.
+ * Speech throttle wiring (NPC-196/NPC-212): every script `say` line outside a
+ * player interaction runs through the pure KAI_SPEECH::CKaiSpeechThrottle gate,
+ * and ambient chatter of a bound group asks the same gate, so all emitters
+ * share one speech budget and duplicate memory per group and episode.
+ * dispatchStateEvent picks the episode kind of the handler run from the event
+ * and the state of the group (alarm on group_under_attack / bot_begin_fight,
+ * fight end on group_attack_end, fight while the group is in a fight, danger
+ * while a panic response owns it, general otherwise); all conflict kinds share
+ * one fight/alarm episode. Alarm lines carry the attacker identity (aggro list,
+ * interaction player or target memory), so the same alarm calls once per group
+ * and attacker while a new attacker still gets its fresh call. Danger/fear
+ * lines are spaced wider (KaiSpeechFearSeconds). Scene beats and death notice
+ * lines keep their designed order, are only bounded by the repeat window and
+ * never refill the conflict budget. Ambient chatter stays quiet while its
+ * group fights or panics, so an alarm call is not buried under camp talk.
+ * Groups without a KAI script binding, click dialogue, greetings and shop
+ * speech are untouched.
  *
  * Saved variable wiring (NPC-109): a file-level `saved name = <constant>`
  * declaration is an ordinary group variable the handlers read and write like
@@ -774,11 +782,12 @@ namespace KAI_RUNTIME
 		/// together and repeated clicks stay quiet.
 		bool consumeInteractionSpeech(CStateInstance *stateInstance);
 
-		/// NPC-196: gate for script speech outside a player interaction, called
-		/// by the `say` natives with the line they are about to speak. Returns
-		/// false when the episode throttle drops the line. Click dialogue keeps
-		/// the NPC-137 interaction gate and groups without a KAI script binding
-		/// (legacy BRAF sheets) are not gated at all.
+		/// NPC-196/NPC-212: gate for script speech outside a player interaction,
+		/// called by the `say` natives with the line they are about to speak.
+		/// Returns false when the shared per-group episode throttle drops the
+		/// line. Click dialogue keeps the NPC-137 interaction gate and groups
+		/// without a KAI script binding (legacy BRAF sheets) are not gated at
+		/// all.
 		bool consumeScriptSpeech(CStateInstance *stateInstance, const std::string &lineKey);
 
 		/// NPC-196: how many bots of the group speak one `say` line, decided in
@@ -1058,10 +1067,12 @@ namespace KAI_RUNTIME
 		SInteractionKey _CurrentInteraction;
 		bool _InteractionSpeechActive;
 		bool _InteractionSpeechAllowed;
-		// NPC-196: the script speech gate of the bound groups, and the episode
-		// kind dispatchStateEvent picked for the handler run speaking now.
+		// NPC-196/NPC-212: the shared speech gate of the bound groups, the
+		// episode kind dispatchStateEvent picked for the handler run speaking
+		// now, and the attacker key of an alarm line.
 		KAI_SPEECH::CKaiSpeechThrottle _SpeechThrottle;
 		KAI_SPEECH::EEpisodeKind _SpeechEpisodeKind;
+		uint32 _SpeechAttackerKey;
 		KAI_SPEECH::SThrottleConfig speechThrottleConfig() const;
 		// The binding whose script speech the gate judges, NULL when the gate is
 		// off, the group is not bound, or a player interaction owns the speech.
@@ -1074,6 +1085,10 @@ namespace KAI_RUNTIME
 		// NPC-196: busy check the ambient chatter asks (KAI_AMBIENT's
 		// GroupSpeechBusy), installed with the ambient registration.
 		static bool ambientGroupBusyForSpeech(CAIInstance &aiInstance, uint32 groupAlias);
+		// NPC-212: ambient chatter gate (KAI_AMBIENT's GroupSpeechGate), routes
+		// camp talk through the shared per-group speech budget and duplicate
+		// memory of the script speech throttle.
+		static bool ambientSpeechGate(CAIInstance &aiInstance, uint32 groupAlias, const std::string &lineKey);
 		bool _WaypointsLoaded;
 		std::map<SInteractionKey, uint64> _HostileEmoteTicks; // NPC-131: per NPC/player hostile gesture cooldown
 		std::map<SInteractionKey, uint64> _TauntWitnessTicks; // NPC-194: per NPC/player taunt witness cooldown

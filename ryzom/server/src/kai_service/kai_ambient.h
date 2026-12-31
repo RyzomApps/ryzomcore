@@ -220,6 +220,20 @@ void registerPoolPhrases(const SKaiAmbientPool &pool);
 /// alarm call is not buried under camp talk.
 typedef bool (*GroupSpeechBusy)(CAIInstance &instance, uint32 groupAlias);
 
+/// NPC-212: the shared speech gate of the script runtime. Ambient chatter asks
+/// it with the line key before it speaks, so camp talk shares the per-group
+/// episode budget and duplicate memory with script `say` lines. NULL (no
+/// runtime) lets the chatter run as before.
+typedef bool (*GroupSpeechGate)(CAIInstance &instance, uint32 groupAlias, const std::string &lineKey);
+
+/// NPC-212: the line key the ambient gossip speaks: the raw txt= literal when
+/// one is set (the same key the `say` native passes), else the phrase id.
+/// Two emitters of the same sentence thus share the duplicate window.
+inline std::string speechLineKey(const SAmbientEntry &entry)
+{
+	return entry.Txt.empty() ? entry.PhraseId : entry.Txt;
+}
+
 /// Per-instance ambient chatter manager: one timer, one NPC per fire.
 /// Active only when the cfg key KaiAmbientFile is set (empty default).
 class CKaiAmbient
@@ -254,6 +268,10 @@ public:
 	/// behavior before the speech throttle).
 	void setSpeechBusyCheck(GroupSpeechBusy check) { _SpeechBusyCheck = check; }
 
+	/// NPC-212: install the shared speech gate of the integrator (NULL = no
+	/// gate; chatter then keeps its own last-line memory only).
+	void setSpeechGate(GroupSpeechGate gate) { _SpeechGate = gate; }
+
 private:
 	struct SNpc
 	{
@@ -267,6 +285,7 @@ private:
 	std::vector<SNpc> _Npcs;
 	CAITimer _Timer;
 	GroupSpeechBusy _SpeechBusyCheck; // NPC-196: busy groups do not do camp talk
+	GroupSpeechGate _SpeechGate;      // NPC-212: shared per-group speech budget
 
 	// Last chatter tick and last phrase per NPC (cooldown, last-line memory).
 	std::map<uint32, uint64> _LastChatterTick;

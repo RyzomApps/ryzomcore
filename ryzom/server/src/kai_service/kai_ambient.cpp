@@ -440,6 +440,7 @@ static bool _PoolLoaded = false;
 
 CKaiAmbient::CKaiAmbient()
 : _SpeechBusyCheck(NULL)
+, _SpeechGate(NULL)
 {
 	_Timer.set(0);
 }
@@ -573,6 +574,11 @@ bool CKaiAmbient::chatterFor(const SNpc &npc, CAIInstance &instance, uint32 ryzo
 	if (picked == NULL)
 		return false;
 	const SAmbientEntry &entry = *picked;
+	// NPC-212: the same group shares one speech budget and duplicate memory with
+	// its script `say` lines, scene beats and death notice; a suppressed ambient
+	// line neither refreshes the cooldown nor the last-line memory.
+	if (_SpeechGate != NULL && !_SpeechGate(instance, npc.Alias, speechLineKey(entry)))
+		return false;
 	_LastChatterTick[npc.Alias] = nowRyzomTick;
 	_LastPhrase[npc.Alias] = entry.PhraseId;
 	if (entry.Mode == KAI_AMB_EMOTE)

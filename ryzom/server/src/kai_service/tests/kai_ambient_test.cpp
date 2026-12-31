@@ -19,6 +19,7 @@
 
 #include "stdpch.h"
 #include "kai_ambient.h"
+#include "kai_speech_throttle.h"
 
 #include <gtest/gtest.h>
 
@@ -286,6 +287,36 @@ TEST(KaiAmbient, RegisterAndReleaseOnTheScriptBinding)
 	EXPECT_EQ(ambient.registeredCount(), (size_t)1);
 	ambient.detachNpc(102);
 	EXPECT_EQ(ambient.registeredCount(), (size_t)0);
+}
+
+TEST(KaiAmbient, SpeechLineKeyPrefersTheSpokenText)
+{
+	SAmbientEntry entry;
+	entry.PhraseId = "P_MARKET";
+	EXPECT_EQ(speechLineKey(entry), "P_MARKET");
+	entry.Txt = "The market is busy.";
+	EXPECT_EQ(speechLineKey(entry), "The market is busy.");
+}
+
+TEST(KaiAmbient, ChatterSharesTheScriptSpeechBudget)
+{
+	// NPC-212: ambient chatter uses the same line key and the same per-group
+	// gate as the script `say` lines: a script line and an ambient entry with
+	// the same wording collide inside the duplicate window, and the group can
+	// speak again once episode and window are over.
+	KAI_SPEECH::CKaiSpeechThrottle throttle;
+	const KAI_SPEECH::SThrottleConfig cfg;
+	const uint64 sec = KAI_SPEECH::KAI_SPEECH_TICKS_PER_SECOND;
+	SAmbientEntry entry;
+	entry.PhraseId = "P_SMITH";
+	entry.Txt = "Mind the embers, homin.";
+	const std::string line = speechLineKey(entry);
+	ASSERT_EQ(throttle.allowUtterance(1, 42, KAI_SPEECH::KAI_SPEECH_EPISODE_GENERAL, line, 0, cfg),
+		KAI_SPEECH::KAI_SPEECH_ALLOW);
+	ASSERT_EQ(throttle.allowUtterance(1, 42, KAI_SPEECH::KAI_SPEECH_EPISODE_GENERAL, line, 30 * sec, cfg),
+		KAI_SPEECH::KAI_SPEECH_SUPPRESS_DUPLICATE);
+	ASSERT_EQ(throttle.allowUtterance(1, 42, KAI_SPEECH::KAI_SPEECH_EPISODE_GENERAL, line, 130 * sec, cfg),
+		KAI_SPEECH::KAI_SPEECH_ALLOW);
 }
 
 TEST(KaiAmbient, DutyGuardAnimationGate)

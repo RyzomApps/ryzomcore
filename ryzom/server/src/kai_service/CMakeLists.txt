@@ -453,6 +453,7 @@ IF (WITH_TESTING)
     add_test_executable(ryzom_kai_danger_test
             tests/kai_danger_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_danger.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_speech_throttle.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_freepoint.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_data_file.cpp
@@ -486,6 +487,7 @@ IF (WITH_TESTING)
     add_test_executable(ryzom_kai_ambient_test
             tests/kai_ambient_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_ambient.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_speech_throttle.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_emote_runtime.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_schedule.cpp
