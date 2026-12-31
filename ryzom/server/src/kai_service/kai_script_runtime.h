@@ -506,6 +506,27 @@ namespace KAI_RUNTIME
 			&& !interrupted && !busy && !inFight;
 	}
 
+	/// NPC-211: how close to the sleep waypoint a sleeping group must be before
+	/// it despawns. The sleep move holds the group at 0.5 m; the wander profile
+	/// can drop a bot a metre off the point, so 2 m is the arrival tolerance.
+	const double KAI_SLEEP_DESPAWN_ARRIVAL_RADIUS = 2.0;
+
+	/// NPC-211: an arrival event despawns a sleeping group only at the point its
+	/// sleep slot names. Arrival events are generic: a relief handover or a fight
+	/// return reports destination_reached at a guard post while a sleep slot is
+	/// active, and despawning there drops the guard beside the chief instead of
+	/// at the apartment portal.
+	inline bool kaiSleepArrivedAtPoint(bool hasWaypoint, double centerX, double centerY,
+		double waypointX, double waypointY)
+	{
+		if (!hasWaypoint)
+			return false;
+		const double dx = centerX - waypointX;
+		const double dy = centerY - waypointY;
+		return dx * dx + dy * dy <= KAI_SLEEP_DESPAWN_ARRIVAL_RADIUS * KAI_SLEEP_DESPAWN_ARRIVAL_RADIUS;
+	}
+
+
 	/// SLEEP-DESPAWN: a sleeping despawned group returns once the routine holds a
 	/// slot again that is not sleep (or no slot at all).
 	inline bool kaiSleepRespawnDue(bool sleepDespawned, bool hasSlot, bool hasRow, uint8 activity)

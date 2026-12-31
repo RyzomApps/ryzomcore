@@ -71,6 +71,20 @@ namespace KAI_RELIEF
 	/// jitteredSlotWindow(schedule, postId, KAI_HASH_STREAM_RELIEF, ...).
 	sint16 kaiReliefShift(uint32 postId, uint32 ryzomDay, uint16 boundaryMinute, uint16 jitterMinutes);
 
+	/// NPC-211: whether the incoming guard of a pending handover may be sent to
+	/// the post early. A sleep slot owns the guard until its duty slot starts:
+	/// dispatching during a sleep slot pulls an off-duty guard onto the post and
+	/// its arrival there is the post, not the apartment sleep point. The swap
+	/// then runs when the duty slot moves the guard to the post (a late arrival
+	/// inside maxWait). Sleep despawn, watching, scenes and death scenes own the
+	/// guard the same way.
+	inline bool kaiReliefIncomingDispatchAllowed(bool sleeping, bool sleepDespawned,
+		bool watching, bool inScene, bool deathParticipant, bool deathNoticed)
+	{
+		return !sleeping && !sleepDespawned && !watching && !inScene && !deathParticipant && !deathNoticed;
+	}
+
+
 	enum EReliefEvent : uint8
 	{
 		KAI_RELIEF_NONE = 0,

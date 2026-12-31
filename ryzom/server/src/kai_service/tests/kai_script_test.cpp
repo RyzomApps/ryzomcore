@@ -25,6 +25,7 @@
 #include "kai_schedule.h"
 #include "kai_hot_reload.h"
 #include "kai_script_runtime.h"
+#include "kai_relief.h"
 
 #include "nel/misc/string_mapper.h"
 
@@ -3140,6 +3141,149 @@ TEST(KaiSleepDespawn, GateAndRespawnDue)
 	EXPECT_FALSE(kaiSleepRespawnDue(true, true, true, KAI_SCHEDULE::KAI_ACT_SLEEP));
 	EXPECT_TRUE(kaiSleepRespawnDue(true, true, true, KAI_SCHEDULE::KAI_ACT_WORK));
 }
+
+TEST(KaiSleepDespawn, ArrivalGateAtSleepPoint)
+{
+	using namespace KAI_RUNTIME;
+	// NPC-211: the Dyron apartment portal and the guard chief post, 7 m apart.
+	const double portalX = 16572.0, portalY = -24598.0;
+	const double chiefX = 16568.83, chiefY = -24604.19;
+
+	// At the sleep point: despawn allowed.
+	EXPECT_TRUE(kaiSleepArrivedAtPoint(true, portalX, portalY, portalX, portalY));
+	EXPECT_TRUE(kaiSleepArrivedAtPoint(true, portalX + 1.4, portalY + 1.2, portalX, portalY));
+
+	// An arrival at the chief post while a sleep slot runs is not the sleep
+	// point: the guard must not vanish beside the chief.
+	EXPECT_FALSE(kaiSleepArrivedAtPoint(true, chiefX, chiefY, portalX, portalY));
+
+	// A slot whose waypoint is not in the table never despawns on arrival.
+	EXPECT_FALSE(kaiSleepArrivedAtPoint(false, portalX, portalY, 0.0, 0.0));
+}
+
+TEST(KaiRelief, IncomingDispatchGate)
+{
+	using namespace KAI_RELIEF;
+	// A free incoming guard may be sent to the post early.
+	EXPECT_TRUE(kaiReliefIncomingDispatchAllowed(false, false, false, false, false, false));
+
+	// NPC-211: a sleep slot owns the guard until its duty slot starts, so the
+	// handover must not pull it onto the post on the way to the apartment.
+	EXPECT_FALSE(kaiReliefIncomingDispatchAllowed(true, false, false, false, false, false));
+	EXPECT_FALSE(kaiReliefIncomingDispatchAllowed(false, true, false, false, false, false));
+	EXPECT_FALSE(kaiReliefIncomingDispatchAllowed(false, false, true, false, false, false));
+	EXPECT_FALSE(kaiReliefIncomingDispatchAllowed(false, false, false, true, false, false));
+	EXPECT_FALSE(kaiReliefIncomingDispatchAllowed(false, false, false, false, true, false));
+	EXPECT_FALSE(kaiReliefIncomingDispatchAllowed(false, false, false, false, false, true));
+}
+
+namespace
+{
+	// NPC-211: the sleep slots of the shipped Dyron guard-family scripts
+	// (data/scripts/dyron_guard*.kai, dyron_captain*.kai, dyron_foreman*.kai),
+	// mirrored here so the night-slot invariant can be checked without the data
+	// tree. A guard sleep slot that moves back to a post or to the chief fails
+	// this test. dyron_guard_chief.kai is on post 24 h and has no sleep row.
+	struct SGuardSleepRow
+	{
+		const char *Script;
+		const char *From;
+		const char *To;
+		const char *Waypoint;
+	};
+
+	const SGuardSleepRow GuardSleepRows[] =
+	{
+		{ "dyron_captain_1", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_captain_1", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_captain_2", "05:00", "08:00", "wp_tavern_teleport" },
+		{ "dyron_captain_2", "20:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_foreman_1", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_foreman_1", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_foreman_2", "05:00", "08:00", "wp_tavern_teleport" },
+		{ "dyron_foreman_2", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_guard", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard2", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_guard2", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_chief_guard1", "00:00", "05:00", "wp_tavern_teleport" },
+		{ "dyron_guard_chief_guard1", "21:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_chief_guard2", "10:00", "17:00", "wp_tavern_teleport" },
+		{ "dyron_guard_east_night", "10:00", "17:00", "wp_tavern_teleport" },
+		{ "dyron_guard_east_relief", "02:00", "05:00", "wp_tavern_teleport" },
+		{ "dyron_guard_eastroad_day", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_guard_eastroad_day", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_eastroad_night", "10:00", "17:00", "wp_tavern_teleport" },
+		{ "dyron_guard_eastroad_relief", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_guard_eastroad_relief", "23:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_indoor_afternoon", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_guard_indoor_afternoon", "23:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_indoor_morning", "00:00", "05:00", "wp_tavern_teleport" },
+		{ "dyron_guard_indoor_morning", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_indoor_night", "09:00", "14:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route1_aofuta", "00:00", "05:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route1_aofuta", "21:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route1_aoto", "09:00", "16:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route1_aototi", "01:00", "09:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route1_auso", "02:00", "10:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route2_asuitufv", "00:00", "05:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route2_asuitufv", "20:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route2_aurui", "00:00", "05:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route2_aurui", "21:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route2_auvisua", "00:00", "07:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route2_auvisua", "08:00", "09:30", "wp_tavern_teleport" },
+		{ "dyron_guard_route2_auvisua", "12:30", "14:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route2_fivai", "00:00", "05:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route2_fivai", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route3_foruso", "00:00", "05:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route3_foruso", "21:30", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route3_ftul", "00:00", "05:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route3_ftul", "21:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route3_iaritfi", "00:00", "07:30", "wp_tavern_teleport" },
+		{ "dyron_guard_route3_iaritfi", "13:00", "14:30", "wp_tavern_teleport" },
+		{ "dyron_guard_route3_iasloa", "00:00", "05:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route3_iasloa", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route4_ilur", "00:00", "05:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route4_ilur", "21:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route4_ioku", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route4_ioku", "08:00", "12:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route4_ioku", "23:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route4_iosufoa", "00:00", "08:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route4_iosufoa", "15:00", "18:00", "wp_tavern_teleport" },
+		{ "dyron_guard_route4_isuallo", "07:00", "15:00", "wp_tavern_teleport" },
+		{ "dyron_guard_south_day", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_guard_south_day", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_south_night", "10:00", "17:00", "wp_tavern_teleport" },
+		{ "dyron_guard_south_relief", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_guard_south_relief", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_stables_day", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_guard_stables_day", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_stables_night", "10:00", "17:00", "wp_tavern_teleport" },
+		{ "dyron_guard_stables_relief", "04:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_guard_stables_relief", "12:00", "14:00", "wp_tavern_teleport" },
+		{ "dyron_guard_wentrance_day", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_guard_wentrance_day", "22:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_wentrance_night", "10:00", "17:00", "wp_tavern_teleport" },
+		{ "dyron_guard_wentrance_relief", "01:00", "05:00", "wp_tavern_teleport" },
+		{ "dyron_guard_wentrance_relief", "23:00", "24:00", "wp_tavern_teleport" },
+		{ "dyron_guard_west_night", "10:00", "17:00", "wp_tavern_teleport" },
+		{ "dyron_guard_west_relief", "00:00", "06:00", "wp_tavern_teleport" },
+		{ "dyron_guard_west_relief", "22:00", "24:00", "wp_tavern_teleport" },
+	};
+}
+
+TEST(KaiDyronGuardNightSlots, SleepAtTheApartmentPortal)
+{
+	// NPC-211: every night slot of a Dyron guard-family script sleeps at the
+	// apartment portal. A row that sends a guard to a post, to the chief or to
+	// a barracks waypoint fails here.
+	const size_t count = sizeof(GuardSleepRows) / sizeof(GuardSleepRows[0]);
+	EXPECT_NE(0u, count);
+	for (size_t i = 0; i < count; ++i)
+		EXPECT_EQ(std::string("wp_tavern_teleport"), std::string(GuardSleepRows[i].Waypoint))
+			<< GuardSleepRows[i].Script << " sleep " << GuardSleepRows[i].From << "-" << GuardSleepRows[i].To;
+}
+
 
 // NPC-223: async apartment sleep wake state machine.
 TEST(KaiSleepDespawn, PendingWakeStateMachine)

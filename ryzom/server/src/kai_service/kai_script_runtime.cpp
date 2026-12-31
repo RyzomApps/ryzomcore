@@ -4466,9 +4466,36 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	if ((eventName == "destination_reached" || eventName == "destination_reached_all")
 		&& sleepDespawnAllowed(binding, group, danger))
 	{
-		despawnSleepGroup(*instance, binding, nowTick);
-		if (binding.SleepDespawned)
-			return;
+		// NPC-211: an off-duty guard despawns at the apartment sleep point its
+		// slot names, not wherever an unrelated arrival landed (relief handover to
+		// a post, fight return). The walk to the sleep point is what despawns.
+		const KAI_SCHEDULE::SKaiSlotRow *sleepRow = binding.Controller.slot().Row;
+		const string sleepWaypoint = binding.Group.Schedule.waypointName(sleepRow->Waypoint);
+		const SWaypoint *sleepPoint = findWaypoint(sleepWaypoint);
+		CGroupNpc *sleepNpc = dynamic_cast<CGroupNpc*>(group);
+		CSpawnGroupNpc *sleepSpawn = sleepNpc != NULL ? sleepNpc->getSpawnObj() : NULL;
+		CAIVector center;
+		const bool haveCenter = sleepSpawn != NULL && sleepSpawn->calcCenterPos(center);
+		const bool atSleepPoint = haveCenter
+			&& KAI_RUNTIME::kaiSleepArrivedAtPoint(sleepPoint != NULL, center.x().asDouble(), center.y().asDouble(),
+				sleepPoint != NULL ? sleepPoint->X : 0.0, sleepPoint != NULL ? sleepPoint->Y : 0.0);
+		if (!atSleepPoint)
+		{
+			if (haveCenter)
+				nlinfo("KAI routine: group '%s' (%u:%u) arrival at %.1f,%.1f is not the sleep point '%s', despawn deferred tick %llu",
+					binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, center.x().asDouble(), center.y().asDouble(),
+					sleepWaypoint.c_str(), (unsigned long long)nowTick);
+			else
+				nlinfo("KAI routine: group '%s' (%u:%u) arrival without a group position, sleep point '%s', despawn deferred tick %llu",
+					binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
+					sleepWaypoint.c_str(), (unsigned long long)nowTick);
+		}
+		else
+		{
+			despawnSleepGroup(*instance, binding, nowTick);
+			if (binding.SleepDespawned)
+				return;
+		}
 	}
 	if (arrival && binding.PatrolRegistered)
 		patrolArrive(*instance, binding, nowTick);
@@ -6019,8 +6046,16 @@ void CKaiScriptRuntime::updateRelief(CAIInstance &instance, uint64 nowTick)
 				// send the incoming guard to the post early; retried while a
 				// higher-priority state (sleep, scene, ...) owns it
 				SBinding *incomingBinding = findBinding(instanceNumber, rp->Incoming);
-				if (incomingBinding != NULL && !incomingBinding->SleepDespawned && !incomingBinding->Watching
-					&& incomingBinding->SceneId == 0 && !incomingBinding->DeathParticipant && !incomingBinding->DeathNoticed)
+				// NPC-211: a guard in a sleep slot is owned by that slot, so the early
+				// dispatch waits for its duty slot; the guard keeps its apartment
+				// sleep until the post duty starts.
+				const KAI_SCHEDULE::SKaiSlotRow *incomingRow = incomingBinding != NULL && incomingBinding->Controller.hasSlot()
+					? incomingBinding->Controller.slot().Row : NULL;
+				if (incomingBinding != NULL && KAI_RELIEF::kaiReliefIncomingDispatchAllowed(
+					KAI_RUNTIME::kaiRoutineSleeping(incomingBinding->Controller.hasSlot(),
+						incomingRow != NULL ? incomingRow->Activity : KAI_SCHEDULE::KAI_ACT_WORK),
+					incomingBinding->SleepDespawned, incomingBinding->Watching,
+					incomingBinding->SceneId != 0, incomingBinding->DeathParticipant, incomingBinding->DeathNoticed))
 				{
 					CGroupNpc *incomingNpc = dynamic_cast<CGroupNpc*>(instance.findGroup(rp->Incoming));
 					const SWaypoint *postSpot = findWaypoint(postWaypoint);
