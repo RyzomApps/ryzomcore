@@ -2825,9 +2825,13 @@ void CKaiScriptRuntime::processDeathReleases(CAIInstance &instance, uint64 nowTi
 void CKaiScriptRuntime::updateDeathNotices(CAIInstance &instance, uint64 nowTick)
 {
 	const uint32 instanceNumber = instance.getInstanceNumber();
-	KAI_DEATH_NOTICE::CKaiDeathNotices *existing = findDeathNotices(instanceNumber);
-	if (existing == NULL)
-		return;
+	// NPC-218: the state must exist before the first poll. NPC-189 created it
+	// lazily here when the feature was enabled and NPC-219 dropped that
+	// creation together with the switch, so findDeathNotices() always returned
+	// NULL, updateDeathNotices() always returned before the scan and the only
+	// path that could ever create the state (triggerDeathNotice) was never
+	// reached: mourning never ran on the shard. Always take the state.
+	KAI_DEATH_NOTICE::CKaiDeathNotices &notices = deathNoticesFor(instanceNumber);
 
 	const uint32 pollSeconds = KaiDeathNoticePollIntervalSeconds.get();
 	const uint64 pollTicks = pollSeconds > 0 ? (uint64)pollSeconds * 10u : 1u;
@@ -2835,8 +2839,6 @@ void CKaiScriptRuntime::updateDeathNotices(CAIInstance &instance, uint64 nowTick
 	if (next != _DeathNextPollTick.end() && nowTick < next->second)
 		return;
 	_DeathNextPollTick[instanceNumber] = nowTick + pollTicks;
-
-	KAI_DEATH_NOTICE::CKaiDeathNotices &notices = *existing;
 
 	vector<KAI_DEATH_NOTICE::SKaiDeathRelease> released;
 	notices.update(nowTick, released);

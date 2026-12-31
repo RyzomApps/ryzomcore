@@ -21,6 +21,7 @@
 
 #include <gtest/gtest.h>
 #include <cmath>
+#include <map>
 
 using namespace KAI_DEATH_NOTICE;
 
@@ -217,4 +218,110 @@ TEST(KaiDeathNotice, ActiveCap)
 	std::vector<SKaiDeathRelease> released;
 	EXPECT_TRUE(notices.removeReaction(1000, 100, released));
 	EXPECT_TRUE(notices.startReaction(extra, 100));
+}
+
+TEST(KaiDeathNotice, PlanToReleaseCycleDeterministic)
+{
+	// NPC-218: deterministic plan -> actions -> early leave -> release ->
+	// cooldown -> respawn -> next death cycle, as updateDeathNotices() drives it.
+	SKaiDeathParams params;
+	params.MaxMourners = 2;
+	params.MinDutyGuardsRemaining = 1;
+	params.StandRadius = 3.0;
+	params.DurationTicks = 100;
+	params.CooldownTicks = 50;
+
+	std::vector<SKaiDeathCandidate> candidates;
+	candidates.push_back(makeCandidate(1, KAI_ROLES::KAI_ROLE_GUARD, 5.0, 0.0, false, true));
+	candidates.push_back(makeCandidate(4, KAI_ROLES::KAI_ROLE_GUARD, 6.0, 0.0, false, true));
+	candidates.push_back(makeCandidate(2, KAI_ROLES::KAI_ROLE_NPC, 2.0, 0.0, true, false));
+	candidates.push_back(makeCandidate(3, KAI_ROLES::KAI_ROLE_NPC, 3.0, 0.0, true, false));
+
+	SKaiDeathPlan plan;
+	ASSERT_TRUE(selectDeathPlan(100, 0.0, 0.0, candidates, params, plan));
+	ASSERT_TRUE(plan.Valid);
+	EXPECT_EQ(plan.VictimAlias, (uint32)100);
+	EXPECT_EQ(plan.ReporterAlias, (uint32)2);
+	EXPECT_EQ(plan.GuardAlias, (uint32)1);
+	ASSERT_EQ(plan.Participants.size(), (size_t)3);
+
+	CKaiDeathNotices notices;
+	const uint64 startTick = 1000;
+	ASSERT_TRUE(notices.canStart(100, startTick));
+	ASSERT_TRUE(notices.startReaction(plan, startTick));
+	EXPECT_TRUE(notices.hasActiveReaction(100));
+	EXPECT_TRUE(notices.isParticipating(2));
+	EXPECT_TRUE(notices.isParticipating(3));
+	EXPECT_TRUE(notices.isParticipating(1));
+	double corpseX = 0.0, corpseY = 0.0;
+	ASSERT_TRUE(notices.reactionPosition(100, corpseX, corpseY));
+	EXPECT_DOUBLE_EQ(corpseX, 0.0);
+	EXPECT_DOUBLE_EQ(corpseY, 0.0);
+	const SKaiDeathParticipant *guard = notices.participantOf(1);
+	ASSERT_TRUE(guard != NULL);
+	EXPECT_EQ(guard->UntilTick, startTick + 100);
+	EXPECT_EQ(guard->Role, (uint8)KAI_DEATH_ROLE_GUARD);
+
+	// Every participant gets one beat per interval up to the action cap.
+	std::map<uint32, uint32> actionCounts;
+	std::vector<SKaiDeathAction> actions;
+	for (uint64 tick = startTick; tick < startTick + 100; tick += 10)
+	{
+		actions.clear();
+		notices.collectActions(tick, 10, 8, actions);
+		for (size_t i = 0; i < actions.size(); ++i)
+		{
+			EXPECT_EQ(actions[i].VictimAlias, (uint32)100);
+			EXPECT_EQ(actions[i].ActionIndex, actionCounts[actions[i].Alias]);
+			actionCounts[actions[i].Alias] = actions[i].ActionIndex + 1;
+		}
+	}
+	EXPECT_EQ(actionCounts[2], KAI_DEATH_NOTICE_MAX_ACTIONS);
+	EXPECT_EQ(actionCounts[3], KAI_DEATH_NOTICE_MAX_ACTIONS);
+	EXPECT_EQ(actionCounts[1], KAI_DEATH_NOTICE_MAX_ACTIONS);
+	actions.clear();
+	EXPECT_EQ(notices.collectActions(startTick + 90, 10, 8, actions), (size_t)0);
+
+	// One mourner leaves early (fight/scene): only that member is released.
+	std::vector<SKaiDeathRelease> released;
+	ASSERT_TRUE(notices.removeParticipant(3, startTick + 90, released));
+	ASSERT_EQ(released.size(), (size_t)1);
+	EXPECT_EQ(released[0].Alias, (uint32)3);
+	EXPECT_EQ(released[0].VictimAlias, (uint32)100);
+	EXPECT_FALSE(notices.isParticipating(3));
+	EXPECT_TRUE(notices.hasActiveReaction(100));
+	EXPECT_TRUE(notices.isParticipating(2));
+	EXPECT_TRUE(notices.isParticipating(1));
+
+	// End tick releases the remaining ring; corpse stays handled and cooled down.
+	released.clear();
+	EXPECT_TRUE(notices.update(startTick + 100, released));
+	ASSERT_EQ(released.size(), (size_t)2);
+	EXPECT_FALSE(notices.hasActiveReaction(100));
+	EXPECT_FALSE(notices.isParticipating(2));
+	EXPECT_FALSE(notices.isParticipating(1));
+	EXPECT_FALSE(notices.canStart(100, startTick + 100));
+	EXPECT_TRUE(notices.inCooldown(100, startTick + 149));
+
+	// Respawn clears the handled mark, the cooldown keeps blocking until 1150.
+	released.clear();
+	EXPECT_TRUE(notices.markAlive(100, startTick + 120, released));
+	EXPECT_FALSE(notices.canStart(100, startTick + 120));
+	EXPECT_FALSE(notices.canStart(100, startTick + 149));
+	EXPECT_TRUE(notices.update(startTick + 150, released));
+	EXPECT_TRUE(notices.canStart(100, startTick + 150));
+
+	// A second death starts clean with the same living participants.
+	ASSERT_TRUE(notices.startReaction(plan, startTick + 150));
+	EXPECT_TRUE(notices.isParticipating(2));
+	// Corpse despawns mid-reaction: cleanup releases the ring, cooldown stays.
+	released.clear();
+	EXPECT_TRUE(notices.cleanupCorpse(100, startTick + 200, released));
+	ASSERT_EQ(released.size(), (size_t)3);
+	EXPECT_FALSE(notices.hasActiveReaction(100));
+	EXPECT_FALSE(notices.isParticipating(2));
+	EXPECT_FALSE(notices.canStart(100, startTick + 200));
+	EXPECT_TRUE(notices.inCooldown(100, startTick + 200));
+	EXPECT_TRUE(notices.update(startTick + 300, released));
+	EXPECT_TRUE(notices.canStart(100, startTick + 300));
 }
