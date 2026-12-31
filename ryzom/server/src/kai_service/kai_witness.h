@@ -39,6 +39,7 @@
  *
  *   Attack       the player hit this NPC            -KAI_WITNESS_ATTACK_SCORE
  *   FightInSight the player started a fight here    -KAI_WITNESS_FIGHT_SCORE
+ *   Taunt        the player taunted this NPC        -KAI_WITNESS_TAUNT_SCORE
  *
  * Repeated events accumulate and clamp at KAI_WITNESS_MEMORY_CAP, below the
  * digest's own score limit, so repeated hit-and-run attacks cannot pin a
@@ -60,8 +61,8 @@
  *     gate they scale their behaviour on
  *
  * The module is pure state: no events, no positions, no timers. The event
- * sources (bot_begin_fight, group_under_attack, player_target_npc, the
- * perception pass) call storeWitness once per witness.
+ * sources (bot_begin_fight, group_under_attack, the taunt message,
+ * player_target_npc, the perception pass) call storeWitness once per witness.
  */
 
 namespace KAI_WITNESS
@@ -70,6 +71,10 @@ namespace KAI_WITNESS
 	// Signed deltas of one witnessed event.
 	const sint32 KAI_WITNESS_ATTACK_SCORE = -45;    // the player hit this NPC
 	const sint32 KAI_WITNESS_FIGHT_SCORE = -30;     // the player started a fight in sight
+	// NPC-194: a taunt or provocation is a hostile act by the player, not by
+	// the NPC that answers it. One taunt reaches the hostile bound, so the
+	// taunted NPC and the guards that saw it read the player as the aggressor.
+	const sint32 KAI_WITNESS_TAUNT_SCORE = -30;     // the player taunted or provoked this NPC
 
 	// Impression thresholds for the consequence gates.
 	const sint32 KAI_WITNESS_HOSTILE_SCORE = -30;   // at or below: hostile
@@ -83,6 +88,7 @@ namespace KAI_WITNESS
 	{
 		Attack = 0,      // the player attacked this NPC
 		FightInSight,    // the player started a fight this NPC could see
+		Taunt,           // the player taunted or provoked this NPC (NPC-194)
 	};
 
 	/// Signed delta of one kind.

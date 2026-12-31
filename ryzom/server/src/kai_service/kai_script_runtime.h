@@ -694,6 +694,17 @@ namespace KAI_RUNTIME
 		sint32 playerWitnessScore(uint32 instanceNumber, uint32 groupAlias,
 			uint32 playerIndex, uint64 nowTick);
 
+		/// NPC-194: witness attribution of a player taunt (CAITauntMsg from EGS).
+		/// A taunt is a hostile act by the player, so the taunted NPC stores a
+		/// Taunt impression of the player and every bound NPC in sight stores
+		/// one too - guards and citizens agree on who provoked the fight. The
+		/// impression decays with the digest; repeated taunts accumulate up to
+		/// the witness cap, bounded by KaiWitnessTauntCooldownSeconds per NPC
+		/// and player. Returns the new score of the taunted NPC, 0 when witness
+		/// memory is off, the group has no binding or the taunt is in cooldown.
+		sint32 witnessTaunt(CAIInstance &instance, uint32 groupAlias,
+			uint32 playerId, uint64 nowTick);
+
 		/// Called by the script speech natives while a player interaction
 		/// event (player_target_npc / player_follow_npc) is running. Returns
 		/// false when the NPC is still in the click speech cooldown for the
@@ -970,6 +981,7 @@ namespace KAI_RUNTIME
 		static bool ambientGroupBusyForSpeech(CAIInstance &aiInstance, uint32 groupAlias);
 		bool _WaypointsLoaded;
 		std::map<SInteractionKey, uint64> _HostileEmoteTicks; // NPC-131: per NPC/player hostile gesture cooldown
+		std::map<SInteractionKey, uint64> _TauntWitnessTicks; // NPC-194: per NPC/player taunt witness cooldown
 		bool _WitnessDisabledLogged; // NPC-131: warn once when witness runs without gossip
 
 		// Budget wiring (NPC-58b): one global queue, pool allocated once on

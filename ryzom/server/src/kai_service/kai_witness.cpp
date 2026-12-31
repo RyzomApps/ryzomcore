@@ -25,7 +25,15 @@ namespace KAI_WITNESS
 
 sint32 scoreForKind(EWitnessKind kind)
 {
-	return kind == Attack ? KAI_WITNESS_ATTACK_SCORE : KAI_WITNESS_FIGHT_SCORE;
+	switch (kind)
+	{
+	case Taunt:
+		return KAI_WITNESS_TAUNT_SCORE;
+	case FightInSight:
+		return KAI_WITNESS_FIGHT_SCORE;
+	default:
+		return KAI_WITNESS_ATTACK_SCORE;
+	}
 }
 
 sint32 storeWitness(KAI_GOSSIP::CKaiGossip &digest, EWitnessKind kind, uint32 playerId, uint64 nowTick)

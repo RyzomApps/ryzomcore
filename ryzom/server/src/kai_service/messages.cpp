@@ -51,6 +51,9 @@
 
 #include "dyn_grp_inline.h"
 
+// NPC-194: the taunt callback attributes the provocation to the witness memory.
+#include "kai_script_runtime.h"
+
 using namespace NLMISC;
 using namespace NLNET;
 using namespace AITYPES;
@@ -903,6 +906,23 @@ void	CAITauntImp::callback (const std::string &name, NLNET::TServiceId id)
 		return;
 	
 	aggroOwner->maximizeAggroFor(PlayerRowId);
+
+	// NPC-194: a taunt is a hostile act by the player, not by the NPC that
+	// answers it. Attribute it to the witness memory so the taunted NPC and
+	// every NPC in sight (guards, citizens) read the player as the aggressor.
+	if (entity->getRyzomType() == RYZOMID::npc)
+	{
+		CSpawnBot *spawnBot = NLMISC::safe_cast<CSpawnBot*>(entity);
+		if (spawnBot == NULL)
+			return;
+		CBot &bot = spawnBot->getPersistent();
+		CAIInstance *instance = bot.getGroup().getAIInstance();
+		if (instance != NULL)
+		{
+			CKaiScriptRuntime::instance().witnessTaunt(*instance, bot.getGroup().getAlias(),
+				(uint32)PlayerRowId.getIndex(), CKaiScriptRuntime::currentRyzomTick());
+		}
+	}
 }
 
 void	CAIPlayerRespawnMsgImp::callback (const std::string &name, NLNET::TServiceId id)

@@ -129,6 +129,14 @@ CVariable<uint32> KaiWitnessTargetMemorySeconds("kai", "KaiWitnessTargetMemorySe
 	"KAI: seconds a player click stays the recent targeter for fight events (0 = only active TempPlayer, NPC-131).",
 	10, 0, true);
 
+// NPC-194: a player taunt (CAITauntMsg) is a hostile act by the player. The
+// taunted NPC and every bound NPC in sight store a Taunt impression of the
+// player (kai_witness.h). Cooldown per NPC and player bounds repeated taunts;
+// 0 = every taunt writes.
+CVariable<uint32> KaiWitnessTauntCooldownSeconds("kai", "KaiWitnessTauntCooldownSeconds",
+	"KAI: seconds between taunt witness writes for one NPC and player (0 = no cooldown, NPC-194).",
+	10, 0, true);
+
 // Hostile gesture (NPC-131): a hostile player (witness memory) targeting the
 // NPC plays a HOSTILE catalog animation, with a per-NPC/player cooldown.
 CVariable<bool> KaiHostileEmotes("kai", "KaiHostileEmotes",
@@ -2629,6 +2637,7 @@ void CKaiScriptRuntime::clear()
 	_RelationsLoaded = false;
 	_LastGossipExchangeTick.clear();
 	_HostileEmoteTicks.clear();
+	_TauntWitnessTicks.clear();
 	_SpeechThrottle.clear(); // NPC-196: drop the script speech memory of all groups
 	_WitnessDisabledLogged = false;
 }
@@ -5172,7 +5181,20 @@ void CKaiScriptRuntime::handleWitnessEvent(CAIInstance &instance, CGroup &group,
 		return;
 	uint32 playerId = 0;
 	const char *source = eventName.c_str();
-	if (TempPlayer != NULL)
+	// NPC-194: attribute the fight to the side that actually hit the group.
+	// The group's own aggro list names the attacker row; a stale TempPlayer
+	// (whoever clicked last anywhere in the instance) must not write the
+	// grudge on an innocent player, and the victim of a player attack must
+	// never read itself as the aggressor.
+	TDataSetRow attackerRow;
+	CSmartPtr<CAIPlace const> attackerPlace(NULL);
+	if (fightAttackerRow(dynamic_cast<CGroupNpc*>(&group), attackerRow, attackerPlace)
+		&& CMirrors::getEntityId(attackerRow).getType() == RYZOMID::player)
+	{
+		playerId = (uint32)attackerRow.getIndex();
+		source = "aggro_attacker";
+	}
+	if (playerId == 0 && TempPlayer != NULL)
 		playerId = (uint32)TempPlayer->dataSetRow().getIndex();
 	if (playerId == 0)
 	{
@@ -5292,6 +5314,89 @@ void CKaiScriptRuntime::handleWitnessFightEnd(CAIInstance &instance, SBinding &b
 				other.GroupName.c_str(), other.InstanceNumber, other.GroupAlias, playerId, after, before);
 		}
 	}
+}
+
+sint32 CKaiScriptRuntime::witnessTaunt(CAIInstance &instance, uint32 groupAlias, uint32 playerId, uint64 nowTick)
+{
+	if (!witnessActive() || playerId == 0)
+		return 0;
+	SBinding *binding = findBinding(instance.getInstanceNumber(), groupAlias);
+	if (binding == NULL)
+		return 0;
+	const uint32 cooldownSeconds = KaiWitnessTauntCooldownSeconds.get();
+	const SInteractionKey key(instance.getInstanceNumber(), groupAlias, playerId);
+	if (cooldownSeconds > 0)
+	{
+		const uint64 cooldownTicks = (uint64)cooldownSeconds * 10;
+		map<SInteractionKey, uint64>::iterator it = _TauntWitnessTicks.find(key);
+		if (it != _TauntWitnessTicks.end() && nowTick < it->second + cooldownTicks)
+			return 0;
+	}
+	CGroup *group = instance.findGroup(groupAlias);
+	CGroupNpc *sourceNpc = dynamic_cast<CGroupNpc*>(group);
+	if (sourceNpc == NULL || !sourceNpc->isSpawned() || countLivingBots(sourceNpc) == 0)
+		return 0;
+	CSpawnGroupNpc *sourceSpawn = sourceNpc->getSpawnObj();
+	if (sourceSpawn == NULL)
+		return 0;
+	// NPC-194: a taunt is not a fight episode - handleWitnessFightEnd never
+	// softens it, so the provocation itself keeps the mark and only the day
+	// decay of the digest pulls it back.
+	const sint32 ownScore = KAI_WITNESS::storeWitness(binding->Gossip, KAI_WITNESS::Taunt, playerId, nowTick);
+	saveGossip(*binding);
+	nlinfo("KAI witness: group '%s' (%u:%u) stored Taunt for player=%u score=%d (NPC-194)",
+		binding->GroupName.c_str(), binding->InstanceNumber, binding->GroupAlias, playerId, ownScore);
+	if (cooldownSeconds > 0)
+	{
+		_TauntWitnessTicks[key] = nowTick;
+		if (_TauntWitnessTicks.size() > 4096)
+		{
+			const uint64 cooldownTicks = (uint64)cooldownSeconds * 10;
+			for (map<SInteractionKey, uint64>::iterator old = _TauntWitnessTicks.begin(); old != _TauntWitnessTicks.end(); )
+			{
+				if (old->second + cooldownTicks <= nowTick)
+					old = _TauntWitnessTicks.erase(old);
+				else
+					++old;
+			}
+		}
+	}
+	// Every bound NPC in sight saw the provocation and stores the same kind,
+	// so guards and citizens read the player as the aggressor.
+	CAIVector sourcePos;
+	if (!sourceSpawn->calcCenterPos(sourcePos))
+		return ownScore;
+	const double sx = sourcePos.x().asDouble();
+	const double sy = sourcePos.y().asDouble();
+	const uint32 radiusMetres = KaiWitnessRadius.get() == 0 ? 20u : KaiWitnessRadius.get();
+	const double radiusSq = (double)radiusMetres * (double)radiusMetres;
+	const vector<uint32> *bindingIndices = instanceBindingIndices(instance.getInstanceNumber());
+	if (bindingIndices == NULL)
+		return ownScore;
+	for (size_t bi = 0; bi < bindingIndices->size(); ++bi)
+	{
+		SBinding &other = _Bindings[(*bindingIndices)[bi]];
+		if (other.GroupAlias == groupAlias)
+			continue;
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(other.GroupAlias));
+		if (npc == NULL || !npc->isSpawned())
+			continue;
+		CSpawnGroupNpc *spawn = npc->getSpawnObj();
+		if (spawn == NULL || countLivingBots(npc) == 0)
+			continue;
+		CAIVector pos;
+		if (!spawn->calcCenterPos(pos))
+			continue;
+		const double dx = pos.x().asDouble() - sx;
+		const double dy = pos.y().asDouble() - sy;
+		if (dx * dx + dy * dy > radiusSq)
+			continue;
+		const sint32 score = KAI_WITNESS::storeWitness(other.Gossip, KAI_WITNESS::Taunt, playerId, nowTick);
+		saveGossip(other);
+		nlinfo("KAI witness: group '%s' (%u:%u) stored Taunt for player=%u score=%d (saw the taunt, NPC-194)",
+			other.GroupName.c_str(), other.InstanceNumber, other.GroupAlias, playerId, score);
+	}
+	return ownScore;
 }
 
 void CKaiScriptRuntime::handleHostileEmote(CAIInstance &instance, CGroup &group, SBinding &binding, const KAI_GUARD_POST::CKaiGuardPosts *guards, uint64 nowTick)

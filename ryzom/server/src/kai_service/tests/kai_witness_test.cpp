@@ -243,3 +243,46 @@ TEST(KaiWitness, RestartKeepsTheWitnessEntry)
 	// Decay continues from the stored tick, so an old grudge has faded.
 	EXPECT_EQ(witnessScoreOf(restored, 7, now + 8 * DAY), (sint32)0);
 }
+
+TEST(KaiWitness, TauntMarksThePlayerAsTheAggressor)
+{
+	// NPC-194: a taunt is a hostile act by the player, not by the NPC that
+	// answers it. One taunt reaches the hostile bound, so the taunted citizen
+	// and the guard that saw it read the player as the aggressor.
+	CKaiGossip citizen;
+	EXPECT_EQ(storeWitness(citizen, Taunt, 7, 1000), KAI_WITNESS_TAUNT_SCORE);
+	EXPECT_TRUE(hostile(witnessScoreOf(citizen, 7, 1000)));
+	EXPECT_EQ(toneOf(witnessScoreOf(citizen, 7, 1000)), (sint32)-1);
+	EXPECT_EQ(poolKey(witnessScoreOf(citizen, 7, 1000)), (const char *)"hostile");
+
+	// Repeated taunts accumulate and level off at the witness cap.
+	storeWitness(citizen, Taunt, 7, 1100);
+	EXPECT_EQ(witnessScoreOf(citizen, 7, 1100), -KAI_WITNESS_MEMORY_CAP);
+	EXPECT_EQ(citizen.entryCount(), (uint32)1);
+
+	// A guard digest keeps the taunt mark at least as long as common gossip.
+	const uint64 now = 1000;
+	CKaiGossip common;
+	storeWitness(common, Taunt, 7, now);
+	CKaiGossip guard = witnessDigest();
+	storeWitness(guard, Taunt, 7, now);
+	EXPECT_LE(witnessScoreOf(guard, 7, now + 3 * DAY), witnessScoreOf(common, 7, now + 3 * DAY));
+}
+
+TEST(KaiWitness, TauntSurvivesANoKillFight)
+{
+	// NPC-194: the fight-end softening only softens the episode that wrote the
+	// entry. A taunt before the fight keeps its mark, so a provocation plus a
+	// scuffle without a kill stays hostile.
+	CKaiGossip citizen;
+	storeWitness(citizen, Taunt, 7, 1000);
+	storeWitness(citizen, Attack, 7, 1500);
+	const sint32 after = softenNoKill(citizen, 7, Attack, 1500, 1500);
+	EXPECT_EQ(after, KAI_WITNESS_TAUNT_SCORE + KAI_WITNESS_ATTACK_SCORE + noKillRegret(Attack));
+	EXPECT_TRUE(hostile(after));
+
+	// A taunt alone is not softened by a fight end that wrote nothing.
+	CKaiGossip solo;
+	storeWitness(solo, Taunt, 7, 1000);
+	EXPECT_EQ(softenNoKill(solo, 7, Attack, 2000, 2000), KAI_WITNESS_TAUNT_SCORE);
+}
