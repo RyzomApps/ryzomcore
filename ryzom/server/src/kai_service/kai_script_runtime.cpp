@@ -324,6 +324,24 @@ CVariable<uint32> KaiGuardAssistRefreshSeconds("kai", "KaiGuardAssistRefreshSeco
 	"KAI: seconds between attacker aggro refreshes of an assisting guard (0 = default 5, NPC-193).",
 	5, 0, true);
 
+// Guard wake (NPC-226): an alarm fetches a bounded number of sleeping guards
+// from their quarters. Only numeric tuning; no separate enable switch.
+CVariable<uint32> KaiGuardWakeMaxGuards("kai", "KaiGuardWakeMaxGuards",
+	"KAI: sleeping guards one alarm may fetch from their quarters (0 = default 2, NPC-226).",
+	KAI_GUARD_WAKE::KAI_GUARD_WAKE_DEFAULT_MAX_GUARDS, 0, true);
+CVariable<uint32> KaiGuardWakeRadius("kai", "KaiGuardWakeRadius",
+	"KAI: search radius in metres around an alarm for sleeping guard quarters (0 = default 80, NPC-226).",
+	(uint32)KAI_GUARD_WAKE::KAI_GUARD_WAKE_DEFAULT_RADIUS, 0, true);
+CVariable<uint32> KaiGuardWakeCooldownSeconds("kai", "KaiGuardWakeCooldownSeconds",
+	"KAI: seconds the same alarm source stays on cooldown after waking the quarters (0 = default 60, NPC-226).",
+	60, 0, true);
+CVariable<uint32> KaiGuardWakeEpisodeSeconds("kai", "KaiGuardWakeEpisodeSeconds",
+	"KAI: maximum seconds a guard wake episode keeps its guards away from the quarters (0 = default 180, NPC-226).",
+	180, 0, true);
+CVariable<uint32> KaiGuardWakeHoldSeconds("kai", "KaiGuardWakeHoldSeconds",
+	"KAI: seconds woken guards hold a death report spot before returning (0 = default 60, NPC-226).",
+	60, 0, true);
+
 // Speech throttle (NPC-196): one combat episode fires its say handlers again on
 // every re-firing event, so the same alarm line landed on the chat channel once
 // per firing and once per spawned bot. The gate turns one episode into one clear
@@ -526,6 +544,36 @@ static uint32 countLivingBots(CGroup *group)
 		++alive;
 	}
 	return alive;
+}
+
+// NPC-226: centroid of the saved sleep respawn positions of a despawned guard
+// group (the apartment portal it went to sleep at). False when no bot kept
+// a valid sleep position.
+static bool groupSleepRespawnPosition(CGroupNpc *npc, double &x, double &y)
+{
+	if (npc == NULL)
+		return false;
+	double sumX = 0.0;
+	double sumY = 0.0;
+	uint32 count = 0;
+	for (CCont<CBot>::iterator it = npc->bots().begin(), itEnd = npc->bots().end(); it != itEnd; ++it)
+	{
+		CBotNpc *botNpc = dynamic_cast<CBotNpc*>(*it);
+		if (botNpc == NULL)
+			continue;
+		double bx = 0.0;
+		double by = 0.0;
+		if (!botNpc->getSleepRespawnPos(bx, by))
+			continue;
+		sumX += bx;
+		sumY += by;
+		++count;
+	}
+	if (count == 0)
+		return false;
+	x = sumX / (double)count;
+	y = sumY / (double)count;
+	return true;
 }
 
 static bool groupInFight(CGroup *group)
@@ -1686,6 +1734,9 @@ void CKaiScriptRuntime::releaseGuardResponseForBinding(CAIInstance &instance, SB
 	binding.GuardResponding = false;
 	binding.GuardResponseSourceAlias = 0;
 	binding.NextGuardResponseAggroTick = 0;
+	binding.GuardWakePending = false;
+	binding.GuardWakeSourceAlias = 0;
+	binding.GuardWakeNextRetryTick = 0;
 	endRunBoost(instance, binding, KAI_RUN::KAI_RUN_REASON_GUARD_RESPONSE, inFight, "guard_response", nowTick);
 	nlinfo("KAI guard assist: group '%s' (%u:%u) leaves fight response at group %u (%s) tick %llu",
 		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, sourceAlias, reason,
@@ -1703,6 +1754,9 @@ void CKaiScriptRuntime::releaseGuardResponses(CAIInstance &instance, uint32 sour
 {
 	if (sourceAlias == 0)
 		return;
+	// NPC-226: an alarm wake episode anchored on this source ends with it;
+	// woken guards return to the quarters before the normal responders resume.
+	endGuardWakeEpisode(instance, sourceAlias, nowTick, "source_attack_end");
 	const vector<uint32> *bindings = instanceBindingIndices(instance.getInstanceNumber());
 	if (bindings == NULL)
 		return;
@@ -1754,6 +1808,10 @@ void CKaiScriptRuntime::updateGuardResponses(CAIInstance &instance, uint64 nowTi
 	for (size_t i = 0; i < bindings->size(); ++i)
 	{
 		SBinding &binding = _Bindings[(*bindings)[i]];
+		// NPC-226: a guard woken from the quarters is owned by its alarm wake
+		// episode: updateGuardWakes releases it at episode end or on death.
+		if (binding.GuardWakePending || binding.GuardWakeSourceAlias != 0)
+			continue;
 		if (binding.GuardResponding)
 		{
 			CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
@@ -1797,6 +1855,350 @@ void CKaiScriptRuntime::updateGuardResponses(CAIInstance &instance, uint64 nowTi
 	}
 }
 
+KAI_GUARD_WAKE::CKaiGuardWakes &CKaiScriptRuntime::guardWakesFor(uint32 instanceNumber)
+{
+	map<uint32, KAI_GUARD_WAKE::CKaiGuardWakes>::iterator it = _GuardWakes.find(instanceNumber);
+	if (it != _GuardWakes.end())
+		return it->second;
+	return _GuardWakes[instanceNumber];
+}
+
+KAI_GUARD_WAKE::CKaiGuardWakes *CKaiScriptRuntime::findGuardWakes(uint32 instanceNumber)
+{
+	map<uint32, KAI_GUARD_WAKE::CKaiGuardWakes>::iterator it = _GuardWakes.find(instanceNumber);
+	if (it == _GuardWakes.end())
+		return NULL;
+	return &it->second;
+}
+
+void CKaiScriptRuntime::cancelGuardWakePending(CAIInstance &instance, SBinding &binding,
+	uint64 nowTick, const char *reason)
+{
+	if (!binding.GuardWakePending)
+		return;
+	binding.GuardWakePending = false;
+	binding.GuardWakeSourceAlias = 0;
+	binding.GuardWakeNextRetryTick = 0;
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+	if (npc != NULL && binding.SleepDespawned && countLivingBots(npc) > 0)
+	{
+		despawnSleepGroup(instance, binding, nowTick);
+		nlinfo("KAI guard wake: group '%s' (%u:%u) pending wake cancelled (%s), spawned bots return to sleep tick %llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, reason,
+			(unsigned long long)nowTick);
+		return;
+	}
+	nlinfo("KAI guard wake: group '%s' (%u:%u) pending wake cancelled (%s) tick %llu",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, reason,
+		(unsigned long long)nowTick);
+}
+
+void CKaiScriptRuntime::releaseWokenGuard(CAIInstance &instance, SBinding &binding,
+	uint64 nowTick, const char *reason)
+{
+	if (binding.GuardWakePending)
+	{
+		cancelGuardWakePending(instance, binding, nowTick, reason);
+		return;
+	}
+	const uint32 sourceAlias = binding.GuardWakeSourceAlias;
+	if (sourceAlias == 0 && !binding.GuardResponding)
+		return;
+	binding.GuardWakeSourceAlias = 0;
+	binding.GuardWakeNextRetryTick = 0;
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+	const bool inFight = groupInFight(npc);
+	if (binding.GuardResponding)
+	{
+		binding.GuardResponding = false;
+		binding.GuardResponseSourceAlias = 0;
+		binding.NextGuardResponseAggroTick = 0;
+		endRunBoost(instance, binding, KAI_RUN::KAI_RUN_REASON_GUARD_RESPONSE, inFight, "guard_wake", nowTick);
+		nlinfo("KAI guard wake: group '%s' (%u:%u) returns from alarm at group %u to quarters/current routine (%s) tick %llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, sourceAlias, reason,
+			(unsigned long long)nowTick);
+		if (inFight)
+		{
+			binding.GuardResponseResumePending = true;
+			return;
+		}
+		binding.GuardResponseResumePending = false;
+		resumeRoutineAfterGuardResponse(instance, binding, nowTick, reason);
+		return;
+	}
+	if (npc != NULL && !binding.SleepDespawned && !binding.GuardResponseResumePending)
+		resumeRoutineAfterGuardResponse(instance, binding, nowTick, reason);
+}
+
+void CKaiScriptRuntime::endGuardWakeEpisode(CAIInstance &instance, uint32 sourceAlias,
+	uint64 nowTick, const char *reason)
+{
+	if (sourceAlias == 0)
+		return;
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	KAI_GUARD_WAKE::CKaiGuardWakes *wakes = findGuardWakes(instanceNumber);
+	if (wakes == NULL)
+		return;
+	const uint64 cooldownTicks = (uint64)KaiGuardWakeCooldownSeconds.get() * 10u;
+	vector<uint32> released;
+	if (!wakes->endEpisode(sourceAlias, nowTick, cooldownTicks, released))
+		return;
+	for (size_t i = 0; i < released.size(); ++i)
+	{
+		SBinding *guard = findBinding(instanceNumber, released[i]);
+		if (guard == NULL)
+			continue;
+		if (guard->GuardWakePending && guard->GuardWakeSourceAlias == sourceAlias)
+			cancelGuardWakePending(instance, *guard, nowTick, reason);
+		else if (guard->GuardWakeSourceAlias == sourceAlias
+			|| (guard->GuardResponding && guard->GuardResponseSourceAlias == sourceAlias))
+			releaseWokenGuard(instance, *guard, nowTick, reason);
+	}
+}
+
+void CKaiScriptRuntime::finalizeGuardWake(CAIInstance &instance, SBinding &binding, uint64 nowTick)
+{
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	const uint32 sourceAlias = binding.GuardWakeSourceAlias;
+	KAI_GUARD_WAKE::CKaiGuardWakes *wakes = findGuardWakes(instanceNumber);
+	KAI_GUARD_WAKE::EKaiWakeKind kind = KAI_GUARD_WAKE::KAI_WAKE_COMBAT;
+	double alarmX = 0.0;
+	double alarmY = 0.0;
+	if (wakes == NULL || sourceAlias == 0 || !wakes->episodeKind(sourceAlias, kind)
+		|| !wakes->episodePosition(sourceAlias, alarmX, alarmY)
+		|| !wakes->isEpisodeActive(sourceAlias, nowTick))
+	{
+		cancelGuardWakePending(instance, binding, nowTick, "episode_gone");
+		return;
+	}
+	CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+	CSpawnGroupNpc *spawnGroup = npc != NULL ? npc->getSpawnObj() : NULL;
+	const uint32 living = countLivingBots(npc);
+	if (npc == NULL || spawnGroup == NULL || living == 0)
+		return; // the spawn service has not delivered the bots yet
+	binding.SleepDespawned = false;
+	binding.GuardWakePending = false;
+	binding.GuardWakeNextRetryTick = 0;
+	binding.PendingSit = false;
+	binding.PendingPosture = KAI_POSTURE_NORMAL;
+	binding.HasApplied = false;
+	binding.LastRow = 0;
+	binding.BreakAway = false;
+	if (!binding.Controller.isInterrupted())
+		binding.Controller.interrupt(nowTick);
+	applyMealOutfit(npc, false);
+	applyGuardOutfit(binding, npc, true, 0, true);
+	CAILogicActionSitDownHelper::standUp(npc);
+	binding.GuardResponding = true;
+	binding.GuardResponseSourceAlias = sourceAlias;
+	binding.GuardWakeSourceAlias = sourceAlias;
+	binding.NextGuardResponseAggroTick = 0;
+	if (kind == KAI_GUARD_WAKE::KAI_WAKE_COMBAT)
+	{
+		map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
+		if (guardIt != _GuardPosts.end() && guardIt->second.isRegistered(binding.GroupAlias))
+			guardIt->second.fightBegin(binding.GroupAlias, nowTick);
+	}
+	beginRunBoost(instance, binding, KAI_RUN::KAI_RUN_REASON_GUARD_RESPONSE, "guard_wake", nowTick);
+	bool armed = false;
+	if (kind == KAI_GUARD_WAKE::KAI_WAKE_COMBAT)
+	{
+		CGroupNpc *sourceNpc = dynamic_cast<CGroupNpc*>(instance.findGroup(sourceAlias));
+		TDataSetRow attacker;
+		CSmartPtr<CAIPlace const> attackerPlace(NULL);
+		if (sourceNpc != NULL && fightAttackerRow(sourceNpc, attacker, attackerPlace))
+		{
+			armGuardResponseAggro(spawnGroup, attacker, attackerPlace);
+			armed = true;
+		}
+	}
+	SWaypoint target(alarmX, alarmY);
+	if (kind == KAI_GUARD_WAKE::KAI_WAKE_HOLD)
+	{
+		const uint32 holdSeconds = KaiGuardWakeHoldSeconds.get();
+		const uint32 holdTicks = (uint32)std::min<uint64>((uint64)holdSeconds * 10u, 0xFFFFFFFFu);
+		moveGroupTo(npc, target, 2.0, true, holdTicks);
+	}
+	else
+	{
+		moveGroupTo(npc, target, 3.0);
+	}
+	nlinfo("KAI guard wake: group '%s' (%u:%u) wakes from quarters with %u bots, %s alarm at group %u, %s tick %llu",
+		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, living,
+		kind == KAI_GUARD_WAKE::KAI_WAKE_HOLD ? "holds death report for" : "responds to", sourceAlias,
+		kind == KAI_GUARD_WAKE::KAI_WAKE_HOLD ? "holding" : (armed ? "armed on attacker" : "no attacker row"),
+		(unsigned long long)nowTick);
+}
+
+void CKaiScriptRuntime::requestGuardWake(CAIInstance &instance, uint32 sourceAlias,
+	double alarmX, double alarmY, KAI_GUARD_WAKE::EKaiWakeKind kind, uint64 nowTick, const char *why)
+{
+	if (sourceAlias == 0)
+		return;
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	KAI_GUARD_WAKE::CKaiGuardWakes &wakes = guardWakesFor(instanceNumber);
+	if (wakes.isEpisodeActive(sourceAlias, nowTick))
+		return;
+	uint32 maxGuards = KaiGuardWakeMaxGuards.get();
+	if (maxGuards == 0)
+		maxGuards = KAI_GUARD_WAKE::KAI_GUARD_WAKE_DEFAULT_MAX_GUARDS;
+	uint32 radiusMetres = KaiGuardWakeRadius.get();
+	if (radiusMetres == 0)
+		radiusMetres = (uint32)KAI_GUARD_WAKE::KAI_GUARD_WAKE_DEFAULT_RADIUS;
+	const vector<uint32> *bindings = instanceBindingIndices(instanceNumber);
+	if (bindings == NULL || bindings->empty())
+		return;
+	vector<KAI_GUARD_WAKE::SKaiWakeCandidate> candidates;
+	for (size_t i = 0; i < bindings->size(); ++i)
+	{
+		SBinding &other = _Bindings[(*bindings)[i]];
+		if (other.GroupAlias == 0 || other.GroupAlias == sourceAlias)
+			continue;
+		if (!other.Group.HasRoutine || !other.SleepDespawned)
+			continue;
+		if (other.GuardWakePending || other.GuardWakeSourceAlias != 0 || wakes.isWoken(other.GroupAlias))
+			continue;
+		KAI_ROLES::EKaiRole role = KAI_ROLES::KAI_ROLE_NPC;
+		if (!KAI_ROLES::roleFromName(other.Group.Role, role) || role != KAI_ROLES::KAI_ROLE_GUARD)
+			continue;
+		if (other.Watching || other.SceneId != 0 || other.DeathParticipant || other.DeathNoticed
+			|| other.GuardResponding || other.GuardResponseResumePending || other.PatrolPaused)
+			continue;
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(other.GroupAlias));
+		if (npc == NULL)
+			continue;
+		double sleepX = 0.0;
+		double sleepY = 0.0;
+		if (!groupSleepRespawnPosition(npc, sleepX, sleepY))
+			continue;
+		KAI_GUARD_WAKE::SKaiWakeCandidate candidate;
+		candidate.Alias = other.GroupAlias;
+		candidate.X = sleepX;
+		candidate.Y = sleepY;
+		candidate.Role = (uint8)role;
+		candidate.HasRoutine = true;
+		candidate.Busy = false;
+		candidate.SleepDespawned = true;
+		candidate.HasSleepPos = true;
+		candidate.InFight = groupInFight(npc);
+		candidates.push_back(candidate);
+	}
+	const KAI_GUARD_WAKE::SKaiWakeSelection selection =
+		KAI_GUARD_WAKE::selectWakeGuards(alarmX, alarmY, candidates, maxGuards, (double)radiusMetres);
+	if (selection.Guards.empty())
+		return;
+	const uint64 cooldownTicks = (uint64)KaiGuardWakeCooldownSeconds.get() * 10u;
+	const uint64 episodeTicks = (uint64)KaiGuardWakeEpisodeSeconds.get() * 10u;
+	if (!wakes.beginEpisode(sourceAlias, alarmX, alarmY, kind, nowTick, cooldownTicks, episodeTicks))
+		return;
+	bool added = false;
+	for (size_t i = 0; i < selection.Guards.size(); ++i)
+	{
+		const uint32 guardAlias = selection.Guards[i];
+		SBinding *guard = findBinding(instanceNumber, guardAlias);
+		if (guard == NULL || !guard->SleepDespawned || guard->GuardWakePending)
+			continue;
+		if (!wakes.addWoken(sourceAlias, guardAlias))
+			continue;
+		guard->GuardWakePending = true;
+		guard->GuardWakeSourceAlias = sourceAlias;
+		guard->GuardWakeNextRetryTick = nowTick;
+		added = true;
+		nlinfo("KAI guard wake: alarm (%s) at %.1f,%.1f wakes guard '%s' (%u:%u) from quarters, %u eligible in %.0f m, tick %llu",
+			why, alarmX, alarmY, guard->GroupName.c_str(), guard->InstanceNumber, guardAlias,
+			selection.EligibleCount, (double)radiusMetres, (unsigned long long)nowTick);
+	}
+	if (!added)
+	{
+		vector<uint32> released;
+		wakes.endEpisode(sourceAlias, nowTick, cooldownTicks, released);
+	}
+}
+
+void CKaiScriptRuntime::updateGuardWakes(CAIInstance &instance, uint64 nowTick)
+{
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	KAI_GUARD_WAKE::CKaiGuardWakes *wakes = findGuardWakes(instanceNumber);
+	if (wakes == NULL)
+		return;
+	vector<uint32> released;
+	if (wakes->expireEpisodes(nowTick, released))
+	{
+		for (size_t i = 0; i < released.size(); ++i)
+		{
+			SBinding *guard = findBinding(instanceNumber, released[i]);
+			if (guard == NULL)
+				continue;
+			if (guard->GuardWakePending)
+				cancelGuardWakePending(instance, *guard, nowTick, "episode_expired");
+			else
+				releaseWokenGuard(instance, *guard, nowTick, "episode_expired");
+		}
+	}
+	vector<uint32> sources = wakes->activeSources();
+	for (size_t i = 0; i < sources.size(); ++i)
+	{
+		const uint32 sourceAlias = sources[i];
+		KAI_GUARD_WAKE::EKaiWakeKind kind = KAI_GUARD_WAKE::KAI_WAKE_COMBAT;
+		if (!wakes->episodeKind(sourceAlias, kind))
+			continue;
+		bool sourceActive = true;
+		const char *reason = "source_gone";
+		if (kind == KAI_GUARD_WAKE::KAI_WAKE_HOLD)
+		{
+			KAI_DEATH_NOTICE::CKaiDeathNotices *notices = findDeathNotices(instanceNumber);
+			sourceActive = notices != NULL && notices->hasActiveReaction(sourceAlias);
+			reason = "death_notice_end";
+		}
+		else
+		{
+			SBinding *sourceBinding = findBinding(instanceNumber, sourceAlias);
+			if (sourceBinding == NULL)
+				sourceActive = false;
+			else
+			{
+				CGroupNpc *sourceNpc = dynamic_cast<CGroupNpc*>(instance.findGroup(sourceAlias));
+				sourceActive = sourceNpc != NULL && sourceNpc->isSpawned() && sourceNpc->getSpawnObj() != NULL;
+			}
+		}
+		if (!sourceActive)
+			endGuardWakeEpisode(instance, sourceAlias, nowTick, reason);
+	}
+	const vector<uint32> *bindings = instanceBindingIndices(instanceNumber);
+	if (bindings == NULL)
+		return;
+	for (size_t i = 0; i < bindings->size(); ++i)
+	{
+		SBinding &binding = _Bindings[(*bindings)[i]];
+		if (!binding.GuardWakePending || binding.GroupAlias == 0)
+			continue;
+		if (binding.GuardWakeSourceAlias == 0 || !wakes->isWoken(binding.GroupAlias)
+			|| !wakes->isEpisodeActive(binding.GuardWakeSourceAlias, nowTick))
+		{
+			cancelGuardWakePending(instance, binding, nowTick, "episode_gone");
+			continue;
+		}
+		if (nowTick < binding.GuardWakeNextRetryTick)
+			continue;
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+		CSpawnGroupNpc *spawnGroup = npc != NULL ? npc->getSpawnObj() : NULL;
+		if (npc == NULL || spawnGroup == NULL)
+		{
+			cancelGuardWakePending(instance, binding, nowTick, "group_unavailable");
+			continue;
+		}
+		uint32 living = countLivingBots(npc);
+		if (living == 0)
+		{
+			spawnGroup->spawnBots();
+			binding.GuardWakeNextRetryTick = nowTick + 10u;
+			living = countLivingBots(npc);
+		}
+		if (living > 0)
+			finalizeGuardWake(instance, binding, nowTick);
+	}
+}
+
 void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &source, uint64 nowTick)
 {
 	if (!KaiGuardAssistEnabled.get())
@@ -1822,6 +2224,10 @@ void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &sour
 	const double radiusSq = radius * radius;
 	const double sx = sourcePos.x().asDouble();
 	const double sy = sourcePos.y().asDouble();
+	// NPC-226: a genuine alarm also fetches sleeping guards from the quarters.
+	if (sourceBinding->Group.HasRoutine)
+		requestGuardWake(instance, source.getAlias(), sx, sy,
+			KAI_GUARD_WAKE::KAI_WAKE_COMBAT, nowTick, "guard_assist");
 	const vector<uint32> *bindings = instanceBindingIndices(instanceNumber);
 	if (bindings == NULL)
 		return;
@@ -2374,6 +2780,10 @@ void CKaiScriptRuntime::triggerDeathNotice(CAIInstance &instance, uint32 victimA
 	nlinfo("KAI death notice: victim %u corpse %.1f,%.1f reaction started at tick %llu reporter=%u guard=%u participants=%u",
 		victimAlias, corpseX, corpseY, (unsigned long long)nowTick,
 		plan.ReporterAlias, plan.GuardAlias, (uint32)plan.Participants.size());
+	// NPC-226: a reported body is an alarm: sleeping guards leave the quarters
+	// to secure the corpse while the awake participants gather.
+	requestGuardWake(instance, victimAlias, corpseX, corpseY,
+		KAI_GUARD_WAKE::KAI_WAKE_HOLD, nowTick, "death_notice");
 
 	for (size_t i = 0; i < plan.Participants.size(); ++i)
 	{
@@ -2753,6 +3163,7 @@ void CKaiScriptRuntime::clear()
 	_GatheringsLogged = false;
 	_DeathNotices.clear();
 	_DeathNextPollTick.clear();
+	_GuardWakes.clear();
 	_Dangers.clear();
 	_DangerRefugeTable = KAI_DANGER::CKaiRefugeTable();
 	_DangerLoaded = false;
@@ -3264,6 +3675,7 @@ bool CKaiScriptRuntime::sleepDespawnAllowed(const SBinding &binding, CGroup *gro
 	const bool busy = binding.Watching || binding.SceneId != 0
 		|| binding.DeathParticipant || binding.DeathNoticed
 		|| binding.GuardResponding || binding.GuardResponseResumePending
+		|| binding.GuardWakePending || binding.GuardWakeSourceAlias != 0
 		|| binding.PatrolRegistered || binding.PatrolPaused;
 	const bool interrupted = binding.Controller.isInterrupted()
 		|| (danger != NULL && danger->inDanger(binding.GroupAlias));
@@ -3545,6 +3957,7 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	updateChains(instance, nowRyzomTick);
 	updateGossip(instance, nowRyzomTick);
 	updateDeathNotices(instance, nowRyzomTick);
+	updateGuardWakes(instance, nowRyzomTick);
 	updateGuardResponses(instance, nowRyzomTick);
 	updateRelief(instance, nowRyzomTick);
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
@@ -3834,6 +4247,13 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		binding.GuardResponseResumePending = false;
 		binding.GuardResponseDispatched = false;
 		binding.NextGuardResponseAggroTick = 0;
+		// NPC-226: a woken guard that despawns leaves its wake assignment.
+		KAI_GUARD_WAKE::CKaiGuardWakes *wakes = findGuardWakes(instance->getInstanceNumber());
+		if (wakes != NULL)
+			wakes->forgetGuard(group->getAlias());
+		binding.GuardWakePending = false;
+		binding.GuardWakeSourceAlias = 0;
+		binding.GuardWakeNextRetryTick = 0;
 		releaseGuardResponses(*instance, group->getAlias(), nowTick);
 	}
 	KAI_GUARD_POST::CKaiGuardPosts *guards = NULL;
@@ -3904,9 +4324,11 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	{
 		handleWitnessFightEnd(*instance, binding, nowTick);
 		binding.WitnessEpisodeActive = false;
-		if (binding.GuardResponding)
+		// NPC-226: a guard woken from the quarters stays owned by its wake
+		// episode until the alarm ends, not by its own short fight end.
+		if (binding.GuardResponding && binding.GuardWakeSourceAlias == 0)
 			releaseGuardResponseForBinding(*instance, binding, nowTick, false, "own_attack_end");
-		else if (binding.GuardResponseResumePending)
+		else if (binding.GuardResponseResumePending && binding.GuardWakeSourceAlias == 0)
 		{
 			binding.GuardResponseResumePending = false;
 			flushRunBoost(*instance, binding, "own_attack_end", nowTick);
@@ -4466,6 +4888,9 @@ void CKaiScriptRuntime::releaseBinding(CAIInstance &instance, uint32 bindingInde
 	{
 		const uint64 releaseTick = currentRyzomTick();
 		resetRunBoost(instance, _Bindings[bindingIndex], reason, releaseTick);
+		KAI_GUARD_WAKE::CKaiGuardWakes *wakes = findGuardWakes(instanceNumber);
+		if (wakes != NULL)
+			wakes->forgetGuard(alias);
 		releaseGuardResponses(instance, alias, releaseTick);
 	}
 	stopPatrol(instance, _Bindings[bindingIndex], currentRyzomTick());
@@ -4516,6 +4941,7 @@ void CKaiScriptRuntime::forgetInstance(CAIInstance &instance)
 	_Dangers.erase(instanceNumber);
 	_DeathNotices.erase(instanceNumber);
 	_DeathNextPollTick.erase(instanceNumber);
+	_GuardWakes.erase(instanceNumber);
 	_LastGossipExchangeTick.erase(instanceNumber);
 }
 

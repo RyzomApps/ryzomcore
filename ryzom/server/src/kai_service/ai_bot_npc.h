@@ -253,6 +253,10 @@ public:
 	/// SLEEP-DESPAWN: exact world position and facing while asleep at the apartment portal.
 	void setSleepRespawnPos(RYAI_MAP_CRUNCH::CWorldPosition const& pos, CAngle theta);
 	void clearSleepRespawnPos();
+	/// NPC-226: true when a sleep despawn saved the position of this bot.
+	bool hasSleepRespawnPos() const { return _HasSleepRespawn; }
+	/// NPC-226: saved sleep respawn position in world metres.
+	bool getSleepRespawnPos(double &x, double &y) const;
 	/// The height in millimetres of the start position: the bot spawns on the layer nearest to it, not on the one
 	/// its vertical pos rule takes. setStartPos forgets it.
 	void setStartHeight(sint32 height);

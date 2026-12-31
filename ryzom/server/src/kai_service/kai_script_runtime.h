@@ -30,6 +30,7 @@
 #include "kai_reaction.h"
 #include "kai_event_chain.h"
 #include "kai_guard_post.h"
+#include "kai_guard_wake.h"
 #include "kai_relief.h"
 #include "kai_gossip.h"
 #include "kai_hot_reload.h"
@@ -894,6 +895,9 @@ namespace KAI_RUNTIME
 			uint32 LastLivingCount; // NPC-189: living bots seen at the last death scan
 			bool DeathNoticed; // NPC-189: death reaction already started for the current death
 			bool SleepDespawned; // SLEEP-DESPAWN: bots despawned at the sleep waypoint, waiting to wake
+			bool GuardWakePending; // NPC-226: alarm wake requested, waiting for the quarter spawn
+			uint32 GuardWakeSourceAlias; // NPC-226: alarm episode source that woke this guard
+			uint64 GuardWakeNextRetryTick; // NPC-226: next spawn retry tick while pending
 
 			// NPC-109: one cache entry per saved variable of the compiled group,
 			// in group.SavedVars order. Id is the mapped variable name the handler
@@ -968,6 +972,9 @@ namespace KAI_RUNTIME
 				, LastLivingCount(0)
 				, DeathNoticed(false)
 				, SleepDespawned(false)
+				, GuardWakePending(false)
+				, GuardWakeSourceAlias(0)
+				, GuardWakeNextRetryTick(0)
 			{
 			}
 		};
@@ -1144,6 +1151,18 @@ namespace KAI_RUNTIME
 		void processDeathReleases(CAIInstance &instance, uint64 nowTick, const std::vector<KAI_DEATH_NOTICE::SKaiDeathRelease> &released, uint32 skippedAlias);
 		void resumeAfterDeathNotice(CAIInstance &instance, uint32 alias, uint64 nowTick);
 		void sendDeathNoticeAction(CAIInstance &instance, const KAI_DEATH_NOTICE::SKaiDeathAction &action, double corpseX, double corpseY, uint64 nowTick);
+
+		// Guard wake wiring (NPC-226): sleeping guards fetched from their quarters.
+		std::map<uint32, KAI_GUARD_WAKE::CKaiGuardWakes> _GuardWakes;
+		KAI_GUARD_WAKE::CKaiGuardWakes &guardWakesFor(uint32 instanceNumber);
+		KAI_GUARD_WAKE::CKaiGuardWakes *findGuardWakes(uint32 instanceNumber);
+		void requestGuardWake(CAIInstance &instance, uint32 sourceAlias, double alarmX, double alarmY,
+			KAI_GUARD_WAKE::EKaiWakeKind kind, uint64 nowTick, const char *why);
+		void updateGuardWakes(CAIInstance &instance, uint64 nowTick);
+		void finalizeGuardWake(CAIInstance &instance, SBinding &binding, uint64 nowTick);
+		void cancelGuardWakePending(CAIInstance &instance, SBinding &binding, uint64 nowTick, const char *reason);
+		void releaseWokenGuard(CAIInstance &instance, SBinding &binding, uint64 nowTick, const char *reason);
+		void endGuardWakeEpisode(CAIInstance &instance, uint32 sourceAlias, uint64 nowTick, const char *reason);
 
 		// Danger wiring (NPC-86b): per-instance civilian danger responses.
 		std::map<uint32, KAI_DANGER::CKaiDangerResponses> _Dangers;

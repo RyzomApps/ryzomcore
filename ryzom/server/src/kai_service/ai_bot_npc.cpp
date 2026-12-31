@@ -1227,6 +1227,16 @@ void CBotNpc::clearSleepRespawnPos()
 	_HasSleepRespawn = false;
 }
 
+bool CBotNpc::getSleepRespawnPos(double &x, double &y) const
+{
+	if (!_HasSleepRespawn || !_SleepRespawnPos.isValid())
+		return false;
+	const NLMISC::CVectorD position = _SleepRespawnPos.getPosition();
+	x = position.x;
+	y = position.y;
+	return true;
+}
+
 void CBotNpc::setStartHeight(sint32 height)
 {
 	m_HasStartHeight = true;
