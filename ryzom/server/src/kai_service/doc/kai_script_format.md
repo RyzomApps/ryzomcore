@@ -811,8 +811,8 @@ the seed does not run again.
 
 Click speech is throttled by the runtime (NPC-137): before an
 `on player_target_npc` or `on player_follow_npc` handler runs, the runtime
-checks `KaiInteractionSpeechCooldownSeconds` (default 300 s per NPC-player
-pair), rolls `KaiInteractionSpeechChance` (default 40 %, skipped at 100) and
+checks `KaiInteractionSpeechCooldownSeconds` (default 15 s per NPC-player
+pair), rolls `KaiInteractionSpeechChance` (default 100 %, skipped at 100) and
 skips groups that are watching, in a scene, fleeing or interrupted by a
 schedule gap. A `say` from such a handler is dropped; the rest of the handler
 (saved vars, emotes) still runs. A refused interaction does not record the

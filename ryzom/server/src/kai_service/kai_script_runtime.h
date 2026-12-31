@@ -100,10 +100,11 @@ class CStateInstance;
  *                             routine line and the cost log (NPC-127)
  *   kaiRoadsReport            console command, no CVar: report zones, roads
  *                             and waypoint zones of the AI instances (NPC-124)
- *   KaiMealLadleSheet         item sheet held while eating (default empty = off)
- *   KaiRoutineJitterMinutes   slot jitter in minutes (default 0 = off)
+ *   KaiMealLadleSheet         item sheet held while eating (default louche.sitem;
+ *                             empty = off)
+ *   KaiRoutineJitterMinutes   slot jitter in minutes (default 15; 0 = off)
  *   KaiRoutineAntiRepeatPercent  anti-repeat percentage (default 0 = off)
- *   KaiSleepPose              sleep slot posture: `sit` (default) or `rest` (NPC-128)
+ *   KaiSleepPose              sleep slot posture: `rest` (default) or `sit` (NPC-128)
  *   KaiSleepDespawn           routine NPCs leave the world at their sleep
  *                             waypoint and return there at the next wake
  *                             (default off, SLEEP-DESPAWN)

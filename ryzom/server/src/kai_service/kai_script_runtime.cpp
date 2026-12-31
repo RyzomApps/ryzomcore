@@ -114,12 +114,11 @@ CVariable<bool> KaiGossipEnabled("kai", "KaiGossipEnabled",
 	false, 0, true);
 // AUDIT-144 R4: the pairing scan is quadratic in the chat-slot NPCs of one
 // instance, so it runs once per interval, not once per tick. One Ryzom minute is
-// three real seconds, so two real minutes are forty Ryzom minutes: a rumor still
-// reaches a hub's neighbours inside the slot they share, and the scan runs half
-// as often as the old minute. 0 keeps gossip exchanges off.
+// three real seconds, so 60 real seconds are twenty Ryzom minutes: a rumor still
+// reaches a hub's neighbours inside the slot they share. 0 keeps exchanges off.
 CVariable<uint32> KaiGossipExchangeIntervalSeconds("kai", "KaiGossipExchangeIntervalSeconds",
 	"KAI: seconds between pair-chat gossip exchanges (0 = off, NPC-67b).",
-	120, 0, true);
+	60, 0, true);
 CVariable<uint32> KaiGossipExchangeRadius("kai", "KaiGossipExchangeRadius",
 	"KAI: pair-chat gossip exchange radius in metres (NPC-67b).",
 	8, 0, true);
@@ -154,15 +153,15 @@ CVariable<uint32> KaiHostileEmoteCooldownSeconds("kai", "KaiHostileEmoteCooldown
 	30, 0, true);
 
 // Item sheet held while a KAI NPC sits at a routine eat slot; weapons and hat
-// are hidden for the meal. Empty (default): meal outfit off.
+// are hidden for the meal. Empty: meal outfit off.
 CVariable<string> KaiMealLadleSheet("kai", "KaiMealLadleSheet",
 	"KAI: item sheet held while eating a routine meal (empty = off).",
-	"", 0, true);
+	"louche.sitem", 0, true);
 
 // Slot jitter in minutes applied to KAI routine controllers.
 CVariable<uint32> KaiRoutineJitterMinutes("kai", "KaiRoutineJitterMinutes",
 	"Routine slot jitter in minutes (0 = off).",
-	0, 0, true);
+	15, 0, true);
 
 // Routine slot posture option (NPC-135): off by default, the option parses
 // but is ignored; on, the row's posture option overrides the activity default.
@@ -175,11 +174,11 @@ CVariable<uint32> KaiRoutineAntiRepeatPercent("kai", "KaiRoutineAntiRepeatPercen
 	"Routine anti-repeat percentage, 0..100 (0 = off).",
 	0, 0, true);
 
-// Sleep slot posture: `sit` (default, MBEHAV::SIT) or `rest` (MBEHAV::REST,
-// the AFK sleep pose; NPC-128).
+// Sleep slot posture: `rest` (default, MBEHAV::REST, the AFK sleep pose;
+// NPC-128) or `sit` (MBEHAV::SIT).
 CVariable<string> KaiSleepPose("kai", "KaiSleepPose",
-	"KAI: sleep slot posture, 'sit' (default) or 'rest' (NPC-128).",
-	"sit", 0, true);
+	"KAI: sleep slot posture, 'rest' (default) or 'sit' (NPC-128).",
+	"rest", 0, true);
 
 // Sleep despawn (SLEEP-DESPAWN): an NPC that reached its sleep waypoint leaves the
 // world and spawns again at the same spot when the next routine slot starts.
@@ -189,16 +188,17 @@ CVariable<bool> KaiSleepDespawn("kai", "KaiSleepDespawn",
 
 // Seconds before the same NPC speaks to the same player again after a click
 // interaction (player_target_npc / player_follow_npc). 0 = off. NPC-137:
-// default 300 keeps click speech from repeating on every click.
+// default 15 matches the server config and keeps click speech from repeating
+// on every click.
 CVariable<uint32> KaiInteractionSpeechCooldownSeconds("kai", "KaiInteractionSpeechCooldownSeconds",
 	"KAI: seconds between click speech lines of one NPC for one player (0 = off).",
-	300, 0, true);
+	15, 0, true);
 
 // Percent chance a click interaction speaks at all (NPC-137). 100 = always,
 // 0 = never; the roll is skipped at 100.
 CVariable<uint32> KaiInteractionSpeechChance("kai", "KaiInteractionSpeechChance",
 	"KAI: percent chance a click interaction speaks, 0..100 (100 = always).",
-	40, 0, true);
+	100, 0, true);
 
 // Viewer attraction points (NPC-77). Automatic fight events stay off until
 // KaiAttractionFight is set; the kaiAttract command can always start one.
