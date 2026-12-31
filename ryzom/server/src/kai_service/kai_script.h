@@ -483,7 +483,7 @@ namespace KAI_SCRIPT
 		SScriptFile File;
 		std::vector<SDiagnostic> Diagnostics;
 
-		bool ok() const { return Diagnostics.empty(); }
+		bool ok() const { return !hasErrors(Diagnostics); }
 	};
 
 	/// Lex and parse one script. Never throws on bad input: errors are in

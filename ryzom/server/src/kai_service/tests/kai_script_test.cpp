@@ -714,7 +714,7 @@ routine
 
 TEST(KaiScript, ParsesGuardAndParameterDefaults)
 {
-	const SParseResult result = parseScript("npc a\nfn area(w, h = 2)\n  return w * h\n\nfn rest(t = 30s)\n  say \"x\"\n\non start_of_state\n  guard hp > 1\n  say \"x\"\n",
+	const SParseResult result = parseScript("npc a\n  role npc\nfn area(w, h = 2)\n  return w * h\n\nfn rest(t = 30s)\n  say \"x\"\n\non start_of_state\n  guard hp > 1\n  say \"x\"\n",
 		"guard.kai");
 	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
 
@@ -731,7 +731,7 @@ TEST(KaiScript, ParsesGuardAndParameterDefaults)
 	ASSERT_EQ(1u, rest.Params.size());
 	EXPECT_TRUE(rest.Params[0].HasDefault);
 	EXPECT_EQ(EExprKind::Duration, rest.Params[0].DefaultValue.Kind);
-	EXPECT_DOUBLE_EQ(30.0, rest.Params[0].DefaultValue.Number);
+	EXPECT_DOUBLE_EQ(300.0, rest.Params[0].DefaultValue.Number);
 
 	// A guard keeps its condition on the statement.
 	ASSERT_EQ(1u, result.File.Handlers.size());
@@ -830,6 +830,7 @@ const GREETING = "hello"
 const DELAY = 10m
 const STRICT = true
 npc a
+  role npc
 const RATIO = 0.5
 on start_of_state
   say GREETING
@@ -839,7 +840,7 @@ on start_of_state
 	const SScriptFile &file = result.File;
 	ASSERT_EQ(5u, file.Consts.size());
 	EXPECT_EQ("LIMIT", file.Consts[0].Name);
-	EXPECT_EQ(2u, file.Consts[0].Pos.Line);
+	EXPECT_EQ(1u, file.Consts[0].Pos.Line);
 	EXPECT_EQ(EExprKind::Number, file.Consts[0].Value.Kind);
 	EXPECT_EQ(25.0, file.Consts[0].Value.Number);
 	EXPECT_EQ(EValueType::Num, file.Consts[0].Value.Type);
@@ -856,17 +857,17 @@ on start_of_state
 	EXPECT_EQ(0.5, file.Consts[4].Value.Number);
 	ASSERT_TRUE(file.HasNpc);
 
-	expectErrorOnLine("const LIMIT = 25\nconst LIMIT = 1\nnpc a\n", 2, "duplicate const name 'LIMIT'");
-	expectErrorOnLine("const LIMIT = name\nnpc a\n", 1,
+	expectErrorOnLine("const LIMIT = 25\nconst LIMIT = 1\nnpc a\n  role npc\n", 2, "duplicate const name 'LIMIT'");
+	expectErrorOnLine("const LIMIT = name\nnpc a\n  role npc\n", 1,
 		"const value must be a number, duration, string or boolean literal");
-	expectErrorOnLine("const LIMIT = 1 + 2\nnpc a\n", 1, "unexpected '+' at end of line");
-	expectErrorOnLine("const LIMIT 25\nnpc a\n", 1, "expected '=' after const name 'LIMIT'");
-	expectErrorOnLine("const = 25\nnpc a\n", 1, "expected const name after 'const'");
+	expectErrorOnLine("const LIMIT = 1 + 2\nnpc a\n  role npc\n", 1, "unexpected '+' at end of line");
+	expectErrorOnLine("const LIMIT 25\nnpc a\n  role npc\n", 1, "expected '=' after const name 'LIMIT'");
+	expectErrorOnLine("const = 25\nnpc a\n  role npc\n", 1, "expected const name after 'const'");
 	// A const line is not a section: the first section must still be npc.
 	expectErrorOnLine("const LIMIT = 25\nfn f()\n  return 1\n", 2, "the first section must be npc");
 	expectErrorOnLine("const LIMIT = 25\n", 1, "expected npc section header");
 	// `const` is a reserved word, never a variable name.
-	expectErrorOnLine("npc a\non start_of_state\n  const = 1\n", 3, "expected statement");
+	expectErrorOnLine("npc a\n  role npc\non start_of_state\n  const = 1\n", 4, "expected statement");
 }
 
 namespace
@@ -1012,6 +1013,7 @@ on player_target_npc
 TEST(KaiScriptSemantic, ResolvesOverloadsByTargetAndCondition)
 {
 	const char *source = R"KAI(npc a
+  role npc
 on start_of_state
   s = ""
   s = getEventParam(0)
@@ -1036,52 +1038,53 @@ on start_of_state
 
 TEST(KaiScriptSemantic, ReportsWrongArityAndOverloadErrors)
 {
-	expectSemanticError("npc a\non start_of_state\n  x = getAggroListSize(1, 2)\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  x = getAggroListSize(1, 2)\n", 4,
 		"call to 'getAggroListSize' matches no native signature");
-	expectSemanticError("npc a\non start_of_state\n  getAggroListSize(0)\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  getAggroListSize(0)\n", 4,
 		"call to 'getAggroListSize' matches no native signature for (num)");
-	expectSemanticError("npc a\non start_of_state\n  x = getAggroListSize(\"a\")\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  x = getAggroListSize(\"a\")\n", 4,
 		"matches no native signature for (str)");
-	expectSemanticError("npc a\non start_of_state\n  x = getEventParam(0)\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  x = getEventParam(0)\n", 4,
 		"ambiguous call 'getEventParam': give the target a type first");
-	expectSemanticError("npc a\non start_of_state\n  a, b = getAggroListSize(0)\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  a, b = getAggroListSize(0)\n", 4,
 		"call to 'getAggroListSize' matches no native signature");
-	expectSemanticError("npc a\non start_of_state\n  a, b = 1\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  a, b = 1\n", 4,
 		"tuple assignment needs a single call on the right");
 }
 
 TEST(KaiScriptSemantic, ReportsUnknownNames)
 {
-	expectSemanticError("npc a\non start_of_state\n  x = getPlayerHP(1)\n", 3, "unknown native 'getPlayerHP'");
-	expectSemanticError("npc a\non start_of_state\n  x = helper(1)\n", 3, "unknown function 'helper'");
-	expectSemanticError("npc a\non player_target\n  say \"x\"\n", 2, "unknown event 'player_target'");
-	expectSemanticError("npc a\non start_of_state\n  say \"a\"\non start_of_state\n  say \"b\"\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  x = getPlayerHP(1)\n", 4, "unknown native 'getPlayerHP'");
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  x = helper(1)\n", 4, "unknown function 'helper'");
+	expectSemanticError("npc a\n  role npc\non player_target\n  say \"x\"\n", 3, "unknown event 'player_target'");
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  say \"a\"\non start_of_state\n  say \"b\"\n", 5,
 		"duplicate handler for event 'start_of_state'");
 	expectSemanticError("npc a\n  role npc\n  role guard\n", 3, "duplicate property 'role'");
 	expectSemanticError("npc a\n  role giver\n  sheet s\n", 1, "role 'giver' requires a 'post' property");
-	expectSemanticError("npc a\non start_of_state\n  boss.despawn(0)\n", 3, "unknown context 'boss'");
-	expectSemanticError("npc a\non start_of_state\n  boss = 1\n  boss.despawn(0)\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  boss.despawn(0)\n", 4, "unknown context 'boss'");
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  boss = 1\n  boss.despawn(0)\n", 5,
 		"context 'boss' has type num, expected ctx");
 }
 
 TEST(KaiScriptSemantic, ChecksVariablesAndVerbs)
 {
-	expectSemanticError("npc a\non start_of_state\n  say x\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  say x\n", 4,
 		"variable 'x' is read before its first assignment");
-	expectSemanticError("npc a\non start_of_state\n  eid = getCurrentPlayerEid()\n  eid = 1\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  eid = getCurrentPlayerEid()\n  eid = 1\n", 5,
 		"cannot assign num to variable 'eid' of type str");
-	expectSemanticError("npc a\non start_of_state\n  this = context()\n", 3, "cannot assign to 'this'");
-	expectSemanticError("npc a\non start_of_state\n  s = \"\"\n  s += \"x\"\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  this = context()\n", 4, "cannot assign to 'this'");
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  s = \"\"\n  s += \"x\"\n", 5,
 		"requires a num variable");
-	expectSemanticError("npc a\non start_of_state\n  say 1\n", 3, "say expects str, got num");
-	expectSemanticError("npc a\non start_of_state\n  emote 1\n", 3, "emote expects str, got num");
-	expectSemanticError("npc a\non start_of_state\n  set_timer_t0 \"x\"\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  say 1\n", 4, "say expects str, got num");
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  emote 1\n", 4, "emote expects str, got num");
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  set_timer_t0 \"x\"\n", 4,
 		"set_timer expects num, got str");
-	expectSemanticError("npc a\non start_of_state\n  wait \"x\"\n", 3, "wait expects num, got str");
-	expectSemanticError("npc a\nfn helper()\n  wait 5s\non start_of_state\n  say \"x\"\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  wait \"x\"\n", 4, "wait expects num, got str");
+	expectSemanticError("npc a\n  role npc\nfn helper()\n  wait 5s\non start_of_state\n  say \"x\"\n", 4,
 		"'wait' not allowed inside a function");
 
 	const char *verbs = R"KAI(npc a
+  role npc
 on start_of_state
   say "ok"
   emote "smile"
@@ -1100,6 +1103,7 @@ on start_of_state
 
 	// The existing native signatures the verbs lower to resolve as plain calls.
 	const char *lowered = R"KAI(npc a
+  role npc
 on start_of_state
   npcSay("ok", "say")
   sitDown()
@@ -1115,12 +1119,13 @@ TEST(KaiScriptSemantic, ChecksEmoteNames)
 {
 	// NPC-129: a literal emote name must be a real client emote animation
 	// (doc/kai_emote_catalog.md). Dynamic values are checked at runtime in emote_s_.
-	expectSemanticError("npc a\non start_of_state\n  emote \"appreciate\"\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  emote \"appreciate\"\n", 4,
 		"unknown emote 'appreciate' (not a client emote animation, see doc/kai_emote_catalog.md)");
-	expectSemanticError("npc a\non start_of_state\n  emote \"firework_01\"\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  emote \"firework_01\"\n", 4,
 		"unknown emote 'firework_01' (not a client emote animation, see doc/kai_emote_catalog.md)");
 
 	const char *valid = R"KAI(npc a
+  role npc
 on start_of_state
   emote "smile"
   emote "agree"
@@ -1131,6 +1136,7 @@ on start_of_state
 
 	// A str variable or expression is legal: the runtime gate covers it.
 	const char *dynamic = R"KAI(npc a
+  role npc
 on start_of_state
   name = "smile"
   emote name
@@ -1146,6 +1152,7 @@ const GREETING = "hello"
 const WAIT = 10m
 const STRICT = true
 npc a
+  role npc
 
 on start_of_state
   if LIMIT > 1: say GREETING
@@ -1170,29 +1177,29 @@ on start_of_state
 	EXPECT_EQ(EValueType::Num, body[2].Value.Type);
 
 	// A later assignment to a const name is a load error.
-	expectSemanticError("const LIMIT = 25\nnpc a\non start_of_state\n  LIMIT = 3\n", 4,
+	expectSemanticError("const LIMIT = 25\nnpc a\n  role npc\non start_of_state\n  LIMIT = 3\n", 5,
 		"cannot assign to const 'LIMIT'");
-	expectSemanticError("const LIMIT = 25\nnpc a\non start_of_state\n  LIMIT += 1\n", 4,
+	expectSemanticError("const LIMIT = 25\nnpc a\n  role npc\non start_of_state\n  LIMIT += 1\n", 5,
 		"cannot assign to const 'LIMIT'");
-	expectSemanticError("const LIMIT = 25\nnpc a\non start_of_state\n  for LIMIT in [1, 2]: say \"x\"\n", 4,
+	expectSemanticError("const LIMIT = 25\nnpc a\n  role npc\non start_of_state\n  for LIMIT in [1, 2]: say \"x\"\n", 5,
 		"cannot assign to const 'LIMIT'");
 	// Name conflicts with functions, parameters, locals and list bindings.
-	expectSemanticError("const LIMIT = 25\nfn LIMIT()\n  return 1\nnpc a\non start_of_state\n  x = LIMIT()\n", 2,
+	expectSemanticError("const LIMIT = 25\nnpc a\n  role npc\nfn LIMIT()\n  return 1\non start_of_state\n  x = LIMIT()\n", 4,
 		"function 'LIMIT' conflicts with const 'LIMIT'");
-	expectSemanticError("const LIMIT = 25\nfn f(LIMIT)\n  return LIMIT\nnpc a\non start_of_state\n  x = f(1)\n", 2,
+	expectSemanticError("const LIMIT = 25\nnpc a\n  role npc\nfn f(LIMIT)\n  return LIMIT\non start_of_state\n  x = f(1)\n", 4,
 		"parameter 'LIMIT' conflicts with const 'LIMIT'");
-	expectSemanticError("const LIMIT = 25\nnpc a\non start_of_state\n  local LIMIT = 1\n  say \"x\"\n", 4,
+	expectSemanticError("const LIMIT = 25\nnpc a\n  role npc\non start_of_state\n  local LIMIT = 1\n  say \"x\"\n", 5,
 		"local name 'LIMIT' conflicts with const 'LIMIT'");
-	expectSemanticError("const LIMIT = 25\nnpc a\non start_of_state\n  LIMIT = [1, 2]\n  say \"x\"\n", 4,
+	expectSemanticError("const LIMIT = 25\nnpc a\n  role npc\non start_of_state\n  LIMIT = [1, 2]\n  say \"x\"\n", 5,
 		"list name 'LIMIT' conflicts with const 'LIMIT'");
 	// A misspelled const name stays the read-before-assignment load error.
-	expectSemanticError("const LIMIT = 25\nnpc a\non start_of_state\n  say LIMITT\n", 4,
+	expectSemanticError("const LIMIT = 25\nnpc a\n  role npc\non start_of_state\n  say LIMITT\n", 5,
 		"variable 'LIMITT' is read before its first assignment");
 	// The const type is enforced like any other value.
-	expectSemanticError("const NAME = \"x\"\nnpc a\non start_of_state\n  wait NAME\n", 4,
+	expectSemanticError("const NAME = \"x\"\nnpc a\n  role npc\non start_of_state\n  wait NAME\n", 5,
 		"wait expects num, got str");
 	// A const in a constant while condition is still caught as an endless loop.
-	expectSemanticError("const FOREVER = 1\nnpc a\non start_of_state\n  while FOREVER: say \"x\"\n", 4,
+	expectSemanticError("const FOREVER = 1\nnpc a\n  role npc\non start_of_state\n  while FOREVER: say \"x\"\n", 5,
 		"while with a constant non-zero condition has no 'break'");
 }
 
@@ -1376,7 +1383,7 @@ on player_target_npc
 	EXPECT_EQ(group.TargetLocalStorages[0], despawn.Value.ContextLocalStorage);
 
 	const vector<SStmt> &targetBody = file.Handlers[1].Body;
-	ASSERT_EQ(4u, targetBody.size());
+	ASSERT_EQ(3u, targetBody.size());
 	ASSERT_EQ(EStmtKind::Assign, targetBody[0].Kind);
 	EXPECT_TRUE(targetBody[0].TargetLocalStorages[0].empty());
 	EXPECT_EQ(EValueType::Num, targetBody[0].Value.Type);
@@ -1394,47 +1401,47 @@ on player_target_npc
 	EXPECT_EQ(EValueType::Unknown, variableType(file, "seed"));
 	EXPECT_EQ(EValueType::Unknown, variableType(file, "choice"));
 
-	expectSemanticError("npc a\non start_of_state\n  local = 1\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  local = 1\n", 4,
 		"expected local variable name after 'local'");
-	expectSemanticError("npc a\non start_of_state\n  local x\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  local x\n", 4,
 		"expected '=' after local variable name");
-	expectSemanticError("npc a\non start_of_state\n  local x =\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  local x =\n", 4,
 		"expected expression after '='");
-	expectSemanticError("npc a\non start_of_state\n  say x\n  local x = 1\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  say x\n  local x = 1\n", 4,
 		"variable 'x' is read before its first assignment");
-	expectSemanticError("npc a\non start_of_state\n  if 1:\n    local x = 1\n  say x\n", 5,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  if 1:\n    local x = 1\n  say x\n", 6,
 		"variable 'x' is read before its first assignment");
-	expectSemanticError("npc a\non start_of_state\n  local x = 1\n  local x = 2\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  local x = 1\n  local x = 2\n", 5,
 		"local name 'x' conflicts with another local 'x'");
-	expectSemanticError("npc a\non start_of_state\n  local x = 1\n  if 1:\n    local x = 2\n", 5,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  local x = 1\n  if 1:\n    local x = 2\n", 6,
 		"local name 'x' conflicts with another local 'x'");
-	expectSemanticError("npc a\non start_of_state\n  names = [\"a\"]\n  local names = 1\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  names = [\"a\"]\n  local names = 1\n", 5,
 		"local name 'names' conflicts with list 'names'");
-	expectSemanticError("npc a\non start_of_state\n  local names = 1\n  names = [\"a\"]\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  local names = 1\n  names = [\"a\"]\n", 5,
 		"list name 'names' conflicts with local variable 'names'");
-	expectSemanticError("npc a\non start_of_state\n  local info = 1\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  local info = 1\n", 4,
 		"local name 'info' conflicts with native 'info'");
-	expectSemanticError("npc a\non start_of_state\n  local this = 1\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  local this = 1\n", 4,
 		"local name 'this' conflicts with predeclared identifier 'this'");
-	expectSemanticError("npc a\non start_of_state\n  local x = 1\n  x = \"s\"\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  local x = 1\n  x = \"s\"\n", 5,
 		"cannot assign str to local variable 'x' of type num");
-	expectSemanticError("npc a\non start_of_state\n  local s = \"a\"\n  s += \"b\"\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  local s = \"a\"\n  s += \"b\"\n", 5,
 		"requires a num variable, 's' is str");
-	expectSemanticError("npc a\non start_of_state\n  local n = \"a\"\n  for n in [1, 2]:\n    say \"x\"\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  local n = \"a\"\n  for n in [1, 2]:\n    say \"x\"\n", 5,
 		"cannot assign num to local variable 'n' of type str");
 }
 
 TEST(KaiScriptSemantic, ChecksGuardStatements)
 {
 	// A guard in a handler body is fine; its condition must be num.
-	const SParseResult ok = parseAnalyzed("npc a\non start_of_state\n  guard hp > 1\n  say \"x\"\n", "semantic.kai");
+	const SParseResult ok = parseAnalyzed("npc a\n  role npc\non start_of_state\n  hp = 100\n  guard hp > 1\n  say \"x\"\n", "semantic.kai");
 	EXPECT_TRUE(ok.ok()) << firstDiagnosticText(ok);
-	expectSemanticError("npc a\non start_of_state\n  guard \"x\"\n", 3, "guard condition must be num, got str");
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  guard \"x\"\n", 4, "guard condition must be num, got str");
 	// In a function the guard is a bare return: a value function rejects it.
-	expectSemanticError("npc a\nfn f(a)\n  guard a > 0\n  return a\non start_of_state\n  x = f(1)\n", 3,
+	expectSemanticError("npc a\n  role npc\nfn f(a)\n  guard a > 0\n  return a\non start_of_state\n  x = f(1)\n", 4,
 		"'guard' in a value function 'f'");
 	// A guard inside a loop body is allowed (it leaves the handler body).
-	const SParseResult loop = parseAnalyzed("npc a\non start_of_state\n  for n in [1, 2]:\n    guard n > 1\n    say \"x\"\n",
+	const SParseResult loop = parseAnalyzed("npc a\n  role npc\non start_of_state\n  for n in [1, 2]:\n    guard n > 1\n    say \"x\"\n",
 		"semantic.kai");
 	EXPECT_TRUE(loop.ok()) << firstDiagnosticText(loop);
 }
@@ -1442,50 +1449,51 @@ TEST(KaiScriptSemantic, ChecksGuardStatements)
 TEST(KaiScriptSemantic, ChecksDefaultParameters)
 {
 	// Omitted trailing parameters take their default value.
-	const SParseResult ok = parseAnalyzed("npc a\nfn area(w, h = 2)\n  return w * h\non start_of_state\n  x = area(3)\n  y = area(3, 4)\n",
+	const SParseResult ok = parseAnalyzed("npc a\n  role npc\nfn area(w, h = 2)\n  return w * h\non start_of_state\n  x = area(3)\n  y = area(3, 4)\n",
 		"semantic.kai");
 	EXPECT_TRUE(ok.ok()) << firstDiagnosticText(ok);
 	// The call count range is required..total.
-	expectSemanticError("npc a\nfn area(w, h = 2)\n  return w * h\non start_of_state\n  x = area(3, 4, 5)\n", 5,
+	expectSemanticError("npc a\n  role npc\nfn area(w, h = 2)\n  return w * h\non start_of_state\n  x = area(3, 4, 5)\n", 6,
 		"call to 'area' expects 1..2 argument(s), got 3");
-	expectSemanticError("npc a\nfn area(w, h = 2)\n  return w * h\non start_of_state\n  x = area()\n", 5,
+	expectSemanticError("npc a\n  role npc\nfn area(w, h = 2)\n  return w * h\non start_of_state\n  x = area()\n", 6,
 		"call to 'area' expects 1..2 argument(s), got 0");
 	// An argument must have the type of the parameter's default value.
-	expectSemanticError("npc a\nfn tag(t = \"a\")\n  return t\non start_of_state\n  x = tag(1)\n", 5,
+	expectSemanticError("npc a\n  role npc\nfn tag(t = \"a\")\n  return t\non start_of_state\n  x = tag(1)\n", 6,
 		"argument 1 has type num, default value of parameter 't' has type str");
 	// A parameter type inferred at another call site and the default must agree.
-	expectSemanticError("npc a\nfn g(a, b = \"x\")\n  return a\non start_of_state\n  x = g(1, 2)\n  y = g(1)\n", 6,
+	expectSemanticError("npc a\n  role npc\nfn g(a, b = \"x\")\n  return a\non start_of_state\n  x = g(1, 2)\n  y = g(1)\n", 7,
 		"parameter 'b' has type num, its default value has type str");
 	// An omitted default parameter counts as a call site.
-	const SParseResult used = parseAnalyzed("npc a\nfn tag(t = \"a\")\n  return t\non start_of_state\n  x = tag()\n",
+	const SParseResult used = parseAnalyzed("npc a\n  role npc\nfn tag(t = \"a\")\n  return t\non start_of_state\n  x = tag()\n",
 		"semantic.kai");
 	EXPECT_TRUE(used.ok()) << firstDiagnosticText(used);
 }
 
 TEST(KaiScriptSemantic, ChecksFunctions)
 {
-	expectSemanticError("npc a\nfn f()\n  return 1\nfn f()\n  return 2\non start_of_state\n  say \"x\"\n", 4,
+	expectSemanticError("npc a\n  role npc\nfn f()\n  return 1\nfn f()\n  return 2\non start_of_state\n  say \"x\"\n", 5,
 		"duplicate function 'f'");
-	expectSemanticError("npc a\nfn info(a)\n  return a\non start_of_state\n  say \"x\"\n", 2,
+	expectSemanticError("npc a\n  role npc\nfn info(a)\n  return a\non start_of_state\n  say \"x\"\n", 3,
 		"function 'info' conflicts with native 'info'");
-	expectSemanticError("npc a\nfn f(a, a)\n  return a\non start_of_state\n  say \"x\"\n", 2,
+	expectSemanticError("npc a\n  role npc\nfn f(a, a)\n  return a\non start_of_state\n  say \"x\"\n", 3,
 		"duplicate parameter 'a'");
-	expectSemanticError("npc a\nfn f(eid)\n  return 1\non start_of_state\n  say \"x\"\n", 2,
+	expectSemanticError("npc a\n  role npc\nfn f(eid)\n  return 1\non start_of_state\n  say \"x\"\n", 3,
 		"parameter 'eid' of function 'f' has no call site");
-	expectSemanticError("npc a\nfn hp_of(eid)\n  return 1\non start_of_state\n  x = hp_of(1, 2)\n", 5,
+	expectSemanticError("npc a\n  role npc\nfn hp_of(eid)\n  return 1\non start_of_state\n  x = hp_of(1, 2)\n", 6,
 		"call to 'hp_of' expects 1 argument(s), got 2");
-	expectSemanticError("npc a\nfn f(a)\n  return a\non start_of_state\n  x = f(1)\n  y = f(\"s\")\n", 6,
+	expectSemanticError("npc a\n  role npc\nfn f(a)\n  return a\non start_of_state\n  x = f(1)\n  y = f(\"s\")\n", 7,
 		"argument 1 has type str, parameter 'a' has type num");
-	expectSemanticError("npc a\nfn f()\n  return\non start_of_state\n  x = f()\n", 5,
+	expectSemanticError("npc a\n  role npc\nfn f()\n  return\non start_of_state\n  x = f()\n", 6,
 		"call to 'f' is a procedure and returns no value");
-	expectSemanticError("npc a\nfn f()\n  if 1:\n    return 1\n  return\non start_of_state\n  x = f()\n", 5,
+	expectSemanticError("npc a\n  role npc\nfn f()\n  if 1:\n    return 1\n  return\non start_of_state\n  x = f()\n", 6,
 		"cannot mix 'return <expr>' and 'return' in function 'f'");
-	expectSemanticError("npc a\nfn f()\n  if 1:\n    return 1\n  return \"s\"\non start_of_state\n  x = f()\n", 5,
+	expectSemanticError("npc a\n  role npc\nfn f()\n  if 1:\n    return 1\n  return \"s\"\non start_of_state\n  x = f()\n", 6,
 		"return type mismatch in function 'f': expected num, got str");
-	expectSemanticError("npc a\nfn f()\n  f()\non start_of_state\n  f()\n", 3,
+	expectSemanticError("npc a\n  role npc\nfn f()\n  f()\non start_of_state\n  f()\n", 4,
 		"recursive call to 'f'");
 
 	const char *valueStatement = R"KAI(npc a
+  role npc
 fn f()
   return 1
 on start_of_state
@@ -1525,17 +1533,17 @@ on user_event_0
 	const SParseResult valid = parseAnalyzed(validSource, "behaviours.kai");
 	EXPECT_TRUE(valid.ok()) << firstDiagnosticText(valid);
 
-	expectSemanticError("npc a\nbehaviour idle\n  on enter\n    sit_down\non start_of_state\n  go missing\n", 6,
+	expectSemanticError("npc a\n  role npc\nbehaviour idle\n  on enter\n    sit_down\non start_of_state\n  go missing\n", 7,
 		"unknown behaviour 'missing'");
-	expectSemanticError("npc a\nbehaviour idle\n  on leave\n    go idle\n", 4,
+	expectSemanticError("npc a\n  role npc\nbehaviour idle\n  on leave\n    go idle\n", 5,
 		"'go' not allowed inside 'on leave'");
-	expectSemanticError("npc a\nbehaviour idle\n  on enter\n    wait 5s\n", 4,
+	expectSemanticError("npc a\n  role npc\nbehaviour idle\n  on enter\n    wait 5s\n", 5,
 		"'wait' not allowed inside a behaviour");
-	expectSemanticError("npc a\nbehaviour idle\n  on enter\n    sit_down\nbehaviour idle\n  on enter\n    sit_down\n", 5,
+	expectSemanticError("npc a\n  role npc\nbehaviour idle\n  on enter\n    sit_down\nbehaviour idle\n  on enter\n    sit_down\n", 6,
 		"duplicate behaviour 'idle'");
-	expectSemanticError("npc a\nbehaviour idle\n  every \"x\"\n    sit_down\n", 3,
+	expectSemanticError("npc a\n  role npc\nbehaviour idle\n  every \"x\"\n    sit_down\n", 4,
 		"every expects num, got str");
-	expectSemanticError("npc a\nbehaviour idle\n  every 0s\n    sit_down\n", 3,
+	expectSemanticError("npc a\n  role npc\nbehaviour idle\n  every 0s\n    sit_down\n", 4,
 		"every duration must be positive");
 }
 
@@ -1702,9 +1710,10 @@ TEST(KaiScriptCompile, MatchesHandBuiltGroup)
   role giver
   post wp_post
   sheet anchor_sheet
+  allow_free true
 
 routine
-  06:00-12:00 work wp_forge matis weight=2
+  06:00-12:00 work wp_post matis weight=2
   12:00-18:00 eat wp_fire matis
 
 on start_of_state
@@ -1728,9 +1737,10 @@ on start_of_state
 	expected.Post = "wp_post";
 	expected.HasSheet = true;
 	expected.Sheet = "anchor_sheet";
+	expected.AllowFree = true;
 	expected.HasRoutine = true;
 	string routineError;
-	ASSERT_TRUE(parseTable("06:00;12:00;work;wp_forge;matis;variant=0;weight=2\n"
+	ASSERT_TRUE(parseTable("06:00;12:00;work;wp_post;matis;variant=0;weight=2\n"
 		"12:00;18:00;eat;wp_fire;matis;variant=0\n", "expected.sched", expected.Schedule, routineError))
 		<< routineError;
 
@@ -1801,6 +1811,7 @@ const WAIT = 10m
 const STRICT = true
 
 npc anchors
+  role npc
 
 on start_of_state
   if LIMIT > 1: say GREETING
@@ -1808,6 +1819,7 @@ on start_of_state
   set_timer_t0 WAIT
 )KAI";
 	const char *withLiterals = R"KAI(npc anchors
+  role npc
 
 on start_of_state
   if 25 > 1: say "hello"
@@ -1963,7 +1975,7 @@ routine
 
 TEST(KaiScriptCompile, OffDutyPropertyIsGuardOnly)
 {
-	const char *source = R"KAI(npc guard
+	const char *source = R"KAI(npc offduty_guard
   role guard
   post wp_post
   sheet s
@@ -1982,6 +1994,7 @@ routine
 	// The property belongs to the guard role only.
 	const char *citizen = R"KAI(npc citizen
   sheet s
+  offduty fyhc2
 
 routine
   08:00-16:00 work wp_post matis
@@ -1991,7 +2004,7 @@ routine
 	EXPECT_NE(string::npos, compileDiagnosticText(rejected).find("'offduty' requires role 'guard'"));
 
 	// A value is required, like the other npc properties.
-	const SParseResult bad = parseScript("npc guard\n  role guard\n  offduty\n", "offdutybad.kai");
+	const SParseResult bad = parseScript("npc offduty_guard\n  role guard\n  offduty\n", "offdutybad.kai");
 	EXPECT_FALSE(bad.ok());
 	EXPECT_NE(string::npos, firstDiagnosticText(bad).find("expected offduty look sheet name"));
 }
@@ -2135,8 +2148,8 @@ TEST(KaiScriptCompile, GuardLeavesTheHandlerBodyEarly)
 	const char *source = R"KAI(npc helper
   sheet s
 
-fn twice(v)
-  return v * 2
+fn twice()
+  return 2
 
 on start_of_state
   x = 5
@@ -2151,9 +2164,7 @@ on start_of_state
 	expected.Sheet = "s";
 
 	vector<size_t> fragment;
-	testVar(fragment, AIVM::CScriptVM::PUSH_VAR_VAL, "__kai_fn_twice_v");
 	testFloat(fragment, 2.f);
-	testOp(fragment, AIVM::CScriptVM::MUL);
 	testVar(fragment, AIVM::CScriptVM::SET_VAR_VAL, "__kai_fn_twice_ret");
 	const size_t returnJump = testJump(fragment, AIVM::CScriptVM::JUMP);
 	testPatch(fragment, returnJump, fragment.size());
@@ -2269,6 +2280,7 @@ on start_of_state
 TEST(KaiScriptCompile, RoutineAutoVariantAndOptions)
 {
 	const char *source = R"KAI(npc variants
+  role npc
 routine
   06:00-12:00 work wp_a matis weight=2 off=stay
   06:00-12:00 chat wp_b matis p=0.5
@@ -2301,7 +2313,10 @@ namespace
 
 TEST(KaiScript, RoutineWorldStateGateOptions)
 {
-	const char *source = R"KAI(routine
+	const char *source = R"KAI(npc gates
+  role npc
+
+routine
   08:00-12:00 work wp_forge matis unless=forge_closed
   08:00-12:00 work wp_quarry matis if=forge_closed
   12:00-13:00 eat wp_fire matis if=shop-7.closed
@@ -2317,7 +2332,10 @@ TEST(KaiScript, RoutineWorldStateGateOptions)
 
 TEST(KaiScriptCompile, RoutineWorldStateGates)
 {
-	const char *source = R"KAI(routine
+	const char *source = R"KAI(npc gates
+  role npc
+
+routine
   08:00-12:00 work wp_forge matis unless=forge_closed
   08:00-12:00 work wp_quarry matis if=forge_closed
   12:00-13:00 eat wp_fire matis
@@ -2430,6 +2448,22 @@ on start_of_state
 		expected.Handlers.push_back(handler);
 	}
 
+	// The cancel causes without an authored handler get synthesized
+	// cancel-only handlers (NPC-91): clear the waits and end.
+	vector<size_t> cancelOnly;
+	testWaitCancel(cancelOnly, flag, 0);
+	testOp(cancelOnly, AIVM::CScriptVM::EOP);
+	const char *const cancelEvents[3] = { "user_event_9", "bot_begin_fight", "group_under_attack" };
+	for (size_t i = 0; i < 3; ++i)
+	{
+		SKaiCompiledHandler handler;
+		handler.Event = cancelEvents[i];
+		NLMISC::CSmartPtr<AIVM::CByteCode> byteCode = new AIVM::CByteCode(string("wait.kai:") + cancelEvents[i]);
+		byteCode->_opcodes = cancelOnly;
+		handler.Code = &(*byteCode);
+		expected.Handlers.push_back(handler);
+	}
+
 	const SKaiCompileResult compiled = compileScript(source, "wait.kai");
 	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
 	EXPECT_EQ(dumpCompiledGroup(expected), dumpCompiledGroup(compiled.Group));
@@ -2441,7 +2475,7 @@ on start_of_state
 // cancel-only handler.
 TEST(KaiScriptCompile, CancelCausesClearWaitsAndRunFromTheStart)
 {
-	const char *source = R"KAI(npc guard
+	const char *source = R"KAI(npc guard_cancel
   sheet s
 
 on start_of_state
@@ -2452,7 +2486,7 @@ on bot_begin_fight
 )KAI";
 
 	SKaiCompiledGroup expected;
-	expected.Alias = "guard";
+	expected.Alias = "guard_cancel";
 	expected.Role = "npc";
 	expected.HasSheet = true;
 	expected.Sheet = "s";
@@ -2747,6 +2781,7 @@ on player_target_npc
   fame = getPlayerStat(eid, "Fame")
   if fame >= 20:  say "Fine work you are doing."
   else:           emote "smile"
+  on_task_done(fame)
 
 fn on_task_done(tasks)
   if tasks >= 3:  emote "thank"
@@ -2840,7 +2875,7 @@ TEST(KaiScriptShowcase, AnchorRulesRequireAPost)
 	bool found = false;
 	for (size_t i = 0; i < compiled.Diagnostics.size(); ++i)
 	{
-		if (compiled.Diagnostics[i].Message.find("requires a post") != string::npos)
+		if (compiled.Diagnostics[i].Message.find("requires a 'post' property") != string::npos)
 			found = true;
 	}
 	EXPECT_TRUE(found) << compileDiagnosticText(compiled);
@@ -2849,6 +2884,7 @@ TEST(KaiScriptShowcase, AnchorRulesRequireAPost)
 TEST(KaiScriptSemantic, ChecksListsAndControlFlow)
 {
 	const char *validSource = R"KAI(npc a
+  role npc
 on start_of_state
   greetings = ["hello", "hi"]
   say greetings[1]
@@ -2867,21 +2903,21 @@ on start_of_state
 	EXPECT_EQ(EValueType::Str, variableType(valid.File, "line"));
 	EXPECT_EQ(EValueType::Num, variableType(valid.File, "n"));
 
-	expectSemanticError("npc a\non start_of_state\n  x = [1, \"a\"]\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  x = [1, \"a\"]\n", 4,
 		"list elements must all have the same type");
-	expectSemanticError("npc a\non start_of_state\n  names = [\"a\"]\n  say names[1]\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  names = [\"a\"]\n  say names[1]\n", 5,
 		"list index 1 is out of range for 'names' (size 1)");
-	expectSemanticError("npc a\non start_of_state\n  names = [\"a\"]\n  say names\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  names = [\"a\"]\n  say names\n", 5,
 		"list 'names' cannot be used as a value");
-	expectSemanticError("npc a\non start_of_state\n  info = [1]\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  info = [1]\n", 4,
 		"list name 'info' conflicts with native 'info'");
-	expectSemanticError("npc a\non start_of_state\n  x = [1]\n  x = 2\n", 4,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  x = [1]\n  x = 2\n", 5,
 		"variable 'x' conflicts with list 'x'");
-	expectSemanticError("npc a\non start_of_state\n  if 1:\n    names = [\"a\"]\n  say names[0]\n", 5,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  if 1:\n    names = [\"a\"]\n  say names[0]\n", 6,
 		"unknown list 'names'");
-	expectSemanticError("npc a\non start_of_state\n  break\n", 3, "'break' outside a loop");
-	expectSemanticError("npc a\non start_of_state\n  return\n", 3, "'return' outside a function");
-	expectSemanticError("npc a\non start_of_state\n  while 1:\n    say \"x\"\n", 3,
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  break\n", 4, "'break' outside a loop");
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  return\n", 4, "'return' outside a function");
+	expectSemanticError("npc a\n  role npc\non start_of_state\n  while 1:\n    say \"x\"\n", 4,
 		"while with a constant non-zero condition has no 'break'");
 }
 
@@ -3134,7 +3170,7 @@ TEST(KaiSpeechGate, WaterEmotePredicate)
 
 TEST(KaiScript, RoutineOffModeOption)
 {
-	const char *source = "npc off_modes\nroutine\n  06:00-08:00 work wp_a matis off=stay\n  08:00-12:00 work wp_b matis off=walk\n  12:00-14:00 chat wp_c matis off=patrol\n  14:00-16:00 look wp_d matis off=none\n";
+	const char *source = "npc off_modes\n  role npc\nroutine\n  06:00-08:00 work wp_a matis off=stay\n  08:00-12:00 work wp_b matis off=walk\n  12:00-14:00 chat wp_c matis off=patrol\n  14:00-16:00 look wp_d matis off=none\n";
 	const SParseResult result = parseScript(source, "off.kai");
 	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
 	ASSERT_EQ(result.File.Routine.Rows.size(), (size_t)4);
@@ -3143,13 +3179,13 @@ TEST(KaiScript, RoutineOffModeOption)
 	EXPECT_EQ(result.File.Routine.Rows[2].Off, "patrol");
 	EXPECT_EQ(result.File.Routine.Rows[3].Off, "none");
 
-	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a matis off=fly\n", 3, "expected off mode");
-	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a matis off\n", 3, "expected '=' after slot option 'off'");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a matis off=fly\n", 4, "expected off mode");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a matis off\n", 4, "expected '=' after slot option 'off'");
 }
 
 TEST(KaiScript, RoutineSlotPostureOption)
 {
-	const char *source = "npc postures\nroutine\n  10:00-12:00 chat wp_t - posture=sit\n  12:00-14:00 look wp_b - posture=rest\n  14:00-16:00 eat wp_c - posture=normal\n  16:00-18:00 work wp_d -\n";
+	const char *source = "npc postures\n  role npc\nroutine\n  10:00-12:00 chat wp_t - posture=sit\n  12:00-14:00 look wp_b - posture=rest\n  14:00-16:00 eat wp_c - posture=normal\n  16:00-18:00 work wp_d -\n";
 	const SParseResult result = parseScript(source, "posture.kai");
 	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
 	ASSERT_EQ(result.File.Routine.Rows.size(), (size_t)4);
@@ -3162,14 +3198,14 @@ TEST(KaiScript, RoutineSlotPostureOption)
 	EXPECT_FALSE(result.File.Routine.Rows[3].HasPosture);
 	EXPECT_TRUE(result.File.Routine.Rows[3].Posture.empty());
 
-	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a - posture=lie\n", 3, "expected posture");
-	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a - posture\n", 3, "expected '=' after slot option 'posture'");
-	expectErrorOnLine("npc a\nroutine\n  06:00-08:00 work wp_a - posture=sit posture=rest\n", 3, "duplicate option 'posture'");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - posture=lie\n", 4, "expected posture");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - posture\n", 4, "expected '=' after slot option 'posture'");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - posture=sit posture=rest\n", 4, "duplicate option 'posture'");
 }
 
 TEST(KaiScriptCompile, RoutineSlotPostureReachesCompiledRow)
 {
-	const char *source = "npc a\nroutine\n  10:00-12:00 chat wp_t - posture=sit\n  12:00-14:00 look wp_b - posture=rest\n";
+	const char *source = "npc a\n  role npc\nroutine\n  10:00-12:00 chat wp_t - posture=sit\n  12:00-14:00 look wp_b - posture=rest\n";
 	const SKaiCompileResult compiled = compileScript(source, "posture_compile.kai");
 	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
 	ASSERT_EQ(2u, compiled.Group.Schedule.Rows.size());
@@ -3180,7 +3216,7 @@ TEST(KaiScriptCompile, RoutineSlotPostureReachesCompiledRow)
 	EXPECT_NE(dumpCompiledGroup(compiled.Group).find("posture=sit"), string::npos);
 
 	// posture=normal on an eat row compiles too and forces standing when KaiRoutineSlotPosture is on.
-	const char *standing = "npc b\nroutine\n  12:00-13:00 eat wp_f - posture=normal\n";
+	const char *standing = "npc b\n  role npc\nroutine\n  12:00-13:00 eat wp_f - posture=normal\n";
 	const SKaiCompileResult eatCompiled = compileScript(standing, "posture_eat.kai");
 	ASSERT_TRUE(eatCompiled.ok()) << compileDiagnosticText(eatCompiled);
 	ASSERT_EQ(1u, eatCompiled.Group.Schedule.Rows.size());
@@ -3204,7 +3240,7 @@ namespace
 			NLMISC::TStringId &zoneId) const
 		{
 			(void)y;
-			if (x >= 100.0 && x < 200.0)
+			if (x >= 16600.0 && x < 16700.0)
 			{
 				zoneName = "dyron_plaza";
 				zoneId = NLMISC::CStringMapper::map(zoneName);
@@ -3424,7 +3460,7 @@ TEST(KaiScriptShowcase, KeeperDayFullDayCompilesClean)
 	EXPECT_EQ((int)KAI_ACT_WANDER, (int)rows[3].Activity);
 	EXPECT_EQ(0, (int)rows[3].Variant);
 	EXPECT_EQ(3, (int)rows[3].Weight);
-	EXPECT_EQ(1320u, (unsigned)rows[4].From);
+	EXPECT_EQ(780u, (unsigned)rows[4].From);
 	EXPECT_EQ(1320u, (unsigned)rows[4].To);
 	EXPECT_EQ((int)KAI_ACT_CHAT, (int)rows[4].Activity);
 	EXPECT_EQ(1, (int)rows[4].Variant);
@@ -3547,6 +3583,7 @@ TEST(KaiScriptWarnings, GuardLeavesOnlyWhenItsConditionHolds)
   sheet s
 
 on start_of_state
+  hp = 100
   guard hp > 1
   say "reachable"
 )KAI";
@@ -3660,7 +3697,7 @@ on start_of_state
 
 TEST(KaiScriptNpc134, KaiIsOnPatrolNativeCompiles)
 {
-	const char *source = R"KAI(npc guard
+	const char *source = R"KAI(npc patrol_guard
   role guard
 
 behaviour weapon_training

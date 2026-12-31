@@ -435,6 +435,7 @@ namespace
 		bool SawValueReturn;
 		bool SawBareReturn;
 		bool MixReported;
+		vector<SPosition> GuardPositions;
 		bool Analyzed;
 		bool Analyzing;
 		bool IsDuplicate;
@@ -1089,6 +1090,11 @@ namespace
 			analyzeBlock(fn.Fn->Body, ctx);
 			fn.Analyzing = false;
 			fn.Analyzed = true;
+			if (fn.SawValueReturn)
+			{
+				for (size_t i = 0; i < fn.GuardPositions.size(); ++i)
+					error(fn.GuardPositions[i], "'guard' in a value function '" + fn.Name + "'");
+			}
 			if (!fn.SawValueReturn)
 				fn.ReturnType = EValueType::Void;
 			fn.Fn->ReturnsValue = fn.SawValueReturn;
@@ -1764,6 +1770,11 @@ namespace
 				error(pos, "list name '" + name + "' conflicts with local variable '" + name + "'");
 				conflict = true;
 			}
+			else if (_ParamTypes.find(name) != _ParamTypes.end())
+			{
+				error(pos, "list name '" + name + "' conflicts with param '" + name + "'");
+				conflict = true;
+			}
 			else if (findParam(ctx.Function, name) >= 0 || _Variables.find(name) != _Variables.end())
 			{
 				error(pos, "list name '" + name + "' conflicts with variable '" + name + "'");
@@ -1772,11 +1783,6 @@ namespace
 			else if (_Consts.find(name) != _Consts.end())
 			{
 				error(pos, "list name '" + name + "' conflicts with const '" + name + "'");
-				conflict = true;
-			}
-			else if (_ParamTypes.find(name) != _ParamTypes.end())
-			{
-				error(pos, "list name '" + name + "' conflicts with param '" + name + "'");
 				conflict = true;
 			}
 			else if (nativeTable().ByName.find(name) != nativeTable().ByName.end())
@@ -2188,6 +2194,7 @@ namespace
 				error(stmt.Pos, "'guard' in a value function '" + fn.Name + "'");
 				return;
 			}
+			fn.GuardPositions.push_back(stmt.Pos);
 			fn.SawBareReturn = true;
 		}
 

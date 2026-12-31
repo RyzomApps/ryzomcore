@@ -2142,7 +2142,7 @@ namespace
 				{
 					advance();
 					const SToken &member = peek();
-					if (member.Kind != ETokenKind::Identifier)
+					if (member.Kind != ETokenKind::Identifier && member.Kind < ETokenKind::KwNpc)
 						fail(member, "expected a function or native name after '.'");
 					SExpr call;
 					call.Kind = EExprKind::Call;
@@ -2259,7 +2259,7 @@ namespace
 			{
 				advance();
 				const SToken &member = peek();
-				if (member.Kind != ETokenKind::Identifier)
+				if (member.Kind != ETokenKind::Identifier && member.Kind < ETokenKind::KwNpc)
 					fail(member, "expected a function or native name after '.'");
 				call.Context = name.Text;
 				call.Text = member.Text;

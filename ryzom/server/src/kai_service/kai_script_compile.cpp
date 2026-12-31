@@ -1147,17 +1147,20 @@ namespace
 				error(stmt.Pos, "for loop without a target");
 				return;
 			}
-			const vector<SExpr> *elements = NULL;
+			// Copy the elements: compiling the loop body pushes a list scope,
+			// which can reallocate _ListScopes and invalidate a pointer into it.
+			vector<SExpr> elements;
 			if (stmt.Value.Kind == EExprKind::List)
-				elements = &stmt.Value.Operands;
+				elements = stmt.Value.Operands;
 			else if (stmt.Value.Kind == EExprKind::Identifier)
 			{
-				elements = findList(stmt.Value.Text);
-				if (!elements)
+				const vector<SExpr> *list = findList(stmt.Value.Text);
+				if (!list)
 				{
 					error(stmt.Value.Pos, "unknown list '" + stmt.Value.Text + "'");
 					return;
 				}
+				elements = *list;
 			}
 			else
 			{
@@ -1167,9 +1170,9 @@ namespace
 
 			const string loopStorage = stmtTargetStorage(stmt, 0);
 			_BreakJumps.push_back(vector<size_t>());
-			for (size_t i = 0; i < elements->size(); ++i)
+			for (size_t i = 0; i < elements.size(); ++i)
 			{
-				const SExpr &element = (*elements)[i];
+				const SExpr &element = elements[i];
 				compileExpr(element);
 				if (_Failed)
 					break;
