@@ -38,6 +38,7 @@
 #include "kai_guard_assist.h"
 #include "kai_outfit.h"
 #include "kai_roads.h"
+#include "kai_seat.h"
 #include "kai_stat.h"
 #include "kai_witness.h"
 #include "kai_world_state.h"
@@ -847,6 +848,8 @@ bool CKaiScriptRuntime::loadWaypoints(const string &path, string &error)
 	}
 
 	nlinfo("KAI runtime: loaded %u waypoints from '%s'", (uint32)_Waypoints.size(), path.c_str());
+	// NPC-214: seat rings follow the waypoint table
+	buildSeatRings();
 	return true;
 }
 
@@ -2649,6 +2652,75 @@ const SWaypoint *CKaiScriptRuntime::findWaypoint(const string &name) const
 	return &it->second;
 }
 
+void CKaiScriptRuntime::buildSeatRings()
+{
+	_SeatRings.clear();
+	const std::map<std::string, std::vector<uint32> > rings = KAI_SEAT::buildSeatRings(_WaypointOrder);
+	for (std::map<std::string, std::vector<uint32> >::const_iterator it = rings.begin(); it != rings.end(); ++it)
+	{
+		map<string, SWaypoint>::const_iterator fire = _Waypoints.find(it->first);
+		if (fire == _Waypoints.end())
+			continue;
+		SSeatRing ring;
+		ring.FireX = fire->second.X;
+		ring.FireY = fire->second.Y;
+		// waypoint ids are 1-based positions in the file order
+		for (size_t i = 0; i < _WaypointOrder.size(); ++i)
+		{
+			if (_WaypointOrder[i] == it->first)
+			{
+				ring.FireWaypointId = (uint32)(i + 1);
+				break;
+			}
+		}
+		uint32 maxNum = 0;
+		for (size_t i = 0; i < it->second.size(); ++i)
+			if (it->second[i] > maxNum)
+				maxNum = it->second[i];
+		ring.SeatWaypointId.resize((size_t)maxNum + 1, 0);
+		for (size_t i = 0; i < it->second.size(); ++i)
+		{
+			const uint32 num = it->second[i];
+			const string seatName = it->first + "_seat_" + toString(num);
+			if (_Waypoints.find(seatName) == _Waypoints.end())
+				continue;
+			for (size_t j = 0; j < _WaypointOrder.size(); ++j)
+			{
+				if (_WaypointOrder[j] == seatName)
+				{
+					ring.SeatWaypointId[(size_t)num] = (uint32)(j + 1);
+					break;
+				}
+			}
+			ring.SeatNums.push_back(num);
+		}
+		if (ring.SeatNums.empty() || ring.FireWaypointId == 0)
+			continue;
+		_SeatRings[it->first] = ring;
+		nlinfo("KAI seats: fire '%s' has %u seat waypoints", it->first.c_str(), (uint32)ring.SeatNums.size());
+	}
+}
+
+const SSeatRing *CKaiScriptRuntime::findSeatRing(const string &fireName) const
+{
+	map<string, SSeatRing>::const_iterator it = _SeatRings.find(fireName);
+	if (it == _SeatRings.end())
+		return NULL;
+	return &it->second;
+}
+
+void CKaiScriptRuntime::releaseSeat(SBinding &binding, uint64 nowTick)
+{
+	if (binding.HasSeat)
+	{
+		_SeatSpots.release(binding.SeatCellId, binding.SeatNum, binding.GroupAlias, nowTick, 0);
+		binding.HasSeat = false;
+		binding.SeatCellId = 0;
+		binding.SeatNum = 0;
+	}
+	binding.HasSeatFire = false;
+}
+
 void CKaiScriptRuntime::clear()
 {
 	_HotReload.clear();
@@ -2663,6 +2735,8 @@ void CKaiScriptRuntime::clear()
 	_Waypoints.clear();
 	_WaypointOrder.clear();
 	_WaypointsLoaded = false;
+	_SeatRings.clear(); // NPC-214: seat rings follow the waypoint table
+	_SeatSpots = KAI_FREEPOINT::CKaiFreepoints(); // NPC-214: drop seat leases
 	_RoadCounters = SKaiRoadCounters();
 	_Budget.clearAll(); // drop any pending budget entries (NPC-58b)
 	_PatrolInstances.clear();
@@ -3099,6 +3173,9 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 	// stand up before walking or changing activity
 	CAILogicActionSitDownHelper::standUp(group);
 
+	// NPC-214: the sit slot that is being replaced leaves its seat
+	releaseSeat(binding, nowTick);
+
 	if (waypoint != NULL)
 	{
 		SWaypoint target = *waypoint;
@@ -3107,6 +3184,50 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 			// a short step away from the post, KAI_ROLES break plan
 			target.X += 3.0;
 			target.Y += 3.0;
+		}
+		// NPC-214: a sit slot that names a fire waypoint seats the group on
+		// that fire's seat ring instead of on the fire itself. One seat is
+		// claimed per group (freepoint lease, renewed on every slot change);
+		// a full ring uses the deterministic overflow circle. Facing towards
+		// the fire is applied when the group arrives.
+		if (sit && !breakAway)
+		{
+			const SSeatRing *ring = findSeatRing(waypointName);
+			if (ring != NULL)
+			{
+				const uint32 cellId = binding.InstanceNumber * 65536u + ring->FireWaypointId;
+				const uint32 leaseTicks = KAI_SEAT::seatLeaseTicks(row->To, 0, 0, KAI_SCHEDULE::KAI_TICKS_PER_MINUTE);
+				uint32 seatNum = 0;
+				binding.HasSeatFire = true;
+				binding.SeatFireX = ring->FireX;
+				binding.SeatFireY = ring->FireY;
+				if (KAI_SEAT::pickSeat(ring->SeatNums, cellId, binding.GroupAlias, nowTick, leaseTicks, _SeatSpots, seatNum))
+				{
+					const SWaypoint *seat = findWaypoint(waypointName + "_seat_" + toString(seatNum));
+					if (seat != NULL)
+					{
+						target.X = seat->X;
+						target.Y = seat->Y;
+						binding.HasSeat = true;
+						binding.SeatCellId = cellId;
+						binding.SeatNum = seatNum;
+						nlinfo("KAI seats: group '%s' (%u:%u) sits at seat %u of fire '%s'",
+							group->getName().c_str(), binding.InstanceNumber, binding.GroupAlias,
+							seatNum, waypointName.c_str());
+					}
+				}
+				else
+				{
+					double fx = 0.0;
+					double fy = 0.0;
+					KAI_SEAT::fallbackSeatPoint(ring->FireX, ring->FireY, KAI_SEAT::KAI_SEAT_FALLBACK_RADIUS,
+						binding.GroupAlias, fx, fy);
+					target.X = fx;
+					target.Y = fy;
+					nlinfo("KAI seats: seat ring of fire '%s' is full, group '%s' (%u:%u) sits on the overflow spot",
+						waypointName.c_str(), group->getName().c_str(), binding.InstanceNumber, binding.GroupAlias);
+				}
+			}
 		}
 		const bool hold = (row->Activity != KAI_SCHEDULE::KAI_ACT_WANDER) && KaiHoldPositionEnabled.get();
 		// The wait is configured in seconds and the profile takes ticks: multiply
@@ -3905,6 +4026,13 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		if (npc)
 			applyRoutinePosture(npc, binding.PendingPosture);
 		binding.PendingSit = false;
+		// NPC-214: a sitter of a fire ring looks towards the fire
+		if (npc != NULL && binding.HasSeatFire)
+		{
+			CSpawnBot *bot = KAI_RUNTIME::firstLivingBot(npc);
+			if (bot != NULL)
+				bot->setFacing(bot->pos().angleTo(CAIVector(binding.SeatFireX, binding.SeatFireY)));
+		}
 		const KAI_SCHEDULE::SKaiSlotRow *slotRow = binding.Controller.hasSlot() ? binding.Controller.slot().Row : NULL;
 		if (npc != NULL && slotRow != NULL && slotRow->Activity == KAI_SCHEDULE::KAI_ACT_EAT)
 			applyMealOutfit(npc, true);
@@ -4340,6 +4468,8 @@ void CKaiScriptRuntime::releaseBinding(CAIInstance &instance, uint32 bindingInde
 		releaseGuardResponses(instance, alias, releaseTick);
 	}
 	stopPatrol(instance, _Bindings[bindingIndex], currentRyzomTick());
+	// NPC-214: a bound group leaving takes its seat with it
+	releaseSeat(_Bindings[bindingIndex], currentRyzomTick());
 	instance.kaiScheduleRunner().unregisterNpc(alias);
 	vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
 	instance.kaiAttractions().removeNpc(alias, currentRyzomTick(), dropped);

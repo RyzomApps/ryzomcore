@@ -348,6 +348,20 @@ namespace KAI_RUNTIME
 			: X(x), Y(y), ZoneName(zoneName), ZoneId(zoneId) {}
 	};
 
+	/// NPC-214: seat ring of one fire waypoint. Seats are the waypoints
+	/// named `<fire>_seat_<N>` in the waypoint table; SeatWaypointId holds
+	/// the waypoint id (1-based table order) by seat number, 0 = absent.
+	struct SSeatRing
+	{
+		uint32 FireWaypointId;
+		double FireX;
+		double FireY;
+		std::vector<uint32> SeatNums;        // ascending seat numbers (spot ids)
+		std::vector<uint32> SeatWaypointId;  // seat number -> waypoint id
+
+		SSeatRing() : FireWaypointId(0), FireX(0.0), FireY(0.0) {}
+	};
+
 	/// Zone lookup used by the waypoint parser. Implementations map a zone
 	/// name to its string id or resolve x;y to the containing NPC zone.
 	struct IKaiWaypointZoneResolver
@@ -820,6 +834,15 @@ namespace KAI_RUNTIME
 			size_t LastRow;
 			bool PendingSit;
 			EKaiRoutinePosture PendingPosture;
+			// NPC-214: seat of a fire ring held for the current sit slot.
+			bool HasSeat;
+			uint32 SeatCellId;
+			uint32 SeatNum;
+			// NPC-214: fire position of the ring the group sits at, for the
+			// facing towards the fire on arrival; set on overflow spots too.
+			bool HasSeatFire;
+			double SeatFireX;
+			double SeatFireY;
 			bool BreakAway;
 			uint32 BreakDay;
 			// NPC-116: last day/minute the break window check ran for this
@@ -897,6 +920,12 @@ namespace KAI_RUNTIME
 				, LastRow(0)
 				, PendingSit(false)
 				, PendingPosture(KAI_POSTURE_NORMAL)
+				, HasSeat(false)
+				, SeatCellId(0)
+				, SeatNum(0)
+				, HasSeatFire(false)
+				, SeatFireX(0.0)
+				, SeatFireY(0.0)
 				, BreakAway(false)
 				, BreakDay(0xFFFFFFFFu)
 				, BreakCheckDay(0xFFFFFFFFu)
@@ -963,6 +992,11 @@ namespace KAI_RUNTIME
 		std::map<uint32, std::vector<uint32> > _InstanceBindings;
 		std::map<std::string, SWaypoint> _Waypoints;
 		std::vector<std::string> _WaypointOrder; // file order, 1-based numeric id
+		// NPC-214: seat rings for fire waypoints and their seat leases. The
+		// cell id combines the instance number and the fire waypoint id, so
+		// rings of different instances never share a cell.
+		std::map<std::string, SSeatRing> _SeatRings;
+		KAI_FREEPOINT::CKaiFreepoints _SeatSpots;
 		SKaiRoadCounters _RoadCounters; // NPC-126
 		std::map<SInteractionKey, uint32> _InteractionSpeechTicks;
 		SInteractionKey _CurrentInteraction;
@@ -1216,6 +1250,13 @@ namespace KAI_RUNTIME
 
 		void ensureWaypoints();
 		const SWaypoint *findWaypoint(const std::string &name) const;
+
+		/// NPC-214: rebuild the seat rings from the waypoint table (runs with
+		/// every successful loadWaypoints), and look one up by fire name.
+		void buildSeatRings();
+		const SSeatRing *findSeatRing(const std::string &fireName) const;
+		/// NPC-214: leave the seat this binding holds, if any (grace 0).
+		void releaseSeat(SBinding &binding, uint64 nowTick);
 
 		void applyRoutineSlot(SBinding &binding, CAIInstance &instance, uint64 nowTick);
 		void applyGuardOutfit(SBinding &binding, CGroupNpc *npc, bool hasSlot,

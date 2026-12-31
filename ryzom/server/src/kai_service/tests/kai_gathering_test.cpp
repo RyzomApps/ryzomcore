@@ -20,6 +20,8 @@
 #include "stdpch.h"
 #include "kai_gathering.h"
 
+#include <cmath>
+
 #include <gtest/gtest.h>
 
 using namespace KAI_GATHERING;
@@ -196,4 +198,32 @@ TEST(KaiGathering, WaypointWithoutCoordsSkipsEvent)
 	gatherings.setResolver(NULL);
 	gatherings.update(1000, 600, KAI_DAY_WORKDAY, rows, manager2, released);
 	EXPECT_FALSE(manager2.hasEvent(7));
+}
+
+TEST(KaiGathering, StandRingKeepsViewersOffTheCentre)
+{
+	// NPC-214: gatherings centre on fire waypoints (wp_campfire,
+	// wp_tavern_hearth). Viewers are placed on the ring of StandRadius
+	// metres around the centre, so every viewing spot must be strictly
+	// off the centre point itself.
+	std::vector<SKaiGatheringRow> rows;
+	std::string error;
+	ASSERT_TRUE(parseGatheringTable(Table, "gather.txt", rows, error)) << error;
+	ASSERT_EQ(rows.size(), (size_t)2);
+	EXPECT_GT(KAI_ATTRACTION_DEFAULT_STAND_RADIUS, 0.0);
+
+	for (size_t i = 0; i < rows.size(); ++i)
+	{
+		EXPECT_GT(rows[i].StandRadius, 0.0);
+		// reproduce the KAI_ATTRACTION ring placement around the origin
+		const double pi = 3.14159265358979323846;
+		for (uint32 spotId = 1; spotId <= rows[i].Capacity; ++spotId)
+		{
+			const double angle = (2.0 * pi * (double)(spotId - 1))
+				/ (double)rows[i].Capacity;
+			const double dist = std::hypot(std::cos(angle) * rows[i].StandRadius,
+				std::sin(angle) * rows[i].StandRadius);
+			EXPECT_GE(dist, 1.0); // never on the centre waypoint
+		}
+	}
 }

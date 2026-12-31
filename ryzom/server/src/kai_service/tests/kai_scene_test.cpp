@@ -474,3 +474,27 @@ TEST(KaiScene, ParseCrowdDirective)
 	EXPECT_NE(crowdEventId(1), crowdEventId(2));
 	EXPECT_GT(crowdEventId(1), (uint32)1000000000u);
 }
+
+TEST(KaiScene, TwoParticipantsNeverShareOnePoint)
+{
+	// NPC-214: a scene that names the same point twice cannot seat both
+	// participants; the start rolls back and nobody lands on the point.
+	std::vector<SKaiSceneDef> scenes;
+	std::string error;
+	ASSERT_TRUE(parseScenes("scene;fire\nnpc;10\nnpc;11\npoint;1\npoint;1\nsay;x\n",
+		"scenes.txt", scenes, error)) << error;
+	ASSERT_EQ(scenes.size(), (size_t)1);
+
+	CKaiScenes manager;
+	const uint32 sceneId = manager.addScene(scenes[0]);
+
+	CKaiFreepoints spots;
+	ASSERT_TRUE(spots.addSpot(100, 1));
+
+	Events.clear();
+	EXPECT_FALSE(manager.startScene(sceneId, 100, &spots, 1000, collect));
+	EXPECT_FALSE(manager.isActive(sceneId));
+	EXPECT_EQ(Events.size(), (size_t)0);
+	// The fresh claim rolled back without grace; the point stays free.
+	EXPECT_EQ(spots.ownerOf(100, 1, 1001), KAI_FREEPOINT_FREE);
+}
