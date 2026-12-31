@@ -86,7 +86,8 @@ TEST(KaiPlanner, CompletionRelievesNeed)
 {
 	CNeedsPlanner planner;
 	planner.reset(0);
-	planner.setSeverity(NeedThirst, 0.5f);
+	// Full severity so the 0.8 relief stays above the zero clamp.
+	planner.setSeverity(NeedThirst, 1.0f);
 	EXPECT_EQ(ActionDrink, planner.think(0));
 	const uint32 end = planner.actionEndTick();
 	EXPECT_EQ(uint32(ActionTable[ActionDrink].CostSeconds * TicksPerSecond), end);
@@ -97,18 +98,18 @@ TEST(KaiPlanner, CompletionRelievesNeed)
 	planner.advanceTo(end);
 	EXPECT_FALSE(planner.isBusy());
 	EXPECT_EQ(ActionStandIdle, planner.currentAction());
-	EXPECT_NEAR(0.5f - ActionTable[ActionDrink].Relief, planner.severity(NeedThirst), 1e-5f);
+	EXPECT_NEAR(1.0f - ActionTable[ActionDrink].Relief, planner.severity(NeedThirst), 1e-5f);
 }
 
 TEST(KaiPlanner, SwitchInterruptsRunningAction)
 {
 	CNeedsPlanner planner;
 	planner.reset(0);
-	planner.setSeverity(NeedBoredom, 0.9f);
-	// look_around 0.9*0.40/5 = 0.072 beats wander 0.9*0.70/12 = 0.0525.
+	planner.setSeverity(NeedBoredom, 0.2f);
+	// look_around 0.2*0.50/5 = 0.020 beats wander 0.2*0.70/12 = 0.0117.
 	EXPECT_EQ(ActionLookAround, planner.think(0));
 	planner.setSeverity(NeedRest, 1.0f);
-	// stretch 0.400 > 0.072 * 1.25: interrupts look_around early.
+	// stretch 1.0*0.40/6 = 0.067 > 0.020 * 1.25: interrupts look_around early.
 	EXPECT_EQ(ActionStretch, planner.think(10));
 	EXPECT_NEAR(10u + ActionTable[ActionStretch].CostSeconds * TicksPerSecond,
 		planner.actionEndTick(), 1);
@@ -119,14 +120,16 @@ TEST(KaiPlanner, ClockRewindEndsActionWithoutRewindingSeverity)
 	CNeedsPlanner planner;
 	planner.reset(10000);
 	planner.setSeverity(NeedThirst, 0.5f);
+	planner.setSeverity(NeedRest, 0.4f);
 	EXPECT_EQ(ActionDrink, planner.think(10000));
-	// A rewound clock (service restart) rebases the timer: the action ends
-	// now instead of running backwards, and severities keep their value.
-	planner.advanceTo(5000);
-	EXPECT_NEAR(0.5f, planner.severity(NeedThirst), 1e-6f);
+	// A rewound clock (service restart) rebases the timer: the running action
+	// ends at that tick instead of running backwards. Severities never rewind:
+	// the completion relief is applied (drink 0.8 clamps thirst at 0) and the
+	// untouched need keeps its value.
 	planner.advanceTo(5000);
 	EXPECT_FALSE(planner.isBusy());
-	EXPECT_NEAR(0.5f - ActionTable[ActionDrink].Relief, planner.severity(NeedThirst), 1e-5f);
+	EXPECT_NEAR(0.0f, planner.severity(NeedThirst), 1e-5f);
+	EXPECT_NEAR(0.4f, planner.severity(NeedRest), 1e-6f);
 }
 
 TEST(KaiPlanner, ElapsedTimeCompensatesSkippedUpdates)
