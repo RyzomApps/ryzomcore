@@ -299,6 +299,19 @@ IF (WITH_TESTING)
             NeL::misc
             NeL::net
             NeL::ligo)
+    add_test_executable(ryzom_kai_guard_assist_test
+            tests/kai_guard_assist_test.cpp
+            ${CMAKE_CURRENT_SOURCE_DIR}/kai_guard_assist.cpp)
+    target_include_directories(ryzom_kai_guard_assist_test
+            PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}
+            ${RZ_SERVER_SRC_DIR}
+            ${CMAKE_SOURCE_DIR}/ryzom/common/src)
+    target_link_libraries(ryzom_kai_guard_assist_test
+            PRIVATE
+            NeL::misc
+            NeL::net
+            NeL::ligo)
     add_test_executable(ryzom_kai_run_test
             tests/kai_run_test.cpp
             ${CMAKE_CURRENT_SOURCE_DIR}/kai_run.cpp)

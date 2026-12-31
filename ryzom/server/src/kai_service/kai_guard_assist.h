@@ -1,0 +1,79 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2026  bierdosenhalter
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+#ifndef KAI_GUARD_ASSIST_H
+#define KAI_GUARD_ASSIST_H
+
+#include "nel/misc/types_nl.h"
+
+#include <map>
+#include <vector>
+
+/*
+ * KAI guard assist selection (NPC-193)
+ * =====================================
+ *
+ * A guard fight recruits the guards near the fight instead of a single
+ * helper: the attacked post sends every guard it can reach, bounded by the
+ * assist radius and by how many posts must stay manned. The selection is
+ * pure: the integrator (script runtime, NPC-185 wiring) gathers the
+ * candidates - eligible bindings, their distance to the fight, whether the
+ * guard is on a duty patrol slot - and applies the outcome (move plus attacker
+ * aggro for each responder, patrol pause for the patrol assistants).
+ *
+ * Rules:
+ *  - candidates are ordered by distance, nearest first, alias as tie breaker;
+ *  - at most `MaxResponders` guards respond to one fight;
+ *  - at least `MinOnPost` living candidates stay at their posts, so a
+ *    recruitment can never empty a post row;
+ *  - a candidate on a registered patrol slot is not dropped: it becomes a
+ *    patrol assistant and is paused by the integrator through the NPC-187
+ *    patrol pause, which resumes it back onto its route when the fight ends.
+ */
+namespace KAI_GUARD_ASSIST
+{
+	struct SCandidate
+	{
+		uint32 Alias;         // group alias of the guard group
+		uint32 InstanceNumber; // instance the guard belongs to
+		float Distance;       // metres from the guard to the fight
+		bool PatrolEligible;  // guard is on its duty patrol slot (NPC-187)
+
+		SCandidate() : Alias(0), InstanceNumber(0), Distance(0.0f), PatrolEligible(false)
+		{
+		}
+	};
+
+	struct SSelection
+	{
+		std::vector<SCandidate> Responders;     // guards to recruit for this fight
+		std::vector<uint32> PatrolAssistants;   // responder aliases holding a patrol slot
+		uint32 Candidates;                      // living candidates inside the radius
+		uint32 OnPost;                          // candidates left at their posts
+
+		SSelection() : Candidates(0), OnPost(0)
+		{
+		}
+	};
+
+	// Pick the responders for one fight out of the candidates in the assist
+	// radius. `MaxResponders` 0 or a radius with fewer candidates than the
+	// on-post minimum yields no responders.
+	SSelection selectAssistants(const std::map<uint32, SCandidate> &candidates,
+		uint32 maxResponders, uint32 minOnPost);
+}
+
+#endif
