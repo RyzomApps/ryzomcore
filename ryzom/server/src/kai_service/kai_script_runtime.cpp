@@ -120,6 +120,10 @@ CVariable<uint32> KaiHostileEmoteCooldownSeconds("kai", "KaiHostileEmoteCooldown
 
 // Item sheet held while a KAI NPC sits at a routine eat slot; weapons and hat
 // are hidden for the meal. Empty: meal outfit off.
+// NPC-213: citizens with a `swim` property wear their swim look while a
+// free-time slot holds them on water.
+CVariable<bool> KaiSwimOutfitEnabled("kai", "KaiSwimOutfitEnabled", false);
+
 CVariable<string> KaiMealLadleSheet("kai", "KaiMealLadleSheet",
 	"KAI: item sheet held while eating a routine meal (empty = off).",
 	"louche.sitem", 0, true);
@@ -638,6 +642,40 @@ static void applyGuardGroupOutfit(CGroupNpc *group, const string &offDutySheet,
 			continue;
 		// In-place client look update through the mirror sheet property; the
 		// server combat sheet lives in its own property and never changes.
+		if (CMirrors::sheet(spawnBot->dataSetRow()) == target)
+			continue;
+		CMirrors::initSheet(spawnBot->dataSetRow(), target);
+	}
+}
+
+// NPC-213: citizens with a `swim <look sheet>` property strip their town
+// clothes for the swim look while a free-time slot holds them on water; the
+// spawn look (town clothes) is restored on any other arrival and on every
+// interruption. Visual only, like the guard outfit swap.
+static void applySwimOutfit(CGroupNpc *group, bool active, const NLMISC::CSheetId &swimSheet)
+{
+	if (group == NULL || !group->isSpawned())
+		return;
+	for (CCont<CBot>::iterator it = group->bots().begin(), itEnd = group->bots().end(); it != itEnd; ++it)
+	{
+		CBotNpc *const botNpc = dynamic_cast<CBotNpc*>(*it);
+		if (botNpc == NULL || !botNpc->isSpawned())
+			continue;
+		// Sleep-despawned and dead bots have no mirror row to rewrite.
+		CSpawnBot *const spawnBot = botNpc->getSpawnObj();
+		if (spawnBot == NULL || !spawnBot->dataSetRow().isValid() || !KAI_RUNTIME::isLivingBot(spawnBot))
+			continue;
+		NLMISC::CSheetId target = swimSheet;
+		if (!active)
+		{
+			// Restore: the bot's spawn look, the primitive client sheet or
+			// the botsheet default (CBot::finalizeSpawn).
+			target = botNpc->getClientSheet();
+			if (target == NLMISC::CSheetId::Unknown || target.asInt() == 0)
+				target = botNpc->getSheet()->SheetId();
+		}
+		if (target == NLMISC::CSheetId::Unknown || target.asInt() == 0)
+			continue;
 		if (CMirrors::sheet(spawnBot->dataSetRow()) == target)
 			continue;
 		CMirrors::initSheet(spawnBot->dataSetRow(), target);
@@ -1226,6 +1264,8 @@ void CKaiScriptRuntime::tryStartScenes(CAIInstance &instance, uint64 nowTick)
 			if (group != NULL)
 			{
 				applyMealOutfit(group, false);
+				// NPC-213: a scene interrupts a swim slot too.
+				applySwimOutfit(group, false, NLMISC::CSheetId::Unknown);
 				CAILogicActionSitDownHelper::standUp(group);
 				group->setEvent(KAI_SCENE::KAI_USER_EVENT_SCENE);
 			}
@@ -2327,6 +2367,8 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 		binding.PendingPosture = KAI_POSTURE_NORMAL;
 		binding.BreakAway = false;
 		applyMealOutfit(npc, false);
+		// NPC-213: danger interrupts a swim slot.
+		applySwimOutfit(npc, false, NLMISC::CSheetId::Unknown);
 		CAILogicActionSitDownHelper::standUp(npc);
 		if (binding.PatrolRegistered)
 			stopPatrol(instance, binding, nowTick);
@@ -2708,6 +2750,8 @@ void CKaiScriptRuntime::triggerDeathNotice(CAIInstance &instance, uint32 victimA
 		binding->PendingPosture = KAI_POSTURE_NORMAL;
 		binding->BreakAway = false;
 		applyMealOutfit(npc, false);
+		// NPC-213: the death scene interrupts a swim slot.
+		applySwimOutfit(npc, false, NLMISC::CSheetId::Unknown);
 		CAILogicActionSitDownHelper::standUp(npc);
 		if (binding->HasPatrol && binding->PatrolRegistered)
 			stopPatrol(instance, *binding, nowTick);
@@ -3447,6 +3491,8 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 	// A new routine decision always starts from the normal outfit; the meal
 	// outfit is applied again when the NPC sits down for an eat slot.
 	applyMealOutfit(group, false);
+	// NPC-213: a new slot ends a swim; the swim look is applied on arrival.
+	applySwimOutfit(group, false, NLMISC::CSheetId::Unknown);
 	// NPC-186: the duty outfit swap follows the slot this move serves.
 	applyGuardOutfit(binding, group, true, row->Activity, false);
 
@@ -3739,6 +3785,8 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 				if (spawnGroup)
 					spawnGroup->movingProfile().setAIProfile(new CGrpProfileIdle(spawnGroup));
 				applyMealOutfit(group, false);
+				// NPC-213: a slotless gap ends a swim slot too.
+				applySwimOutfit(group, false, NLMISC::CSheetId::Unknown);
 				// NPC-186: a guard in a slotless gap stands armed at the post.
 				applyGuardOutfit(binding, group, false, 0, false);
 				CAILogicActionSitDownHelper::standUp(group);
@@ -4283,7 +4331,11 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		// Fighting interrupts a meal: restore hat and weapons.
 		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(group);
 		if (npc != NULL)
+		{
 			applyMealOutfit(npc, false);
+			// NPC-213: fighting interrupts a swim slot: town clothes back on.
+			applySwimOutfit(npc, false, NLMISC::CSheetId::Unknown);
+		}
 		triggerDanger(*instance, *group, nowTick);
 		triggerGuardResponse(*instance, *group, nowTick);
 	}
@@ -4377,6 +4429,37 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		const KAI_SCHEDULE::SKaiSlotRow *slotRow = binding.Controller.hasSlot() ? binding.Controller.slot().Row : NULL;
 		if (npc != NULL && slotRow != NULL && slotRow->Activity == KAI_SCHEDULE::KAI_ACT_EAT)
 			applyMealOutfit(npc, true);
+	}
+	if (arrival && binding.SceneId == 0 && binding.Group.HasSwim && KaiSwimOutfitEnabled.get())
+	{
+		// NPC-213: a citizen whose free-time slot brought it onto the lake
+		// swims in its swim look; any other arrival restores the spawn look.
+		// Bots in water get no emotes (NPC-183 rule).
+		CGroupNpc *swimNpc = dynamic_cast<CGroupNpc*>(group);
+		if (swimNpc != NULL)
+		{
+			const KAI_SCHEDULE::SKaiSlotRow *swimRow = binding.Controller.hasSlot() ? binding.Controller.slot().Row : NULL;
+			const bool swimSlot = KAI_OUTFIT::swimOutfitSlot(binding.Group.Role, binding.Group.HasSwim,
+				swimRow != NULL ? swimRow->Activity : KAI_SCHEDULE::KAI_ACT_WORK, swimRow != NULL, false);
+			NLMISC::CSheetId swimSheet = NLMISC::CSheetId::Unknown;
+			bool swimInWater = false;
+			if (swimSlot && KAI_OUTFIT::resolveSwimSheet(binding.Group.SwimSheet, swimSheet))
+			{
+				for (CCont<CBot>::iterator it = swimNpc->bots().begin(), itEnd = swimNpc->bots().end(); it != itEnd; ++it)
+				{
+					CBotNpc *const botNpc = dynamic_cast<CBotNpc*>(*it);
+					if (botNpc == NULL || !botNpc->isSpawned())
+						continue;
+					CSpawnBot *const spawnBot = botNpc->getSpawnObj();
+					if (spawnBot != NULL && KAI_RUNTIME::isBotInWater(spawnBot))
+					{
+						swimInWater = true;
+						break;
+					}
+				}
+			}
+			applySwimOutfit(swimNpc, swimSlot && swimInWater, swimSheet);
+		}
 	}
 	if ((eventName == "destination_reached" || eventName == "destination_reached_all")
 		&& sleepDespawnAllowed(binding, group, danger))
@@ -4991,6 +5074,8 @@ void CKaiScriptRuntime::processAttractionAssignments(CAIInstance &instance, uint
 		binding->LastRow = 0;
 		binding->PendingSit = false;
 		applyMealOutfit(group, false);
+		// NPC-213: leaving the routine to watch ends a swim slot.
+		applySwimOutfit(group, false, NLMISC::CSheetId::Unknown);
 		CAILogicActionSitDownHelper::standUp(group);
 		moveGroupTo(group, SWaypoint(assignment.TargetX, assignment.TargetY), 1.0);
 		nlinfo("KAI attraction: group '%s' (%u:%u) leaves routine to watch event %u at spot %u (%f,%f)",

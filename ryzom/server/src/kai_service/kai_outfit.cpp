@@ -27,6 +27,9 @@ namespace
 	// small). An unknown name keeps its Unknown entry so it warns once per
 	// name instead of once per slot change.
 	map<string, CSheetId> OffDutySheets;
+
+	// Resolved `swim` sheet names (NPC-213), same warning-once rule.
+	map<string, CSheetId> SwimSheets;
 }
 
 namespace KAI_OUTFIT
@@ -45,6 +48,23 @@ bool resolveOffDutySheet(const string &name, CSheetId &sheet)
 		nlwarning("KAI outfit: offduty sheet '%s' is not a known sheet; outfit swap off for it",
 			name.c_str());
 	OffDutySheets[name] = resolved;
+	sheet = resolved;
+	return resolved != CSheetId::Unknown;
+}
+
+bool resolveSwimSheet(const string &name, CSheetId &sheet)
+{
+	map<string, CSheetId>::const_iterator it = SwimSheets.find(name);
+	if (it != SwimSheets.end())
+	{
+		sheet = it->second;
+		return sheet != CSheetId::Unknown;
+	}
+	const CSheetId resolved(name);
+	if (resolved == CSheetId::Unknown)
+		nlwarning("KAI outfit: swim sheet '%s' is not a known sheet; swim outfit off for it",
+			name.c_str());
+	SwimSheets[name] = resolved;
 	sheet = resolved;
 	return resolved != CSheetId::Unknown;
 }

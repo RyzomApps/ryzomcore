@@ -15,7 +15,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 // NPC-186: guard duty outfit swaps - the slot gate that decides armor vs.
-// off-duty look (kai_outfit.h).
+// off-duty look (kai_outfit.h). NPC-213: the citizen swim slot gate.
 
 #include "stdpch.h"
 #include "kai_outfit.h"
@@ -48,4 +48,31 @@ TEST(KaiOutfit, GapAndForcedDutyAlwaysArm)
 	// A forced duty (fight start, guard response) arms in any slot.
 	EXPECT_EQ(KAI_OUTFIT_ARMOR, outfitForSlot(KAI_SCHEDULE::KAI_ACT_EAT, true, true));
 	EXPECT_EQ(KAI_OUTFIT_ARMOR, outfitForSlot(KAI_SCHEDULE::KAI_ACT_SLEEP, true, true));
+}
+
+TEST(KaiOutfit, SwimSlotOnlyForCitizensInFreeTime)
+{
+	// A citizen with a `swim` sheet swims in every free-time slot.
+	EXPECT_TRUE(swimOutfitSlot("npc", true, KAI_SCHEDULE::KAI_ACT_WANDER, true, false));
+	EXPECT_TRUE(swimOutfitSlot("npc", true, KAI_SCHEDULE::KAI_ACT_LOOK, true, false));
+	EXPECT_TRUE(swimOutfitSlot("npc", true, KAI_SCHEDULE::KAI_ACT_CHAT, true, false));
+	EXPECT_TRUE(swimOutfitSlot("npc", true, KAI_SCHEDULE::KAI_ACT_EAT, true, false));
+
+	// A work slot is not free time.
+	EXPECT_FALSE(swimOutfitSlot("npc", true, KAI_SCHEDULE::KAI_ACT_WORK, true, false));
+
+	// A slotless gap never swims.
+	EXPECT_FALSE(swimOutfitSlot("npc", true, KAI_SCHEDULE::KAI_ACT_WANDER, false, false));
+
+	// A forced duty (fight, scene interruption) never swims.
+	EXPECT_FALSE(swimOutfitSlot("npc", true, KAI_SCHEDULE::KAI_ACT_WANDER, true, true));
+
+	// Citizens without a `swim` property never swim.
+	EXPECT_FALSE(swimOutfitSlot("npc", false, KAI_SCHEDULE::KAI_ACT_WANDER, true, false));
+
+	// Duty roles never swim: guards, merchants on shift, givers, trainers.
+	EXPECT_FALSE(swimOutfitSlot("guard", true, KAI_SCHEDULE::KAI_ACT_WANDER, true, false));
+	EXPECT_FALSE(swimOutfitSlot("merchant", true, KAI_SCHEDULE::KAI_ACT_EAT, true, false));
+	EXPECT_FALSE(swimOutfitSlot("giver", true, KAI_SCHEDULE::KAI_ACT_LOOK, true, false));
+	EXPECT_FALSE(swimOutfitSlot("trainer", true, KAI_SCHEDULE::KAI_ACT_LOOK, true, false));
 }

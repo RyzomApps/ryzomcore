@@ -75,9 +75,24 @@ namespace KAI_OUTFIT
 		return leisureOutfitSlot(activity) ? KAI_OUTFIT_LEISURE : KAI_OUTFIT_ARMOR;
 	}
 
+	/// NPC-213: true when this slot asks a citizen with a `swim <look sheet>`
+	/// property to swim: citizens (role 'npc') only, a free-time slot, never
+	/// forced duty or a slotless gap. Duty roles (guard, giver, trainer,
+	/// merchant) never swim.
+	inline bool swimOutfitSlot(const std::string &role, bool hasSwim, uint8 activity, bool hasSlot, bool forcedDuty)
+	{
+		if (!hasSwim || forcedDuty || !hasSlot || role != "npc")
+			return false;
+		return leisureOutfitSlot(activity);
+	}
+
 	/// Resolves one `offduty <look sheet>` name to its sheet id, warning once
 	/// per unknown name. Returns false for an unknown sheet.
 	bool resolveOffDutySheet(const std::string &name, NLMISC::CSheetId &sheet);
+
+	/// NPC-213: resolves one `swim <look sheet>` name to its sheet id,
+	/// warning once per unknown name. Returns false for an unknown sheet.
+	bool resolveSwimSheet(const std::string &name, NLMISC::CSheetId &sheet);
 }
 
 #endif // KAI_OUTFIT_H

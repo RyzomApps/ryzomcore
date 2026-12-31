@@ -70,6 +70,10 @@ namespace KAI_SCRIPT
 		/// look the guard swaps to in its free-time routine slots.
 		bool HasOffDuty;
 		std::string OffDutySheet;
+		/// NPC-213: `swim <look sheet>` (citizen role only): the bare swim
+		/// look the citizen wears while a free-time slot holds it on water.
+		bool HasSwim;
+		std::string SwimSheet;
 		bool AllowFree;
 		bool HasRoutine;
 		KAI_SCHEDULE::SKaiSchedule Schedule;
@@ -79,7 +83,7 @@ namespace KAI_SCRIPT
 		/// runtime seeds and persists them (see KAI_SCRIPT::savedVarKey).
 		std::vector<SKaiSavedVar> SavedVars;
 
-		SKaiCompiledGroup() : HasPost(false), HasSheet(false), HasOffDuty(false), AllowFree(false), HasRoutine(false) {}
+		SKaiCompiledGroup() : HasPost(false), HasSheet(false), HasOffDuty(false), HasSwim(false), AllowFree(false), HasRoutine(false) {}
 	};
 
 	struct SKaiCompileResult

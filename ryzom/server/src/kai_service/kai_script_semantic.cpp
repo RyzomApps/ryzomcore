@@ -869,6 +869,7 @@ namespace
 			string role = "npc";
 			bool hasPost = false;
 			bool hasOffDuty = false;
+			bool hasSwim = false;
 			for (size_t i = 0; i < _File.Npc.Properties.size(); ++i)
 			{
 				const SNpcProperty &prop = _File.Npc.Properties[i];
@@ -881,12 +882,16 @@ namespace
 					hasPost = true;
 				if (prop.Name == "offduty")
 					hasOffDuty = true;
+				if (prop.Name == "swim")
+					hasSwim = true;
 			}
 			if ((role == "giver" || role == "trainer") && !hasPost)
 				error(_File.Npc.Pos, "role '" + role + "' requires a 'post' property");
 			// NPC-186: an off-duty look sheet is a guard outfit property.
 			if (hasOffDuty && role != "guard")
 				error(_File.Npc.Pos, "'offduty' requires role 'guard'");
+			if (hasSwim && role != "npc")
+				error(_File.Npc.Pos, "'swim' requires role 'npc'");
 		}
 
 		void checkBehaviours()
