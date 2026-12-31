@@ -86,6 +86,14 @@ TEST(KaiNfRoutine, SlotGapInterruptedResumed)
 	EXPECT_EQ(KAI_NF::kaiActivityValue(npc), "eat");
 	EXPECT_EQ(KAI_NF::kaiSlotRemainingValue(npc, tickAt(0, 720)), 1800ull);
 
+	// Boundary into 13:00: eat -> chat, then the 18:00 slot end. The
+	// 18:00-22:00 gap leaves the slot, so the 22:00 entry below is an entry
+	// and not a switch (the runner wakes on every boundary).
+	EXPECT_EQ(npc.onBoundary(780, KAI_DAY_WORKDAY, tickAt(0, 780)), CKaiRoutineController::KAI_ROUTINE_SWITCH_SLOT);
+	EXPECT_EQ(KAI_NF::kaiActivityValue(npc), "chat");
+	EXPECT_EQ(npc.onBoundary(1080, KAI_DAY_WORKDAY, tickAt(0, 1080)), CKaiRoutineController::KAI_ROUTINE_LEAVE_SLOT);
+	EXPECT_FALSE(npc.hasSlot());
+
 	// Slot ending at midnight (24:00): the count runs to the next midnight.
 	EXPECT_EQ(npc.onBoundary(1320, KAI_DAY_WORKDAY, tickAt(0, 1320)), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
 	EXPECT_EQ(KAI_NF::kaiActivityValue(npc), "sleep");
