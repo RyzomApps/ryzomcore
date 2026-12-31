@@ -225,7 +225,7 @@ TEST(KaiSchedule, TableMinimalCrlf)
 	// '//' is not a comment marker: the line must fail on line 4.
 	const std::string withSlashComment = std::string(TableMinimalCrlf) + "// not a comment\r\n";
 	EXPECT_FALSE(parseTable(withSlashComment, "crlf.sched", table, error));
-	EXPECT_NE(error.find("crlf.sched:4:"), std::string::npos) << error;
+	EXPECT_NE(error.find("crlf.sched:line 4:"), std::string::npos) << error;
 	// A text with only comments and blank lines is rejected: at least one row.
 	EXPECT_FALSE(parseTable("# empty\n\n   \n", "empty.sched", table, error));
 	EXPECT_NE(error.find("no slots"), std::string::npos) << error;
@@ -303,7 +303,7 @@ TEST(KaiSchedule, TableBadRowsRejected)
 		std::string error;
 		EXPECT_FALSE(parseTable(bad[i].Text, "bad.sched", table, error)) << "case " << i << ": " << bad[i].Text;
 		EXPECT_NE(error.find(bad[i].ErrorPart), std::string::npos) << "case " << i << ": " << error;
-		const std::string lineMarker = "bad.sched:" + std::to_string(bad[i].Line) + ":";
+		const std::string lineMarker = "bad.sched:line " + std::to_string(bad[i].Line) + ":";
 		EXPECT_NE(error.find(lineMarker), std::string::npos) << "case " << i << ": " << error;
 	}
 }
@@ -2400,7 +2400,7 @@ TEST(KaiScheduleTable, SlotPostureOption)
 
 	EXPECT_FALSE(parseTable("06:00;08:00;chat;wp_a;z;posture=lie\n", "bad.sched", table, error));
 	EXPECT_NE(error.find("invalid posture"), std::string::npos);
-	EXPECT_FALSE(parseTable("06:00;08:00;chat;wp_a;z;posture=sit posture=rest\n", "dup.sched", table, error));
+	EXPECT_FALSE(parseTable("06:00;08:00;chat;wp_a;z;posture=sit;posture=rest\n", "dup.sched", table, error));
 	EXPECT_NE(error.find("duplicate option 'posture'"), std::string::npos);
 
 	EXPECT_STREQ("sit", slotPostureName(KAI_SLOT_POSTURE_SIT));
@@ -2433,7 +2433,7 @@ TEST(KaiBackstage, OffscreenWalkArrivalDeterministicAndBounded)
 	ASSERT_TRUE(parseTable("06:00;07:00;work;wp;z\n", "off.sched", table, error)) << error;
 	EXPECT_EQ(table.Rows[0].OffMode, (uint8)KAI_OFF_WALK);
 	EXPECT_FALSE(parseTable("06:00;07:00;work;wp;z;off=fly\n", "off.sched", table, error));
-	EXPECT_NE(error.find("off.sched:1: invalid off mode 'fly'"), std::string::npos) << error;
+	EXPECT_NE(error.find("off.sched:line 1: invalid off mode 'fly'"), std::string::npos) << error;
 	EXPECT_FALSE(parseTable("06:00;07:00;work;wp;z;off=stay;off=walk\n", "off.sched", table, error));
 	EXPECT_NE(error.find("duplicate option 'off'"), std::string::npos) << error;
 }
