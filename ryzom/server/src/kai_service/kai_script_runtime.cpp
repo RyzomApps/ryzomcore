@@ -2496,8 +2496,8 @@ void CKaiScriptRuntime::dispatchGuardResponse(CAIInstance &instance, SBinding &b
 	nlinfo("KAI guard assist: group '%s' (%u:%u) responds to fight at group '%s' (%u:%u) distance %.1f m, "
 		"%s, running tick %llu",
 		binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias,
-		source.getName().c_str(), source.getAlias(), distanceMetres, armed ? "armed on attacker" : "no attacker row",
-		(unsigned long long)nowTick);
+		source.getName().c_str(), instance.getInstanceNumber(), source.getAlias(), distanceMetres,
+		armed ? "armed on attacker" : "no attacker row", (unsigned long long)nowTick);
 }
 
 void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uint64 nowTick)
