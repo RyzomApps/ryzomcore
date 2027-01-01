@@ -120,10 +120,6 @@ CVariable<uint32> KaiHostileEmoteCooldownSeconds("kai", "KaiHostileEmoteCooldown
 
 // Item sheet held while a KAI NPC sits at a routine eat slot; weapons and hat
 // are hidden for the meal. Empty: meal outfit off.
-// NPC-213: citizens with a `swim` property wear their swim look while a
-// free-time slot holds them on water.
-CVariable<bool> KaiSwimOutfitEnabled("kai", "KaiSwimOutfitEnabled", false);
-
 CVariable<string> KaiMealLadleSheet("kai", "KaiMealLadleSheet",
 	"KAI: item sheet held while eating a routine meal (empty = off).",
 	"louche.sitem", 0, true);
@@ -4441,7 +4437,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		if (npc != NULL && slotRow != NULL && slotRow->Activity == KAI_SCHEDULE::KAI_ACT_EAT)
 			applyMealOutfit(npc, true);
 	}
-	if (arrival && binding.SceneId == 0 && binding.Group.HasSwim && KaiSwimOutfitEnabled.get())
+	if (arrival && binding.SceneId == 0 && binding.Group.HasSwim)
 	{
 		// NPC-213: a citizen whose free-time slot brought it onto the lake
 		// swims in its swim look; any other arrival restores the spawn look.
@@ -4950,6 +4946,43 @@ void CKaiScriptRuntime::releaseBinding(CAIInstance &instance, uint32 bindingInde
 	if (bindingIndex >= _Bindings.size())
 		return;
 	const uint32 instanceNumber = instance.getInstanceNumber();
+	const uint32 alias = _Bindings[bindingIndex].GroupAlias;
+	if (_Bindings[bindingIndex].SceneId != 0)
+		abortScene(instance, _Bindings[bindingIndex].SceneId, currentRyzomTick(), resumeRoutine, reason);
+	KAI_DEATH_NOTICE::CKaiDeathNotices *deathNotices = findDeathNotices(instanceNumber);
+	if (deathNotices != NULL)
+	{
+		const uint64 deathTick = currentRyzomTick();
+		vector<KAI_DEATH_NOTICE::SKaiDeathRelease> released;
+		if (deathNotices->isParticipating(alias))
+			deathNotices->removeParticipant(alias, deathTick, released);
+		if (!released.empty())
+			processDeathReleases(instance, deathTick, released, alias);
+		released.clear();
+		deathNotices->cleanupCorpse(alias, deathTick, released);
+		if (!released.empty())
+			processDeathReleases(instance, deathTick, released, alias);
+	}
+	// find, not reactionsFor: teardown must not create a gate that was never used.
+	map<uint32, KAI_REACTION::CKaiReactions>::iterator reactionIt = _Reactions.find(instanceNumber);
+	if (reactionIt != _Reactions.end())
+		reactionIt->second.unregisterNpc(alias);
+	KAI_DANGER::CKaiDangerResponses *oldDanger = findDanger(instanceNumber);
+	if (oldDanger != NULL)
+		oldDanger->unregisterNpc(alias);
+	map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
+	if (guardIt != _GuardPosts.end())
+		guardIt->second.unregisterGuard(alias);
+	reliefUnbind(instanceNumber, alias);
+	const uint64 releaseTick = currentRyzomTick();
+	resetRunBoost(instance, _Bindings[bindingIndex], reason, releaseTick);
+	KAI_GUARD_WAKE::CKaiGuardWakes *wakes = findGuardWakes(instanceNumber);
+	if (wakes != NULL)
+		wakes->forgetGuard(alias);
+	releaseGuardResponses(instance, alias, releaseTick);
+	stopPatrol(instance, _Bindings[bindingIndex], currentRyzomTick());
+	// NPC-214: a bound group leaving takes its seat with it
+	releaseSeat(_Bindings[bindingIndex], currentRyzomTick());
 	instance.kaiScheduleRunner().unregisterNpc(alias);
 	vector<KAI_ATTRACTION::SKaiAttractionRelease> dropped;
 	instance.kaiAttractions().removeNpc(alias, currentRyzomTick(), dropped);
