@@ -67,7 +67,7 @@ namespace
 		return isIdentifierStart(c) || isDigitChar(c);
 	}
 
-	/// The 33 reserved words of spec section 6.1.
+	/// The 34 reserved words of spec section 6.1.
 	ETokenKind keywordKind(const string &text)
 	{
 		if (text == "npc") return ETokenKind::KwNpc;

@@ -19,10 +19,10 @@ Stays as it is:
 - all code outside `ryzom/server/src/kai_service/`.
 
 The live grammar of the old `.ai` scripts is the bison parser: `CCompiler::compileCode`
-calls `compileCodeYacc` (`script_compiler.cpp:1148-1158`, `:1241`), which runs
-`aiCompile()` in `script_parser.yacc`. The token/rule table in
+calls `compileCodeYacc` (`script_compiler.cpp:1125-1133`), which runs
+`aiCompile()` (`script_compiler.cpp:1222`) in `script_parser.yacc`. The token/rule table in
 `ais_script_compiler.cfg` is read by the `CCompiler` constructor
-(`script_compiler.cpp:892-960`) and only feeds `compileCodeOld`, the debug
+(`script_compiler.cpp:891-940`) and only feeds `compileCodeOld`, the debug
 re-parse. Section 6 lists the old tokens for reference; v1 does not use the
 cfg table.
 
@@ -210,8 +210,8 @@ const_item      = [ "-" ] ( NUMBER | DURATION )
 - A `comparison` does not chain: `a < b < c` is a syntax error, parenthesise.
 - `and`, `or`, `not` return and take `num` values (1 true, 0 false) and do
   not short-circuit; both operands are evaluated (VM `AND`/`OR`/`NOT`,
-  `script_vm.cpp:313-336`).
-- `+` on two `str` values concatenates (VM `CONCAT`, `script_vm.cpp:1094`).
+  `script_vm.cpp:323-347`).
+- `+` on two `str` values concatenates (VM `CONCAT`, `script_vm.cpp:1132-1137`).
   The other arithmetic operators require `num` operands. Comparisons require
   both operands of the same type: `num` with `num` or `str` with `str`;
   context values cannot be compared.
@@ -388,7 +388,7 @@ User events and timers:
 - `trigger_event_N` fires `user_event_N` on the same group (N = 0..8).
   `trigger_event_9` is not available: user event 9 is `KAI_USER_EVENT_SLOT`
   (`kai_schedule.h`), fired by the routine layer at every schedule slot
-  boundary (`CAIInstance::onKaiScheduleTransition`, `ai_instance.cpp:435`).
+  boundary (`CAIInstance::onKaiScheduleTransition`, `ai_instance.cpp:419-432`).
   `on user_event_9` is the hook for "the routine slot changed".
 - `set_timer_tN <expr>` sets user timer N (0..3) to the expression value in
   game ticks (use a duration literal for readability); it fires
@@ -450,14 +450,15 @@ restart) with the existing persistence natives `dataSetVar`, `dataGetVar`,
 ### 5.7 Values, variables and contexts
 
 Runtime values have one of three types, the types of the existing VM (`f`,
-`s`, `c` in the native signatures, `script_vm.h:239-302`):
+`s`, `c` in the native signatures, `script_compiler.h:46-57`,
+`script_compiler.cpp:60-81`):
 
 - `num`: float number (includes durations and booleans, 1 = true, 0 = false);
 - `str`: string;
 - `ctx`: group context (a `CGroup` reference, e.g. `this`).
 
 A variable is an identifier assigned in a statement. Variables belong to the
-group (`CStateInstance` logic variable maps, `state_instance.h:151-160`),
+group (`CStateInstance` logic variable accessors, `state_instance.h:145-150`),
 live as long as the group instance and are not saved across restarts (a
 `saved` declaration, section 5.15, is the exception). A
 variable gets its type at its first assignment in file order; a read before
@@ -633,7 +634,7 @@ Other calls rules:
 ### 5.11 Verb statements
 
 Verb statements are one-line forms for the existing logic actions
-(`CAIEventReaction::newAILogicAction`, `generic_logic_action.cpp:3311`,
+(`CAIEventReaction::newAILogicAction`, `generic_logic_action.cpp:3000-3051`,
 section 6.3) lowered to the existing natives:
 
 | statement | existing action | lowered native call | signature |
@@ -888,7 +889,7 @@ names (any, workday, festival).
 ### 6.3 Action verbs (existing action table)
 
 The existing action table `CAIEventReaction::newAILogicAction`
-(`generic_logic_action.cpp:3311-3361`) has 44 names. v1 verb statements
+(`generic_logic_action.cpp:3000-3051`) has 41 names. v1 verb statements
 cover 20 of them (19 usable, `trigger_event_9` is reserved for the
 schedule runner, section 5.4):
 
@@ -942,8 +943,8 @@ Registered by `REGISTER_NATIVE_FUNC` in five files (line of the function):
 |---|---|---|
 | `nf_static.cpp:1320` | 50 | `nfGetStaticNativeFunctions()` |
 | `nf_state_instance.cpp:749` | 21 | `nfGetStateInstanceNativeFunctions()` |
-| `nf_grp.cpp:4679` | 98 | `nfGetGroupNativeFunctions()` |
-| `nf_grp_npc.cpp:2544` | 48 | `nfGetNpcGroupNativeFunctions()` |
+| `nf_grp.cpp:4680` | 98 | `nfGetGroupNativeFunctions()` |
+| `nf_grp_npc.cpp:2674` | 48 | `nfGetNpcGroupNativeFunctions()` |
 | `nf_kai.cpp:415` | 13 | `nfGetKaiNativeFunctions()` |
 
 Signature names are `name_in_out`: `in` and `out` are one character per
@@ -996,7 +997,7 @@ break plan) keeps its own streams and stays bit-identical.
 
 ### 6.6 Legacy `.ai` parser tokens (reference only)
 
-Live lexer keywords (`script_parser.lex:111-119`): `if`, `else`, `while`,
+Live lexer keywords (`script_parser.lex:104-112`): `if`, `else`, `while`,
 `print`, `log`, `switch`, `case`, `rand`, `onchildren`. Operators in the
 same lexer: `&&`, `||`, `== >= => <= =< != <> >< > <`, `+= -= *= /=`,
 `++ -- + - * /`, `. , ; : ( ) { }`. Sigils: `$name` string variable,
@@ -1318,10 +1319,10 @@ What the v1 compiler produces from each section, in the existing structures:
 
 | v1 element | existing structure | evidence |
 |---|---|---|
-| `on <event>` handler | `CAIEventReaction` linked to the `CAIEvent` of `CStateMachine` | `event_reaction.h:39-118`, `event_reaction.cpp:34-54`, `event_reaction_container.h:64-104` |
-| handler body | one `CAILogicActionCode` (the `code` action) holding the compiled bytecode, run via `CStateInstance::interpretCode` | `generic_logic_action.cpp:2762-2786`, `state_instance.cpp:380-410` |
+| `on <event>` handler | `CAIEventReaction` linked to the `CAIEvent` of `CStateMachine` | `event_reaction.h:39-112`, `event_reaction.cpp:34-54`, `event_reaction_container.h:64-104` |
+| handler body | one `CAILogicActionCode` (the `code` action) holding the compiled bytecode, run via `CStateInstance::interpretCode` | `generic_logic_action.cpp:2680-2704`, `state_instance.cpp:195-201` |
 | `fn` | script callback for the name (`FUNCTION` / `CALL` opcodes) | `script_vm.cpp:883-916`, `state_instance.cpp:96-117` |
-| expression / statement | bytecode of the existing VM opcodes (`JE`, `JUMP`, `SET_VAR_VAL`, `NATIVE_CALL`, ...) | `script_vm.h:239-302`, `script_vm.cpp` |
+| expression / statement | bytecode of the existing VM opcodes (`JE`, `JUMP`, `SET_VAR_VAL`, `NATIVE_CALL`, ...) | `script_vm.h:239-304`, `script_vm.cpp` |
 | `routine` | `SKaiSchedule` (same rows and validation as the NPC-40 table) | `kai_schedule.h`, `kai_schedule.cpp` (`parseTable`) |
 | `param` / `template` | no runtime storage; parameter reads lower to the effective literal, the template line is the first table line of the routine (`SKaiSchedule::TemplateOptions`, `TemplateLine`) | `kai_script_compile.cpp` (`compileRoutine`, `applyTemplateOptions`), `kai_schedule.cpp` (`parseTemplateLine`) |
 | `npc` properties | KAI template fields: role/post/sheet (NPC-48 `kai_roles.*`) | `06 Routine Design.md` |
@@ -1387,8 +1388,8 @@ The name lists in section 6 are extracted from the code tables:
 ```sh
 # events (36)
 grep -o 'addEvent("[a-z0-9_]*"' ryzom/server/src/kai_service/event_reaction_container.h | sed 's/addEvent("//;s/"//'
-# action verbs (44)
-grep -o 'BUILD( *"[a-z0-9_]*"' ryzom/server/src/kai_service/generic_logic_action.cpp | sed 's/.*"\([a-z0-9_]*\)"/\1/'
+# action verbs (41)
+grep -o 'BUILD([[:space:]]*"[a-z0-9_]*"' ryzom/server/src/kai_service/generic_logic_action.cpp | sed 's/.*"\([a-z0-9_]*\)"/\1/'
 # native signatures (230)
 grep -h -E '^[[:space:]]*REGISTER_NATIVE_FUNC\(functions, [A-Za-z0-9_]+\)' ryzom/server/src/kai_service/nf_static.cpp ryzom/server/src/kai_service/nf_state_instance.cpp ryzom/server/src/kai_service/nf_grp.cpp ryzom/server/src/kai_service/nf_grp_npc.cpp ryzom/server/src/kai_service/nf_kai.cpp | sed 's/.*functions, //;s/).*//'
 ```
