@@ -116,8 +116,15 @@ zone            = IDENT | "-" ;
 slot_option     = "weight" "=" INT
                 | "variant" "=" INT
                 | "day" "=" day_type
-                | "p" "=" NUMBER ;
+                | "p" "=" NUMBER
+                | "off" "=" off_mode
+                | "posture" "=" posture_kind
+                | "if" "=" flag_name
+                | "unless" "=" flag_name ;
 day_type        = "any" | "workday" | "festival" ;
+off_mode        = "walk" | "stay" | "patrol" | "none" ;
+posture_kind    = "normal" | "sit" | "rest" ;
+flag_name       = IDENT ;
 role_name       = "giver" | "trainer" | "merchant" | "guard" | "npc" ;
 
 behaviour_section = "behaviour" IDENT NEWLINE behaviour_block ;
@@ -301,6 +308,9 @@ table format"), in script syntax:
   same validation as `KAI_SCHEDULE::parseTable` (`kai_schedule.cpp`); there
   is no second schedule loader and no second validator. A routine error is
   reported with the script position (`file:line:col`), not as a table line.
+  Each row option (`weight`, `variant`, `day`, `p`, `off`, `posture`, `if`,
+  `unless`) may appear at most once per row; a duplicate option is a load
+  error at the option's script position (NPC-232).
 - A file without a `routine` section has no schedule from the script; the
   group may still be bound to a table file from NPC-40.
 - `off=` is the offscreen behaviour of the row while its scheduling district
@@ -312,8 +322,7 @@ table format"), in script syntax:
 - `posture=` (NPC-135) overrides the posture the activity implies for the
   row: `sit` sits at the waypoint, `rest` is the AFK-style pose, `normal`
   forces standing (also on an `eat` or `sleep` row). The row option wins over
-  the activity default. A duplicate option is a load error at the option's
-  script position. `sit` and `rest` are modes set on the bots of the group,
+  the activity default. `sit` and `rest` are modes set on the bots of the group,
   applied by `applyRoutinePosture` (`kai_script_runtime.cpp`) once the group
   has been sent to the waypoint: `sit` sets `MBEHAV::SIT` through
   `CAILogicActionSitDownHelper::sitDown`, `rest` sets `MBEHAV::REST`,
