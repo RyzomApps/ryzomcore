@@ -3416,7 +3416,40 @@ TEST(KaiScript, RoutineSlotPostureOption)
 
 	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - posture=lie\n", 4, "expected posture");
 	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - posture\n", 4, "expected '=' after slot option 'posture'");
+}
+
+// NPC-232: one option per name per row, as in the schedule table parser
+// (kai_schedule.cpp:778-868). Before, weight, variant, day, p and off silently
+// kept the last value written on the row.
+TEST(KaiScript, RoutineSlotOptionDuplicatesRejected)
+{
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - weight=2 weight=3\n", 4, "duplicate option 'weight'");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - variant=1 variant=2\n", 4, "duplicate option 'variant'");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - day=workday day=festival\n", 4, "duplicate option 'day'");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - p=0.5 p=0.25\n", 4, "duplicate option 'p'");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - off=walk off=stay\n", 4, "duplicate option 'off'");
 	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - posture=sit posture=rest\n", 4, "duplicate option 'posture'");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - if=flag_a if=flag_b\n", 4, "duplicate option 'if'");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - unless=flag_a unless=flag_b\n", 4, "duplicate option 'unless'");
+
+	// One option per name, in any order, stays valid and reaches the row.
+	const char *source = "npc a\n  role npc\nroutine\n  06:00-12:00 work wp_a matis variant=1 weight=2 day=workday p=0.5 off=stay posture=sit if=flag_a unless=flag_b\n";
+	const SParseResult result = parseScript(source, "options.kai");
+	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
+	ASSERT_EQ(result.File.Routine.Rows.size(), (size_t)1);
+	const SRoutineRow &row = result.File.Routine.Rows[0];
+	EXPECT_TRUE(row.HasVariant);
+	EXPECT_EQ(1.0, row.Variant);
+	EXPECT_TRUE(row.HasWeight);
+	EXPECT_EQ(2.0, row.Weight);
+	EXPECT_EQ("workday", row.Day);
+	EXPECT_TRUE(row.HasP);
+	EXPECT_EQ(0.5, row.P);
+	EXPECT_EQ("stay", row.Off);
+	EXPECT_TRUE(row.HasPosture);
+	EXPECT_EQ("sit", row.Posture);
+	EXPECT_EQ("flag_a", row.IfFlag);
+	EXPECT_EQ("flag_b", row.UnlessFlag);
 }
 
 TEST(KaiScriptCompile, RoutineSlotPostureReachesCompiledRow)

@@ -1302,6 +1302,12 @@ namespace
 				advance();
 				if (key == "weight" || key == "variant")
 				{
+					// NPC-232: one option per name per row, as in the schedule table
+					// parser (kai_schedule.cpp). posture, if and unless already did.
+					if (key == "weight" && row.HasWeight)
+						fail(keyToken, "duplicate option 'weight'");
+					if (key == "variant" && row.HasVariant)
+						fail(keyToken, "duplicate option 'variant'");
 					if (!isIntegerToken(peek()))
 						fail(peek(), "expected an integer value for '" + key + "'");
 					const SPosition valuePos = posOf(peek());
@@ -1322,6 +1328,8 @@ namespace
 				}
 				else if (key == "day")
 				{
+					if (!row.Day.empty())
+						fail(keyToken, "duplicate option 'day'");
 					const SToken &value = peek();
 					if (value.Kind != ETokenKind::Identifier
 						|| (value.Text != "any" && value.Text != "workday" && value.Text != "festival"))
@@ -1331,6 +1339,8 @@ namespace
 				}
 				else if (key == "p")
 				{
+					if (row.HasP)
+						fail(keyToken, "duplicate option 'p'");
 					if (peek().Kind != ETokenKind::Number)
 						fail(peek(), "expected a number value for 'p'");
 					row.HasP = true;
@@ -1340,6 +1350,8 @@ namespace
 				}
 				else if (key == "off")
 				{
+					if (!row.Off.empty())
+						fail(keyToken, "duplicate option 'off'");
 					const SToken &value = peek();
 					if (value.Kind != ETokenKind::Identifier || !isOffModeName(value.Text))
 						fail(value, "expected off mode 'walk', 'stay', 'patrol' or 'none'");
