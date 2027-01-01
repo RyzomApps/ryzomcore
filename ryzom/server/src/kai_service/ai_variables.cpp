@@ -44,11 +44,11 @@ void validateTimerSpeedUp(IVariable &var)
 
 CVariable<int> TimerSpeedUp("ai", "TimerSpeedUp", "Accelerate timed event triggering. Must between [1- oo]", 1, 0, true, validateTimerSpeedUp);
 
-CVariable<int> DefaultWanderMinTimer("ai", "DefaultWanderMinTimer", "Min iddle time (in ticks) in wander behavior)", 50, 0, true);
-CVariable<int> DefaultWanderMaxTimer("ai", "DefaultWanderMaxTimer", "Min iddle time (in ticks) in wander behavior)", 50, 0, true);
+CVariable<int> DefaultWanderMinTimer("ai", "DefaultWanderMinTimer", "Minimum idle time (in ticks) while wandering (10 ticks = 1s)", 50, 0, true);
+CVariable<int> DefaultWanderMaxTimer("ai", "DefaultWanderMaxTimer", "Maximum idle time (in ticks) while wandering (10 ticks = 1s)", 100, 0, true);
 
 CVariable<sint32> FameForGuardAttack("ai", "FameForGuardAttack", "The fame value under witch guard attack the players", -450000, 0, true);
-CVariable<sint32> FameForGuardHelp("ai", "FameForGuardHelp", "The fame value that allow guard to defend player", -450000, 0, true);
+CVariable<sint32> FameForGuardHelp("ai", "FameForGuardHelp", "The minimum fame that allow a guard to defend a player", -200000, 0, true);
 
 CVariable<uint32> DefaultNpcAggroDist("ai", "DefaultNpcAggroDist", "The default aggro distance for NPC", 15, 0, true);
 CVariable<float> DefaultEscortRange("ai", "DefaultEscortRange", "The default escort range", 10, 0, true);
