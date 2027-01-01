@@ -23,6 +23,7 @@
 #include "ai_instance_inline.h"
 #include "ai_bot.h"
 #include "ai_bot_npc.h"
+#include "ai_grp_fauna.h"
 #include "ai_grp_npc.h"
 #include "ai_logic_action.h"
 #include "ai_player.h"
@@ -35,6 +36,7 @@
 #include "kai_emote.h"
 #include "kai_emote_events.h"
 #include "kai_emote_runtime.h"
+#include "kai_fauna_scripts.h"
 #include "kai_guard_assist.h"
 #include "kai_outfit.h"
 #include "kai_roads.h"
@@ -117,6 +119,14 @@ CVariable<uint32> KaiWitnessTauntCooldownSeconds("kai", "KaiWitnessTauntCooldown
 CVariable<uint32> KaiHostileEmoteCooldownSeconds("kai", "KaiHostileEmoteCooldownSeconds",
 	"KAI: seconds between hostile gestures of one NPC for one player (0 = no cooldown, NPC-131).",
 	30, 0, true);
+
+// NPC-236: bind KAI scripts to fauna groups (CGrpFauna). A fauna binding runs
+// the handler/timer/event machinery the fauna driver already drives; the
+// script must stay inside the fauna verb subset (no routine, no behaviour/go,
+// only group-generic natives), enforced by validateFaunaGroup at load.
+CVariable<bool> KaiFaunaScripts("kai", "KaiFaunaScripts",
+	"KAI: allow binding KAI scripts to fauna groups with the fauna verb subset (NPC-236).",
+	false, 0, true);
 
 // Item sheet held while a KAI NPC sits at a routine eat slot; weapons and hat
 // are hidden for the meal. Empty: meal outfit off.
@@ -4111,6 +4121,8 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	for (size_t i = 0; i < bindings->size(); ++i)
 	{
 		SBinding &binding = _Bindings[(*bindings)[i]];
+		if (binding.Fauna)
+			continue; // NPC-236: fauna bindings have no routine controller and no NPC per-tick machinery
 		if (binding.DeathParticipant || binding.DeathNoticed)
 			continue; // NPC-189: mourning ring, guard response or dead body
 		if (binding.Watching)
@@ -4315,6 +4327,24 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		return;
 
 	SBinding &binding = *bindingPtr;
+
+	// NPC-236: a fauna binding runs the handler loop and the saved variable
+	// capture only. Everything below is NPC event machinery (death notices,
+	// interaction gates, viewer reactions, scenes, guard responses) built on
+	// the NPC group and its routine controller.
+	if (binding.Fauna)
+	{
+		for (size_t i = 0; i < binding.Group.Handlers.size(); ++i)
+		{
+			const KAI_SCRIPT::SKaiCompiledHandler &handler = binding.Group.Handlers[i];
+			if (handler.Event != eventName || handler.Code.isNull())
+				continue;
+			stateInstance->interpretCode(NULL, handler.Code);
+		}
+		syncSavedVars(binding, stateInstance);
+		return;
+	}
+
 	const uint64 nowTick = currentRyzomTick();
 	KAI_DEATH_NOTICE::CKaiDeathNotices *deathNotices = findDeathNotices(instance->getInstanceNumber());
 	if (deathNotices != NULL)
@@ -6906,13 +6936,16 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	logWorldStateFlags();
 	ensureChainsLoaded();
 
+	// NPC-236: fauna groups bind only while KaiFaunaScripts is on; the
+	// compiled group is then validated against the fauna verb subset below.
 	CGroupNpc *npcGroup = dynamic_cast<CGroupNpc*>(&group);
-	if (!npcGroup)
+	const bool fauna = npcGroup == NULL && KaiFaunaScripts.get() && dynamic_cast<CGrpFauna*>(&group) != NULL;
+	if (!npcGroup && !fauna)
 	{
 		result.Error = "group '" + group.getName() + "' is not an NPC group";
 		return result;
 	}
-	CStateInstance *stateInstance = npcGroup->getPersistentStateInstance();
+	CStateInstance *stateInstance = group.getPersistentStateInstance();
 	if (!stateInstance)
 	{
 		result.Error = "group '" + group.getName() + "' has no state instance";
@@ -6939,28 +6972,57 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		return result;
 	}
 
-	KAI_ROLES::EKaiRole role;
-	if (!KAI_ROLES::roleFromName(compiled.Group.Role, role))
+	// NPC-236: role and routine validation is NPC binding machinery; a fauna
+	// binding has no role registration and no routine (validateFaunaGroup
+	// rejects a routine section outright).
+	KAI_ROLES::EKaiRole role = KAI_ROLES::KAI_ROLE_NPC;
+	if (!fauna)
 	{
-		result.Error = path + ": unknown role '" + compiled.Group.Role + "'";
-		nlwarning("KAI script: %s", result.Error.c_str());
-		return result;
-	}
-	if (compiled.Group.HasRoutine)
-	{
-		KAI_ROLES::SRoleRules rules;
-		rules.AllowFree = compiled.Group.AllowFree;
-		string roleError;
-		if (!KAI_ROLES::validateSchedule(role, compiled.Group.Post, compiled.Group.Schedule, rules, roleError))
+		if (!KAI_ROLES::roleFromName(compiled.Group.Role, role))
 		{
-			result.Error = path + ": " + roleError;
+			result.Error = path + ": unknown role '" + compiled.Group.Role + "'";
 			nlwarning("KAI script: %s", result.Error.c_str());
+			return result;
+		}
+		if (compiled.Group.HasRoutine)
+		{
+			KAI_ROLES::SRoleRules rules;
+			rules.AllowFree = compiled.Group.AllowFree;
+			string roleError;
+			if (!KAI_ROLES::validateSchedule(role, compiled.Group.Post, compiled.Group.Schedule, rules, roleError))
+			{
+				result.Error = path + ": " + roleError;
+				nlwarning("KAI script: %s", result.Error.c_str());
+				return result;
+			}
+		}
+	}
+	else
+	{
+		// The fauna group keeps its primitive fauna profile; NPC template
+		// properties in the script are ignored, not applied (NPC-236).
+		if (compiled.Group.Role != "npc")
+			nlwarning("KAI script: %s: role '%s' is ignored on a fauna group", path.c_str(), compiled.Group.Role.c_str());
+		if (compiled.Group.HasPost)
+			nlwarning("KAI script: %s: post '%s' is ignored on a fauna group", path.c_str(), compiled.Group.Post.c_str());
+		if (compiled.Group.HasSheet)
+			nlwarning("KAI script: %s: sheet '%s' is ignored on a fauna group", path.c_str(), compiled.Group.Sheet.c_str());
+		if (compiled.Group.HasOffDuty)
+			nlwarning("KAI script: %s: offduty '%s' is ignored on a fauna group", path.c_str(), compiled.Group.OffDutySheet.c_str());
+		if (compiled.Group.HasSwim)
+			nlwarning("KAI script: %s: swim '%s' is ignored on a fauna group", path.c_str(), compiled.Group.SwimSheet.c_str());
+		vector<string> faunaErrors;
+		if (!KAI_FAUNA::validateFaunaGroup(compiled.Group, faunaErrors))
+		{
+			for (size_t i = 0; i < faunaErrors.size(); ++i)
+				nlwarning("KAI script: %s: %s", path.c_str(), faunaErrors[i].c_str());
+			result.Error = path + ": " + faunaErrors[0];
 			return result;
 		}
 	}
 
 	const uint32 instanceNumber = instance.getInstanceNumber();
-	const uint32 alias = npcGroup->getAlias();
+	const uint32 alias = group.getAlias();
 	const SKey key(instanceNumber, alias);
 	unordered_map<SKey, uint32, SKeyHash>::iterator existing = _BindingIndex.find(key);
 	if (existing != _BindingIndex.end())
@@ -6973,30 +7035,38 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 	binding.GroupAlias = alias;
 	_BindingIndex[key] = bindingIndex;
 	indexBinding(key, bindingIndex);
-	binding.GroupName = npcGroup->getName();
+	binding.GroupName = group.getName();
 	binding.FilePath = path;
 	binding.Group = compiled.Group;
-	binding.Controller.setRole(role, compiled.Group.AllowFree);
-	binding.Gossip = gossipForRole(role);
-	loadGossip(binding);
+	binding.Fauna = fauna;
+	if (!fauna)
+	{
+		binding.Controller.setRole(role, compiled.Group.AllowFree);
+		binding.Gossip = gossipForRole(role);
+		loadGossip(binding);
+	}
 	// NPC-109: seed the saved variables of the script or reload their values
 	// from the persistent store.
 	initSavedVars(binding, stateInstance);
-	reactionsFor(instanceNumber).registerNpc(alias);
-	if (role == KAI_ROLES::KAI_ROLE_NPC || role == KAI_ROLES::KAI_ROLE_MERCHANT)
-		dangerFor(instanceNumber).registerNpc(alias, &binding.Controller, role);
+	if (!fauna)
+	{
+		reactionsFor(instanceNumber).registerNpc(alias);
+		if (role == KAI_ROLES::KAI_ROLE_NPC || role == KAI_ROLES::KAI_ROLE_MERCHANT)
+			dangerFor(instanceNumber).registerNpc(alias, &binding.Controller, role);
+	}
 
-	if (compiled.Group.Alias != npcGroup->getName() && compiled.Group.Alias != toString(alias))
+	if (compiled.Group.Alias != group.getName() && compiled.Group.Alias != toString(alias))
 	{
 		nlwarning("KAI script: group '%s' (%u) script '%s' names group '%s'",
-			npcGroup->getName().c_str(), alias, path.c_str(), compiled.Group.Alias.c_str());
+			group.getName().c_str(), alias, path.c_str(), compiled.Group.Alias.c_str());
 	}
 
 	// AUDIT-149: watching reads and compiles the script file a second time and
 	// keeps a copy of the compiled group per watched group. The bind above has
 	// already read, compiled and logged the file, so watch only while the dev
 	// CVar is on: with KaiHotReload off the work had no effect at all.
-	if (_HotReload.enabled())
+	// NPC-236: fauna bindings are not watched; kaiLoadScript rebinds them.
+	if (!fauna && _HotReload.enabled())
 	{
 		vector<KAI_SCRIPT::SDiagnostic> watchDiagnostics;
 		_HotReload.watchScript(instanceNumber, alias, binding.GroupName, path, watchDiagnostics);
@@ -7041,17 +7111,17 @@ SLoadResult CKaiScriptRuntime::bindScript(CAIInstance &instance, CGroup &group, 
 		if (role == KAI_ROLES::KAI_ROLE_GUARD)
 			guardsFor(instanceNumber).registerGuard(alias, &binding.Controller);
 	}
-	else
+	else if (!fauna)
 	{
 		reliefUnbind(instanceNumber, alias);
 	}
 
-	nlinfo("KAI script: group '%s' (%u:%u) loaded from '%s' role=%s routineRows=%u handlers=%u jitter=%u antiRepeat=%u",
-		binding.GroupName.c_str(), instanceNumber, alias, path.c_str(), compiled.Group.Role.c_str(),
+	nlinfo("KAI script: %s'%s' (%u:%u) loaded from '%s' role=%s routineRows=%u handlers=%u jitter=%u antiRepeat=%u",
+		fauna ? "fauna group " : "group ", binding.GroupName.c_str(), instanceNumber, alias, path.c_str(), compiled.Group.Role.c_str(),
 		(uint32)compiled.Group.Schedule.Rows.size(), (uint32)compiled.Group.Handlers.size(),
 		(uint32)jitterMinutes, (uint32)antiRepeat);
 
-	if (configurePatrol(binding))
+	if (!fauna && configurePatrol(binding))
 		syncPatrolGate(instance, binding, nowTick);
 	if (compiled.Group.HasRoutine)
 	{

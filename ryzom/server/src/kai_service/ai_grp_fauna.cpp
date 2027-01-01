@@ -17,6 +17,7 @@
 #include "stdpch.h"
 #include "ai_grp_fauna.h"
 #include "ai_mgr_fauna.h"
+#include "kai_script_runtime.h"
 
 #include "continent_inline.h"
 #include "dyn_grp_inline.h"
@@ -765,6 +766,16 @@ CGrpFauna::~CGrpFauna()
 		_PSIChilds.back()->setParentStateInstance(NULL);
 	}
 	_PSIChilds.clear();
+
+	// NPC-236: the group object is gone. The despawn above fired the
+	// group_despawned handlers while the binding was still there; now drop the
+	// binding itself (same AUDIT-153 reasoning as CGroupNpc), because a
+	// destruction through the alias delete of CAISActions::closeFile or the
+	// service release never rebinds, and the runtime state keyed by this
+	// (instance, alias) would be inherited by a later alias or instance number.
+	CAIInstance *const ai = getAIInstance();
+	if (ai != NULL)
+		KAI_RUNTIME::CKaiScriptRuntime::instance().forgetGroup(*ai, getAlias());
 }
 
 void CGrpFauna::setEvent(uint eventId)

@@ -172,6 +172,8 @@ class CStateInstance;
  *   KaiHoldPositionWaitSeconds  seconds an NPC stays at its routine position
  *                           before it takes a new step (default 300; 0 = hold
  *                           until the next routine slot, NPC-136)
+ *   KaiFaunaScripts         allow binding KAI scripts to fauna groups with
+ *                           the fauna verb subset (default off, NPC-236)
  *
  * World state wiring (NPC-62b): the existing persistent variable set `kai`
  * (`kai:<flag>`) is read through CKaiWorldState at startup before the first
@@ -961,6 +963,7 @@ namespace KAI_RUNTIME
 			bool GuardWakePending; // NPC-226: alarm wake requested, waiting for the quarter spawn
 			uint32 GuardWakeSourceAlias; // NPC-226: alarm episode source that woke this guard
 			uint64 GuardWakeNextRetryTick; // NPC-226: next spawn retry tick while pending
+			bool Fauna; // NPC-236: binding belongs to a fauna group; the NPC per-tick and event machinery must not run on it
 
 			// NPC-109: one cache entry per saved variable of the compiled group,
 			// in group.SavedVars order. Id is the mapped variable name the handler
@@ -1042,6 +1045,7 @@ namespace KAI_RUNTIME
 				, GuardWakePending(false)
 				, GuardWakeSourceAlias(0)
 				, GuardWakeNextRetryTick(0)
+				, Fauna(false)
 			{
 			}
 		};

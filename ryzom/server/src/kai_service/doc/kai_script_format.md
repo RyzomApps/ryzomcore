@@ -1411,3 +1411,142 @@ start).
   source or opcodes) and the compiled `SKaiSchedule`.
 - NPC-76: decide whether KAI-owned groups keep the old `.ai` loader beside
   v1; this spec assumes yes for existing content.
+
+## 11. Fauna group binding (NPC-236)
+
+A `.kai` script can bind to a fauna group (`CGrpFauna`, the kai_service
+fauna clone with its persistent state instance) while the server CVar
+`kai.KaiFaunaScripts` is on (default off). With the CVar off a fauna group
+keeps the plain rejection `group '<name>' is not an NPC group`. The bind
+path is unchanged: `kaiLoadScript` resolves the group by alias and the
+script header binds it (see 11.1). The fauna driver already drives the
+persistent state instance every tick (`CSpawnGroupFauna::update` calls
+`getPersistent().updateStateInstance()`), so the handler, timer, user-event
+and saved-variable machinery of sections 5.4, 5.10 and 5.15 works on a fauna
+binding without new event plumbing.
+
+What does not work is everything built on the NPC group classes: the routine
+controller and its verbs, behaviours and `go`, the `say`/`emote`/`sit_down`/
+`stand_up` verbs, NPC movement, faction, profile, phrase, mission and chat
+natives, `queryEgs` and `aiAction`. Their native bodies `dynamic_cast` the
+`CGroupNpc` group or its bot profiles and would stop the handler or crash;
+running such code on a fauna group is refused at load, there is no partial
+fauna mode (`KAI_FAUNA::validateFaunaGroup`, `kai_fauna_scripts.cpp`).
+
+### 11.1 Header and properties
+
+The grammar keeps the unchanged `npc <alias>` header: `<alias>` is the group
+alias the script binds to (group name or numeric alias, same alias check as
+for NPC groups). The NPC template properties of section 5.2 parse but are
+ignored on a fauna group - the group keeps its primitive fauna profile (the
+`ai_activity`/`ai_movement` profile and its aggro sheets): `role` other than
+`npc`, `post`, `sheet`, `offduty` and `swim` each log one `is ignored on a
+fauna group` warning at load. A `routine` section is rejected (11.4).
+
+### 11.2 Events a fauna binding can use
+
+The fauna driver feeds the state-instance events its own profile produces:
+`start_of_state` and `end_of_state`, `state_timeout` (the positional state
+timeout), `timer_t0..t3_triggered` (user timers, including the reserved
+`wait` slots), `user_event_0..9` (`trigger_event_N` and `setEvent`),
+`bot_begin_fight` and `bot_target_killed` (the fauna fight profile),
+`group_spawned` (first bot spawned), `group_despawned` (last bot despawned)
+and `egs_up` (EGS up after a reload). NPC-only events (`escort_*`,
+`variable_*_changed`, `player_target_npc`, `player_follow_npc`, the
+trigger-zone events) never fire for fauna: a handler for one is legal and
+simply never runs. `group_under_attack` and `group_attack_end` fire only if
+the fauna profile's aggro machinery raises them (sheet-driven
+`_ai_predateur` aggression).
+
+### 11.3 Verbs of the fauna subset
+
+The verbs whose lowering needs only the state instance and the group:
+`spawn`, `despawn` (incl. `despawn immediately`), `trigger_event_N`,
+`set_timer_tN`, `wait`, `cancel_wait` (lowering table: section 5.11).
+`say`, `emote`, `sit_down`, `stand_up` are not in the subset. `fn`, `if`,
+`for`, lists, `saved`, `param`, `const` and expressions are compile-time
+machinery and fully available.
+
+### 11.4 Load-time rejection of NPC-only constructs
+
+`validateFaunaGroup` runs on the compiled group after `compileScript`
+succeeded, before the binding exists, and scans the handler bytecode
+linearly with the opcode widths of the balance checker
+(`checkKaiRegionStackBalance`, `kai_script_compile.cpp`):
+
+- a `routine` section: `the routine section is not available on fauna groups`;
+- a `NATIVE_CALL` whose internal name is not in the fauna allowlist:
+  `native '<name>' is not available on fauna groups`;
+- a `FUNCTION` or `CALL` name word starting with `__kai_`: `behaviours and
+  go are not available on fauna groups`. The handler heads carry every
+  `behaviour` section as the internal functions `__kai_behaviour_<name>_
+  enter/leave` even when no `go` uses them, so a behaviour is rejected as a
+  whole instead of half-working. User `fn` names cannot start with `__kai_`
+  (reserved words, section 6.1), plain user `fn` calls stay allowed, and the
+  compiler's own `__kai_fn_*`/`__kai_wait_*` names are variable words, not
+  `FUNCTION`/`CALL` names.
+
+Any error rejects the script (each error is also an `nlwarning` at load).
+
+### 11.5 Fauna native allowlist
+
+100 signatures of the v1 whitelist (section 6.5) whose bodies work on any
+`CGroup` state instance; the full list with its category comments is
+`kai_fauna_scripts.cpp`. In name groups:
+
+- group state and spawn: `spawn`, `despawn`, `setAutoSpawn`, `isAlived`,
+  `isGroupAlived`, `getMidPos`, `aiActionSelf`;
+- aggro lists: `setAggro`, `setCanAggro`, `clearAggroList`,
+  `getAggroListSize`, `getAggroListElement`, `setAggroListTarget`,
+  `setGroupAggroListTarget`, `setManagerAggroListTarget`,
+  `getCurrentPlayerAggroListTarget`, `getRandomPlayerAggroListTarget`;
+- HP: `setMaxHP`, `setHPLevel`, `setHPScale`, `scaleHP`, `downScaleHP`,
+  `upScaleHP`, `addHP`, `setBotHPScaleByAlias`;
+- bots and players: `getBotIndex`, `getBotIndexByName`, `getBotEid`,
+  `isBotAlived`, `isPlayerAlived`, `getPlayerStat`, `getPlayerDistance`;
+- state instance: `setEvent`, `getEventParam`, `getStateName`, `import`,
+  `setTimer` and the timer family (`timerAdd`, `timerDisable`,
+  `timerSuspend`, `timerResume`, `timerIsEnabled`, `timerIsSuspended`,
+  `timerSetRyzomDaytime`), the `getNelVar`/`setNelVar`/`setGlobalNelVar`/
+  `delNelVar` family;
+- server time: `getServerTime`, `getServerTimeStr`, `getRyzomDate`,
+  `getRyzomDateStr`;
+- zone lookups (read-only): `getZoneWithFlags`, `getNearestZoneWithFlags`,
+  `getNearestZoneWithFlagsStrict`, `getNeighbourZoneWithFlags`;
+- math, strings, context and logging: the whole `nf_static` math/string
+  group (`abs`..`tanh`, `clamp`, `rndm`, `strlen`, `strtof`, `substr`,
+  `md5sum`), `context`, `getName`, `debug`, `info`, `warning`.
+
+Everything else on the whitelist is rejected: the NPC chat/phrase/mission
+natives (`npcSay*`, `emote_*`, `setSimplePhrase*`, `talkTo`, `phrase*`,
+`mission*`, `giveItem*`), profile and group params (`queryEgs`, `aiAction`,
+`setAttackable`, `setHealer`, `maxHitRange`, `setRespawnTime`,
+`setDespawnTime`, `despawnManager`, `despawnBotByAlias`, HP triggers), NPC
+movement and player handling (`startMoving`, `startWander`, `stopMoving`,
+`wander`, `waitInZone`, `followPlayer`, `moveToZone`, `facing*`, `summonPlayer`,
+`teleport*`, `setPlayerController`, `clearPlayerController`), modes
+(`sitDown`, `standUp`, `setMode`, `postNextState`), faction, named entities,
+group templates and child groups (`newNpcChildGroup*`, `getGroupTemplateWithFlags*`,
+`spawnManager`, `addFaction`, `removeFaction`), sheets and URLs
+(`setSheet`, `setClientSheet`, `setUrl`, `clearUrl`, `rename`, `setZoneState`,
+`setVisualProperties` via `vpx`), data state (`dataGetVar*`, `dataSetVar*`,
+`dataSave`), the `kai*` context natives (they read the routine controller),
+the remaining `kai*`-group helpers, and `break` (stub body).
+
+### 11.6 Runtime behaviour of a fauna binding
+
+- `SBinding::Fauna` marks the binding. The per-tick NPC machinery in
+  `updateInstance` (routine controller derive/switch, ambient chatter,
+  guard/gossip/scene/attraction machinery) skips fauna bindings;
+  `dispatchStateEvent` runs only the handler loop and the saved-variable
+  sync for them.
+- Fauna bindings are not watched by the hot reloader (`KaiHotReload`,
+  `kai_hot_reload.cpp`);
+  `kaiLoadScript` rebind is the reload path.
+- The `CGrpFauna` destructor drops the binding after the despawn handlers
+  ran (the AUDIT-153 reasoning of the NPC destructor), so a later alias or
+  instance number never inherits the runtime state of a destroyed group.
+- Tests: `tests/kai_fauna_scripts_test.cpp` (`ryzom_kai_fauna_test`) cover
+  the accepted subset and each rejection class. Example script:
+  `data/scripts/fauna_dunesofexil_carnivore.kai` (not activated in any cfg;
+  activation and in-game acceptance are owner decisions).
