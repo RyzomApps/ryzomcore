@@ -25,8 +25,8 @@ using namespace NLMISC;
 // kai_budget CVars
 namespace NLMISC
 {
-CVariable<uint32> KaiBudgetQueueSize("kai_budget", "KaiBudgetQueueSize", "KAI: entry pool size of the tick budget queue", 4096, 1, false);
-CVariable<uint32> KaiBudgetMicroseconds("kai_budget", "KaiBudgetMicroseconds", "KAI: microsecond budget for draining the tick budget queue per tick", 2000, 0, false);
+CVariable<uint32> KaiBudgetQueueSize("kai_budget", "KaiBudgetQueueSize", "KAI: entry pool size of the tick budget queue", 4096, 1, true);
+CVariable<uint32> KaiBudgetMicroseconds("kai_budget", "KaiBudgetMicroseconds", "KAI: microsecond budget for draining the tick budget queue per tick", 2000, 0, true);
 }
 
 CKaiBudgetQueue::CKaiBudgetQueue()
