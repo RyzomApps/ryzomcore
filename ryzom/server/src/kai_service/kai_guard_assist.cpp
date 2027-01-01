@@ -107,4 +107,46 @@ bool allowAssistantDispatch(bool alreadyDispatched, uint32 dispatchedSourceAlias
 	return !alreadyDispatched || dispatchedSourceAlias != newSourceAlias;
 }
 
+bool isFriendlyTownActivity(uint32 activityType)
+{
+	switch (activityType)
+	{
+	case AITYPES::ACTIVITY_NORMAL:
+	case AITYPES::ACTIVITY_GUARD:
+	case AITYPES::ACTIVITY_ESCORTED:
+	case AITYPES::ACTIVITY_GUARD_ESCORTED:
+		return true;
+	default:
+		return false;
+	}
+}
+
+EGuardTarget guardTargetForPlayerTargeter(const STargeterFacts &facts)
+{
+	// A player targeter is none of the guard's business, and a guard
+	// colleague fights its own fight (the guard assist recruits it).
+	if (facts.IsPlayer || facts.GuardColleague)
+		return KAI_GUARD_TARGET_NONE;
+	// A friendly town NPC that fights a player is defended whatever the
+	// sheet factions say, and so is an NPC of the guard's own faction.
+	if (facts.TownNpc || (facts.FactionKnown && facts.SameFaction))
+		return KAI_GUARD_TARGET_PLAYER;
+	// Every other targeter is a threat to the player: the guard defends the
+	// player as long as the player's fame allows it.
+	if (facts.PlayerWorthHelp)
+		return KAI_GUARD_TARGET_TARGETER;
+	return KAI_GUARD_TARGET_NONE;
+}
+
+bool guardMayArmOnAttacker(const SAttackerFacts &facts)
+{
+	// Players and creatures are guard targets.
+	if (facts.IsPlayer || facts.IsCreature)
+		return true;
+	// An NPC is a target only when it is no friendly town NPC.
+	if (facts.IsNpc)
+		return !facts.TownNpc;
+	return false;
+}
+
 }

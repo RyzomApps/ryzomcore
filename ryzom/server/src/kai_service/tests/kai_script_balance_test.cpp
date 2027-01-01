@@ -233,3 +233,85 @@ on start_of_state
 		diagnostics += compiled.Diagnostics[i].format() + "\n";
 	ASSERT_TRUE(compiled.ok()) << diagnostics;
 }
+
+TEST(KaiScriptBalance, PlayerTargetNpcHandlersDoNotUnderflow)
+{
+	// NPC-209: the player_target_npc handlers of dyron_merchant_ranged.kai
+	// and dyron_guard_eastroad_relief.kai stopped the live VM with "a value
+	// is taken from the stack when it does not hold that many" (the NPC-225
+	// CONCAT fall-through). The compiler balance-checks every region at
+	// load, so compiling the verbatim handler shapes proves these scripts
+	// cannot underflow any more.
+	const char *merchant = R"KAI(npc dyron_merchant_ranged
+  role merchant
+
+on player_target_npc
+  info("KAI ranged weapon merchant: player targets the merchant")
+  eid = getCurrentPlayerEid()
+  met = 0
+  met = dataGetVar("dyron_merchant_ranged:" + eid)
+  tone = 0
+  tone = kaiPlayerTone()
+  if met == 0:
+    dataSetVar("dyron_merchant_ranged:" + eid, 1)
+    say "First bow staff in your hands, homin."
+  else:
+    line = "Bow staves and sling cords, homin. Good for the hunt."
+    if kaiActivity() != "work":
+      line = "The bow stall is quiet now, homin. Come in the morning."
+    if kaiSeason() == 4:
+      line = "Winter hunts need warm gloves and bows, homin."
+    if kaiDayType() == "festival":
+      line = "Festival archery is at the old tree, homin."
+    if tone < 0:
+      line = "Bow staves stay on the rack, homin. The watch knows your hands."
+    if tone > 0:
+      line = "For a friend, a good stave and a fair cord, homin. The hunt is yours."
+    say line
+  if tone < 0:
+    emote "doubtful"
+  else:
+    emote "smile"
+)KAI";
+
+	const SKaiCompileResult compiledMerchant = compileScript(merchant, "dyron_merchant_ranged.kai");
+	string diagnostics;
+	for (size_t i = 0; i < compiledMerchant.Diagnostics.size(); ++i)
+		diagnostics += compiledMerchant.Diagnostics[i].format() + "\n";
+	ASSERT_TRUE(compiledMerchant.ok()) << diagnostics;
+
+	const char *relief = R"KAI(npc dyron_guard_eastroad_relief
+  role guard
+
+on player_target_npc
+  info("KAI guard east road relief: player targets the guard")
+  eid = getCurrentPlayerEid()
+  hp = getPlayerStat(eid, "Hp")
+  met = 0
+  met = dataGetVar("dyron_guard_eastroad_relief:" + eid)
+  if hp < 30:
+    say "You should see a healer, citizen."
+  else:
+    if met == 0:
+      dataSetVar("dyron_guard_eastroad_relief:" + eid, 1)
+      say "First time on my half of the road, citizen."
+    else:
+      line = "Mind the crate piles, citizen. The east road is watched."
+      if kaiSeason() == 4:
+        line = "Winter wind on the road, citizen. Move brisk, stay warm."
+      if kaiDayType() == "festival":
+        line = "Festival relief, citizen. My half of the post stays ordered."
+      tone = kaiPlayerTone()
+      if tone < 0:
+        line = "My half of the road remembers you, citizen. Do not repeat it here."
+      if tone > 0:
+        line = "The town remembers you kindly, citizen. Pass my half in peace."
+      say line
+)KAI";
+
+	const SKaiCompileResult compiledRelief = compileScript(relief, "dyron_guard_eastroad_relief.kai");
+	diagnostics.clear();
+	for (size_t i = 0; i < compiledRelief.Diagnostics.size(); ++i)
+		diagnostics += compiledRelief.Diagnostics[i].format() + "\n";
+	ASSERT_TRUE(compiledRelief.ok()) << diagnostics;
+}

@@ -136,6 +136,69 @@ namespace KAI_GUARD_ASSIST
 	// fight; a new fight from another source group may pull it again.
 	bool allowAssistantDispatch(bool alreadyDispatched, uint32 dispatchedSourceAlias,
 		uint32 newSourceAlias);
+
+	/*
+	 * Guard target selection (NPC-209)
+	 * ================================
+	 *
+	 * Guards protect the town and never side against it. A friendly town NPC
+	 * - citizen, merchant, trainer, giver, guard, an escorted convoy - is
+	 * never a guard target, in both layers:
+	 *  - the engine guard profile: a townsperson that fights a player is
+	 *    defended, the guard aggros the player;
+	 *  - the KAI guard assist: a resolved attacker row of a friendly town NPC
+	 *    is never armed on an assistant, so a citizen fighting back is never
+	 *    read as the attacker and no guard ever assists the player against a
+	 *    townsperson.
+	 */
+
+	// True for the activities of friendly town NPCs: everyday town life,
+	// guards and escorted convoys. Bandits, tribes, faction and squad
+	// profiles are not town. The value is the AITYPES::TProfiles activity
+	// type of the NPC's group.
+	bool isFriendlyTownActivity(uint32 activityType);
+
+	// The engine guard profile decision for one entity that targets a player.
+	enum EGuardTarget
+	{
+		KAI_GUARD_TARGET_NONE = 0,  // stay out of it
+		KAI_GUARD_TARGET_PLAYER,    // defend the townsperson: aggro the player
+		KAI_GUARD_TARGET_TARGETER   // defend the player: aggro the targeter
+	};
+
+	struct STargeterFacts
+	{
+		bool IsPlayer;         // the targeter is a player
+		bool GuardColleague;   // the targeter is a guard-activity NPC
+		bool TownNpc;          // the targeter runs a friendly town activity
+		bool SameFaction;      // the targeter NPC shares the guard faction
+		bool FactionKnown;     // the guard has a valid faction index
+		bool PlayerWorthHelp;  // the player fame allows defending the player
+
+		STargeterFacts() : IsPlayer(false), GuardColleague(false), TownNpc(false),
+			SameFaction(false), FactionKnown(false), PlayerWorthHelp(false)
+		{
+		}
+	};
+
+	EGuardTarget guardTargetForPlayerTargeter(const STargeterFacts &facts);
+
+	// The KAI guard assist decision for a resolved attacker row.
+	struct SAttackerFacts
+	{
+		bool IsPlayer;    // the attacker is a player
+		bool IsNpc;       // the attacker is an NPC
+		bool IsCreature;  // the attacker is a creature
+		bool TownNpc;     // the attacker NPC runs a friendly town activity
+
+		SAttackerFacts() : IsPlayer(false), IsNpc(false), IsCreature(false), TownNpc(false)
+		{
+		}
+	};
+
+	// True when an assistant guard may be armed on the attacker. A friendly
+	// town NPC is never armable; players, creatures and hostile NPCs are.
+	bool guardMayArmOnAttacker(const SAttackerFacts &facts);
 }
 
 #endif

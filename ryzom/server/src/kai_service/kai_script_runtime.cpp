@@ -1662,6 +1662,51 @@ static void armGuardResponseAggro(CSpawnGroupNpc *spawn, const TDataSetRow &atta
 	spawn->setAggroMinimumFor(attacker, aggro, true, place);
 }
 
+// NPC-209: the facts of a resolved attacker row for the arming decision. The
+// row must point at a live entity; an NPC attacker also reports its group's
+// activity.
+static bool attackerFactsForRow(const TDataSetRow &row, KAI_GUARD_ASSIST::SAttackerFacts &facts)
+{
+	if (row.isNull())
+		return false;
+	CAIEntityPhysical *entity = CAIS::instance().getEntityPhysical(row);
+	if (entity == NULL)
+		return false;
+	const uint32 ryzomType = (uint32)entity->getRyzomType();
+	facts.IsPlayer = ryzomType == (uint32)RYZOMID::player;
+	facts.IsCreature = ryzomType == (uint32)RYZOMID::creature;
+	facts.IsNpc = ryzomType == (uint32)RYZOMID::npc;
+	if (facts.IsNpc)
+	{
+		const CSpawnBotNpc *botNpc = dynamic_cast<const CSpawnBotNpc*>(entity);
+		if (botNpc == NULL)
+			return false;
+		facts.TownNpc = KAI_GUARD_ASSIST::isFriendlyTownActivity(
+			(uint32)botNpc->spawnGrp().activityProfile().getAIProfileType());
+	}
+	return true;
+}
+
+// NPC-209: arm an assistant on the resolved attacker only when the row is an
+// acceptable guard target. A friendly town NPC is never armed: a citizen
+// fighting back is never read as the attacker, and no guard assists the
+// player against a townsperson.
+static bool armGuardResponseOnAttacker(CSpawnGroupNpc *spawn, const TDataSetRow &attacker,
+	const CSmartPtr<CAIPlace const> &place)
+{
+	KAI_GUARD_ASSIST::SAttackerFacts facts;
+	if (!attackerFactsForRow(attacker, facts))
+		return false;
+	if (!KAI_GUARD_ASSIST::guardMayArmOnAttacker(facts))
+	{
+		nlinfo("KAI guard assist: attacker row %u is a friendly town npc, guards hold (NPC-209)",
+			attacker.getIndex());
+		return false;
+	}
+	armGuardResponseAggro(spawn, attacker, place);
+	return true;
+}
+
 // NPC-208: the place an attacker last hit the victim group from, when the
 // group's aggro memory still holds the entry. May be NULL: the callers tolerate
 // a place-less attacker.
@@ -1879,7 +1924,8 @@ void CKaiScriptRuntime::refreshGuardResponseAggro(CAIInstance &instance, SBindin
 	if (!resolveVictimAttacker(&source, attacker, place, nowTick))
 		return;
 	binding.NextGuardResponseAggroTick = nowTick + (uint64)seconds * 10;
-	armGuardResponseAggro(spawn, attacker, place);
+	// NPC-209: a friendly town NPC row is never armed on an assistant.
+	armGuardResponseOnAttacker(spawn, attacker, place);
 }
 
 void CKaiScriptRuntime::updateGuardResponses(CAIInstance &instance, uint64 nowTick)
@@ -2097,8 +2143,8 @@ void CKaiScriptRuntime::finalizeGuardWake(CAIInstance &instance, SBinding &bindi
 		CSmartPtr<CAIPlace const> attackerPlace(NULL);
 		if (sourceNpc != NULL && resolveVictimAttacker(sourceNpc, attacker, attackerPlace, nowTick))
 		{
-			armGuardResponseAggro(spawnGroup, attacker, attackerPlace);
-			armed = true;
+			// NPC-209: a friendly town NPC row is never armed on an assistant.
+			armed = armGuardResponseOnAttacker(spawnGroup, attacker, attackerPlace);
 		}
 	}
 	SWaypoint target(alarmX, alarmY);
@@ -2427,8 +2473,8 @@ void CKaiScriptRuntime::dispatchGuardResponse(CAIInstance &instance, SBinding &b
 	bool armed = false;
 	if (resolveVictimAttacker(sourceNpc, attacker, attackerPlace, nowTick))
 	{
-		armGuardResponseAggro(spawn, attacker, attackerPlace);
-		armed = true;
+		// NPC-209: a friendly town NPC row is never armed on an assistant.
+		armed = armGuardResponseOnAttacker(spawn, attacker, attackerPlace);
 	}
 	CSpawnGroupNpc *sourceSpawn = sourceNpc != NULL ? sourceNpc->getSpawnObj() : NULL;
 	CAIVector sourcePos;

@@ -30,6 +30,7 @@
 #include "ai_generic_fight.h"
 #include "ai_profile_npc.h"
 #include "group_profile.h"
+#include "kai_guard_assist.h"
 
 extern bool simulateBug(int bugId);
 
@@ -1129,21 +1130,33 @@ void CGrpProfileGuard::updateProfile(uint ticksSinceLastUpdate)
 					break;
 				case	RYZOMID::npc:
 					{
-						const	CSpawnBotNpc	*const	botNpc=dynamic_cast<const	CSpawnBotNpc*>(phys);
-						if	(	botNpc
-							&&	botNpc->getPersistent().getGroup().getSpawnObj()->activityProfile().getAIProfileType() == ACTIVITY_GUARD)
-						{
-							break;
-						}
+						const	CSpawnBotNpc	*const	botNpc=NLMISC::safe_cast<const	CSpawnBotNpc*>(phys);
+						const	uint32	targeterActivity=(uint32)botNpc->spawnGrp().activityProfile().getAIProfileType();
 
-						// guard don't attack npc of the same faction, rather, they attack the player !
-						if (factionIndex != CStaticFames::INVALID_FACTION_INDEX && botNpc->getPersistent().getSheet()->FactionIndex() == factionIndex)
+						// NPC-209: target selection for one NPC that targets the player.
+						// A guard colleague fights its own fight, a friendly town NPC
+						// (citizen, merchant, trainer, giver, escorted) is defended,
+						// never attacked, and only a hostile NPC is attacked back.
+						KAI_GUARD_ASSIST::STargeterFacts	facts;
+						facts.GuardColleague=targeterActivity == ACTIVITY_GUARD;
+						facts.TownNpc=KAI_GUARD_ASSIST::isFriendlyTownActivity(targeterActivity);
+						facts.SameFaction=botNpc->getPersistent().getSheet()->FactionIndex() == factionIndex;
+						facts.FactionKnown=factionIndex != CStaticFames::INVALID_FACTION_INDEX;
+						facts.PlayerWorthHelp=fame >= FameForGuardHelp;
+						switch	(KAI_GUARD_ASSIST::guardTargetForPlayerTargeter(facts))
 						{
+						case	KAI_GUARD_ASSIST::KAI_GUARD_TARGET_PLAYER:
 							// the guard attack the player !
 							_Grp->setAggroMinimumFor(ep->dataSetRow(), 1.f, false);
 							break;
+						case	KAI_GUARD_ASSIST::KAI_GUARD_TARGET_TARGETER:
+							_Grp->setAggroMinimumFor(phys->dataSetRow(), 1.f, false);
+							break;
+						default:
+							break;
 						}
 					}
+					break;
 				default:
 					// guard defend only player with a not too bad fame
 					if (fame >= FameForGuardHelp)

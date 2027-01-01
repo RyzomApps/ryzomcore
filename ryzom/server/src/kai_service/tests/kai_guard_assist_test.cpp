@@ -21,6 +21,9 @@
 // left (own aggro row, combat record, target memory), never from its own
 // rows; an assistant entry survives without an attacker row while the
 // assistant fights, and a fight dispatches each assistant only once.
+// NPC-209: guards side with the town - a townsperson fighting a player makes
+// the guard pick the player, a friendly town NPC is never a guard target, and
+// an assistant is never armed on a friendly town NPC row.
 
 #include "stdpch.h"
 #include "kai_guard_assist.h"
@@ -261,4 +264,101 @@ TEST(KaiGuardAssist, DispatchSuppressesDuplicatesOnlyForSameFight)
 	ASSERT_FALSE(allowAssistantDispatch(true, 30, 30));
 	// A new fight from another source group pulls the assistant again.
 	ASSERT_TRUE(allowAssistantDispatch(true, 30, 31));
+}
+
+TEST(KaiGuardAssist, FriendlyTownActivities)
+{
+	// Town life, guards and escorted convoys are the friendly town roles.
+	ASSERT_TRUE(isFriendlyTownActivity((uint32)AITYPES::ACTIVITY_NORMAL));
+	ASSERT_TRUE(isFriendlyTownActivity((uint32)AITYPES::ACTIVITY_GUARD));
+	ASSERT_TRUE(isFriendlyTownActivity((uint32)AITYPES::ACTIVITY_ESCORTED));
+	ASSERT_TRUE(isFriendlyTownActivity((uint32)AITYPES::ACTIVITY_GUARD_ESCORTED));
+	// Bandits, tribes, factions and squads are not town.
+	ASSERT_FALSE(isFriendlyTownActivity((uint32)AITYPES::ACTIVITY_BANDIT));
+	ASSERT_FALSE(isFriendlyTownActivity((uint32)AITYPES::ACTIVITY_TRIBU));
+	ASSERT_FALSE(isFriendlyTownActivity((uint32)AITYPES::ACTIVITY_FACTION));
+	ASSERT_FALSE(isFriendlyTownActivity((uint32)AITYPES::ACTIVITY_SQUAD));
+}
+
+TEST(KaiGuardAssist, PlayerAttacksCitizenGuardTargetsPlayer)
+{
+	// A citizen fights back and so targets the player: the guard profile
+	// sides with the townsperson and picks the player, whatever the player
+	// fame says and whatever the sheet factions say.
+	STargeterFacts facts;
+	facts.TownNpc = true;
+	facts.PlayerWorthHelp = false;
+	ASSERT_EQ(guardTargetForPlayerTargeter(facts), KAI_GUARD_TARGET_PLAYER);
+
+	// Every other town role (merchant, trainer, giver, escorted) behaves the
+	// same, and so does an NPC of the guard's own faction.
+	facts.TownNpc = false;
+	facts.SameFaction = true;
+	facts.FactionKnown = true;
+	ASSERT_EQ(guardTargetForPlayerTargeter(facts), KAI_GUARD_TARGET_PLAYER);
+
+	// The townsperson is never the guard target, even when the player fame
+	// would allow defending the player against a hostile targeter.
+	facts.SameFaction = false;
+	facts.TownNpc = true;
+	facts.PlayerWorthHelp = true;
+	ASSERT_NE(guardTargetForPlayerTargeter(facts), KAI_GUARD_TARGET_TARGETER);
+}
+
+TEST(KaiGuardAssist, GuardDefendsPlayerAgainstHostileTargeter)
+{
+	// A non-town NPC (bandit, hostile tribe) targeting the player is
+	// attacked when the player fame allows help, ignored otherwise.
+	STargeterFacts facts;
+	facts.PlayerWorthHelp = true;
+	ASSERT_EQ(guardTargetForPlayerTargeter(facts), KAI_GUARD_TARGET_TARGETER);
+	facts.PlayerWorthHelp = false;
+	ASSERT_EQ(guardTargetForPlayerTargeter(facts), KAI_GUARD_TARGET_NONE);
+
+	// A player targeter (pvp) and a guard colleague are none of the profile's
+	// business: the colleague fights its own fight and the guard assist
+	// recruits it.
+	facts.IsPlayer = true;
+	ASSERT_EQ(guardTargetForPlayerTargeter(facts), KAI_GUARD_TARGET_NONE);
+	facts.IsPlayer = false;
+	facts.GuardColleague = true;
+	facts.TownNpc = true;
+	ASSERT_EQ(guardTargetForPlayerTargeter(facts), KAI_GUARD_TARGET_NONE);
+}
+
+TEST(KaiGuardAssist, PlayerAttacksGuardAssistArmsOnPlayer)
+{
+	// The attacked guard group resolves the player as its attacker: the
+	// assistant is armed on the player and defends the guard.
+	SAttackerFacts facts;
+	facts.IsPlayer = true;
+	ASSERT_TRUE(guardMayArmOnAttacker(facts));
+
+	// A creature attacking a guard or a townsperson is fought too.
+	facts.IsPlayer = false;
+	facts.IsCreature = true;
+	ASSERT_TRUE(guardMayArmOnAttacker(facts));
+
+	// And so is a hostile NPC (a bandit attacking a citizen).
+	facts.IsCreature = false;
+	facts.IsNpc = true;
+	facts.TownNpc = false;
+	ASSERT_TRUE(guardMayArmOnAttacker(facts));
+}
+
+TEST(KaiGuardAssist, FriendlyTownNpcIsNeverArmed)
+{
+	// A citizen fighting back must never read as the attacker: the resolved
+	// row of a friendly town NPC (citizen, merchant, trainer, giver, guard,
+	// escorted) is never armed on an assistant - guards never assist the
+	// player against a townsperson and never fight each other.
+	SAttackerFacts facts;
+	facts.IsNpc = true;
+	facts.TownNpc = true;
+	ASSERT_FALSE(guardMayArmOnAttacker(facts));
+
+	// A row of an unknown type is rejected as well.
+	facts.TownNpc = false;
+	facts.IsNpc = false;
+	ASSERT_FALSE(guardMayArmOnAttacker(facts));
 }
