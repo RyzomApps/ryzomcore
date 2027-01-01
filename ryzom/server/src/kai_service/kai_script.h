@@ -234,7 +234,7 @@ namespace KAI_SCRIPT
 		SStmt() : Kind(EStmtKind::Say), Pos(), HasValue(false), Immediate(false), Index(0) {}
 	};
 
-	/// One line of the npc block. Name is "role", "post" or "sheet".
+	/// One line of the npc block. Name is "role", "post", "sheet", "offduty", "swim" or "allow_free".
 	struct SNpcProperty
 	{
 		std::string Name;

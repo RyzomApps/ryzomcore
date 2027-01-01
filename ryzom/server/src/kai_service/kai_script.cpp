@@ -1006,9 +1006,23 @@ namespace
 				prop.ValuePos = posOf(value);
 				advance();
 			}
+			else if (name.Kind == ETokenKind::Identifier && name.Text == "swim")
+			{
+				// NPC-213: `swim <look sheet>`: the swim look sheet a citizen
+				// group wears while a free-time slot holds it on water.
+				prop.Name = "swim";
+				advance();
+				const SToken &value = peek();
+				if (value.Kind != ETokenKind::Identifier)
+					fail(value, "expected swim look sheet name");
+				prop.Value = value.Text;
+				prop.ValuePos = posOf(value);
+				advance();
+			}
 			else
 			{
-				fail(name, "expected npc property 'role', 'post', 'sheet', 'offduty' or 'allow_free', or a 'param' line");
+				fail(name, "expected npc property 'role', 'post', 'sheet', 'offduty', 'swim' or "
+					"'allow_free', or a 'param' line");
 			}
 			expectEndOfLine();
 			npc.Properties.push_back(prop);

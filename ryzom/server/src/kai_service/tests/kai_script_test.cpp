@@ -2010,6 +2010,41 @@ routine
 	EXPECT_NE(string::npos, firstDiagnosticText(bad).find("expected offduty look sheet name"));
 }
 
+TEST(KaiScriptCompile, SwimPropertyIsCitizenOnly)
+{
+	// NPC-231: parseNpcProperty accepts the `swim` property the NPC-213 outfit lane consumes.
+	const char *source = R"KAI(npc dyron_citizen_ila
+   sheet botsheet_civil
+   swim fyfu1
+
+routine
+  08:00-16:00 work wp_post matis
+)KAI";
+	const SKaiCompileResult compiled = compileScript(source, "swim.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	EXPECT_TRUE(compiled.Group.HasSwim);
+	EXPECT_EQ("fyfu1", compiled.Group.SwimSheet);
+	EXPECT_NE(string::npos, dumpCompiledGroup(compiled.Group).find("swim fyfu1"));
+
+	// The property belongs to the citizen role only.
+	const char *guard = R"KAI(npc swim_guard
+   role guard
+   post wp_post
+   swim fyfu1
+
+routine
+  08:00-16:00 work wp_post matis
+)KAI";
+	const SKaiCompileResult rejected = compileScript(guard, "swimguard.kai");
+	EXPECT_FALSE(rejected.ok());
+	EXPECT_NE(string::npos, compileDiagnosticText(rejected).find("'swim' requires role 'npc'"));
+
+	// A value is required, like the other npc properties.
+	const SParseResult missing = parseScript("npc swim_citizen\n  role npc\n  swim\n", "swimbad.kai");
+	EXPECT_FALSE(missing.ok());
+	EXPECT_NE(string::npos, firstDiagnosticText(missing).find("expected swim look sheet name"));
+}
+
 TEST(KaiSchedule, ParsesTemplateHeaderLine)
 {
 	SKaiSchedule schedule;
