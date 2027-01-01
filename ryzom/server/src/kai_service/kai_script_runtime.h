@@ -47,6 +47,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 class CAIInstance;
@@ -713,6 +714,14 @@ namespace KAI_RUNTIME
 		/// Current absolute Ryzom tick (see kai_schedule.h).
 		static uint64 currentRyzomTick();
 
+		/// Combat attacker memory (NPC-208): the combat report hook records
+		/// which player attacked which AI bot, keyed by the hit bot's data set
+		/// row index. findCombatAttacker returns the attacker's player row
+		/// index, or 0 when no report is held within the memory window. The
+		/// memory is a bounded cache of recent reports, not a combat log.
+		void recordCombatAttack(uint32 victimRowIndex, uint32 attackerPlayerRowIndex, uint64 tick);
+		uint32 findCombatAttacker(uint32 victimRowIndex, uint64 nowTick) const;
+
 		/// Event hook called from CStateInstance::processStateEvent for every
 		/// state event of a group. Runs the compiled handler bytecode of the
 		/// bound group, if any, and handles routine arrival.
@@ -1258,6 +1267,12 @@ namespace KAI_RUNTIME
 		void updateGuardResponses(CAIInstance &instance, uint64 nowTick);
 		void resumeRoutineAfterGuardResponse(CAIInstance &instance, SBinding &binding, uint64 nowTick,
 			const char *reason);
+
+		// Combat attacker memory (NPC-208): hit bot row index -> (attacker
+		// player row index, tick of the last report). Bounded cache; when the
+		// cap is reached the oldest entry is dropped.
+		static const uint32 MaxCombatAttackers = 512;
+		std::map<uint32, std::pair<uint32, uint64> > _CombatAttackers;
 
 		// Hot reload wiring (NPC-75b).
 		KAI_HOT_RELOAD::CKaiHotReload _HotReload;

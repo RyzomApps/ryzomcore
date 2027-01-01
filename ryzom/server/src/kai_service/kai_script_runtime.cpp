@@ -1599,6 +1599,17 @@ static bool fightAttackerRow(CGroupNpc *npc, TDataSetRow &attacker, CSmartPtr<CA
 {
 	if (npc == NULL)
 		return false;
+	// NPC-208: a group never reads its own bot rows as its attacker.
+	vector<TDataSetRow> ownRows;
+	for (CCont<CBot>::iterator it = npc->bots().begin(), itEnd = npc->bots().end(); it != itEnd; ++it)
+	{
+		CBot *bot = *it;
+		if (bot == NULL || !bot->isSpawned())
+			continue;
+		CSpawnBot *spawnBot = bot->getSpawnObj();
+		if (spawnBot != NULL)
+			ownRows.push_back(spawnBot->dataSetRow());
+	}
 	float bestAggro = 0.0f;
 	bool found = false;
 	for (CCont<CBot>::iterator it = npc->bots().begin(), itEnd = npc->bots().end(); it != itEnd; ++it)
@@ -1616,6 +1627,8 @@ static bool fightAttackerRow(CGroupNpc *npc, TDataSetRow &attacker, CSmartPtr<CA
 			const CBotAggroEntry &entry = *itAggro->second;
 			const TDataSetRow &row = entry.getBot();
 			if (!CBotAggroOwner::isAggroable(row) || CAIS::instance().getEntityPhysical(row) == NULL)
+				continue;
+			if (std::find(ownRows.begin(), ownRows.end(), row) != ownRows.end())
 				continue;
 			const float aggro = entry.finalAggro();
 			if (aggro <= bestAggro)
@@ -1647,6 +1660,117 @@ static void armGuardResponseAggro(CSpawnGroupNpc *spawn, const TDataSetRow &atta
 	else if (aggro > 1.0f)
 		aggro = 1.0f;
 	spawn->setAggroMinimumFor(attacker, aggro, true, place);
+}
+
+// NPC-208: the place an attacker last hit the victim group from, when the
+// group's aggro memory still holds the entry. May be NULL: the callers tolerate
+// a place-less attacker.
+static CSmartPtr<CAIPlace const> lastHitPlaceOf(CGroupNpc *npc, const TDataSetRow &attacker)
+{
+	CSmartPtr<CAIPlace const> none(NULL);
+	if (npc == NULL || attacker.isNull())
+		return none;
+	for (CCont<CBot>::iterator it = npc->bots().begin(), itEnd = npc->bots().end(); it != itEnd; ++it)
+	{
+		CBot *bot = *it;
+		if (bot == NULL || !bot->isSpawned())
+			continue;
+		CSpawnBot *spawnBot = bot->getSpawnObj();
+		if (spawnBot == NULL)
+			continue;
+		const CBotAggroOwner::TBotAggroList &aggroList = spawnBot->getBotAggroList();
+		for (CBotAggroOwner::TBotAggroList::const_iterator itAggro = aggroList.begin();
+			itAggro != aggroList.end(); ++itAggro)
+		{
+			const CBotAggroEntry &entry = *itAggro->second;
+			if (entry.getBot() == attacker)
+				return entry.getLastHitPlace();
+		}
+	}
+	return none;
+}
+
+// NPC-208: who attacked a group, from authoritative evidence first. The combat
+// report hook (combat_interface.cpp) records every player hit on an AI bot in
+// the runtime's attacker memory, keyed by the hit bot's row. The memory of the
+// group's own spawned bots is checked first, then the group's aggro list
+// (NPC-193) as fallback. The group's own bot rows are never its attacker.
+static bool resolveVictimAttacker(CGroupNpc *victim, TDataSetRow &attacker,
+	CSmartPtr<CAIPlace const> &place, const char *&source, uint64 nowTick)
+{
+	if (victim == NULL)
+		return false;
+	CKaiScriptRuntime &runtime = CKaiScriptRuntime::instance();
+	for (CCont<CBot>::iterator it = victim->bots().begin(), itEnd = victim->bots().end(); it != itEnd; ++it)
+	{
+		CBot *bot = *it;
+		if (bot == NULL || !bot->isSpawned())
+			continue;
+		CSpawnBot *spawnBot = bot->getSpawnObj();
+		if (spawnBot == NULL)
+			continue;
+		const uint32 attackerIndex = runtime.findCombatAttacker((uint32)spawnBot->dataSetRow().getIndex(), nowTick);
+		if (attackerIndex == 0)
+			continue;
+		CAIEntityPhysical *entity = CAIS::instance().getEntityPhysical(TDataSetRow::createFromRawIndex(attackerIndex));
+		if (entity == NULL || entity->getRyzomType() != RYZOMID::player)
+			continue;
+		attacker = entity->dataSetRow();
+		place = lastHitPlaceOf(victim, attacker);
+		source = "combat_report";
+		return true;
+	}
+	if (!fightAttackerRow(victim, attacker, place))
+		return false;
+	source = "aggro_attacker";
+	return true;
+}
+
+static bool resolveVictimAttacker(CGroupNpc *victim, TDataSetRow &attacker,
+	CSmartPtr<CAIPlace const> &place, uint64 nowTick)
+{
+	const char *source = NULL;
+	return resolveVictimAttacker(victim, attacker, place, source, nowTick);
+}
+
+void CKaiScriptRuntime::recordCombatAttack(uint32 victimRowIndex, uint32 attackerPlayerRowIndex, uint64 tick)
+{
+	if (victimRowIndex == 0 || attackerPlayerRowIndex == 0)
+		return;
+	std::map<uint32, std::pair<uint32, uint64> >::iterator it = _CombatAttackers.find(victimRowIndex);
+	if (it != _CombatAttackers.end())
+	{
+		it->second.first = attackerPlayerRowIndex;
+		it->second.second = tick;
+		return;
+	}
+	if (_CombatAttackers.size() >= MaxCombatAttackers)
+	{
+		std::map<uint32, std::pair<uint32, uint64> >::iterator oldest = _CombatAttackers.begin();
+		for (std::map<uint32, std::pair<uint32, uint64> >::iterator scan = _CombatAttackers.begin();
+			scan != _CombatAttackers.end(); ++scan)
+		{
+			if (scan->second.second < oldest->second.second)
+				oldest = scan;
+		}
+		_CombatAttackers.erase(oldest);
+	}
+	_CombatAttackers[victimRowIndex] = std::make_pair(attackerPlayerRowIndex, tick);
+}
+
+uint32 CKaiScriptRuntime::findCombatAttacker(uint32 victimRowIndex, uint64 nowTick) const
+{
+	std::map<uint32, std::pair<uint32, uint64> >::const_iterator it = _CombatAttackers.find(victimRowIndex);
+	if (it == _CombatAttackers.end())
+		return 0;
+	if (nowTick < it->second.second)
+		return 0;
+	const uint32 memorySeconds = KaiWitnessTargetMemorySeconds.get();
+	if (memorySeconds == 0)
+		return nowTick == it->second.second ? it->second.first : 0;
+	if (nowTick - it->second.second > (uint64)memorySeconds * 10)
+		return 0;
+	return it->second.first;
 }
 
 void CKaiScriptRuntime::resumeRoutineAfterGuardResponse(CAIInstance &instance, SBinding &binding,
@@ -1752,7 +1876,7 @@ void CKaiScriptRuntime::refreshGuardResponseAggro(CAIInstance &instance, SBindin
 		return; // NPC-193: the assistant has no attacker to hold; the chase is over
 	TDataSetRow attacker;
 	CSmartPtr<CAIPlace const> place(NULL);
-	if (!fightAttackerRow(&source, attacker, place))
+	if (!resolveVictimAttacker(&source, attacker, place, nowTick))
 		return;
 	binding.NextGuardResponseAggroTick = nowTick + (uint64)seconds * 10;
 	armGuardResponseAggro(spawn, attacker, place);
@@ -1971,7 +2095,7 @@ void CKaiScriptRuntime::finalizeGuardWake(CAIInstance &instance, SBinding &bindi
 		CGroupNpc *sourceNpc = dynamic_cast<CGroupNpc*>(instance.findGroup(sourceAlias));
 		TDataSetRow attacker;
 		CSmartPtr<CAIPlace const> attackerPlace(NULL);
-		if (sourceNpc != NULL && fightAttackerRow(sourceNpc, attacker, attackerPlace))
+		if (sourceNpc != NULL && resolveVictimAttacker(sourceNpc, attacker, attackerPlace, nowTick))
 		{
 			armGuardResponseAggro(spawnGroup, attacker, attackerPlace);
 			armed = true;
@@ -2301,7 +2425,7 @@ void CKaiScriptRuntime::dispatchGuardResponse(CAIInstance &instance, SBinding &b
 	TDataSetRow attacker;
 	CSmartPtr<CAIPlace const> attackerPlace(NULL);
 	bool armed = false;
-	if (fightAttackerRow(sourceNpc, attacker, attackerPlace))
+	if (resolveVictimAttacker(sourceNpc, attacker, attackerPlace, nowTick))
 	{
 		armGuardResponseAggro(spawn, attacker, attackerPlace);
 		armed = true;
@@ -3117,6 +3241,7 @@ void CKaiScriptRuntime::clear()
 	_LastGossipExchangeTick.clear();
 	_HostileEmoteTicks.clear();
 	_TauntWitnessTicks.clear();
+	_CombatAttackers.clear(); // NPC-208: drop the combat report memory
 	_SpeechThrottle.clear(); // NPC-196: drop the script speech memory of all groups
 }
 
@@ -4570,11 +4695,13 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	_SpeechAttackerKey = 0;
 	if (_SpeechEpisodeKind == KAI_SPEECH::KAI_SPEECH_EPISODE_ALARM)
 	{
-		// Same attribution order as the witness: the group's aggro list first,
-		// then the player of the interaction, then the recent target memory.
+		// Attribution order as the witness: the combat report memory of the
+		// group's bots first (NPC-208), then the group's aggro list, then the
+		// player of the interaction, then the recent target memory.
 		TDataSetRow attackerRow;
 		CSmartPtr<CAIPlace const> attackerPlace(NULL);
-		if (fightAttackerRow(dynamic_cast<CGroupNpc*>(group), attackerRow, attackerPlace) && !attackerRow.isNull())
+		if (resolveVictimAttacker(dynamic_cast<CGroupNpc*>(group), attackerRow, attackerPlace, nowTick)
+			&& !attackerRow.isNull())
 			_SpeechAttackerKey = (uint32)attackerRow.getIndex();
 		if (_SpeechAttackerKey == 0 && TempPlayer != NULL)
 			_SpeechAttackerKey = (uint32)TempPlayer->dataSetRow().getIndex();
@@ -6284,21 +6411,22 @@ void CKaiScriptRuntime::handleWitnessEvent(CAIInstance &instance, CGroup &group,
 		return;
 	uint32 playerId = 0;
 	const char *source = eventName.c_str();
-	// NPC-194: attribute the fight to the side that actually hit the group.
-	// The group's own aggro list names the attacker row; a stale TempPlayer
+	// NPC-194/NPC-208: attribute the fight to the side that actually hit the
+	// group, from authoritative evidence first: the combat report memory of
+	// the group's bots, then the group's own aggro list. A stale TempPlayer
 	// (whoever clicked last anywhere in the instance) must not write the
 	// grudge on an innocent player, and the victim of a player attack must
-	// never read itself as the aggressor.
+	// never read itself as the aggressor. Only the recent target memory stays
+	// as a last fallback.
 	TDataSetRow attackerRow;
 	CSmartPtr<CAIPlace const> attackerPlace(NULL);
-	if (fightAttackerRow(dynamic_cast<CGroupNpc*>(&group), attackerRow, attackerPlace)
-		&& CMirrors::getEntityId(attackerRow).getType() == RYZOMID::player)
+	const char *attackerSource = NULL;
+	if (resolveVictimAttacker(dynamic_cast<CGroupNpc*>(&group), attackerRow, attackerPlace, attackerSource, nowTick)
+		&& !attackerRow.isNull() && CMirrors::getEntityId(attackerRow).getType() == RYZOMID::player)
 	{
 		playerId = (uint32)attackerRow.getIndex();
-		source = "aggro_attacker";
+		source = attackerSource;
 	}
-	if (playerId == 0 && TempPlayer != NULL)
-		playerId = (uint32)TempPlayer->dataSetRow().getIndex();
 	if (playerId == 0)
 	{
 		const uint32 memorySeconds = KaiWitnessTargetMemorySeconds.get();
@@ -6311,7 +6439,9 @@ void CKaiScriptRuntime::handleWitnessEvent(CAIInstance &instance, CGroup &group,
 	}
 	if (playerId == 0)
 	{
-		nlinfo("KAI witness: group '%s' (%u:%u) %s without player id, skipped",
+		// No evidence yet: leave the episode open, the per-bot bot_begin_fight
+		// retries pick the attribution up once a report is in.
+		nlinfo("KAI witness: group '%s' (%u:%u) %s without player id, retry left open",
 			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, eventName.c_str());
 		return;
 	}

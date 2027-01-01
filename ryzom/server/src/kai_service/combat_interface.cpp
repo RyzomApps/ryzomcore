@@ -30,6 +30,7 @@
 #include "ai_instance.h"
 #include "ai_mgr.h"
 #include "ai_profile_npc.h"
+#include "kai_script_runtime.h"
 
 using namespace NLMISC;
 using namespace NLNET;
@@ -92,6 +93,17 @@ void CBSAIEventReportMsg::callback(const std::string &name, NLNET::TServiceId id
 		event._weight			=	AggroAdd[i];
 		clamp(event._weight,-1,+1);
 		event._nature			=	(ACTNATURE::TActionNature)actionType;
+
+		// NPC-208: hostile action of a player on a non-player entity, recorded
+		// in the KAI runtime attacker memory (hit bot row -> attacker player
+		// row), so a group under attack resolves its attacker from the report
+		// evidence instead of guessing.
+		if (	(actionType == ACTNATURE::FIGHT || actionType == ACTNATURE::OFFENSIVE_MAGIC)
+			&&	CMirrors::getEntityId(event._originatorRow).getType() == RYZOMID::player
+			&&	CMirrors::getEntityId(event._targetRow).getType() != RYZOMID::player	)
+			KAI_RUNTIME::CKaiScriptRuntime::instance().recordCombatAttack(
+				event._targetRow.getIndex(), event._originatorRow.getIndex(),
+				KAI_RUNTIME::CKaiScriptRuntime::currentRyzomTick());
 
 		CCombatInterface::_events.push_back(event);
 	}
