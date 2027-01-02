@@ -299,9 +299,11 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 		state.NextThinkTick = now + (bot.getPersistent().getAlias() % thinkTicks);
 		// NPC-251: fauna sheets (mektoub packers and mounts, other animal
 		// bots standing as NPC bots) classify by the sheet markers, not by
-		// bot aliases. Homin NPC sheets set neither marker.
-		const AISHEETS::ICreatureCPtr sheet = bot.getSheet();
-		state.IsAnimal = sheet.isValid()
+		// bot aliases. Homin NPC sheets set neither marker. The sheet lives
+		// on the persistent bot; the spawn object only forwards it weakly.
+		const CBot &persistent = bot.getPersistent();
+		const AISHEETS::ICreatureCPtr sheet = persistent.getSheet();
+		state.IsAnimal = persistent.isSheetValid()
 			&& KAI_GAZE_PICK::isAnimalCreatureSheet(true, sheet->ForceDisplayCreatureName(),
 				sheet->FaunaType() != AITYPES::FaunaTypeBadType);
 	}
@@ -340,7 +342,7 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 		// The wander arrival profile picks a random nearby player as visual
 		// target on every stop; drop it while cooling down so the pause does
 		// not look like a new stare at the player every few seconds.
-		if (bot.getVisualTarget() != NULL)
+		if (!bot.getVisualTarget().isNULL())
 			bot.setVisualTarget(NULL);
 	}
 
