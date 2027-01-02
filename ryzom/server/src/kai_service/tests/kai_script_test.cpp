@@ -3556,6 +3556,39 @@ TEST(KaiWaypoints, UnknownZoneNameRejectsWholeFileWithPathAndLine)
 	EXPECT_NE(string::npos, result.Error.find("no_such_zone"));
 }
 
+TEST(KaiWaypoints, SwimFlagOnFifthField)
+{
+	// NPC-243: the trailing `swim` field marks a shore/swim waypoint; an
+	// empty 4th field still resolves the zone from the coordinates.
+	const string text = "wp_plain;1;2\nwp_beach;16643;-24676;;swim\n";
+	map<string, KAI_RUNTIME::SWaypoint> waypoints;
+	vector<string> order;
+	const CTestWaypointZoneResolver resolver;
+	const KAI_RUNTIME::SWaypointParseResult result =
+		KAI_RUNTIME::parseWaypointTable("swim.txt", text, resolver, waypoints, order);
+	ASSERT_TRUE(result.Ok) << result.Error;
+	ASSERT_EQ((size_t)2, waypoints.size());
+	EXPECT_FALSE(waypoints["wp_plain"].SwimSite);
+	EXPECT_TRUE(waypoints["wp_beach"].SwimSite);
+	EXPECT_EQ(string("dyron_plaza"), waypoints["wp_beach"].ZoneName);
+	ASSERT_TRUE(waypoints["wp_beach"].ZoneId != NULL);
+}
+
+TEST(KaiWaypoints, UnknownFlagRejectsWholeFile)
+{
+	const string text = "a;1;2\nb;16662;-24704;;dance\n";
+	map<string, KAI_RUNTIME::SWaypoint> waypoints;
+	vector<string> order;
+	const CTestWaypointZoneResolver resolver;
+	const KAI_RUNTIME::SWaypointParseResult result =
+		KAI_RUNTIME::parseWaypointTable("flags.txt", text, resolver, waypoints, order);
+	EXPECT_FALSE(result.Ok);
+	EXPECT_EQ((size_t)0, waypoints.size());
+	EXPECT_EQ((size_t)0, order.size());
+	EXPECT_NE(string::npos, result.Error.find("flags.txt:2:"));
+	EXPECT_NE(string::npos, result.Error.find("unknown waypoint flag"));
+}
+
 TEST(KaiWaypoints, ExistingThreeFieldTableLoadsAsBefore)
 {
 	const string text = "wp_a;1;2\nwp_b;3;4\n";

@@ -251,9 +251,11 @@ header is a load error.
   swaps to in its free-time routine slots, back to its armor look in work
   slots, gaps and fights; visual only (NPC-186). Requires `role guard`.
 - `swim <look sheet>` (npc role only): the bare swim look sheet a citizen
-  wears while a free-time slot holds it on water; the spawn look is restored
-  on any other arrival and on fights, danger, scenes and gaps; visual only
-  (NPC-213). Requires `role npc`.
+  wears while a free-time slot holds it in water or on a shore/swim waypoint;
+  the spawn look is restored on any other arrival and on fights, danger,
+  scenes and gaps; visual only (NPC-213, NPC-243). Requires `role npc`. A
+  shore/swim waypoint is a waypoint table row with the trailing `swim` field
+  (`name;x;y[;zone[;swim]]`), for example `wp_beach_trees;16643;-24676;;swim`.
 - `allow_free true|false`: lifts the anchored-role rule for this script
   (default `false`), so a `giver` or `trainer` may have free-time rows away
   from the post for an authored exception such as the guard chief's

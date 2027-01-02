@@ -86,6 +86,14 @@ namespace KAI_OUTFIT
 		return leisureOutfitSlot(activity);
 	}
 
+	/// NPC-243: a swim-eligible free-time slot shows the swim look in water or
+	/// on a shore/swim waypoint (`;swim` flag in the waypoint table), so
+	/// citizens at the beach strip even when the water cell is not reached.
+	inline bool swimOutfitApplies(bool inWater, bool swimWaypoint)
+	{
+		return inWater || swimWaypoint;
+	}
+
 	/// Resolves one `offduty <look sheet>` name to its sheet id, warning once
 	/// per unknown name. Returns false for an unknown sheet.
 	bool resolveOffDutySheet(const std::string &name, NLMISC::CSheetId &sheet);

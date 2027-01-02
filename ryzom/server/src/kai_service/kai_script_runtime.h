@@ -302,11 +302,15 @@ namespace KAI_RUNTIME
 		double Y;
 		std::string ZoneName;
 		NLMISC::TStringId ZoneId;
+		// NPC-243: shore or swim site flagged by the trailing `swim` field of
+		// a waypoint table row (`name;x;y;zone;swim`). Citizens with a `swim`
+		// property take their swim look on arrival here even on dry land.
+		bool SwimSite;
 
-		SWaypoint() : X(0.0), Y(0.0), ZoneId(NULL) {}
-		SWaypoint(double x, double y) : X(x), Y(y), ZoneId(NULL) {}
+		SWaypoint() : X(0.0), Y(0.0), ZoneId(NULL), SwimSite(false) {}
+		SWaypoint(double x, double y) : X(x), Y(y), ZoneId(NULL), SwimSite(false) {}
 		SWaypoint(double x, double y, const std::string &zoneName, NLMISC::TStringId zoneId)
-			: X(x), Y(y), ZoneName(zoneName), ZoneId(zoneId) {}
+			: X(x), Y(y), ZoneName(zoneName), ZoneId(zoneId), SwimSite(false) {}
 	};
 
 	/// NPC-214: seat ring of one fire waypoint. Seats are the waypoints
@@ -384,9 +388,16 @@ namespace KAI_RUNTIME
 					break;
 				fieldPos = sep + 1;
 			}
-			if (fields.size() != 3 && fields.size() != 4)
+			if (fields.size() < 3 || fields.size() > 5)
 			{
-				result.Error = path + ":" + NLMISC::toString((uint32)lineNumber) + ": expected 'name;x;y[;zone]'";
+				result.Error = path + ":" + NLMISC::toString((uint32)lineNumber) + ": expected 'name;x;y[;zone[;swim]]'";
+				waypoints.clear();
+				order.clear();
+				return result;
+			}
+			if (fields.size() == 5 && fields[4] != "swim")
+			{
+				result.Error = path + ":" + NLMISC::toString((uint32)lineNumber) + ": unknown waypoint flag '" + fields[4] + "' (only 'swim' is known)";
 				waypoints.clear();
 				order.clear();
 				return result;
@@ -411,7 +422,8 @@ namespace KAI_RUNTIME
 				return result;
 			}
 			SWaypoint spot(x, y);
-			const std::string zone = fields.size() == 4 ? fields[3] : std::string();
+			spot.SwimSite = (fields.size() == 5 && fields[4] == "swim");
+			const std::string zone = fields.size() >= 4 ? fields[3] : std::string();
 			if (!zone.empty())
 			{
 				const NLMISC::TStringId zoneId = resolver.zoneIdForName(zone);

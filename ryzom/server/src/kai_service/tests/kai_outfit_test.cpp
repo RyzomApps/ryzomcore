@@ -76,3 +76,12 @@ TEST(KaiOutfit, SwimSlotOnlyForCitizensInFreeTime)
 	EXPECT_FALSE(swimOutfitSlot("giver", true, KAI_SCHEDULE::KAI_ACT_LOOK, true, false));
 	EXPECT_FALSE(swimOutfitSlot("trainer", true, KAI_SCHEDULE::KAI_ACT_LOOK, true, false));
 }
+
+TEST(KaiOutfit, SwimOutfitAppliesInWaterOrSwimWaypoint)
+{
+	// NPC-243: the swim look applies in a water cell or on a flagged shore site.
+	EXPECT_TRUE(swimOutfitApplies(true, false));
+	EXPECT_TRUE(swimOutfitApplies(false, true));
+	EXPECT_TRUE(swimOutfitApplies(true, true));
+	EXPECT_FALSE(swimOutfitApplies(false, false));
+}

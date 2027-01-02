@@ -4642,13 +4642,19 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	{
 		// NPC-213: a citizen whose free-time slot brought it onto the lake
 		// swims in its swim look; any other arrival restores the spawn look.
-		// Bots in water get no emotes (NPC-183 rule).
+		// NPC-243: the swim look also applies on arrival at a shore/swim
+		// waypoint (`;swim` flag), not only when the bot stands in a water
+		// cell - beach and fishing spots stay on dry land. Bots in water get
+		// no emotes (NPC-183 rule).
 		CGroupNpc *swimNpc = dynamic_cast<CGroupNpc*>(group);
 		if (swimNpc != NULL)
 		{
 			const KAI_SCHEDULE::SKaiSlotRow *swimRow = binding.Controller.hasSlot() ? binding.Controller.slot().Row : NULL;
 			const bool swimSlot = KAI_OUTFIT::swimOutfitSlot(binding.Group.Role, binding.Group.HasSwim,
 				swimRow != NULL ? swimRow->Activity : KAI_SCHEDULE::KAI_ACT_WORK, swimRow != NULL, false);
+			const string swimWaypointName = swimRow != NULL ? binding.Group.Schedule.waypointName(swimRow->Waypoint) : string();
+			const SWaypoint *swimWaypoint = swimWaypointName.empty() ? NULL : findWaypoint(swimWaypointName);
+			const bool swimWaypointSite = swimWaypoint != NULL && swimWaypoint->SwimSite;
 			NLMISC::CSheetId swimSheet = NLMISC::CSheetId::Unknown;
 			bool swimInWater = false;
 			if (swimSlot && KAI_OUTFIT::resolveSwimSheet(binding.Group.SwimSheet, swimSheet))
@@ -4666,7 +4672,7 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 					}
 				}
 			}
-			applySwimOutfit(swimNpc, swimSlot && swimInWater, swimSheet);
+			applySwimOutfit(swimNpc, swimSlot && KAI_OUTFIT::swimOutfitApplies(swimInWater, swimWaypointSite), swimSheet);
 		}
 	}
 	if ((eventName == "destination_reached" || eventName == "destination_reached_all")
