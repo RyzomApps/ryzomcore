@@ -256,7 +256,8 @@ header is a load error.
   the spawn look is restored on any other arrival and on fights, danger,
   scenes and gaps; visual only (NPC-213, NPC-243). Requires `role npc`. A
   shore/swim waypoint is a waypoint table row with the trailing `swim` field
-  (`name;x;y[;zone[;swim]]`), for example `wp_beach_trees;16643;-24676;;swim`.
+  (`name;x;y[;zone[;swim[;min[;max]]]]`), for example
+  `wp_beach_trees;16643;-24676;;swim`.
 - `allow_free true|false`: lifts the anchored-role rule for this script
   (default `false`), so a `giver` or `trainer` may have free-time rows away
   from the post for an authored exception such as the guard chief's
@@ -384,6 +385,32 @@ table format"), in script syntax:
   `;` or `#`, or a double-quoted string with `\"`, `\\`, `\n`, `\r`, `\t`.
   The raw options are stored in `SKaiSchedule::TemplateOptions` and
   `SKaiSchedule::TemplateLine`.
+- The waypoint a row names is a row of the waypoint table (`KaiWaypointFile`,
+  `data/kai_dyron_waypoints.txt`): `name;x;y[;zone[;swim[;min[;max]]]]` with
+  `x`/`y` in world metres, the optional zone name the group must be in on
+  arrival, the optional `swim` flag (section 5.2) and the optional min and max
+  arrival radius in metres (NPC-237). The radii follow the zone directly: the
+  5th field is the `swim` flag or, when it holds a number, the min radius, so a
+  zone-less row writes an empty zone column (`wp_campfire;16662;-24704;;2;4`)
+  and a swim row carries the radii in the 6th and 7th field
+  (`wp_dyron_lake_swim;16620;-24660;;swim;0;3`). Both default to `0`; a
+  non-numeric, negative or min above max column rejects the file with the table
+  path and line.
+
+  `min`/`max` send every arrival to a spot of the ring between `min` and `max`
+  metres of the waypoint (`kaiWaypointArrivalSpot`, `kai_script_runtime.h`):
+  the group is moved to a circle centred on a hashed direction of the waypoint
+  at the ring middle, with the radius of that ring, so no arrival lands nearer
+  than `min` nor farther than `max`. The direction is deterministic per (group
+  alias, Ryzom day, waypoint): the same group re-enters the same ring spot when
+  a slot is re-applied, another group at the same waypoint takes another spot of
+  the ring. `min 0` keeps an arrival able to land on the waypoint, which the
+  sleep despawn check (NPC-211) and the exact seat points of NPC-214 need; with
+  `min` above 0 and `max 0` the caller's own move radius spans the ring. A
+  seated or `look` arrival on a ring faces the waypoint centre; the fire facing
+  NPC-214 gives a seat keeps priority. Seat rows (`<fire>_seat_<n>`) carry
+  `0;0`: the seat lease reserves the exact point, the ring belongs on the parent
+  fire.
 
 ### 5.4 Handlers
 
