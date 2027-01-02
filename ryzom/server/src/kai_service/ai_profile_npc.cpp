@@ -57,7 +57,8 @@ static float kaiNpcMoveSpeed(CSpawnBotNpc *bot, float maxWalkSpeed, float maxRun
 {
 	if (bot == NULL)
 		return 0.f;
-	CSpawnGroupNpc *spawn = bot->getPersistent().getOwner()->getSpawnObj();
+	// getSpawnObj() yields the base spawn group; CProfileParameters lives there.
+	CSpawnGroup *spawn = bot->getPersistent().getOwner()->getSpawnObj();
 	static const std::string runParameter("running");
 	static const std::string jogParameter("jogging");
 	if (spawn != NULL && spawn->checkProfileParameter(runParameter))
