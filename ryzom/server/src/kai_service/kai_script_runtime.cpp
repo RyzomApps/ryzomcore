@@ -693,6 +693,10 @@ static void applyGuardGroupOutfit(CGroupNpc *group, const string &offDutySheet,
 		CSpawnBot *const spawnBot = botNpc->getSpawnObj();
 		if (spawnBot == NULL || !spawnBot->dataSetRow().isValid() || !KAI_RUNTIME::isLivingBot(spawnBot))
 			continue;
+		// NPC-255: the weapon is carried by the VPA hand slots, not by the
+		// look sheet, so the swap must clear it for leisure and restore it
+		// for armor. Combat stats and the sheet's item_right stay untouched.
+		botNpc->setWeaponsSuppressed(KAI_OUTFIT::weaponsSuppressedForOutfit(outfit));
 		// The armor look is the bot's spawn look: the primitive client sheet,
 		// the botsheet default when the primitive sets none (CBot::finalizeSpawn).
 		NLMISC::CSheetId target = leisureSheet;

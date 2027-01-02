@@ -633,6 +633,8 @@ bool CBotNpc::finalizeSpawnNpc()
 	// A fresh spawn always starts in the normal outfit.
 	_MealOutfitActive = false;
 	_MealPropSheet = NLMISC::CSheetId::Unknown;
+	// NPC-255: the spawn look is armor and duty, so the weapon is shown again.
+	_WeaponsSuppressed = false;
 
 	
 	CMirrors::initSheetServer(getSpawn()->dataSetRow(), getSheet()->SheetId());
@@ -703,6 +705,13 @@ void CBotNpc::sendVPA()	// alternate VPA
 			rightSheet = _MealPropSheet;
 			leftSheet = NLMISC::CSheetId::Unknown;
 		}
+		if (_WeaponsSuppressed)
+		{
+			// NPC-255: off-duty outfit - no weapon in hand. The sheet keeps
+			// its item_right; only the carried visual is cleared.
+			rightSheet = NLMISC::CSheetId::Unknown;
+			leftSheet = NLMISC::CSheetId::Unknown;
+		}
 		
 		visProp.Element.WeaponRightHand = visualSlotManager->rightItem2Index(rightSheet);
 		visProp.Element.WeaponLeftHand = visualSlotManager->leftItem2Index(leftSheet);
@@ -747,8 +756,15 @@ void CBotNpc::sendVisualProperties()	// VisualPropertyA, B, C
 			propA.PropertySubData.HatModel = 0;
 			propA.PropertySubData.HatColor = 0;
 		}
+		if (_WeaponsSuppressed)
+		{
+			// NPC-255: off-duty outfit - no weapon in hand. The sheet keeps
+			// its item_right; only the carried visual is cleared.
+			propA.PropertySubData.WeaponRightHand = 0;
+			propA.PropertySubData.WeaponLeftHand = 0;
+		}
 		SPropVisualB propB(_VisualPropertyB);
-		if (_MealOutfitActive)
+		if (_MealOutfitActive || _WeaponsSuppressed)
 		{
 			// No weapon trails without a weapon in hand.
 			propB.PropertySubData.RTrail = 0;
@@ -784,6 +800,7 @@ void CBotNpc::equipmentInit()
 	_Hat = false;
 	_MealOutfitActive = false;
 	_MealPropSheet = NLMISC::CSheetId::Unknown;
+	_WeaponsSuppressed = false;
 	_SpawnMode = MBEHAV::NORMAL;
 	_useVisualProperties = false;	// default is to use alternate VPA
 	_VisualPropertyA = 0;
@@ -928,6 +945,20 @@ void CBotNpc::setMealOutfit(bool active, NLMISC::CSheetId const& propSheet)
 		return;
 	_MealOutfitActive = active;
 	_MealPropSheet = active ? propSheet : NLMISC::CSheetId::Unknown;
+	if (getSpawn())
+	{
+		if (_useVisualProperties)
+			sendVisualProperties();
+		else
+			sendVPA();
+	}
+}
+
+void CBotNpc::setWeaponsSuppressed(bool active)
+{
+	if (_WeaponsSuppressed == active)
+		return;
+	_WeaponsSuppressed = active;
 	if (getSpawn())
 	{
 		if (_useVisualProperties)

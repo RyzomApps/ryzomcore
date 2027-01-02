@@ -247,6 +247,11 @@ public:
 	// Meal outfit: while eating, weapons and hat are hidden and a hand prop is shown.
 	void setMealOutfit(bool active, NLMISC::CSheetId const& propSheet);
 	bool isMealOutfitActive() const { return _MealOutfitActive; }
+	/// NPC-255: off-duty outfit - hide the hand weapon visuals. Only the VPA
+	/// weapon slots are cleared; the sheet keeps its item_right, so combat,
+	/// stats and the EGS description are unchanged.
+	void setWeaponsSuppressed(bool active);
+	bool areWeaponsSuppressed() const { return _WeaponsSuppressed; }
 	
 	// Write accessors for NPC base parameters --------------------------
 	void setStartPos(double x, double y, float theta, AITYPES::TVerticalPos verticalPos);
@@ -346,6 +351,8 @@ protected:
 	/// True while the meal outfit (prop in hand, no hat or weapons) is shown.
 	bool			_MealOutfitActive;
 	NLMISC::CSheetId	_MealPropSheet;
+	/// NPC-255: true while the off-duty outfit hides the hand weapon visuals.
+	bool			_WeaponsSuppressed;
 	/// Posture of the bot once spawned (equipment entry 'MODE : SIT'), NORMAL when none
 	MBEHAV::EMode	_SpawnMode;
 	

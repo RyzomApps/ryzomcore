@@ -96,6 +96,14 @@ namespace KAI_OUTFIT
 		return inWater || swimWaypoint;
 	}
 
+	/// NPC-255: the leisure outfit carries no hand weapon; armor shows it.
+	/// The weapon is carried by the VPA hand slots, not by the look sheet, so
+	/// the outfit swap must clear and restore them explicitly.
+	inline bool weaponsSuppressedForOutfit(EKaiOutfit outfit)
+	{
+		return outfit == KAI_OUTFIT_LEISURE;
+	}
+
 	/// Resolves one `offduty <look sheet>` name to its sheet id (a bare look
 	/// name resolves as a `.creature` sheet, NPC-244), warning once per
 	/// unknown name. Returns false for an unknown sheet.

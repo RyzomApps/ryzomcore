@@ -85,3 +85,18 @@ TEST(KaiOutfit, SwimOutfitAppliesInWaterOrSwimWaypoint)
 	EXPECT_TRUE(swimOutfitApplies(true, true));
 	EXPECT_FALSE(swimOutfitApplies(false, false));
 }
+
+TEST(KaiOutfit, LeisureOutfitCarriesNoWeapon)
+{
+	// NPC-255: the weapon is carried by the VPA hand slots, not by the look
+	// sheet, so the gate decides when to clear and restore them.
+	EXPECT_TRUE(weaponsSuppressedForOutfit(KAI_OUTFIT_LEISURE));
+	EXPECT_FALSE(weaponsSuppressedForOutfit(KAI_OUTFIT_ARMOR));
+
+	// Through the slot gate: free-time slots suppress, duty and forced duty show.
+	EXPECT_TRUE(weaponsSuppressedForOutfit(outfitForSlot(KAI_SCHEDULE::KAI_ACT_WANDER, true, false)));
+	EXPECT_TRUE(weaponsSuppressedForOutfit(outfitForSlot(KAI_SCHEDULE::KAI_ACT_SLEEP, true, false)));
+	EXPECT_FALSE(weaponsSuppressedForOutfit(outfitForSlot(KAI_SCHEDULE::KAI_ACT_WORK, true, false)));
+	EXPECT_FALSE(weaponsSuppressedForOutfit(outfitForSlot(KAI_SCHEDULE::KAI_ACT_EAT, true, true)));
+	EXPECT_FALSE(weaponsSuppressedForOutfit(outfitForSlot(KAI_SCHEDULE::KAI_ACT_WANDER, false, false)));
+}
