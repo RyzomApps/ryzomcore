@@ -375,3 +375,166 @@ TEST(KaiVmBudget, LimitStopsAfterTupleTargetWrites)
 	EXPECT_EQ(1u, countBudgetLines(capture.Lines, budgetText)) << budgetText;
 	EXPECT_NE(std::string::npos, budgetText.find("after 6 ops")) << budgetText;
 }
+
+// NPC-253: the AUDIT-146 hardening corpus. Every case drives the same
+// hand-built-opcode harness and asserts the VM stop reason, so each
+// expectation traces to one code line in script_vm.cpp/.h.
+namespace
+{
+	void expectScriptStop(CTestContext &context, const std::vector<size_t> &code, const char *reason)
+	{
+		try
+		{
+			runByteCode(context, code, KaiScriptDefaultMaxOps);
+			FAIL() << "the script must stop with: " << reason;
+		}
+		catch (const EScriptStop &e)
+		{
+			EXPECT_NE(std::string::npos, std::string(e.what()).find(reason))
+				<< "stop reason was: " << e.what();
+		}
+		KaiScriptMaxOps = KaiScriptDefaultMaxOps;
+	}
+
+	void emitStrVarRead(std::vector<size_t> &code, const std::string &name)
+	{
+		emitOp(code, CScriptVM::PUSH_STR_VAR_VAL);
+		code.push_back(stringWord(name));
+	}
+}
+
+TEST(KaiVmHardening, ConcatJoinsExactlyAtTheTextCap)
+{
+	// script_vm.cpp CONCAT (NPC-253): a join whose result is exactly
+	// MaxScriptTextSize bytes still runs.
+	CTestContext context;
+	context.setStrLogicVar(CStringMapper::map("s"), std::string(MaxScriptTextSize / 2, 'a'));
+
+	std::vector<size_t> code;
+	emitStrVarRead(code, "s");
+	emitStrVarRead(code, "s");
+	emitOp(code, CScriptVM::CONCAT);
+	emitOp(code, CScriptVM::SET_STR_VAR_VAL);
+	code.push_back(stringWord("out"));
+	emitOp(code, CScriptVM::EOP);
+
+	runByteCode(context, code, KaiScriptDefaultMaxOps);
+	KaiScriptMaxOps = KaiScriptDefaultMaxOps;
+
+	EXPECT_EQ(MaxScriptTextSize, context.getStrLogicVar(CStringMapper::map("out")).size());
+}
+
+TEST(KaiVmHardening, ConcatDoublingPastTheTextCapStopsTheScript)
+{
+	// script_vm.cpp CONCAT (NPC-253): an unchecked join would grow a doubled
+	// text by its own size every opcode and outrun memory far below the
+	// opcode budget. The stop must happen before the join.
+	CTestContext context;
+	context.setStrLogicVar(CStringMapper::map("s"), std::string(40000, 'a'));
+
+	std::vector<size_t> code;
+	emitStrVarRead(code, "s");
+	emitStrVarRead(code, "s");
+	emitOp(code, CScriptVM::CONCAT);
+	emitOp(code, CScriptVM::EOP);
+
+	expectScriptStop(context, code, "a text is made longer than a script can make one");
+
+	// the source text is intact: the stop happened before the join
+	EXPECT_EQ(40000u, context.getStrLogicVar(CStringMapper::map("s")).size());
+}
+
+TEST(KaiVmHardening, AddTextJoinPastTheTextCapStopsTheScript)
+{
+	// script_vm.cpp ADD :264-267: the joined-text cap, now covered.
+	CTestContext context;
+
+	std::vector<size_t> code;
+	emitOp(code, CScriptVM::PUSH_STRING);
+	code.push_back(stringWord(std::string(40000, 'a')));
+	emitOp(code, CScriptVM::PUSH_STRING);
+	code.push_back(stringWord(std::string(40000, 'b')));
+	emitOp(code, CScriptVM::ADD);
+	emitOp(code, CScriptVM::EOP);
+
+	expectScriptStop(context, code, "a text is made longer than a script can make one");
+}
+
+TEST(KaiVmHardening, PrintPartPastTheTextCapStopsTheScript)
+{
+	// script_vm.cpp appendPrintText :129-132: every print part is capped too.
+	CTestContext context;
+
+	std::vector<size_t> code;
+	emitOp(code, CScriptVM::PUSH_PRINT_STRING);
+	code.push_back(stringWord(std::string(MaxScriptTextSize + 1, 'c')));
+	emitOp(code, CScriptVM::EOP);
+
+	expectScriptStop(context, code, "a text is made longer than a script can make one");
+}
+
+TEST(KaiVmHardening, EmptyStackTopStopsTheScript)
+{
+	// script_vm.h :596-599: taking a value from an empty stack stops the
+	// script instead of indexing out of bounds (AUDIT-146 first-pass fix).
+	CTestContext context;
+
+	std::vector<size_t> code;
+	emitOp(code, CScriptVM::SUB); // SUB reads stack.top() first
+	emitOp(code, CScriptVM::EOP);
+
+	expectScriptStop(context, code, "a value is taken from the stack when it is empty");
+}
+
+TEST(KaiVmHardening, ShortStackTopStopsTheScript)
+{
+	// script_vm.h :603-607: reading top(1) with one entry stops the script.
+	CTestContext context;
+
+	std::vector<size_t> code;
+	emitFloat(code, 1.f);
+	emitOp(code, CScriptVM::ADD); // ADD reads top(1) below the pushed value
+	emitOp(code, CScriptVM::EOP);
+
+	expectScriptStop(context, code, "a value is taken from the stack when it does not hold that many");
+}
+
+TEST(KaiVmHardening, EmptyStackPopStopsTheScript)
+{
+	// script_vm.h :610-613: pop() on an empty stack stops the script. No
+	// opcode pops without topping first, so the guard is driven directly.
+	try
+	{
+		CScriptStack stack;
+		stack.pop();
+		FAIL() << "pop on an empty stack must stop the script";
+	}
+	catch (const EScriptStop &e)
+	{
+		EXPECT_NE(std::string::npos, std::string(e.what()).find("a value is removed from the stack when it is empty"))
+			<< "stop reason was: " << e.what();
+	}
+}
+
+TEST(KaiVmHardening, DivZeroYieldsOne)
+{
+	// script_vm.cpp :308-315: a zero divisor maps the result to 1, not inf.
+	CTestContext context;
+
+	std::vector<size_t> code;
+	emitFloat(code, 10.f);
+	emitFloat(code, 0.f);
+	emitOp(code, CScriptVM::DIV);
+	emitVarWrite(code, "x");
+	emitFloat(code, 12.f);
+	emitFloat(code, 4.f);
+	emitOp(code, CScriptVM::DIV);
+	emitVarWrite(code, "y");
+	emitOp(code, CScriptVM::EOP);
+
+	runByteCode(context, code, KaiScriptDefaultMaxOps);
+	KaiScriptMaxOps = KaiScriptDefaultMaxOps;
+
+	EXPECT_FLOAT_EQ(1.f, context.number("x"));
+	EXPECT_FLOAT_EQ(3.f, context.number("y"));
+}

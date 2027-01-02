@@ -70,6 +70,8 @@ Not in v1:
   only as the end of a row.
 - `STRING`: `"..."` with the escapes `\"`, `\\`, `\n`, `\t`; no raw newline
   inside; the value is UTF-8, at most `AIVM::MaxScriptTextSize` bytes.
+  A text joined at runtime (`+` on texts, print parts) is capped at the same
+  size; a join past the cap stops the script run (NPC-253).
 - Punctuation and operators: `( ) [ ] , : = += -= *= /= == != < <= > >= + - * / .`
 - Keywords (reserved words): see section 6.1.
 - Contextual words, special only in their grammar slot and usable as

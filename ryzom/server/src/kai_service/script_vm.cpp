@@ -1131,7 +1131,15 @@ void CScriptVM::interpretCode(
 			continue;
 		case	CONCAT:		//	Concatenates 2 strings
 			{
-				(string&)stack.top(1) += (string&)stack.top();
+				string	&text0=(string&)stack.top(1);
+				const	string	&text1=(string&)stack.top();
+				//	Same cap as ADD: a joined text stays of a size. CONCAT used to
+				//	append unchecked, so a script doubling a text grew it by its own
+				//	size every opcode and exhausted memory long before the opcode
+				//	budget stopped the run (NPC-253, AUDIT-146 hardening).
+				if	(text0.size()>MaxScriptTextSize || text1.size()>MaxScriptTextSize-text0.size())
+					scriptStop("a text is made longer than a script can make one");
+				text0+=text1;
 				stack.pop();
 				index++;
 			}
