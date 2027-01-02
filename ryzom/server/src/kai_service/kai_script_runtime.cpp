@@ -32,6 +32,7 @@
 #include "continent.h"
 #include "continent_inline.h"
 #include "group_profile.h"
+#include "kai_ambient.h"
 #include "kai_data_file.h"
 #include "kai_emote.h"
 #include "kai_emote_events.h"
@@ -96,6 +97,15 @@ CVariable<uint32> KaiGossipExchangeIntervalSeconds("kai", "KaiGossipExchangeInte
 CVariable<uint32> KaiGossipExchangeRadius("kai", "KaiGossipExchangeRadius",
 	"KAI: pair-chat gossip exchange radius in metres (NPC-67b).",
 	8, 0, true);
+// NPC-241: a pair exchange may speak one short line in a chat channel. The
+// line rides the shared KaiSpeech* throttle; chance 0 keeps the exchange
+// silent as before. The pool file holds the rumor lines; empty file off.
+CVariable<uint32> KaiGossipSpeechChance("kai", "KaiGossipSpeechChance",
+	"KAI: chance in percent that a pair-chat gossip exchange speaks one line (NPC-241).",
+	40, 0, true);
+CVariable<string> KaiGossipSpeechFile("kai", "KaiGossipSpeechFile",
+	"KAI: gossip speech pool file, empty = spoken gossip off (NPC-241).",
+	"", 0, true);
 
 // Witness wiring (NPC-131): a fight with a known player id writes Attack on
 // the fighting group and FightInSight on neighbours.
@@ -3715,7 +3725,36 @@ void CKaiScriptRuntime::saveGossip(const SBinding &binding) const
 	data->setVar(gossipKey(binding.InstanceNumber, binding.GroupAlias), encodeGossip(binding.Gossip));
 }
 
-void CKaiScriptRuntime::exchangeGossip(SBinding &a, SBinding &b, uint64 nowTick)
+// NPC-241: spoken gossip lines. The pool is read once from KaiGossipSpeechFile
+// and shared by all instances; an empty file leaves the lines off. Only say
+// and shout rows are used, so no phrase rows are registered: the lines go out
+// as plain chat sentences and survive an IOS restart.
+static KAI_AMBIENT::SKaiAmbientPool _GossipSpeechPool;
+static bool _GossipSpeechPoolLoaded = false;
+
+static const KAI_AMBIENT::SKaiAmbientPool &gossipSpeechPool()
+{
+	if (!_GossipSpeechPoolLoaded)
+	{
+		_GossipSpeechPoolLoaded = true;
+		const string file = KaiGossipSpeechFile.get();
+		if (!file.empty())
+		{
+			string error;
+			if (KAI_AMBIENT::loadPoolFile(file, _GossipSpeechPool, error))
+				nlinfo("KAI gossip: speech pool '%s' loaded, %u entries", file.c_str(), (uint32)_GossipSpeechPool.entryCount());
+			else
+				nlwarning("KAI gossip: speech pool not loaded - %s", error.c_str());
+		}
+	}
+	return _GossipSpeechPool;
+}
+
+// NPC-241: last spoken phrase per group, so a group does not repeat its own
+// line on the next exchange. GroupAlias is globally unique.
+static map<uint32, string> _GossipSpeechLastPhrase;
+
+void CKaiScriptRuntime::exchangeGossip(SBinding &a, SBinding &b, CGroup *aGroup, CGroup *bGroup, uint64 nowTick)
 {
 	// Relations wiring (NPC-102b): a friend pair re-sorts the rumors by
 	// strength; every other pair keeps the digest order (empty table too).
@@ -3739,6 +3778,58 @@ void CKaiScriptRuntime::exchangeGossip(SBinding &a, SBinding &b, uint64 nowTick)
 		a.GroupName.c_str(), a.InstanceNumber, a.GroupAlias,
 		b.GroupName.c_str(), b.InstanceNumber, b.GroupAlias,
 		(uint32)rumorsFromA.size(), appliedToB, (uint32)rumorsFromB.size(), appliedToA);
+	speakGossipExchange(a, b, aGroup, bGroup, nowTick);
+}
+
+// NPC-241: one short rumor line per pair exchange, audible in game chat. One
+// speaker picked by chance and a coin flip; silence while a side fights or
+// sleeps (updateGossip already keeps interrupted, scene-playing and danger-
+// owned groups out of the pair, the fight profile check covers the rest);
+// the line rides the shared KaiSpeech* throttle gate, so it cannot spam a
+// channel or duplicate a scene or ambient line of the same group.
+void CKaiScriptRuntime::speakGossipExchange(SBinding &a, SBinding &b, CGroup *aGroup, CGroup *bGroup, uint64 nowRyzomTick)
+{
+	const uint32 chance = KaiGossipSpeechChance.get();
+	if (chance == 0)
+		return;
+	const KAI_AMBIENT::SKaiAmbientPool &pool = gossipSpeechPool();
+	if (pool.entryCount() == 0)
+		return;
+	const bool aMuted = groupSleeping(a) || (aGroup && groupInFight(aGroup));
+	const bool bMuted = groupSleeping(b) || (bGroup && groupInFight(bGroup));
+	const sint32 speaker = KAI_GOSSIP::pickGossipSpeechSpeaker(chance, CAIS::rand32(100),
+		CAIS::rand32(2), aMuted, bMuted);
+	if (speaker < 0)
+		return;
+	SBinding &talker = (speaker == 0) ? a : b;
+	CSpawnBot *bot = KAI_RUNTIME::firstLivingBot(speaker == 0 ? aGroup : bGroup);
+	if (bot == NULL)
+		return;
+	const uint32 ryzomDay = KAI_SCHEDULE::ryzomDayOfTick(nowRyzomTick);
+	KAI_AMBIENT::SKaiAmbientContext context;
+	context.MinuteOfDay = KAI_SCHEDULE::ryzomMinuteOfTick(nowRyzomTick);
+	context.DayType = KAI_SCHEDULE::kaiDayTypeFromRyzomDay(ryzomDay);
+	context.Season = KAI_AMBIENT::seasonOfRyzomDay(ryzomDay);
+	context.Role = talker.Group.Role;
+	map<uint32, string>::iterator lastIt = _GossipSpeechLastPhrase.find(talker.GroupAlias);
+	const string *lastPhrase = (lastIt != _GossipSpeechLastPhrase.end() && !lastIt->second.empty())
+		? &lastIt->second : NULL;
+	const KAI_AMBIENT::SAmbientEntry *entry = KAI_AMBIENT::pickEntry(pool, KAI_SCHEDULE::KAI_ACT_CHAT,
+		context, lastPhrase, CAIS::rand32((uint32)pool.entryCount()));
+	if (entry == NULL)
+		return;
+	// A gated line records nothing: no phrase memory, no channel output.
+	if (!gateScriptLine(talker, KAI_AMBIENT::speechLineKey(*entry),
+		KAI_SPEECH::KAI_SPEECH_EPISODE_GENERAL, true))
+		return;
+	const CChatGroup::TGroupType groupType = (entry->Mode == KAI_AMBIENT::KAI_AMB_SHOUT)
+		? CChatGroup::shout : CChatGroup::say;
+	ucstring sentence;
+	sentence.fromUtf8(entry->Txt);
+	npcChatToChannelSentence(bot->dataSetRow(), groupType, sentence);
+	_GossipSpeechLastPhrase[talker.GroupAlias] = entry->PhraseId;
+	nlinfo("KAI gossip: instance %u group '%s' (%u) said '%s'", talker.InstanceNumber,
+		talker.GroupName.c_str(), talker.GroupAlias, entry->PhraseId.c_str());
 }
 
 void CKaiScriptRuntime::updateGossip(CAIInstance &instance, uint64 nowRyzomTick)
@@ -3759,7 +3850,8 @@ void CKaiScriptRuntime::updateGossip(CAIInstance &instance, uint64 nowRyzomTick)
 		uint32 BindingIndex;
 		double X;
 		double Y;
-		SChatNpc() : BindingIndex(0), X(0.0), Y(0.0) {}
+		CGroupNpc *Group;
+		SChatNpc() : BindingIndex(0), X(0.0), Y(0.0), Group(NULL) {}
 	};
 	vector<SChatNpc> chatNpcs;
 	const vector<uint32> *bindingIndices = instanceBindingIndices(instanceNumber);
@@ -3787,6 +3879,7 @@ void CKaiScriptRuntime::updateGossip(CAIInstance &instance, uint64 nowRyzomTick)
 		npc.BindingIndex = bindingIndex;
 		npc.X = pos.x().asDouble();
 		npc.Y = pos.y().asDouble();
+		npc.Group = group;
 		chatNpcs.push_back(npc);
 	}
 
@@ -3800,7 +3893,8 @@ void CKaiScriptRuntime::updateGossip(CAIInstance &instance, uint64 nowRyzomTick)
 			const double dy = chatNpcs[i].Y - chatNpcs[j].Y;
 			if (dx * dx + dy * dy > radiusSq)
 				continue;
-			exchangeGossip(_Bindings[chatNpcs[i].BindingIndex], _Bindings[chatNpcs[j].BindingIndex], nowRyzomTick);
+			exchangeGossip(_Bindings[chatNpcs[i].BindingIndex], _Bindings[chatNpcs[j].BindingIndex],
+				chatNpcs[i].Group, chatNpcs[j].Group, nowRyzomTick);
 		}
 	}
 }

@@ -342,3 +342,27 @@ TEST(KaiGossip, WeakReportNotRepeatedAndGuardDecay)
 	EXPECT_EQ(weak.scoreOf(30, 1000 + 9 * KAI_DAY_IN_TICKS), -50 + 9 * KAI_GOSSIP_GUARD_DECAY);
 	EXPECT_TRUE(weak.hasImpression(30, 1000 + 9 * KAI_DAY_IN_TICKS));
 }
+
+TEST(KaiGossip, SpeechSpeakerChanceBoundary)
+{
+	// roll just below the chance speaks, at the chance stays silent
+	EXPECT_EQ(pickGossipSpeechSpeaker(40, 39, 0, false, false), 0);
+	EXPECT_EQ(pickGossipSpeechSpeaker(40, 40, 0, false, false), -1);
+	// chance 0 is always silent, chance 100 skips the roll
+	EXPECT_EQ(pickGossipSpeechSpeaker(0, 0, 0, false, false), -1);
+	EXPECT_EQ(pickGossipSpeechSpeaker(100, 99, 1, false, false), 1);
+}
+
+TEST(KaiGossip, SpeechSpeakerMuteHandoff)
+{
+	// side pick: even roll the first participant, odd roll the second
+	EXPECT_EQ(pickGossipSpeechSpeaker(100, 0, 0, false, false), 0);
+	EXPECT_EQ(pickGossipSpeechSpeaker(100, 0, 1, false, false), 1);
+	// a coin landing on a muted side hands the line to the other side
+	EXPECT_EQ(pickGossipSpeechSpeaker(100, 0, 0, true, false), 1);
+	EXPECT_EQ(pickGossipSpeechSpeaker(100, 0, 1, false, true), 0);
+	// both participants muted: silence
+	EXPECT_EQ(pickGossipSpeechSpeaker(100, 0, 0, true, true), -1);
+	// the chance roll is decided before the mute handling
+	EXPECT_EQ(pickGossipSpeechSpeaker(40, 40, 0, false, true), -1);
+}

@@ -1595,3 +1595,24 @@ the remaining `kai*`-group helpers, and `break` (stub body).
   the accepted subset and each rejection class. Example script:
   `data/scripts/fauna_dunesofexil_carnivore.kai` (not activated in any cfg;
   activation and in-game acceptance are owner decisions).
+
+## 12. Spoken gossip lines (NPC-241)
+
+A pair-chat gossip exchange (`updateGossip` -> `exchangeGossip`) can speak one
+short rumor line in game chat so the exchange is audible. No script grammar is
+involved; the keys are CVars and the lines come from a data pool:
+
+- `KaiGossipSpeechChance` (default 40): percent chance that one exchange
+  speaks; 0 keeps the exchange silent as before.
+- `KaiGossipSpeechFile` (default empty): rumor pool file; empty file keeps
+  spoken gossip off.
+- Pool: the unchanged KAI_AMBIENT pool format (`kai_ambient.h`), activity
+  `chat`, `txt=` `say`/`shout` rows only, so the lines go out as plain chat
+  sentences and survive an IOS restart without registered phrases. Example
+  pool: `projects/kai-service/data/kai_gossip_chat.txt`.
+- One line per exchange, one speaker picked by chance and a coin flip; a
+  sleeping or fighting side stays silent (the line then goes to the other
+  side); the line rides the shared speech throttle (`gateScriptLine`,
+  general episode), so it cannot spam a channel or duplicate a scene or
+  ambient line of the same group. No line repeats the group's own last
+  spoken phrase.

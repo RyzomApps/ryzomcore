@@ -1504,7 +1504,9 @@ namespace KAI_RUNTIME
 		void loadGossip(SBinding &binding);
 		void saveGossip(const SBinding &binding) const;
 		void updateGossip(CAIInstance &instance, uint64 nowRyzomTick);
-		void exchangeGossip(SBinding &a, SBinding &b, uint64 nowTick);
+		void exchangeGossip(SBinding &a, SBinding &b, CGroup *aGroup, CGroup *bGroup, uint64 nowTick);
+		// NPC-241: one audible rumor line per pair exchange, shared throttle
+		void speakGossipExchange(SBinding &a, SBinding &b, CGroup *aGroup, CGroup *bGroup, uint64 nowRyzomTick);
 
 		// Saved variable wiring (NPC-109): seed or load at bind time and at a
 		// hot reload swap, write back what the handlers changed.

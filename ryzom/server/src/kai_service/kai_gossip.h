@@ -183,6 +183,14 @@ namespace KAI_GOSSIP
 		sint32 _DecayPerDay;
 	};
 
+	/// Picks the speaker of the single spoken line of one gossip pair exchange
+	/// (NPC-241). Returns 0 for the first and 1 for the second participant, -1
+	/// for silence. A chance roll that lands on a muted side hands the line to
+	/// the other side unless both are muted. chancePercent 0 and a chanceRoll
+	/// at or above chancePercent are silent; chancePercent 100 skips the roll.
+	sint32 pickGossipSpeechSpeaker(uint32 chancePercent, uint32 chanceRoll, uint32 sideRoll,
+	                               bool firstMuted, bool secondMuted);
+
 }
 
 #endif

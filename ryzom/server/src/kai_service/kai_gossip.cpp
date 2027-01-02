@@ -336,4 +336,20 @@ bool CKaiGossip::unserialize(NLMISC::IStream &f)
 	}
 }
 
+sint32 pickGossipSpeechSpeaker(uint32 chancePercent, uint32 chanceRoll, uint32 sideRoll,
+                               bool firstMuted, bool secondMuted)
+{
+	if (chancePercent == 0)
+		return -1;
+	// roll at or above the chance stays silent; 100 skips the roll entirely
+	if (chancePercent < 100 && chanceRoll >= chancePercent)
+		return -1;
+	if (firstMuted && secondMuted)
+		return -1;
+	// coin flip between the pair; a muted side hands the line to the other
+	if (sideRoll % 2 == 0)
+		return firstMuted ? 1 : 0;
+	return secondMuted ? 0 : 1;
+}
+
 }
