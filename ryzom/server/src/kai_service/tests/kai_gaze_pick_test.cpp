@@ -1,0 +1,113 @@
+// Ryzom - MMORPG Framework <http://dev.ryzom.com/projects/ryzom/>
+// Copyright (C) 2027  bierdosenhalter
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as
+// published by the Free Software Foundation, either version 3 of the
+// License, or (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+// NPC-239: the player gaze is an occasional glance, not a standing rule. The
+// picker must hold the cooldown, roll the chance per acquire and pick the
+// nearest candidate; a missed roll must pick nothing at all.
+
+#include "stdpch.h"
+#include "kai_gaze_pick.h"
+
+#include <gtest/gtest.h>
+
+using namespace KAI_GAZE_PICK;
+
+namespace
+{
+	// The picker never dereferences an entity, so a fake pointer identifies a
+	// candidate without an engine service.
+	CAIEntityPhysical *fake(uintptr_t id)
+	{
+		return (CAIEntityPhysical*)id;
+	}
+
+	SGazeCandidate candidate(CAIEntityPhysical *entity, double distance)
+	{
+		SGazeCandidate c;
+		c.Entity = entity;
+		c.Distance = distance;
+		return c;
+	}
+
+	SGazePolicy policy(uint32 playerChance, uint32 npcChance, bool coolingDown)
+	{
+		SGazePolicy p;
+		p.PlayerChancePercent = playerChance;
+		p.NpcChancePercent = npcChance;
+		p.CoolingDown = coolingDown;
+		return p;
+	}
+}
+
+TEST(KaiGazePick, ChanceRollBounds)
+{
+	// 0 never hits, 100 always hits, a chance of p hits rolls 0..p-1.
+	ASSERT_FALSE(chanceHits(0, 0));
+	ASSERT_FALSE(chanceHits(99, 0));
+	ASSERT_TRUE(chanceHits(0, 100));
+	ASSERT_TRUE(chanceHits(99, 100));
+	ASSERT_TRUE(chanceHits(9, 10));
+	ASSERT_FALSE(chanceHits(10, 10));
+}
+
+TEST(KaiGazePick, CooldownSuppressesAcquire)
+{
+	std::vector<SGazeCandidate> players;
+	players.push_back(candidate(fake(1), 2.0));
+	std::vector<SGazeCandidate> npcs;
+	npcs.push_back(candidate(fake(2), 3.0));
+	// Even a chance of 100 acquires nothing while the NPC cools down.
+	ASSERT_EQ(pickTarget(players, npcs, policy(100, 100, true), 0, 0), (CAIEntityPhysical*)NULL);
+}
+
+TEST(KaiGazePick, PlayerGlanceHappensOnlyOnTheRoll)
+{
+	std::vector<SGazeCandidate> players;
+	players.push_back(candidate(fake(1), 2.0));
+	std::vector<SGazeCandidate> npcs;
+	npcs.push_back(candidate(fake(2), 3.0));
+	// The roll below the chance looks at the player.
+	ASSERT_EQ(pickTarget(players, npcs, policy(10, 100, false), 9, 0), fake(1));
+	// A roll at or above the chance looks at nothing, not at the NPC either.
+	ASSERT_EQ(pickTarget(players, npcs, policy(10, 100, false), 10, 0), (CAIEntityPhysical*)NULL);
+	ASSERT_EQ(pickTarget(players, npcs, policy(0, 100, false), 0, 0), (CAIEntityPhysical*)NULL);
+}
+
+TEST(KaiGazePick, NearestPlayerWins)
+{
+	std::vector<SGazeCandidate> players;
+	players.push_back(candidate(fake(1), 5.5));
+	players.push_back(candidate(fake(2), 2.5));
+	players.push_back(candidate(fake(3), 4.0));
+	std::vector<SGazeCandidate> npcs;
+	ASSERT_EQ(pickTarget(players, npcs, policy(10, 100, false), 0, 0), fake(2));
+}
+
+TEST(KaiGazePick, NpcTargetOnlyWithoutPlayer)
+{
+	std::vector<SGazeCandidate> players;
+	std::vector<SGazeCandidate> npcs;
+	npcs.push_back(candidate(fake(4), 4.0));
+	npcs.push_back(candidate(fake(5), 1.5));
+	// No player in range: the nearest NPC is picked.
+	ASSERT_EQ(pickTarget(players, npcs, policy(10, 100, false), 0, 0), fake(5));
+	// An NPC chance of 0 keeps the NPC looking at nothing.
+	ASSERT_EQ(pickTarget(players, npcs, policy(10, 0, false), 0, 0), (CAIEntityPhysical*)NULL);
+	// A candidate without an entity is not pickable.
+	std::vector<SGazeCandidate> broken;
+	broken.push_back(candidate(NULL, 1.0));
+	ASSERT_EQ(pickTarget(players, broken, policy(10, 100, false), 0, 0), (CAIEntityPhysical*)NULL);
+}

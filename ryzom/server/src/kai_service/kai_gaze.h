@@ -24,26 +24,37 @@ class CSpawnBotNpc;
  * KAI ambient gaze
  * ================
  *
- * Idle KAI NPCs turn smoothly to look at a nearby player, or at a nearby NPC
- * when no player is in range. The body heading is rotated and the visual
- * target is set so the client head tracking follows the same target. When the
- * target leaves, the NPC turns back to the heading it had before it started
- * looking. While an NPC is pacing or on a free-time wander slot, only the
- * visual target follows: the body stays on its path and turns toward a target
- * only after it has stayed still for KaiGazeBodyTurnDelayTicks (so a pause
- * between wander steps is a head glance, not a stop-and-stare every few
- * seconds). After a gaze ends, the same NPC waits
- * KaiGazeReacquireCooldownSeconds before it starts looking again, so short
- * wander pauses do not re-trigger a look every few seconds.
+ * Idle KAI NPCs occasionally turn to look at a nearby player, or at a nearby
+ * NPC when no player is in range. The body heading is rotated and the visual
+ * target is set so the client head tracking follows the same target. A glance
+ * is a chance event (NPC-239): per acquire the NPC rolls KaiGazePlayerChance,
+ * and most scans look at nothing, so walking past a row of standing NPCs does
+ * not turn every head. The glance is bounded: after KaiGazeHoldSeconds the
+ * NPC returns to the heading it had before it started looking, even while the
+ * player stays in range. When the target leaves, the NPC turns back too. While
+ * an NPC is pacing or on a free-time wander slot, only the visual target
+ * follows: the body stays on its path and turns toward a target only after it
+ * has stayed still for KaiGazeBodyTurnDelayTicks (so a pause between wander
+ * steps is a head glance, not a stop-and-stare every few seconds). After a
+ * gaze ends, the same NPC waits KaiGazeReacquireCooldownSeconds before it
+ * starts looking again, so short wander pauses do not re-trigger a look every
+ * few seconds.
  *
  * Only free, standing NPCs take part: sitting/resting/eating/sleeping, moving,
  * fighting, chatting, stunned, player-controlled and watching-attraction NPCs
  * keep their own orientation. The caller in CSpawnBotNpc::update passes
  * whether a player currently controls the bot.
  *
+ * The target pick itself is a pure helper (kai_gaze_pick.h): cooldown, chance
+ * rolls and the nearest candidate, testable without an engine service.
+ *
  * All tuning lives in CVars in the "kai" group:
  *   KaiGazePlayerRadius            player look-at radius in metres
  *   KaiGazeNpcRadius               NPC look-at radius in metres
+ *   KaiGazePlayerChance            percent chance of a player glance per
+ *                                  acquire (default 10, 0 = never)
+ *   KaiGazeHoldSeconds             seconds a player glance is held before the
+ *                                  NPC turns back (default 5, 0 = unbounded)
  *   KaiGazeThinkIntervalTicks      ticks between target scans (10 = 1 s)
  *   KaiGazeTurnDegreesPerSecond    body turn rate toward the target, in
  *                                  degrees per game second over the real gap

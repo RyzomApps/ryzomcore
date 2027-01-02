@@ -24,6 +24,7 @@
 #include "ai_instance.h"
 #include "ai_player.h"
 #include "ai_vision.h"
+#include "kai_gaze_pick.h"
 #include "kai_script_runtime.h"
 #include "persistent_spawnable.h"
 #include "time_interface.h"
@@ -40,10 +41,16 @@ using namespace NLMISC;
 
 CVariable<uint32> KaiGazePlayerRadius("kai", "KaiGazePlayerRadius",
 	"KAI: look-at radius for players in metres (0 = off).",
-	10, 0, true);
+	6, 0, true);
 CVariable<uint32> KaiGazeNpcRadius("kai", "KaiGazeNpcRadius",
 	"KAI: look-at radius for other NPCs in metres (0 = off).",
 	6, 0, true);
+CVariable<uint32> KaiGazePlayerChance("kai", "KaiGazePlayerChance",
+	"KAI: percent chance (0..100) that a free NPC glances at a nearby player per acquire (default 10, 0 = never).",
+	10, 0, true);
+CVariable<uint32> KaiGazeHoldSeconds("kai", "KaiGazeHoldSeconds",
+	"KAI: seconds a player glance is held before the NPC turns back to its base heading (default 5, 0 = hold while the player stays in range).",
+	5, 0, true);
 CVariable<uint32> KaiGazeThinkIntervalTicks("kai", "KaiGazeThinkIntervalTicks",
 	"KAI: ticks between look-at target scans (10 ticks = 1 s).",
 	10, 1, true);
@@ -73,6 +80,9 @@ namespace
 		double LastY;
 		uint32 BodyTurnAllowedTick;
 		uint32 NextAcquireTick;
+		/// Tick the held glance ends at; 0 = no bounded hold (the glance ends
+		/// when the target leaves). NPC-239.
+		uint32 HoldUntilTick;
 		bool HasLastPos;
 
 		SBotGazeState()
@@ -85,6 +95,7 @@ namespace
 			, LastY(0.0)
 			, BodyTurnAllowedTick(0)
 			, NextAcquireTick(0)
+			, HoldUntilTick(0)
 			, HasLastPos(false)
 		{
 		}
@@ -121,6 +132,7 @@ namespace
 		}
 		state.HasTarget = false;
 		state.Returning = returnToBase;
+		state.HoldUntilTick = 0;
 	}
 
 	void turnToward(CSpawnBotNpc &bot, double desiredRadians, double maxStepRadians)
@@ -155,12 +167,11 @@ namespace
 		return distanceBetween(bot, target) <= radius;
 	}
 
-	CAIEntityPhysical *findNearestPlayer(CSpawnBotNpc &bot, CAIVision<CPersistentOfPhysical> &vision, double radius)
+	void collectPlayers(CSpawnBotNpc &bot, CAIVision<CPersistentOfPhysical> &vision, double radius,
+		std::vector<KAI_GAZE_PICK::SGazeCandidate> &out)
 	{
 		if (radius <= 0.0)
-			return NULL;
-		CAIEntityPhysical *best = NULL;
-		double bestDist = radius;
+			return;
 		for (size_t i = 0; i < vision.players().size(); ++i)
 		{
 			CPersistentOfPhysical *persistence = vision.players()[i];
@@ -169,22 +180,18 @@ namespace
 			CAIEntityPhysical *spawn = persistence->getSpawnObj();
 			if (!isValidPlayerTarget(bot, spawn, radius))
 				continue;
-			const double dist = distanceBetween(bot, spawn);
-			if (best == NULL || dist < bestDist)
-			{
-				best = spawn;
-				bestDist = dist;
-			}
+			KAI_GAZE_PICK::SGazeCandidate candidate;
+			candidate.Entity = spawn;
+			candidate.Distance = distanceBetween(bot, spawn);
+			out.push_back(candidate);
 		}
-		return best;
 	}
 
-	CAIEntityPhysical *findNearestNpc(CSpawnBotNpc &bot, CAIVision<CPersistentOfPhysical> &vision, double radius)
+	void collectNpcs(CSpawnBotNpc &bot, CAIVision<CPersistentOfPhysical> &vision, double radius,
+		std::vector<KAI_GAZE_PICK::SGazeCandidate> &out)
 	{
 		if (radius <= 0.0)
-			return NULL;
-		CAIEntityPhysical *best = NULL;
-		double bestDist = radius;
+			return;
 		for (size_t i = 0; i < vision.bots().size(); ++i)
 		{
 			CPersistentOfPhysical *persistence = vision.bots()[i];
@@ -195,14 +202,11 @@ namespace
 				continue;
 			if (spawn == &bot || !isValidNpcTarget(bot, spawn, radius))
 				continue;
-			const double dist = distanceBetween(bot, spawn);
-			if (best == NULL || dist < bestDist)
-			{
-				best = spawn;
-				bestDist = dist;
-			}
+			KAI_GAZE_PICK::SGazeCandidate candidate;
+			candidate.Entity = spawn;
+			candidate.Distance = distanceBetween(bot, spawn);
+			out.push_back(candidate);
 		}
-		return best;
 	}
 
 	/// True while the NPC's current routine slot is free-time wandering. The
@@ -223,10 +227,14 @@ namespace
 	}
 
 	CAIEntityPhysical *findTarget(CSpawnBotNpc &bot, CAIVision<CPersistentOfPhysical> &vision,
-		CAIEntityPhysical *currentTarget, double playerRadius, double npcRadius)
+		CAIEntityPhysical *currentTarget, double playerRadius, double npcRadius,
+		const KAI_GAZE_PICK::SGazePolicy &policy, uint32 playerRoll, uint32 npcRoll)
 	{
 		if (currentTarget != NULL)
 		{
+			// A glance keeps its target while it stays in reach. Re-aiming at
+			// the nearest entity every scan made an NPC follow a player who
+			// merely walked by for as long as he stayed in radius (NPC-239).
 			if (dynamic_cast<CBotPlayer*>(currentTarget) != NULL)
 			{
 				if (isValidPlayerTarget(bot, currentTarget, playerRadius * 1.15))
@@ -235,18 +243,14 @@ namespace
 			else if (dynamic_cast<CSpawnBotNpc*>(currentTarget) != NULL)
 			{
 				if (isValidNpcTarget(bot, currentTarget, npcRadius * 1.15))
-				{
-					CAIEntityPhysical *player = findNearestPlayer(bot, vision, playerRadius);
-					if (player != NULL)
-						return player;
 					return currentTarget;
-				}
 			}
 		}
-		CAIEntityPhysical *player = findNearestPlayer(bot, vision, playerRadius);
-		if (player != NULL)
-			return player;
-		return findNearestNpc(bot, vision, npcRadius);
+		std::vector<KAI_GAZE_PICK::SGazeCandidate> players;
+		std::vector<KAI_GAZE_PICK::SGazeCandidate> npcs;
+		collectPlayers(bot, vision, playerRadius, players);
+		collectNpcs(bot, vision, npcRadius, npcs);
+		return KAI_GAZE_PICK::pickTarget(players, npcs, policy, playerRoll, npcRoll);
 	}
 }
 
@@ -307,6 +311,13 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 			bot.setVisualTarget(NULL);
 	}
 
+	// A bounded glance ends at its deadline even while the target is still in
+	// range, and the NPC turns back to the heading it had before it started
+	// looking (NPC-239). The reacquire cooldown below keeps the next glance
+	// rare.
+	if (state.HasTarget && state.HoldUntilTick != 0 && now >= state.HoldUntilTick)
+		clearGazeTarget(bot, state, true, now);
+
 	const uint32 thinkTicks = std::max<uint32>(1, KaiGazeThinkIntervalTicks.get());
 	if (now >= state.NextThinkTick)
 	{
@@ -323,20 +334,33 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 			CAIEntityPhysical *current = NULL;
 			if (state.HasTarget)
 				current = CAIS::instance().getEntityPhysical(state.TargetRow);
-			CAIEntityPhysical *chosen = findTarget(bot, vision, current, playerRadius, npcRadius);
+			// NPC-239: the player gaze is a chance event, not a standing rule.
+			// The NPC target chance is NPC-240's tunable and stays 100 here.
+			KAI_GAZE_PICK::SGazePolicy policy;
+			policy.PlayerChancePercent = KaiGazePlayerChance.get();
+			policy.NpcChancePercent = 100;
+			CAIEntityPhysical *chosen = findTarget(bot, vision, current, playerRadius, npcRadius,
+				policy, CAIS::rand32(100), CAIS::rand32(100));
 			if (chosen != NULL)
 			{
-				if (!state.HasTarget)
+				if (state.TargetRow != chosen->dataSetRow())
 				{
-					if (!state.Returning)
-						state.BaseTheta = bot.theta();
+					if (!state.HasTarget)
+					{
+						if (!state.Returning)
+							state.BaseTheta = bot.theta();
+					}
 					state.TargetRow = chosen->dataSetRow();
 					state.HasTarget = true;
 					state.Returning = false;
-				}
-				else if (state.TargetRow != chosen->dataSetRow())
-				{
-					state.TargetRow = chosen->dataSetRow();
+					// The bounded hold belongs to the player glance (NPC-239);
+					// an NPC gaze keeps its target while it stays in reach.
+					const bool targetIsPlayer = dynamic_cast<CBotPlayer*>(chosen) != NULL;
+					const uint32 holdSeconds = targetIsPlayer ? KaiGazeHoldSeconds.get() : 0;
+					const uint64 holdTicks = (uint64)holdSeconds * KAI_GAZE::KAI_GAZE_TICKS_PER_SECOND;
+					state.HoldUntilTick = holdTicks > 0
+						? (uint32)std::min<uint64>((uint64)now + holdTicks, 0xFFFFFFFFu)
+						: 0;
 				}
 				state.DesiredTheta = angleToTarget(bot, chosen);
 				bot.setVisualTarget(chosen);
