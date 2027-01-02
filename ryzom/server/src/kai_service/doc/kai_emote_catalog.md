@@ -233,3 +233,20 @@ on user_event_9
 `idle` is the no-op reset behaviour (`behaviour idle` with `on enter
 info(...)`). `kaiIsOnPatrol()` is read-only and returns 1 while the group has
 an active KAI patrol; guards on patrol never train.
+
+## 10. Free-time dance scheduling (NPC-245)
+
+`dance` has a client animation state (section 3), so nothing about the
+animation blocks it; whether an NPC dances is a scheduling question. Before
+NPC-245 every `dance` line sat behind `kaiDayType() == "festival"` or a
+`day;festival` scene, so on workdays (six of the seven Ryzom weekdays) no NPC
+danced at all and even festival dances needed the rare free-time roll.
+
+| Group | When it dances |
+|---|---|
+| Citizens (`dyron_citizen*`, except iluo) | free-time `social_life`: festival days dance outright on the look/chat roll; workdays dance with a 1-in-4 `rndm` chance inside the same roll branch (roughly one dance every few minutes per free citizen) |
+| iluo (`dyron_citizen_iluo`) | the village dancer: dances while sweeping the festival ground (work slot) and in chat rolls on any day |
+| Merchants, suppliers, sage, messenger, welcomer, intendant, foremen, captains | festival days only, inside free-time chat/look rolls; never during a work slot |
+| Guards | never dance on duty; free-time rolls stay calm and watchful (weapon training is the guard free-time activity, section 9) |
+| Scenes | `festival_fire_dance`, `tavern_festival_band`, `market_festival_contest` stay `day;festival` gates in `data/kai_dyron_scenes.txt` |
+| Gatherings | no dance rows; viewers join giver/scene rows only |
