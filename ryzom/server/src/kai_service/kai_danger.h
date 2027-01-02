@@ -101,6 +101,8 @@ namespace KAI_DANGER
 		/// over an any-zone row; inside one kind the first match wins.
 		/// False when no row matches.
 		bool findRefuge(const std::string &fromWaypoint, const std::string &zone, std::string &refuge) const;
+		/// NPC-247: append every distinct refuge waypoint name in table order.
+		void collectRefugeNames(std::vector<std::string> &out) const;
 
 	private:
 		std::vector<SRefugeRow> _Rows; // in table order
@@ -127,6 +129,28 @@ namespace KAI_DANGER
 	/// radius metres of the fight source.
 	bool shouldReactToOngoingFight(bool activeFight, bool inDanger, bool viewer,
 		bool busy, double dx, double dy, double radius);
+
+	/// NPC-247: one refuge waypoint candidate for a further flee hop.
+	struct SRefugeCandidate
+	{
+		std::string Name;
+		double X;
+		double Y;
+
+		SRefugeCandidate() : X(0.0), Y(0.0) {}
+		SRefugeCandidate(const std::string &name, double x, double y) : Name(name), X(x), Y(y) {}
+	};
+
+	/// NPC-247: choose the next refuge when a threat comes close to a fleeing
+	/// or cowering NPC. Only a candidate other than currentRefuge whose flee
+	/// target (clamped to maxMetres from the NPC) is farther from the threat
+	/// than the NPC by more than minGainMetres is eligible; the farthest
+	/// target wins. Returns false when none is farther (stay at the current
+	/// safe spot).
+	bool chooseNextRefuge(double npcX, double npcY, double threatX, double threatY,
+		double maxMetres, double minGainMetres, const std::string &currentRefuge,
+		const std::vector<SRefugeCandidate> &candidates,
+		std::string &chosenName, double &targetX, double &targetY);
 
 	/// Per-NPC danger state of the response layer.
 	enum EDangerState : uint8
@@ -198,6 +222,17 @@ namespace KAI_DANGER
 		/// binding is unregistered.
 		KAI_SCHEDULE::CKaiRoutineController::EEvent despawn(uint32 alias, uint64 nowTick);
 
+		/// NPC-247: true when a danger NPC may take a further refuge hop now:
+		/// it is fleeing or cowering, below maxHops and past its cooldown.
+		bool canReroute(uint32 alias, uint32 maxHops, uint64 nowTick) const;
+		/// NPC-247: switch an active danger NPC to a different refuge. Fails
+		/// for an unknown alias, a calm NPC, an empty or unchanged refuge,
+		/// an exhausted hop cap or an active cooldown.
+		bool reroute(uint32 alias, const std::string &newRefuge, uint32 maxHops, uint64 nowTick, uint64 cooldownTicks);
+		/// NPC-247: defer the next reroute attempt after no candidate qualified.
+		void deferReroute(uint32 alias, uint64 nowTick, uint64 cooldownTicks);
+		uint32 hopCount(uint32 alias) const;
+
 	private:
 		struct SDangerNpc
 		{
@@ -206,12 +241,16 @@ namespace KAI_DANGER
 			bool Viewer;
 			EDangerState State;
 			std::string Refuge; // flee target while in danger
+			uint32 Hops; // NPC-247: further refuge hops of this danger episode
+			uint64 NextRerouteTick; // NPC-247: cooldown before the next hop
 
 			SDangerNpc()
 				: Controller(NULL)
 				, Role(KAI_ROLES::KAI_ROLE_NPC)
 				, Viewer(false)
 				, State(KAI_DANGER_CALM)
+				, Hops(0)
+				, NextRerouteTick(0)
 			{
 			}
 		};

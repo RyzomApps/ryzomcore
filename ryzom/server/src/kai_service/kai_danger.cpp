@@ -71,6 +71,27 @@ bool CKaiRefugeTable::findRefuge(const string &fromWaypoint, const string &zone,
 	return false;
 }
 
+void CKaiRefugeTable::collectRefugeNames(vector<string> &out) const
+{
+	for (size_t i = 0; i < _Rows.size(); ++i)
+	{
+		const string &name = _Rows[i].Refuge;
+		if (name.empty())
+			continue;
+		bool seen = false;
+		for (size_t j = 0; j < out.size(); ++j)
+		{
+			if (out[j] == name)
+			{
+				seen = true;
+				break;
+			}
+		}
+		if (!seen)
+			out.push_back(name);
+	}
+}
+
 bool parseRefugeTable(const string &text, const string &sourceName, CKaiRefugeTable &out, string &error)
 {
 	out = CKaiRefugeTable();
@@ -216,6 +237,52 @@ void clampFleeTarget(double fromX, double fromY, double refugeX, double refugeY,
 	targetY = fromY + dy * scale;
 }
 
+// ------------------------------------------------------------------
+// chooseNextRefuge (NPC-247)
+// ------------------------------------------------------------------
+
+bool chooseNextRefuge(double npcX, double npcY, double threatX, double threatY,
+	double maxMetres, double minGainMetres, const string &currentRefuge,
+	const vector<SRefugeCandidate> &candidates, string &chosenName, double &targetX, double &targetY)
+{
+	if (minGainMetres < 0.0)
+		minGainMetres = 0.0;
+	// The baseline is the current refuge when it is one of the candidates,
+	// otherwise the NPC position. This catches a threat that reaches the
+	// refuge before the NPC arrives as well as one that follows the NPC.
+	double currentDist = sqrt((npcX - threatX) * (npcX - threatX) + (npcY - threatY) * (npcY - threatY));
+	for (size_t i = 0; i < candidates.size(); ++i)
+	{
+		const SRefugeCandidate &candidate = candidates[i];
+		if (candidate.Name != currentRefuge)
+			continue;
+		double ctx = 0.0, cty = 0.0;
+		clampFleeTarget(npcX, npcY, candidate.X, candidate.Y, maxMetres, ctx, cty);
+		currentDist = sqrt((ctx - threatX) * (ctx - threatX) + (cty - threatY) * (cty - threatY));
+		break;
+	}
+	bool found = false;
+	double bestDist = 0.0;
+	for (size_t i = 0; i < candidates.size(); ++i)
+	{
+		const SRefugeCandidate &candidate = candidates[i];
+		if (candidate.Name.empty() || candidate.Name == currentRefuge)
+			continue;
+		double tx = 0.0, ty = 0.0;
+		clampFleeTarget(npcX, npcY, candidate.X, candidate.Y, maxMetres, tx, ty);
+		const double dist = sqrt((tx - threatX) * (tx - threatX) + (ty - threatY) * (ty - threatY));
+		if (dist <= currentDist + minGainMetres)
+			continue;
+		if (!found || dist > bestDist)
+		{
+			found = true;
+			bestDist = dist;
+			chosenName = candidate.Name;
+			targetX = tx;
+			targetY = ty;
+		}
+	}
+	return found;
 }
 
 // ------------------------------------------------------------------
@@ -269,6 +336,8 @@ void CKaiDangerResponses::registerNpc(uint32 alias, KAI_SCHEDULE::CKaiRoutineCon
 	npc.Viewer = false;
 	npc.State = KAI_DANGER_CALM;
 	npc.Refuge.clear();
+	npc.Hops = 0;
+	npc.NextRerouteTick = 0;
 }
 
 void CKaiDangerResponses::unregisterNpc(uint32 alias)
@@ -338,6 +407,8 @@ KAI_SCHEDULE::CKaiRoutineController::EEvent CKaiDangerResponses::fightBegin(uint
 		return event;
 	}
 	npc.State = KAI_DANGER_FLEEING;
+	npc.Hops = 0;
+	npc.NextRerouteTick = 0;
 	return event;
 }
 
@@ -358,6 +429,8 @@ KAI_SCHEDULE::CKaiRoutineController::EEvent CKaiDangerResponses::fightEnd(uint32
 
 	npc.State = KAI_DANGER_CALM;
 	npc.Refuge.clear();
+	npc.Hops = 0;
+	npc.NextRerouteTick = 0;
 	// resume the slot valid at the release minute (NPC-43 resume rules);
 	// resuming into a gap is nothing for this module (kai_danger.h)
 	const KAI_SCHEDULE::CKaiRoutineController::EEvent event =
@@ -385,7 +458,60 @@ KAI_SCHEDULE::CKaiRoutineController::EEvent CKaiDangerResponses::despawn(uint32 
 	SDangerNpc &npc = it->second;
 	npc.State = KAI_DANGER_CALM;
 	npc.Refuge.clear();
+	npc.Hops = 0;
+	npc.NextRerouteTick = 0;
 	return npc.Controller->stop(nowTick);
+}
+
+bool CKaiDangerResponses::canReroute(uint32 alias, uint32 maxHops, uint64 nowTick) const
+{
+	map<uint32, SDangerNpc>::const_iterator it = _Npcs.find(alias);
+	if (it == _Npcs.end())
+		return false;
+	const SDangerNpc &npc = it->second;
+	if (npc.State != KAI_DANGER_FLEEING && npc.State != KAI_DANGER_COWERING)
+		return false;
+	if (npc.Hops >= maxHops)
+		return false;
+	return nowTick >= npc.NextRerouteTick;
+}
+
+bool CKaiDangerResponses::reroute(uint32 alias, const string &newRefuge, uint32 maxHops,
+	uint64 nowTick, uint64 cooldownTicks)
+{
+	map<uint32, SDangerNpc>::iterator it = _Npcs.find(alias);
+	if (it == _Npcs.end())
+		return false;
+	SDangerNpc &npc = it->second;
+	if (npc.State != KAI_DANGER_FLEEING && npc.State != KAI_DANGER_COWERING)
+		return false;
+	if (npc.Hops >= maxHops)
+		return false;
+	if (nowTick < npc.NextRerouteTick)
+		return false;
+	if (newRefuge.empty() || newRefuge == npc.Refuge)
+		return false;
+	npc.Refuge = newRefuge;
+	npc.State = KAI_DANGER_FLEEING;
+	++npc.Hops;
+	npc.NextRerouteTick = nowTick + cooldownTicks;
+	return true;
+}
+
+void CKaiDangerResponses::deferReroute(uint32 alias, uint64 nowTick, uint64 cooldownTicks)
+{
+	map<uint32, SDangerNpc>::iterator it = _Npcs.find(alias);
+	if (it == _Npcs.end())
+		return;
+	if (it->second.State != KAI_DANGER_FLEEING && it->second.State != KAI_DANGER_COWERING)
+		return;
+	it->second.NextRerouteTick = nowTick + cooldownTicks;
+}
+
+uint32 CKaiDangerResponses::hopCount(uint32 alias) const
+{
+	map<uint32, SDangerNpc>::const_iterator it = _Npcs.find(alias);
+	return it == _Npcs.end() ? 0 : it->second.Hops;
 }
 
 } // namespace KAI_DANGER

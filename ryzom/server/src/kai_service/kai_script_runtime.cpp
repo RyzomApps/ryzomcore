@@ -244,6 +244,21 @@ CVariable<uint32> KaiDangerEmoteIntervalSeconds("kai", "KaiDangerEmoteIntervalSe
 	"KAI: seconds between cower fear animations (default 15; 0 = one emotion per danger episode, NPC-132).",
 	15, 0, true);
 
+// Danger re-evaluation (NPC-247): a fleeing or cowering NPC whose threat gets
+// close again picks a further refuge (bounded hops/cooldown).
+CVariable<uint32> KaiDangerReevaluateMetres("kai", "KaiDangerReevaluateMetres",
+	"KAI: metres between a threat and a fleeing/cowering NPC at which it flees further (0 = use KaiDangerRadius, NPC-247).",
+	15, 0, true);
+CVariable<uint32> KaiDangerMaxHops("kai", "KaiDangerMaxHops",
+	"KAI: maximum further refuge hops per danger episode (0 = no further hops, NPC-247).",
+	2, 0, true);
+CVariable<uint32> KaiDangerHopCooldownSeconds("kai", "KaiDangerHopCooldownSeconds",
+	"KAI: seconds before the same NPC may hop to another refuge again (NPC-247).",
+	10, 0, true);
+CVariable<string> KaiDangerHopRefuges("kai", "KaiDangerHopRefuges",
+	"KAI: comma-separated extra refuge waypoint names for further flee hops (table refuges are always candidates, NPC-247).",
+	"", 0, true);
+
 // Ongoing fight awareness (NPC-246): a fight only fired its start events
 // once, so an NPC that walks into it later never saw the event. The periodic
 // scan lets calm civilians flee through the danger response and free guards
@@ -2615,6 +2630,132 @@ void CKaiScriptRuntime::updateFightAwareness(CAIInstance &instance, uint64 nowTi
 
 		triggerDanger(instance, *sourceNpc, nowTick);
 		triggerGuardResponse(instance, *sourceNpc, nowTick, true);
+		tryDangerReroute(instance, *sourceNpc, sx, sy, nowTick);
+	}
+}
+
+void CKaiScriptRuntime::tryDangerReroute(CAIInstance &instance, CGroup &source, double sx, double sy, uint64 nowTick)
+{
+	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
+	if (danger == NULL)
+		return;
+	const uint32 maxHops = KaiDangerMaxHops.get();
+	if (maxHops == 0)
+		return;
+	const vector<uint32> *bindingIndices = instanceBindingIndices(instance.getInstanceNumber());
+	if (bindingIndices == NULL)
+		return;
+	const uint32 configuredRadius = KaiDangerReevaluateMetres.get();
+	const double threshold = configuredRadius > 0 ? (double)configuredRadius
+		: (double)(KaiDangerRadius.get() == 0 ? 25u : KaiDangerRadius.get());
+	const double thresholdSq = threshold * threshold;
+	const uint64 cooldownTicks = (uint64)KaiDangerHopCooldownSeconds.get() * 10u;
+	const double maxMetres = (double)KaiDangerFleeMaxMetres.get();
+	const double minGainMetres = 2.0;
+	ensureWaypoints();
+	for (size_t i = 0; i < bindingIndices->size(); ++i)
+	{
+		SBinding &binding = _Bindings[(*bindingIndices)[i]];
+		if (!danger->canReroute(binding.GroupAlias, maxHops, nowTick))
+			continue;
+		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+		if (npc == NULL || !npc->isSpawned() || countLivingBots(npc) == 0)
+			continue;
+		CSpawnGroupNpc *spawn = npc->getSpawnObj();
+		if (spawn == NULL)
+			continue;
+		CAIVector pos;
+		if (!spawn->calcCenterPos(pos))
+			continue;
+		const double npcX = pos.x().asDouble();
+		const double npcY = pos.y().asDouble();
+		const double dx = npcX - sx;
+		const double dy = npcY - sy;
+		const string currentRefuge = danger->refugeOf(binding.GroupAlias);
+		const SWaypoint *currentSpot = findWaypoint(currentRefuge);
+		const double refugeDx = (currentSpot != NULL ? currentSpot->X : npcX) - sx;
+		const double refugeDy = (currentSpot != NULL ? currentSpot->Y : npcY) - sy;
+		if (dx * dx + dy * dy > thresholdSq && refugeDx * refugeDx + refugeDy * refugeDy > thresholdSq)
+			continue;
+
+		// Candidates are the table refuges plus the configured fallback list;
+		// missing waypoints and shore/swim sites are never fled into.
+		vector<string> names;
+		_DangerRefugeTable.collectRefugeNames(names);
+		const string configured = KaiDangerHopRefuges.get();
+		size_t tokenStart = 0;
+		while (tokenStart <= configured.size())
+		{
+			size_t comma = configured.find(',', tokenStart);
+			const string token = trimField(configured.substr(tokenStart,
+				comma == string::npos ? string::npos : comma - tokenStart));
+			if (!token.empty())
+			{
+				bool known = false;
+				for (size_t n = 0; n < names.size(); ++n)
+				{
+					if (names[n] == token)
+					{
+						known = true;
+						break;
+					}
+				}
+				if (!known)
+					names.push_back(token);
+			}
+			if (comma == string::npos)
+				break;
+			tokenStart = comma + 1;
+		}
+		vector<KAI_DANGER::SRefugeCandidate> candidates;
+		for (size_t n = 0; n < names.size(); ++n)
+		{
+			const SWaypoint *wp = findWaypoint(names[n]);
+			if (wp == NULL || wp->SwimSite)
+				continue;
+			candidates.push_back(KAI_DANGER::SRefugeCandidate(names[n], wp->X, wp->Y));
+		}
+		string nextRefuge;
+		double tx = 0.0, ty = 0.0;
+		if (!KAI_DANGER::chooseNextRefuge(npcX, npcY, sx, sy, maxMetres, minGainMetres,
+			currentRefuge, candidates, nextRefuge, tx, ty))
+		{
+			danger->deferReroute(binding.GroupAlias, nowTick, cooldownTicks);
+			nlinfo("KAI danger: group '%s' (%u:%u) threat %u is near refuge '%s' but no further refuge qualifies, holding tick %llu",
+				binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, source.getAlias(),
+				currentRefuge.c_str(), (unsigned long long)nowTick);
+			continue;
+		}
+		if (!danger->reroute(binding.GroupAlias, nextRefuge, maxHops, nowTick, cooldownTicks))
+			continue;
+		const SWaypoint *chosen = findWaypoint(nextRefuge);
+		SWaypoint target(tx, ty);
+		if (chosen != NULL)
+		{
+			target.ZoneName = chosen->ZoneName;
+			target.ZoneId = chosen->ZoneId;
+		}
+		if (chosen == NULL || tx != chosen->X || ty != chosen->Y)
+		{
+			target.ZoneName = "";
+			target.ZoneId = NULL;
+			CKaiInstanceWaypointZoneResolver resolver(&instance);
+			resolver.zoneForPosition(target.X, target.Y, target.ZoneName, target.ZoneId);
+		}
+		binding.DangerThreatAlias = source.getAlias();
+		binding.HasApplied = false;
+		binding.LastRow = 0;
+		binding.PendingSit = false;
+		binding.PendingPosture = KAI_POSTURE_NORMAL;
+		binding.BreakAway = false;
+		binding.NextDangerEmoteTick = 0;
+		beginRunBoost(instance, binding, KAI_RUN::KAI_RUN_REASON_DANGER_FLEE, "danger_reflee", nowTick);
+		moveGroupTo(npc, target, 1.0);
+		nlinfo("KAI danger: group '%s' (%u:%u) flees further from fight source %u toward refuge '%s' "
+			"(hop %u/%u at %f,%f) tick %llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, source.getAlias(),
+			nextRefuge.c_str(), danger->hopCount(binding.GroupAlias), maxHops, target.X, target.Y,
+			(unsigned long long)nowTick);
 	}
 }
 
@@ -2712,6 +2853,9 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 		const KAI_SCHEDULE::CKaiRoutineController::EEvent event = danger->fightBegin(binding.GroupAlias, nowTick);
 		if (event == KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_NONE || !danger->inDanger(binding.GroupAlias))
 			continue;
+		// NPC-247: the first flee gets a cooldown before a further refuge hop,
+		// so a threat that was close at fight start does not skip the first refuge.
+		danger->deferReroute(binding.GroupAlias, nowTick, (uint64)KaiDangerHopCooldownSeconds.get() * 10u);
 		binding.DangerThreatAlias = source.getAlias();
 		binding.NextDangerEmoteTick = 0;
 		binding.HasApplied = false;

@@ -351,6 +351,83 @@ TEST(KaiDanger, EntersOngoingFightAfterStartFlees)
 	EXPECT_FALSE(npc.hasSlot());
 }
 
+TEST(KaiDanger, ChooseNextRefugeFurtherFromThreat)
+{
+	std::vector<SRefugeCandidate> candidates;
+	candidates.push_back(SRefugeCandidate("wp_current", -10.0, 0.0));
+	candidates.push_back(SRefugeCandidate("wp_side", 5.0, 0.0));
+	candidates.push_back(SRefugeCandidate("wp_far", 20.0, 0.0));
+	std::string chosen;
+	double tx = 0.0, ty = 0.0;
+	// The candidate matching the current refuge is ignored; the farthest
+	// target from the threat wins.
+	EXPECT_TRUE(chooseNextRefuge(0.0, 0.0, 0.0, 0.0, 60.0, 2.0, "wp_current", candidates, chosen, tx, ty));
+	EXPECT_EQ(chosen, "wp_far");
+	EXPECT_DOUBLE_EQ(tx, 20.0);
+	EXPECT_DOUBLE_EQ(ty, 0.0);
+
+	// The target is clamped to the flee max distance from the NPC.
+	std::vector<SRefugeCandidate> farCandidates;
+	farCandidates.push_back(SRefugeCandidate("wp_far", 300.0, 0.0));
+	EXPECT_TRUE(chooseNextRefuge(0.0, 0.0, -100.0, 0.0, 60.0, 2.0, "wp_current", farCandidates, chosen, tx, ty));
+	EXPECT_EQ(chosen, "wp_far");
+	EXPECT_DOUBLE_EQ(tx, 60.0);
+	EXPECT_DOUBLE_EQ(ty, 0.0);
+
+	// None farther (or only the current refuge): stay at the safe spot.
+	std::vector<SRefugeCandidate> nearCandidates;
+	nearCandidates.push_back(SRefugeCandidate("wp_near", 1.0, 0.0));
+	EXPECT_FALSE(chooseNextRefuge(0.0, 0.0, 0.0, 0.0, 60.0, 2.0, "wp_current", nearCandidates, chosen, tx, ty));
+	std::vector<SRefugeCandidate> currentOnly;
+	currentOnly.push_back(SRefugeCandidate("wp_current", -10.0, 0.0));
+	EXPECT_FALSE(chooseNextRefuge(0.0, 0.0, 0.0, 0.0, 60.0, 2.0, "wp_current", currentOnly, chosen, tx, ty));
+}
+
+TEST(KaiDanger, FurtherFleeHopIsBoundedAndResetsOnRelease)
+{
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableCivilian, "npc.sched", table, error)) << error;
+	CKaiRoutineController npc;
+	npc.setSchedule(&table, 42);
+	ASSERT_EQ(npc.deriveAt(360, KAI_DAY_WORKDAY, 10800), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+	CKaiDangerResponses danger;
+	danger.registerNpc(42, &npc, KAI_ROLE_NPC);
+	ASSERT_EQ(danger.fightBegin(42, 11000), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
+	danger.arrival(42, 11200);
+	ASSERT_EQ(danger.dangerState(42), KAI_DANGER_COWERING);
+	EXPECT_EQ(danger.hopCount(42), (uint32)0);
+	EXPECT_TRUE(danger.canReroute(42, 2, 11300));
+
+	// First hop: another refuge, back to fleeing, cooldown starts.
+	ASSERT_TRUE(danger.reroute(42, "wp_forest", 2, 11300, 100));
+	EXPECT_EQ(danger.dangerState(42), KAI_DANGER_FLEEING);
+	EXPECT_EQ(danger.refugeOf(42), "wp_forest");
+	EXPECT_EQ(danger.hopCount(42), (uint32)1);
+	EXPECT_FALSE(danger.canReroute(42, 2, 11350));
+	EXPECT_FALSE(danger.reroute(42, "wp_forest", 2, 11350, 100));
+	// A different refuge while cooling down still waits.
+	EXPECT_FALSE(danger.reroute(42, "wp_cave", 2, 11350, 100));
+	// After the cooldown the second (last) hop is allowed.
+	EXPECT_TRUE(danger.reroute(42, "wp_cave", 2, 11400, 100));
+	EXPECT_EQ(danger.hopCount(42), (uint32)2);
+	EXPECT_FALSE(danger.canReroute(42, 2, 20000));
+	EXPECT_FALSE(danger.reroute(42, "wp_other", 2, 20000, 100));
+
+	// No qualifying candidate defers the next attempt without a hop.
+	danger.arrival(42, 20000);
+	danger.deferReroute(42, 20000, 100);
+	EXPECT_EQ(danger.hopCount(42), (uint32)2);
+	EXPECT_FALSE(danger.canReroute(42, 3, 20050));
+	EXPECT_TRUE(danger.canReroute(42, 3, 20100));
+	EXPECT_FALSE(danger.canReroute(42, 2, 20100));
+
+	// Fight end clears the hop count for the next danger episode.
+	ASSERT_EQ(danger.fightEnd(42, 630, KAI_DAY_WORKDAY, 20100), CKaiRoutineController::KAI_ROUTINE_RESUMED);
+	EXPECT_EQ(danger.hopCount(42), (uint32)0);
+	EXPECT_FALSE(danger.canReroute(42, 2, 20200));
+}
+
 TEST(KaiDanger, FleeTargetClamp)
 {
 	double tx = 0.0, ty = 0.0;

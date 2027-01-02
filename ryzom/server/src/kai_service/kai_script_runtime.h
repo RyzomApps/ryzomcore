@@ -124,6 +124,16 @@ class CStateInstance;
  *   KaiDangerEmoteIntervalSeconds  seconds between cower fear animations
  *                           (default 15; 0 = one emotion per danger episode,
  *                           NPC-132)
+ *   KaiDangerReevaluateMetres  metres at which a threat near a fleeing or
+ *                           cowering NPC makes it flee further (default 15;
+ *                           0 = KaiDangerRadius, NPC-247)
+ *   KaiDangerMaxHops        further refuge hops per danger episode
+ *                           (default 2; 0 = no further hops, NPC-247)
+ *   KaiDangerHopCooldownSeconds  seconds between further refuge hops of one
+ *                           NPC (default 10, NPC-247)
+ *   KaiDangerHopRefuges     comma-separated extra refuge waypoint names for
+ *                           further hops (table refuges are always
+ *                           candidates, NPC-247)
  *   KaiGuardAssistRadius    guard assist search radius in metres around a
  *                           fight (default 30, NPC-185)
  *   KaiGuardAssistMaxResponders  max guards one fight recruits from that
@@ -252,6 +262,11 @@ class CStateInstance;
  * group_attack_end releases every civilian tied to that fight source and
  * resumes the slot valid at release. Attraction viewers stay put via
  * setAttractionViewer. Guards, givers and trainers are not registered.
+ * A threat that comes near a fleeing or cowering civilian (NPC-247) makes it
+ * pick a further refuge from the table refuges plus KaiDangerHopRefuges,
+ * bounded by KaiDangerMaxHops, KaiDangerHopCooldownSeconds and the flee max
+ * distance; shore/swim waypoints are skipped. Guards, givers and trainers
+ * stay untouched.
  *
  * Death notice wiring (NPC-189): updateInstance polls bound groups at the
  * configured interval for a living
@@ -1278,6 +1293,7 @@ namespace KAI_RUNTIME
 		void resetRunBoost(CAIInstance &instance, SBinding &binding, const char *why, uint64 nowTick);
 		void triggerGuardResponse(CAIInstance &instance, CGroup &source, uint64 nowTick, bool rescan = false);
 		void updateFightAwareness(CAIInstance &instance, uint64 nowTick);
+		void tryDangerReroute(CAIInstance &instance, CGroup &source, double sx, double sy, uint64 nowTick);
 		void dispatchGuardResponse(CAIInstance &instance, SBinding &binding, CGroupNpc &npc,
 			CGroup &source, float distanceMetres, uint64 nowTick);
 		void refreshGuardResponseAggro(CAIInstance &instance, SBinding &binding, CGroupNpc &source,
