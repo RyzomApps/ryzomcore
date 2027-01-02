@@ -244,6 +244,15 @@ CVariable<uint32> KaiDangerEmoteIntervalSeconds("kai", "KaiDangerEmoteIntervalSe
 	"KAI: seconds between cower fear animations (default 15; 0 = one emotion per danger episode, NPC-132).",
 	15, 0, true);
 
+// Ongoing fight awareness (NPC-246): a fight only fired its start events
+// once, so an NPC that walks into it later never saw the event. The periodic
+// scan lets calm civilians flee through the danger response and free guards
+// respond through guard assist; free observers store witness memory once per
+// episode.
+CVariable<uint32> KaiFightAwarenessScanSeconds("kai", "KaiFightAwarenessScanSeconds",
+	"KAI: seconds between scans for NPCs entering an ongoing fight (0 = every tick, NPC-246).",
+	1, 0, true);
+
 // Guard assist (NPC-185): nearest free guard runs to a nearby fight and returns
 // to its routine after group_attack_end.
 CVariable<uint32> KaiGuardAssistRadius("kai", "KaiGuardAssistRadius",
@@ -2343,11 +2352,14 @@ void CKaiScriptRuntime::updateGuardWakes(CAIInstance &instance, uint64 nowTick)
 	}
 }
 
-void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &source, uint64 nowTick)
+void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &source, uint64 nowTick, bool rescan)
 {
 	const uint32 instanceNumber = instance.getInstanceNumber();
 	SBinding *sourceBinding = findBinding(instanceNumber, source.getAlias());
-	if (sourceBinding == NULL || sourceBinding->GuardResponseDispatched)
+	if (sourceBinding == NULL)
+		return;
+	const bool firstPass = !sourceBinding->GuardResponseDispatched;
+	if (!rescan && !firstPass)
 		return;
 	// NPC-193: an assisting guard is a terminal responder. Its own fight must
 	// not recruit the next post, or one attack walks the whole guard row away.
@@ -2360,19 +2372,38 @@ void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &sour
 	CAIVector sourcePos;
 	if (!sourceSpawn->calcCenterPos(sourcePos))
 		return;
-	sourceBinding->GuardResponseDispatched = true;
 	const uint32 configured = KaiGuardAssistRadius.get();
 	const double radius = configured == 0 ? 30.0 : (double)configured;
 	const double radiusSq = radius * radius;
 	const double sx = sourcePos.x().asDouble();
 	const double sy = sourcePos.y().asDouble();
-	// NPC-226: a genuine alarm also fetches sleeping guards from the quarters.
-	if (sourceBinding->Group.HasRoutine)
-		requestGuardWake(instance, source.getAlias(), sx, sy,
-			KAI_GUARD_WAKE::KAI_WAKE_COMBAT, nowTick, "guard_assist");
+	if (firstPass)
+	{
+		sourceBinding->GuardResponseDispatched = true;
+		// NPC-226: a genuine alarm also fetches sleeping guards from the quarters.
+		if (sourceBinding->Group.HasRoutine)
+			requestGuardWake(instance, source.getAlias(), sx, sy,
+				KAI_GUARD_WAKE::KAI_WAKE_COMBAT, nowTick, "guard_assist");
+	}
 	const vector<uint32> *bindings = instanceBindingIndices(instanceNumber);
 	if (bindings == NULL)
 		return;
+	// NPC-246: an ongoing fight keeps recruiting guards that only enter the
+	// assist radius later. Count the responders already tied to this source so
+	// the per-fight cap still holds across rescan.
+	uint32 maxResponders = KaiGuardAssistMaxResponders.get();
+	if (maxResponders == 0)
+		maxResponders = 2;
+	uint32 activeResponders = 0;
+	for (size_t i = 0; i < bindings->size(); ++i)
+	{
+		const SBinding &other = _Bindings[(*bindings)[i]];
+		if (other.GuardResponding && other.GuardResponseSourceAlias == source.getAlias())
+			++activeResponders;
+	}
+	if (activeResponders >= maxResponders)
+		return;
+	const uint32 remainingResponders = maxResponders - activeResponders;
 	// NPC-193: collect every guard that can reach the fight, then let the
 	// selection helper pick the responders and keep the posts manned.
 	std::map<uint32, KAI_GUARD_ASSIST::SCandidate> candidates;
@@ -2420,14 +2451,11 @@ void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &sour
 		entry.PatrolEligible = other.PatrolRegistered;
 		candidates[other.GroupAlias] = entry;
 	}
-	uint32 maxResponders = KaiGuardAssistMaxResponders.get();
-	if (maxResponders == 0)
-		maxResponders = 2;
 	const KAI_GUARD_ASSIST::SSelection selection =
-		KAI_GUARD_ASSIST::selectAssistants(candidates, maxResponders, KaiGuardAssistMinOnPost.get());
+		KAI_GUARD_ASSIST::selectAssistants(candidates, remainingResponders, KaiGuardAssistMinOnPost.get());
 	if (selection.Responders.empty())
 	{
-		if (!candidates.empty())
+		if (firstPass && !candidates.empty())
 			nlinfo("KAI guard assist: fight at group '%s' (%u:%u) recruits nobody, %u guards on post "
 				"(max %u, min on post %u) tick %llu",
 				source.getName().c_str(), instanceNumber, source.getAlias(), selection.OnPost, maxResponders,
@@ -2444,6 +2472,149 @@ void CKaiScriptRuntime::triggerGuardResponse(CAIInstance &instance, CGroup &sour
 		if (npc == NULL || !npc->isSpawned() || npc->getSpawnObj() == NULL)
 			continue;
 		dispatchGuardResponse(instance, *responder, *npc, source, candidate.Distance, nowTick);
+	}
+}
+
+void CKaiScriptRuntime::updateFightAwareness(CAIInstance &instance, uint64 nowTick)
+{
+	const uint32 instanceNumber = instance.getInstanceNumber();
+	// NPC-246: a fight start fires its events only once. Scan active fights
+	// periodically so calm NPCs that walk or spawn into the area later still
+	// flee through the danger response, guards respond through guard assist
+	// and free observers store witness memory once per episode.
+	const vector<uint32> *bindingIndices = instanceBindingIndices(instanceNumber);
+	if (bindingIndices == NULL || bindingIndices->empty())
+		return;
+	const uint32 intervalSeconds = KaiFightAwarenessScanSeconds.get();
+	if (intervalSeconds > 0)
+	{
+		uint64 &nextScan = _FightAwarenessNextScanTick[instanceNumber];
+		if (nowTick < nextScan)
+			return;
+		nextScan = nowTick + (uint64)intervalSeconds * 10u;
+	}
+	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instanceNumber);
+	KAI_GUARD_POST::CKaiGuardPosts *guards = NULL;
+	map<uint32, KAI_GUARD_POST::CKaiGuardPosts>::iterator guardIt = _GuardPosts.find(instanceNumber);
+	if (guardIt != _GuardPosts.end())
+		guards = &guardIt->second;
+
+	for (size_t i = 0; i < bindingIndices->size(); ++i)
+	{
+		SBinding &binding = _Bindings[(*bindingIndices)[i]];
+		if (binding.Fauna || binding.SleepDespawned || binding.DeathParticipant)
+			continue;
+		// An assisting guard is not a new fight source: otherwise its fight
+		// would recruit the next post and walk the whole guard row away.
+		if (binding.GuardResponding || binding.GuardResponseResumePending)
+			continue;
+		CGroupNpc *sourceNpc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+		if (sourceNpc == NULL || !sourceNpc->isSpawned() || countLivingBots(sourceNpc) == 0)
+			continue;
+		CSpawnGroupNpc *sourceSpawn = sourceNpc->getSpawnObj();
+		if (sourceSpawn == NULL)
+			continue;
+		bool activeFight = groupInFight(sourceNpc)
+			|| (guards != NULL && guards->inFight(binding.GroupAlias));
+		if (!activeFight)
+		{
+			// A civilian under attack may never get a target of its own:
+			// the combat report memory of its bots is the fight evidence.
+			for (CCont<CBot>::iterator it = sourceNpc->bots().begin(), itEnd = sourceNpc->bots().end();
+				it != itEnd; ++it)
+			{
+				CBot *bot = *it;
+				if (bot == NULL || !bot->isSpawned())
+					continue;
+				CSpawnBot *spawnBot = bot->getSpawnObj();
+				if (spawnBot == NULL || !KAI_RUNTIME::isLivingBot(spawnBot))
+					continue;
+				if (findCombatAttacker((uint32)spawnBot->dataSetRow().getIndex(), nowTick) != 0)
+				{
+					activeFight = true;
+					break;
+				}
+			}
+		}
+		if (!activeFight)
+			continue;
+		CAIVector sourcePos;
+		if (!sourceSpawn->calcCenterPos(sourcePos))
+			continue;
+		const double sx = sourcePos.x().asDouble();
+		const double sy = sourcePos.y().asDouble();
+
+		if (binding.WitnessEpisodeActive && binding.WitnessEpisodePlayerId != 0
+			&& binding.WitnessEpisodeTick != 0)
+		{
+			// NPC-246: free observers entering the area after the fight start
+			// event store FightInSight once per episode, stamped with the
+			// source episode tick so the no-kill fight-end softening matches.
+			const uint32 playerId = binding.WitnessEpisodePlayerId;
+			const uint64 episodeTick = binding.WitnessEpisodeTick;
+			const uint32 radiusMetres = KaiWitnessRadius.get() == 0 ? 20u : KaiWitnessRadius.get();
+			const double radius = (double)radiusMetres;
+			for (size_t wi = 0; wi < bindingIndices->size(); ++wi)
+			{
+				SBinding &other = _Bindings[(*bindingIndices)[wi]];
+				if (other.GroupAlias == binding.GroupAlias)
+					continue;
+				const bool observerFree = !other.Fauna && !other.Watching && other.SceneId == 0
+					&& !other.DeathParticipant && !other.DeathNoticed && !other.SleepDespawned
+					&& !other.SleepWakePending && !other.GuardResponding
+					&& !other.GuardResponseResumePending && !other.PatrolPaused
+					&& (danger == NULL || !danger->inDanger(other.GroupAlias));
+				if (!observerFree)
+					continue;
+				CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(other.GroupAlias));
+				if (npc == NULL || !npc->isSpawned() || countLivingBots(npc) == 0 || groupInFight(npc))
+					continue;
+				CSpawnGroupNpc *spawn = npc->getSpawnObj();
+				if (spawn == NULL)
+					continue;
+				CAIVector pos;
+				if (!spawn->calcCenterPos(pos))
+					continue;
+				const double dx = pos.x().asDouble() - sx;
+				const double dy = pos.y().asDouble() - sy;
+				const bool alreadyWitnessed = other.WitnessWatchedPlayerId == playerId
+					&& other.WitnessWatchedTick == episodeTick;
+				if (!KAI_WITNESS::shouldObserveOngoingFight(true, observerFree, alreadyWitnessed,
+					dx, dy, radius))
+					continue;
+				const sint32 score = KAI_WITNESS::storeWitness(other.Gossip, KAI_WITNESS::FightInSight,
+					playerId, nowTick);
+				saveGossip(other);
+				other.WitnessWatchedPlayerId = playerId;
+				other.WitnessWatchedTick = episodeTick;
+				nlinfo("KAI witness: group '%s' (%u:%u) stored FightInSight for player=%u score=%d (source=ongoing_fight)",
+					other.GroupName.c_str(), other.InstanceNumber, other.GroupAlias, playerId, score);
+			}
+		}
+		else
+		{
+			// Open the witness episode from combat evidence if no start event
+			// stored it yet, so the fight end can soften its observers too.
+			TDataSetRow attacker;
+			CSmartPtr<CAIPlace const> attackerPlace(NULL);
+			const char *attackerSource = NULL;
+			if (resolveVictimAttacker(sourceNpc, attacker, attackerPlace, attackerSource, nowTick)
+				&& !attacker.isNULL() && CMirrors::getEntityId(attacker).getType() == RYZOMID::player)
+			{
+				const uint32 playerId = (uint32)attacker.getIndex();
+				const sint32 ownScore = KAI_WITNESS::storeWitness(binding.Gossip, KAI_WITNESS::Attack,
+					playerId, nowTick);
+				saveGossip(binding);
+				binding.WitnessEpisodeActive = true;
+				binding.WitnessEpisodePlayerId = playerId;
+				binding.WitnessEpisodeTick = nowTick;
+				nlinfo("KAI witness: group '%s' (%u:%u) stored Attack for player=%u score=%d (source=ongoing_fight)",
+					binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, playerId, ownScore);
+			}
+		}
+
+		triggerDanger(instance, *sourceNpc, nowTick);
+		triggerGuardResponse(instance, *sourceNpc, nowTick, true);
 	}
 }
 
@@ -2514,7 +2685,6 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 	const double sx = sourcePos.x().asDouble();
 	const double sy = sourcePos.y().asDouble();
 	const double radius = KaiDangerRadius.get() == 0 ? 25.0 : (double)KaiDangerRadius.get();
-	const double radiusSq = radius * radius;
 	ensureWaypoints();
 
 	const vector<uint32> *bindingIndices = instanceBindingIndices(instance.getInstanceNumber());
@@ -2525,10 +2695,8 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 		SBinding &binding = _Bindings[(*bindingIndices)[bi]];
 		if (!danger->isRegistered(binding.GroupAlias))
 			continue;
-		if (danger->inDanger(binding.GroupAlias))
-			continue;
-		if (binding.Watching || binding.SceneId != 0)
-			continue;
+		const bool busy = binding.Watching || binding.SceneId != 0 || binding.DeathParticipant
+			|| binding.SleepDespawned || binding.GuardResponding || binding.GuardResponseResumePending;
 		CGroupNpc *npc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
 		CSpawnGroupNpc *spawn = npc != NULL ? npc->getSpawnObj() : NULL;
 		if (spawn == NULL)
@@ -2538,7 +2706,8 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 			continue;
 		const double dx = pos.x().asDouble() - sx;
 		const double dy = pos.y().asDouble() - sy;
-		if (dx * dx + dy * dy > radiusSq)
+		if (!KAI_DANGER::shouldReactToOngoingFight(true, danger->inDanger(binding.GroupAlias),
+			danger->isAttractionViewer(binding.GroupAlias), busy, dx, dy, radius))
 			continue;
 		const KAI_SCHEDULE::CKaiRoutineController::EEvent event = danger->fightBegin(binding.GroupAlias, nowTick);
 		if (event == KAI_SCHEDULE::CKaiRoutineController::KAI_ROUTINE_NONE || !danger->inDanger(binding.GroupAlias))
@@ -3288,6 +3457,7 @@ void CKaiScriptRuntime::clear()
 	_DeathNextPollTick.clear();
 	_GuardWakes.clear();
 	_Dangers.clear();
+	_FightAwarenessNextScanTick.clear();
 	_DangerRefugeTable = KAI_DANGER::CKaiRefugeTable();
 	_DangerLoaded = false;
 	_DangerLogged = false;
@@ -4112,6 +4282,7 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	updateDeathNotices(instance, nowRyzomTick);
 	updateGuardWakes(instance, nowRyzomTick);
 	updateGuardResponses(instance, nowRyzomTick);
+	updateFightAwareness(instance, nowRyzomTick);
 	updateRelief(instance, nowRyzomTick);
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
 	const vector<uint32> *bindings = instanceBindingIndices(instance.getInstanceNumber());
@@ -5237,6 +5408,7 @@ void CKaiScriptRuntime::forgetInstance(CAIInstance &instance)
 	_DeathNotices.erase(instanceNumber);
 	_DeathNextPollTick.erase(instanceNumber);
 	_GuardWakes.erase(instanceNumber);
+	_FightAwarenessNextScanTick.erase(instanceNumber);
 	_LastGossipExchangeTick.erase(instanceNumber);
 }
 

@@ -121,6 +121,13 @@ namespace KAI_DANGER
 	void clampFleeTarget(double fromX, double fromY, double refugeX, double refugeY,
 		double maxMetres, double &targetX, double &targetY);
 
+	/// NPC-246: gate for an NPC that only walks into an ongoing fight after
+	/// the start event. True when a fight is active, the NPC is calm, not an
+	/// active attraction viewer, not busy with another reaction, and inside
+	/// radius metres of the fight source.
+	bool shouldReactToOngoingFight(bool activeFight, bool inDanger, bool viewer,
+		bool busy, double dx, double dy, double radius);
+
 	/// Per-NPC danger state of the response layer.
 	enum EDangerState : uint8
 	{

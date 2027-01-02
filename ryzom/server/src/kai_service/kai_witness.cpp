@@ -128,4 +128,12 @@ KAI_GOSSIP::CKaiGossip witnessDigest()
 	return KAI_GOSSIP::CKaiGossip(43200, KAI_GOSSIP::KAI_GOSSIP_DEFAULT_MAX_ENTRIES, KAI_GOSSIP::KAI_GOSSIP_GUARD_DECAY);
 }
 
+bool shouldObserveOngoingFight(bool activeFight, bool observerFree, bool alreadyWitnessed,
+	double dx, double dy, double radius)
+{
+	if (!activeFight || !observerFree || alreadyWitnessed || radius <= 0.0)
+		return false;
+	return dx * dx + dy * dy <= radius * radius;
+}
+
 } // namespace KAI_WITNESS

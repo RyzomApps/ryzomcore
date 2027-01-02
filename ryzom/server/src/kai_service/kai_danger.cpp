@@ -216,6 +216,20 @@ void clampFleeTarget(double fromX, double fromY, double refugeX, double refugeY,
 	targetY = fromY + dy * scale;
 }
 
+}
+
+// ------------------------------------------------------------------
+// shouldReactToOngoingFight (NPC-246)
+// ------------------------------------------------------------------
+
+bool shouldReactToOngoingFight(bool activeFight, bool inDanger, bool viewer,
+	bool busy, double dx, double dy, double radius)
+{
+	if (!activeFight || inDanger || viewer || busy || radius <= 0.0)
+		return false;
+	return dx * dx + dy * dy <= radius * radius;
+}
+
 // ------------------------------------------------------------------
 // CKaiDangerResponses
 // ------------------------------------------------------------------

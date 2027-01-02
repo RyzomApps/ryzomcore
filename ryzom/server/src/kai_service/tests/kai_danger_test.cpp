@@ -304,6 +304,53 @@ TEST(KaiDanger, PanicSpeechSharesTheGroupBudget)
 		KAI_SPEECH::KAI_SPEECH_ALLOW);
 }
 
+TEST(KaiDanger, OngoingFightGate)
+{
+	// NPC-246: a calm civilian inside a fight's radius reacts, an already
+	// fleeing one, an attraction viewer, a busy NPC and anything outside the
+	// radius stays calm.
+	EXPECT_TRUE(shouldReactToOngoingFight(true, false, false, false, 3.0, 4.0, 10.0));
+	EXPECT_FALSE(shouldReactToOngoingFight(false, false, false, false, 0.0, 0.0, 10.0));
+	EXPECT_FALSE(shouldReactToOngoingFight(true, true, false, false, 0.0, 0.0, 10.0));
+	EXPECT_FALSE(shouldReactToOngoingFight(true, false, true, false, 0.0, 0.0, 10.0));
+	EXPECT_FALSE(shouldReactToOngoingFight(true, false, false, true, 0.0, 0.0, 10.0));
+	EXPECT_FALSE(shouldReactToOngoingFight(true, false, false, false, 3.0, 4.0, 4.9));
+	EXPECT_FALSE(shouldReactToOngoingFight(true, false, false, false, 0.0, 0.0, 0.0));
+}
+
+TEST(KaiDanger, EntersOngoingFightAfterStartFlees)
+{
+	// NPC-246: a fight started while the civilian was outside the radius did
+	// not reach it; when it later walks into the area the ongoing-fight gate
+	// fires the danger response and interrupts its routine.
+	SKaiSchedule table;
+	std::string error;
+	ASSERT_TRUE(parseTable(TableCivilian, "npc.sched", table, error)) << error;
+	CKaiRefugeTable refuges;
+	ASSERT_TRUE(parseRefugeTable(RefugesExact, "npc.refuge", refuges, error)) << error;
+	CKaiRoutineController npc;
+	npc.setSchedule(&table, 42);
+	CKaiDangerResponses danger;
+	danger.setRefugeTable(&refuges);
+	danger.registerNpc(42, &npc, KAI_ROLE_NPC);
+	ASSERT_EQ(npc.deriveAt(360, KAI_DAY_WORKDAY, 10800), CKaiRoutineController::KAI_ROUTINE_ENTER_SLOT);
+
+	// At fight start the civilian is 30 m away: outside the 25 m radius, calm.
+	EXPECT_FALSE(shouldReactToOngoingFight(true, danger.inDanger(42), danger.isAttractionViewer(42),
+		false, 30.0, 0.0, 25.0));
+	EXPECT_TRUE(npc.hasSlot());
+	EXPECT_FALSE(danger.inDanger(42));
+
+	// It walks into the area: the scan gate allows the reaction and the
+	// normal danger trigger interrupts its routine.
+	ASSERT_TRUE(shouldReactToOngoingFight(true, danger.inDanger(42), danger.isAttractionViewer(42),
+		false, 10.0, 0.0, 25.0));
+	ASSERT_EQ(danger.fightBegin(42, 12000), CKaiRoutineController::KAI_ROUTINE_INTERRUPTED);
+	EXPECT_EQ(danger.dangerState(42), KAI_DANGER_FLEEING);
+	EXPECT_EQ(danger.refugeOf(42), "wp_cellar");
+	EXPECT_FALSE(npc.hasSlot());
+}
+
 TEST(KaiDanger, FleeTargetClamp)
 {
 	double tx = 0.0, ty = 0.0;

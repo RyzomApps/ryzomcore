@@ -150,6 +150,11 @@ namespace KAI_WITNESS
 	/// or a watch post keeps what it saw longer than common gossip.
 	KAI_GOSSIP::CKaiGossip witnessDigest();
 
+	/// NPC-246: true when a free observer that walks into an ongoing fight has
+	/// not been recorded for this episode yet and is inside the witness radius.
+	bool shouldObserveOngoingFight(bool activeFight, bool observerFree, bool alreadyWitnessed,
+		double dx, double dy, double radius);
+
 } // namespace KAI_WITNESS
 
 #endif // KAI_WITNESS_H

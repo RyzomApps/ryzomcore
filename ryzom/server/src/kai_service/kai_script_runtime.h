@@ -166,6 +166,9 @@ class CStateInstance;
  *   KaiWitnessTargetMemorySeconds  seconds a player click stays the recent
  *                           targeter for fight events (default 10; 0 = only
  *                           an active TempPlayer, NPC-131)
+ *   KaiFightAwarenessScanSeconds  seconds between scans that let calm NPCs
+ *                           entering an ongoing fight react to it (0 =
+ *                           every tick, NPC-246)
  *   KaiHostileEmoteCooldownSeconds  seconds between hostile gestures of one
  *                           NPC for one player (default 30; 0 = no cooldown,
  *                           NPC-131)
@@ -1254,6 +1257,7 @@ namespace KAI_RUNTIME
 
 		// Danger wiring (NPC-86b): per-instance civilian danger responses.
 		std::map<uint32, KAI_DANGER::CKaiDangerResponses> _Dangers;
+		std::map<uint32, uint64> _FightAwarenessNextScanTick; // NPC-246: per-instance scan throttle
 		KAI_DANGER::CKaiRefugeTable _DangerRefugeTable;
 		bool _DangerLoaded;
 		bool _DangerLogged;
@@ -1272,7 +1276,8 @@ namespace KAI_RUNTIME
 			KAI_RUN::EKaiRunReason reason, bool inFight, const char *why, uint64 nowTick);
 		void flushRunBoost(CAIInstance &instance, SBinding &binding, const char *why, uint64 nowTick);
 		void resetRunBoost(CAIInstance &instance, SBinding &binding, const char *why, uint64 nowTick);
-		void triggerGuardResponse(CAIInstance &instance, CGroup &source, uint64 nowTick);
+		void triggerGuardResponse(CAIInstance &instance, CGroup &source, uint64 nowTick, bool rescan = false);
+		void updateFightAwareness(CAIInstance &instance, uint64 nowTick);
 		void dispatchGuardResponse(CAIInstance &instance, SBinding &binding, CGroupNpc &npc,
 			CGroup &source, float distanceMetres, uint64 nowTick);
 		void refreshGuardResponseAggro(CAIInstance &instance, SBinding &binding, CGroupNpc &source,

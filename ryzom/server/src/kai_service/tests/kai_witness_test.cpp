@@ -273,6 +273,18 @@ TEST(KaiWitness, TauntMarksThePlayerAsTheAggressor)
 	EXPECT_LE(witnessScoreOf(guard, 7, now + 3 * DAY), witnessScoreOf(common, 7, now + 3 * DAY));
 }
 
+TEST(KaiWitness, OngoingFightObserverGate)
+{
+	// NPC-246: only a free observer inside the witness radius that has not
+	// stored the episode yet witnesses an ongoing fight.
+	EXPECT_TRUE(shouldObserveOngoingFight(true, true, false, 3.0, 4.0, 20.0));
+	EXPECT_FALSE(shouldObserveOngoingFight(false, true, false, 0.0, 0.0, 20.0));
+	EXPECT_FALSE(shouldObserveOngoingFight(true, false, false, 0.0, 0.0, 20.0));
+	EXPECT_FALSE(shouldObserveOngoingFight(true, true, true, 0.0, 0.0, 20.0));
+	EXPECT_FALSE(shouldObserveOngoingFight(true, true, false, 12.0, 16.0, 20.0));
+	EXPECT_FALSE(shouldObserveOngoingFight(true, true, false, 0.0, 0.0, 0.0));
+}
+
 TEST(KaiWitness, TauntSurvivesANoKillFight)
 {
 	// NPC-194: the fight-end softening only softens the episode that wrote the
