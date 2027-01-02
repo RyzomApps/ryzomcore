@@ -3418,6 +3418,36 @@ TEST(KaiScript, RoutineSlotPostureOption)
 	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - posture\n", 4, "expected '=' after slot option 'posture'");
 }
 
+TEST(KaiScript, RoutineSlotJogOption)
+{
+	// NPC-250: jog= accepts a probability 0..1 on a routine row.
+	const char *source = "npc joggers\n  role npc\nroutine\n  20:00-20:30 wander wp_route1_04 wander jog=1 weight=2\n  20:00-20:30 look wp_plaza citizens_2 jog=0.25 weight=2\n  21:30-22:00 chat wp_tavern_hearth citizens\n";
+	const SParseResult result = parseScript(source, "jog.kai");
+	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
+	ASSERT_EQ(result.File.Routine.Rows.size(), (size_t)3);
+	EXPECT_TRUE(result.File.Routine.Rows[0].HasJog);
+	EXPECT_EQ(1.0, result.File.Routine.Rows[0].Jog);
+	EXPECT_TRUE(result.File.Routine.Rows[1].HasJog);
+	EXPECT_EQ(0.25, result.File.Routine.Rows[1].Jog);
+	EXPECT_FALSE(result.File.Routine.Rows[2].HasJog);
+
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 wander wp_a - jog=1.5\n", 4, "jog must be 0..1");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 wander wp_a - jog=0.5 jog=0.5\n", 4, "duplicate option 'jog'");
+}
+
+TEST(KaiScriptCompile, RoutineSlotJogReachesCompiledRow)
+{
+	const char *source = "npc a\n  role npc\nroutine\n  20:00-20:30 wander wp_route1_04 wander jog=1 weight=2\n  20:30-21:00 look wp_plaza citizens_2 jog=0.5 weight=2\n";
+	const SKaiCompileResult compiled = compileScript(source, "jog_compile.kai");
+	ASSERT_TRUE(compiled.ok()) << compileDiagnosticText(compiled);
+	ASSERT_EQ(2u, compiled.Group.Schedule.Rows.size());
+	EXPECT_EQ((unsigned)1u, (unsigned)compiled.Group.Schedule.Rows[0].HasJog);
+	EXPECT_FLOAT_EQ(1.0f, compiled.Group.Schedule.Rows[0].JogProbability);
+	EXPECT_EQ((unsigned)1u, (unsigned)compiled.Group.Schedule.Rows[1].HasJog);
+	EXPECT_FLOAT_EQ(0.5f, compiled.Group.Schedule.Rows[1].JogProbability);
+	EXPECT_NE(dumpCompiledGroup(compiled.Group).find("jog="), string::npos);
+}
+
 // NPC-232: one option per name per row, as in the schedule table parser
 // (kai_schedule.cpp:778-868). Before, weight, variant, day, p and off silently
 // kept the last value written on the row.
@@ -3429,11 +3459,12 @@ TEST(KaiScript, RoutineSlotOptionDuplicatesRejected)
 	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - p=0.5 p=0.25\n", 4, "duplicate option 'p'");
 	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - off=walk off=stay\n", 4, "duplicate option 'off'");
 	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - posture=sit posture=rest\n", 4, "duplicate option 'posture'");
+	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - jog=0.5 jog=0.5\n", 4, "duplicate option 'jog'");
 	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - if=flag_a if=flag_b\n", 4, "duplicate option 'if'");
 	expectErrorOnLine("npc a\n  role npc\nroutine\n  06:00-08:00 work wp_a - unless=flag_a unless=flag_b\n", 4, "duplicate option 'unless'");
 
 	// One option per name, in any order, stays valid and reaches the row.
-	const char *source = "npc a\n  role npc\nroutine\n  06:00-12:00 work wp_a matis variant=1 weight=2 day=workday p=0.5 off=stay posture=sit if=flag_a unless=flag_b\n";
+	const char *source = "npc a\n  role npc\nroutine\n  06:00-12:00 work wp_a matis variant=1 weight=2 day=workday p=0.5 off=stay posture=sit jog=0.5 if=flag_a unless=flag_b\n";
 	const SParseResult result = parseScript(source, "options.kai");
 	ASSERT_TRUE(result.ok()) << firstDiagnosticText(result);
 	ASSERT_EQ(result.File.Routine.Rows.size(), (size_t)1);
@@ -3448,6 +3479,8 @@ TEST(KaiScript, RoutineSlotOptionDuplicatesRejected)
 	EXPECT_EQ("stay", row.Off);
 	EXPECT_TRUE(row.HasPosture);
 	EXPECT_EQ("sit", row.Posture);
+	EXPECT_TRUE(row.HasJog);
+	EXPECT_EQ(0.5, row.Jog);
 	EXPECT_EQ("flag_a", row.IfFlag);
 	EXPECT_EQ("flag_b", row.UnlessFlag);
 }

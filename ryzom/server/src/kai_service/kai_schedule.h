@@ -194,7 +194,7 @@ namespace KAI_SCHEDULE
 	const char *slotPostureName(uint8 posture);
 	bool slotPostureFromName(const std::string &name, uint8 &posture);
 
-	/// One compiled slot row, 20 bytes (4 x uint16 + 7 x uint8 + float).
+	/// One compiled slot row (4 x uint16 + 8 x uint8 + 2 x float).
 	struct SKaiSlotRow
 	{
 		uint16 From;        // minutes since midnight, 0..1439
@@ -208,7 +208,9 @@ namespace KAI_SCHEDULE
 		uint8 OffMode;      // EKaiOffMode, default KAI_OFF_WALK
 		uint8 Posture;      // EKaiSlotPosture, meaningful only when HasPosture
 		uint8 HasPosture;   // 1 when the row carried a posture option (NPC-135)
+		uint8 HasJog;       // 1 when the row carried a jog option (NPC-250)
 		float Probability;  // 0..1, 1 = always
+		float JogProbability; // 0..1 per-day jog chance of a free-time row (NPC-250)
 	};
 
 	/// One slot of the compiled flat view (NPC-47): the unique (From, To)
@@ -745,8 +747,27 @@ namespace KAI_SCHEDULE
 	// order. Roll streams do not depend on the day type, so a variant keeps
 	// its roll on a workday and on a festival day.
 
+	/// Jog decision stream (NPC-250): free-time slot rows roll for a jog day
+	/// separately from variant picks and optional-row rolls.
+	const uint16 KAI_HASH_STREAM_JOG = 0xFFF8;
+
 	/// The 32-bit mix (splitmix finaliser) behind every day decision.
 	uint32 kaiDayHash(uint32 alias, uint32 ryzomDay, uint16 slotIndex, uint16 stream);
+
+	/// NPC-250: deterministic jog decision of one free-time slot row. The roll
+	/// of (alias, ryzomDay, rowIndex, KAI_HASH_STREAM_JOG) must stay below
+	/// probability; probability <= 0 never jogs and >= 1 always jogs. Nothing
+	/// is stored, so the same NPC/day/slot gives the same answer after a
+	/// restart or respawn and a new answer on the next day.
+	inline bool kaiJogRoll(uint32 alias, uint32 ryzomDay, uint16 rowIndex, float probability)
+	{
+		if (!(probability > 0.0f))
+			return false;
+		if (probability >= 1.0f)
+			return true;
+		const uint32 bound = (uint32)(probability * 4294967296.0);
+		return kaiDayHash(alias, ryzomDay, rowIndex, KAI_HASH_STREAM_JOG) < bound;
+	}
 
 	/// Index of the (from, to) slot inside the table, counted by first
 	/// appearance of the pair (0-based). False if the table has no such slot.

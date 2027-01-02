@@ -119,6 +119,7 @@ slot_option     = "weight" "=" INT
                 | "p" "=" NUMBER
                 | "off" "=" off_mode
                 | "posture" "=" posture_kind
+                | "jog" "=" NUMBER
                 | "if" "=" flag_name
                 | "unless" "=" flag_name ;
 day_type        = "any" | "workday" | "festival" ;
@@ -294,6 +295,7 @@ table format"), in script syntax:
 | `p=NUMBER` | `p` | 0..1, default 1 |
 | `off=walk\|stay\|patrol\|none` | `off` | offscreen mode in a backstage district (NPC-99), default `walk` |
 | `posture=normal\|sit\|rest` | `posture` | posture override at the slot (NPC-135), default derived from the activity |
+| `jog=NUMBER` | `JogProbability` | free-time jog chance 0..1 (NPC-250), default `KaiJogChancePercent` |
 | `if=FLAG` | `if` | world state gate (NPC-62): row only when flag is set |
 | `unless=FLAG` | `unless` | world state gate (NPC-62): row only when flag is not set |
 
@@ -310,8 +312,8 @@ table format"), in script syntax:
   same validation as `KAI_SCHEDULE::parseTable` (`kai_schedule.cpp`); there
   is no second schedule loader and no second validator. A routine error is
   reported with the script position (`file:line:col`), not as a table line.
-  Each row option (`weight`, `variant`, `day`, `p`, `off`, `posture`, `if`,
-  `unless`) may appear at most once per row; a duplicate option is a load
+  Each row option (`weight`, `variant`, `day`, `p`, `off`, `posture`, `jog`,
+  `if`, `unless`) may appear at most once per row; a duplicate option is a load
   error at the option's script position (NPC-232).
 - A file without a `routine` section has no schedule from the script; the
   group may still be bound to a table file from NPC-40.
@@ -337,6 +339,19 @@ table format"), in script syntax:
 
   ```
   19:00-21:00   chat   wp_tavern_table_1   dyron   posture=sit
+  ```
+- `jog=` (NPC-250) sets the per-day jog chance of a free-time `wander` or
+  `look` row in 0..1: the NPC moves between walk and run at
+  `KaiJogSpeedPercent` (default 50) for that row on a day its deterministic
+  alias/day/row roll passes. `0` never jogs, `1` always jogs; a row without
+  the option uses `KaiJogChancePercent` (default 15). Seated rows and work,
+  eat, chat and sleep rows walk. A fight, guard response, danger flee, scene,
+  patrol, attraction watch or sleep wake clears the jog; every new routine
+  decision rolls it again. Example (a free-time camp run lap that jogs on half
+  the days):
+
+  ```
+  20:00-20:30   wander   wp_route1_04   wander   jog=0.5
   ```
 - Hold position (NPC-136): a routine row whose activity is not `wander` parks
   the NPC on a 0.5 m spot at the waypoint instead of pacing the 1 m wander

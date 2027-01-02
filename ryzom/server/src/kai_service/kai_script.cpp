@@ -1369,6 +1369,17 @@ namespace
 					row.Posture = value.Text;
 					advance();
 				}
+				else if (key == "jog")
+				{
+					if (row.HasJog)
+						fail(keyToken, "duplicate option 'jog'");
+					if (peek().Kind != ETokenKind::Number)
+						fail(peek(), "expected a number value for 'jog'");
+					row.HasJog = true;
+					row.Jog = peek().Number;
+					row.JogPos = posOf(peek());
+					advance();
+				}
 				else if (key == "if" || key == "unless")
 				{
 					const SPosition pos = posOf(peek());

@@ -745,11 +745,13 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 		uint8 posture = KAI_SLOT_POSTURE_NORMAL;
 		bool seenPosture = false;
 		float probability = 1.0f;
+		float jogProbability = 0.0f;
 		bool seenVariant = false;
 		bool seenWeight = false;
 		bool seenDay = false;
 		bool seenOff = false;
 		bool seenProbability = false;
+		bool seenJog = false;
 		string ifFlag, unlessFlag;
 		bool seenIf = false;
 		bool seenUnless = false;
@@ -859,6 +861,20 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 					return false;
 				}
 			}
+			else if (key == "jog")
+			{
+				if (seenJog)
+				{
+					error = formatError(sourceName, lineNo, "duplicate option 'jog'");
+					return false;
+				}
+				seenJog = true;
+				if (!parseProbability(value, jogProbability))
+				{
+					error = formatError(sourceName, lineNo, "probability jog must be a number in 0..1");
+					return false;
+				}
+			}
 			else if (key == "if" || key == "unless")
 			{
 				bool &seen = (key == "if") ? seenIf : seenUnless;
@@ -912,7 +928,9 @@ bool parseTable(const char *data, size_t size, const string &sourceName, SKaiSch
 		row.OffMode = offMode;
 		row.Posture = posture;
 		row.HasPosture = seenPosture ? 1 : 0;
+		row.HasJog = seenJog ? 1 : 0;
 		row.Probability = probability;
+		row.JogProbability = jogProbability;
 		out.Rows.push_back(row);
 		rowLines.push_back(lineNo);
 	}

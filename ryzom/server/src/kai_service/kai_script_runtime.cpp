@@ -268,6 +268,15 @@ CVariable<uint32> KaiFightAwarenessScanSeconds("kai", "KaiFightAwarenessScanSeco
 	"KAI: seconds between scans for NPCs entering an ongoing fight (0 = every tick, NPC-246).",
 	1, 0, true);
 
+// Free-time jogging (NPC-250): free-time wander/look rows move between walk
+// and run speed for one day, rolled deterministically per alias/day/row.
+CVariable<uint32> KaiJogChancePercent("kai", "KaiJogChancePercent",
+	"KAI: default percent chance (0..100) that a free-time wander/look row jogs when the row has no jog option (NPC-250).",
+	15, 0, true);
+CVariable<uint32> KaiJogSpeedPercent("kai", "KaiJogSpeedPercent",
+	"KAI: jogging speed between walk (0) and run (100) in percent (NPC-250).",
+	50, 0, true);
+
 // Guard assist (NPC-185): nearest free guard runs to a nearby fight and returns
 // to its routine after group_attack_end.
 CVariable<uint32> KaiGuardAssistRadius("kai", "KaiGuardAssistRadius",
@@ -1304,6 +1313,7 @@ void CKaiScriptRuntime::tryStartScenes(CAIInstance &instance, uint64 nowTick)
 				applyMealOutfit(group, false);
 				// NPC-213: a scene interrupts a swim slot too.
 				applySwimOutfit(group, false, NLMISC::CSheetId::Unknown);
+				applyJogging(*binding, group, group->getSpawnObj(), false, "scene", nowTick);
 				CAILogicActionSitDownHelper::standUp(group);
 				group->setEvent(KAI_SCENE::KAI_USER_EVENT_SCENE);
 			}
@@ -1552,6 +1562,57 @@ static void kaiRemoveRunParameter(CGroupNpc *npc, CSpawnGroupNpc *spawn)
 		spawn->removeProfileParameter("running");
 	if (npc != NULL)
 		npc->removeProfileParameter("running");
+}
+
+static bool kaiHasJogParameter(CGroupNpc *npc, CSpawnGroupNpc *spawn)
+{
+	if (spawn != NULL && spawn->checkProfileParameter("jogging"))
+		return true;
+	return npc != NULL && npc->checkProfileParameter("jogging");
+}
+
+static void kaiAddJogParameter(CGroupNpc *npc, CSpawnGroupNpc *spawn)
+{
+	if (spawn != NULL)
+		spawn->addProfileParameter("jogging", "", 0.f);
+	if (npc != NULL)
+		npc->addProfileParameter("jogging", "", 0.f);
+}
+
+static void kaiRemoveJogParameter(CGroupNpc *npc, CSpawnGroupNpc *spawn)
+{
+	if (spawn != NULL)
+		spawn->removeProfileParameter("jogging");
+	if (npc != NULL)
+		npc->removeProfileParameter("jogging");
+}
+
+void CKaiScriptRuntime::applyJogging(SBinding &binding, CGroupNpc *npc, CSpawnGroupNpc *spawn,
+	bool jog, const char *why, uint64 nowTick)
+{
+	if (jog)
+	{
+		if (!kaiHasJogParameter(npc, spawn))
+			kaiAddJogParameter(npc, spawn);
+		if (!binding.Jogging)
+		{
+			binding.Jogging = true;
+			nlinfo("KAI jog: group '%s' (%u:%u) jogs its free-time round (%s) tick %llu",
+				binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, why,
+				(unsigned long long)nowTick);
+		}
+		return;
+	}
+	const bool hadParameter = kaiHasJogParameter(npc, spawn);
+	if (hadParameter)
+		kaiRemoveJogParameter(npc, spawn);
+	if (binding.Jogging)
+	{
+		binding.Jogging = false;
+		nlinfo("KAI jog: group '%s' (%u:%u) stops jogging (%s) tick %llu",
+			binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, why,
+			(unsigned long long)nowTick);
+	}
 }
 
 void CKaiScriptRuntime::beginRunBoost(CAIInstance &instance, SBinding &binding,
@@ -2156,6 +2217,7 @@ void CKaiScriptRuntime::finalizeGuardWake(CAIInstance &instance, SBinding &bindi
 		binding.Controller.interrupt(nowTick);
 	applyMealOutfit(npc, false);
 	applyGuardOutfit(binding, npc, true, 0, true);
+	applyJogging(binding, npc, spawnGroup, false, "guard_wake", nowTick);
 	CAILogicActionSitDownHelper::standUp(npc);
 	binding.GuardResponding = true;
 	binding.GuardResponseSourceAlias = sourceAlias;
@@ -2781,6 +2843,7 @@ void CKaiScriptRuntime::dispatchGuardResponse(CAIInstance &instance, SBinding &b
 	applyMealOutfit(&npc, false);
 	// NPC-186: a guard running to a fight is in its armor look.
 	applyGuardOutfit(binding, &npc, true, 0, true);
+	applyJogging(binding, &npc, npc.getSpawnObj(), false, "guard_response", nowTick);
 	CAILogicActionSitDownHelper::standUp(&npc);
 	beginRunBoost(instance, binding, KAI_RUN::KAI_RUN_REASON_GUARD_RESPONSE, "guard_response", nowTick);
 	// NPC-193: arming the guard on the attacker is what makes it fight. The
@@ -2866,6 +2929,8 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 		applyMealOutfit(npc, false);
 		// NPC-213: danger interrupts a swim slot.
 		applySwimOutfit(npc, false, NLMISC::CSheetId::Unknown);
+		// NPC-250: a danger flee runs; the free-time jog does not carry over.
+		applyJogging(binding, npc, spawn, false, "danger", nowTick);
 		CAILogicActionSitDownHelper::standUp(npc);
 		if (binding.PatrolRegistered)
 			stopPatrol(instance, binding, nowTick);
@@ -3249,6 +3314,7 @@ void CKaiScriptRuntime::triggerDeathNotice(CAIInstance &instance, uint32 victimA
 		applyMealOutfit(npc, false);
 		// NPC-213: the death scene interrupts a swim slot.
 		applySwimOutfit(npc, false, NLMISC::CSheetId::Unknown);
+		applyJogging(*binding, npc, npc->getSpawnObj(), false, "death_notice", nowTick);
 		CAILogicActionSitDownHelper::standUp(npc);
 		if (binding->HasPatrol && binding->PatrolRegistered)
 			stopPatrol(instance, *binding, nowTick);
@@ -4003,6 +4069,7 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 	{
 		nlwarning("KAI runtime: group '%s' routine waypoint '%s' not found in the waypoint table",
 			binding.GroupName.c_str(), waypointName.c_str());
+		applyJogging(binding, group, spawnGroup, false, "no_waypoint", nowTick);
 		return false;
 	}
 
@@ -4014,6 +4081,21 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 	const bool sit = (posture != KAI_POSTURE_NORMAL);
 	binding.PendingSit = sit;
 	binding.PendingPosture = posture;
+
+	// NPC-250: a free-time wander/look row rolls for a jog day; a row option
+	// overrides the default chance. Seated rows walk normally.
+	bool jog = false;
+	const bool jogActivity = (row->Activity == KAI_SCHEDULE::KAI_ACT_WANDER
+		|| row->Activity == KAI_SCHEDULE::KAI_ACT_LOOK);
+	if (!sit && waypoint != NULL && jogActivity)
+	{
+		const uint32 defaultPercent = std::min<uint32>(100u, KaiJogChancePercent.get());
+		const float chance = row->HasJog ? row->JogProbability : (float)defaultPercent / 100.0f;
+		const uint32 day = KAI_SCHEDULE::ryzomDayOfTick(nowTick);
+		const uint16 rowIndex = (uint16)(binding.Controller.slot().RowIndex & 0xFFFFu);
+		jog = KAI_SCHEDULE::kaiJogRoll(binding.GroupAlias, day, rowIndex, chance);
+	}
+	applyJogging(binding, group, spawnGroup, jog, "free_time", nowTick);
 
 	// stand up before walking or changing activity
 	CAILogicActionSitDownHelper::standUp(group);
@@ -4290,6 +4372,7 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 				applySwimOutfit(group, false, NLMISC::CSheetId::Unknown);
 				// NPC-186: a guard in a slotless gap stands armed at the post.
 				applyGuardOutfit(binding, group, false, 0, false);
+				applyJogging(binding, group, spawnGroup, false, "no_slot", nowTick);
 				CAILogicActionSitDownHelper::standUp(group);
 				binding.PendingPosture = kaiPostureAfterWakeup(binding.PendingPosture);
 			}
@@ -4323,6 +4406,8 @@ void CKaiScriptRuntime::applyRoutineSlot(SBinding &binding, CAIInstance &instanc
 			applyMealOutfit(patrolNpc, false);
 			// NPC-186: a duty patrol slot is a work slot: the guard is armed.
 			applyGuardOutfit(binding, patrolNpc, true, row->Activity, false);
+			applyJogging(binding, patrolNpc, patrolNpc != NULL ? patrolNpc->getSpawnObj() : NULL,
+				false, "patrol", nowTick);
 			CAILogicActionSitDownHelper::standUp(patrolNpc);
 		}
 		binding.PendingSit = false;
@@ -4834,6 +4919,9 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		finishPatrolPause(*instance, binding, nowTick);
 	if (eventName == "group_despawned")
 	{
+		CGroupNpc *despawnNpc = dynamic_cast<CGroupNpc*>(group);
+		applyJogging(binding, despawnNpc, despawnNpc != NULL ? despawnNpc->getSpawnObj() : NULL,
+			false, "group_despawned", nowTick);
 		if (danger != NULL && danger->inDanger(group->getAlias()))
 			danger->despawn(group->getAlias(), nowTick);
 		binding.DangerThreatAlias = 0;
@@ -4857,6 +4945,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 			applyMealOutfit(npc, false);
 			// NPC-213: fighting interrupts a swim slot: town clothes back on.
 			applySwimOutfit(npc, false, NLMISC::CSheetId::Unknown);
+			// NPC-250: a fight runs; the free-time jog does not carry over.
+			applyJogging(binding, npc, npc->getSpawnObj(), false, "fight", nowTick);
 		}
 		triggerDanger(*instance, *group, nowTick);
 		triggerGuardResponse(*instance, *group, nowTick);
@@ -4865,6 +4955,8 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 	if (eventName == "group_spawned")
 	{
 		resetRunBoost(*instance, binding, "group_spawned", nowTick);
+		applyJogging(binding, dynamic_cast<CGroupNpc*>(group), dynamic_cast<CGroupNpc*>(group) != NULL
+			? dynamic_cast<CGroupNpc*>(group)->getSpawnObj() : NULL, false, "group_spawned", nowTick);
 		binding.GuardResponding = false;
 		binding.GuardResponseSourceAlias = 0;
 		binding.GuardResponseResumePending = false;
@@ -5733,6 +5825,7 @@ void CKaiScriptRuntime::processAttractionAssignments(CAIInstance &instance, uint
 		applyMealOutfit(group, false);
 		// NPC-213: leaving the routine to watch ends a swim slot.
 		applySwimOutfit(group, false, NLMISC::CSheetId::Unknown);
+		applyJogging(*binding, group, spawnGroup, false, "attraction", nowTick);
 		CAILogicActionSitDownHelper::standUp(group);
 		moveGroupTo(group, SWaypoint(assignment.TargetX, assignment.TargetY), 1.0);
 		nlinfo("KAI attraction: group '%s' (%u:%u) leaves routine to watch event %u at spot %u (%f,%f)",
@@ -6198,6 +6291,9 @@ bool CKaiScriptRuntime::startPatrol(CAIInstance &instance, SBinding &binding, ui
 		if (point.CellId != 0 && point.SpotId != KAI_FREEPOINT::KAI_FREEPOINT_FREE)
 			state.Spots.addSpot(point.CellId, point.SpotId);
 	}
+	CGroupNpc *patrolNpc = dynamic_cast<CGroupNpc*>(instance.findGroup(binding.GroupAlias));
+	applyJogging(binding, patrolNpc, patrolNpc != NULL ? patrolNpc->getSpawnObj() : NULL,
+		false, "patrol", nowTick);
 	binding.PatrolRegistered = true;
 	// NPC-210: groups assigned to the same patrol file share one watch
 	// (leader point, phase and dwell); the planFile is the watch key.

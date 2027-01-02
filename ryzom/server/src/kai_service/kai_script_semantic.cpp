@@ -921,6 +921,8 @@ namespace
 					error(row.VariantPos, "variant must be 0..255");
 				if (row.HasP && (row.P < 0.0 || row.P > 1.0))
 					error(row.PPos, "p must be 0..1");
+				if (row.HasJog && (row.Jog < 0.0 || row.Jog > 1.0))
+					error(row.JogPos, "jog must be 0..1");
 				if (row.Waypoint != "-" && row.Waypoint.size() > 64)
 					error(row.Pos, "waypoint name exceeds 64 characters");
 				if (row.Zone != "-" && row.Zone.size() > 64)

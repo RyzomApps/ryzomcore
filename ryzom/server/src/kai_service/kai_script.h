@@ -291,6 +291,9 @@ namespace KAI_SCRIPT
 		std::string Off;        // offscreen mode (walk, stay, patrol, none), empty when not written
 		bool HasPosture;        // posture option written (NPC-135)
 		std::string Posture;    // normal, sit, rest; empty when the option was not written
+		bool HasJog;            // jog option written (NPC-250)
+		double Jog;             // deterministic jog chance 0..1
+		SPosition JogPos;
 		std::string IfFlag;     // world state gate (NPC-62), empty when not written
 		SPosition IfPos;
 		std::string UnlessFlag; // negated world state gate (NPC-62), empty when not written
@@ -300,7 +303,7 @@ namespace KAI_SCRIPT
 		SPosition PPos;
 
 		SRoutineRow() : Pos(), FromMinute(0), ToMinute(0), HasWeight(false), Weight(1),
-			HasVariant(false), Variant(0), HasPosture(false), HasP(false), P(1) {}
+			HasVariant(false), Variant(0), HasPosture(false), HasJog(false), Jog(0), HasP(false), P(1) {}
 	};
 
 	/// One `name=value` option of the `template` line of the routine block

@@ -124,6 +124,11 @@ class CStateInstance;
  *   KaiDangerEmoteIntervalSeconds  seconds between cower fear animations
  *                           (default 15; 0 = one emotion per danger episode,
  *                           NPC-132)
+ *   KaiJogChancePercent      default percent chance that a free-time
+ *                           wander/look row jogs when it has no jog option
+ *                           (default 15, NPC-250)
+ *   KaiJogSpeedPercent       jogging speed between walk (0) and run (100)
+ *                           in percent (default 50, NPC-250)
  *   KaiDangerReevaluateMetres  metres at which a threat near a fleeing or
  *                           cowering NPC makes it flee further (default 15;
  *                           0 = KaiDangerRadius, NPC-247)
@@ -955,6 +960,7 @@ namespace KAI_RUNTIME
 			uint32 DangerThreatAlias; // NPC-86b: fight source alias that made this NPC flee, 0 = none
 			uint64 NextDangerEmoteTick; // NPC-132: next cower fear animation tick, 0 = none
 			KAI_RUN::CKaiRunState RunBoost; // NPC-185: owned `running` parameter reasons
+			bool Jogging; // NPC-250: free-time jog parameter is active
 			bool GuardResponding; // NPC-185: guard is running to a nearby fight
 			uint32 GuardResponseSourceAlias; // NPC-185: fight source alias the guard responds to
 			bool GuardResponseDispatched; // NPC-185: source binding already sent its responders
@@ -1042,6 +1048,7 @@ namespace KAI_RUNTIME
 				, SceneId(0)
 				, DangerThreatAlias(0)
 				, NextDangerEmoteTick(0)
+				, Jogging(false)
 				, GuardResponding(false)
 				, GuardResponseSourceAlias(0)
 				, GuardResponseDispatched(false)
@@ -1291,6 +1298,8 @@ namespace KAI_RUNTIME
 			KAI_RUN::EKaiRunReason reason, bool inFight, const char *why, uint64 nowTick);
 		void flushRunBoost(CAIInstance &instance, SBinding &binding, const char *why, uint64 nowTick);
 		void resetRunBoost(CAIInstance &instance, SBinding &binding, const char *why, uint64 nowTick);
+		void applyJogging(SBinding &binding, CGroupNpc *npc, CSpawnGroupNpc *spawn,
+			bool jog, const char *why, uint64 nowTick);
 		void triggerGuardResponse(CAIInstance &instance, CGroup &source, uint64 nowTick, bool rescan = false);
 		void updateFightAwareness(CAIInstance &instance, uint64 nowTick);
 		void tryDangerReroute(CAIInstance &instance, CGroup &source, double sx, double sy, uint64 nowTick);

@@ -47,6 +47,33 @@ extern CVariable<int> DefaultWanderMinTimer;
 extern CVariable<int> DefaultWanderMaxTimer;
 extern CVariable<sint32> FameForGuardAttack;
 extern CVariable<sint32> FameForGuardHelp;
+extern NLMISC::CVariable<uint32> KaiJogSpeedPercent; // NPC-250
+
+// NPC-250: movement speed of one NPC bot. `running` wins (fight, guard
+// response, danger flee); `jogging` blends walk and run speed by
+// KaiJogSpeedPercent; otherwise the bot walks. maxWalkSpeed/maxRunSpeed are
+// the group limits of CBotProfileFollowPos; single-bot moves pass FLT_MAX.
+static float kaiNpcMoveSpeed(CSpawnBotNpc *bot, float maxWalkSpeed, float maxRunSpeed)
+{
+	if (bot == NULL)
+		return 0.f;
+	CSpawnGroupNpc *spawn = bot->getPersistent().getOwner()->getSpawnObj();
+	static const std::string runParameter("running");
+	static const std::string jogParameter("jogging");
+	if (spawn != NULL && spawn->checkProfileParameter(runParameter))
+		return std::min(bot->runSpeed(), maxRunSpeed);
+	if (spawn != NULL && spawn->checkProfileParameter(jogParameter))
+	{
+		const uint32 percent = std::min<uint32>(100u, KaiJogSpeedPercent.get());
+		if (percent == 0)
+			return std::min(bot->walkSpeed(), maxWalkSpeed);
+		const float walk = bot->walkSpeed();
+		const float run = bot->runSpeed();
+		const float speed = walk + (run - walk) * ((float)percent / 100.f);
+		return std::min(speed, maxRunSpeed);
+	}
+	return std::min(bot->walkSpeed(), maxWalkSpeed);
+}
 
 // Stuff used for management of log messages
 bool ai_profile_npc_VerboseLog = false;
@@ -4170,12 +4197,8 @@ void CBotProfileMoveTo::updateProfile(uint ticksSinceLastUpdate)
 	
 	if (_Status != CFollowPath::FOLLOW_ARRIVED)
 	{
-		static const std::string runParameter("running");
 		float	dist;
-		if (_Bot->getPersistent().getOwner()->getSpawnObj()->checkProfileParameter(runParameter))
-			dist =_Bot->runSpeed()*ticksSinceLastUpdate;		
-		else
-			dist =_Bot->walkSpeed()*ticksSinceLastUpdate;
+		dist = kaiNpcMoveSpeed(_Bot, FLT_MAX, FLT_MAX) * ticksSinceLastUpdate;
 		
 		_Status = CFollowPath::getInstance()->followPath(
 				_Bot,
@@ -4257,13 +4280,8 @@ void CBotProfileFollowPos::updateProfile(uint ticksSinceLastUpdate)
 	if (!_Bot->canMove() || _Stop)
 		return;
 
-	static const std::string runParameter("running");
 	float	dist;
-	float	speed;
-	if (_Bot->getPersistent().getOwner()->getSpawnObj()->checkProfileParameter(runParameter))
-		speed = std::min(_Bot->runSpeed(), _MaxRunSpeed);
-	else
-		speed = std::min(_Bot->walkSpeed(), _MaxWalkSpeed);
+	float	speed = kaiNpcMoveSpeed(_Bot, _MaxWalkSpeed, _MaxRunSpeed);
 	
 	dist = speed*ticksSinceLastUpdate;		
 	

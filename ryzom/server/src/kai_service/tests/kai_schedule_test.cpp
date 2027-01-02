@@ -874,6 +874,33 @@ TEST(KaiDayVariation, HashDeterminismAndSpread)
 	EXPECT_EQ(aliases.size(), (size_t)30);
 }
 
+TEST(KaiDayVariation, JogRollDeterministicAndBounded)
+{
+	// NPC-250: the jog roll is a pure day decision on its own hash stream.
+	EXPECT_FALSE(kaiJogRoll(42, 7, 2, 0.0f));
+	EXPECT_TRUE(kaiJogRoll(42, 7, 2, 1.0f));
+	uint32 aliasJogs = 0;
+	for (uint32 alias = 100; alias < 140; ++alias)
+	{
+		if (kaiJogRoll(alias, 7, 2, 0.5f))
+			++aliasJogs;
+	}
+	EXPECT_GT(aliasJogs, 5u);
+	EXPECT_LT(aliasJogs, 35u);
+	uint32 jogs = 0;
+	for (uint32 day = 0; day < 100; ++day)
+	{
+		const bool first = kaiJogRoll(42, day, 2, 0.5f);
+		EXPECT_EQ(first, kaiJogRoll(42, day, 2, 0.5f));
+		if (first)
+			++jogs;
+	}
+	EXPECT_GT(jogs, 20u);
+	EXPECT_LT(jogs, 80u);
+	// A new day or row can change the decision; probability 0 never jogs.
+	EXPECT_FALSE(kaiJogRoll(42, 0, 2, 0.0f));
+}
+
 TEST(KaiDayVariation, DayTypeFromDate)
 {
 	// Ryzom week is 6 days; festival weekday is Holeth (5) by default.
@@ -2383,6 +2410,31 @@ TEST(KaiBackstage, OffscreenModesPerRow)
 	EXPECT_FALSE(noRoute.update(log.NowTick, &STransitionLog::callback, &log));
 	EXPECT_EQ(noRoute.offscreenMode(51), (uint8)KAI_OFF_WALK);
 	EXPECT_EQ(noRoute.districtOccupancy(8, 1), (size_t)1);
+}
+
+TEST(KaiScheduleTable, SlotJogOption)
+{
+	// NPC-250: the jog option reaches the compiled row; rows without it keep
+	// HasJog 0 and JogProbability 0 (the runtime default chance applies).
+	SKaiSchedule table;
+	std::string error;
+	const char *jogTable =
+		"06:00;08:00;wander;wp_a;z;jog=0.25\n"
+		"08:00;10:00;look;wp_b;z;jog=1\n"
+		"10:00;12:00;chat;wp_c;z\n";
+	ASSERT_TRUE(parseTable(jogTable, "jog.sched", table, error)) << error;
+	ASSERT_EQ(table.rowCount(), (size_t)3);
+	EXPECT_EQ(table.Rows[0].HasJog, (uint8)1);
+	EXPECT_FLOAT_EQ(table.Rows[0].JogProbability, 0.25f);
+	EXPECT_EQ(table.Rows[1].HasJog, (uint8)1);
+	EXPECT_FLOAT_EQ(table.Rows[1].JogProbability, 1.0f);
+	EXPECT_EQ(table.Rows[2].HasJog, (uint8)0);
+	EXPECT_FLOAT_EQ(table.Rows[2].JogProbability, 0.0f);
+
+	EXPECT_FALSE(parseTable("06:00;08:00;wander;wp_a;z;jog=1.5\n", "bad.sched", table, error));
+	EXPECT_NE(error.find("probability jog"), std::string::npos);
+	EXPECT_FALSE(parseTable("06:00;08:00;wander;wp_a;z;jog=0.5;jog=0.5\n", "dup.sched", table, error));
+	EXPECT_NE(error.find("duplicate option 'jog'"), std::string::npos);
 }
 
 TEST(KaiScheduleTable, SlotPostureOption)
