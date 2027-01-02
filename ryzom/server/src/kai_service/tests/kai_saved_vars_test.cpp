@@ -382,3 +382,63 @@ TEST(KaiSavedVars, ValuesAcrossRestart)
 	EXPECT_EQ(restarted.getVar_s(staleKey), std::string(""));
 	EXPECT_NE(restarted.getVar_s(key), std::string(""));
 }
+
+// NPC-242: the first-meet flag that the dialogue handlers write with
+// dataSetVar("<script>:" + playerEid, 1). The flag is not a saved variable:
+// its variable set is named after the script file, so the saved-var prune and
+// the KaiMaxSavedVars cap never touch it. This proves the key the scripts use
+// round-trips through the record CAIS::updatePersistentVariables() stores for
+// the backup service, and that getVar_f reads the flag back after a restart.
+TEST(KaiMetFlags, FirstMeetFlagSurvivesRestart)
+{
+	CAIScriptDataManager dataManager;
+
+	// handler key of NPC-167 and its per-NPC follow-up: script name plus the
+	// player entity id. The eid itself contains colons; the store splits the
+	// key at the first one, so the script name is the set and the eid is the
+	// variable name.
+	const std::string metKey = std::string("dyron_citizen_ila:(12345:2:1:9)");
+
+	// a player nobody has met yet: getVar_f on a missing key is 0, so the
+	// first-meet guard opens
+	EXPECT_DOUBLE_EQ(dataManager.getVar_f(metKey), 0.0);
+
+	// the handler wrote the flag through the float overload of dataSetVar
+	dataManager.setVar(metKey, 1.f);
+	EXPECT_DOUBLE_EQ(dataManager.getVar_f(metKey), 1.0);
+	EXPECT_TRUE(dataManager.needsPersistentVarUpdate());
+
+	// save the way CAIS::updatePersistentVariables does
+	CPersistentDataRecord record("AiTokenFamily");
+	dataManager.getPersistentVariables().store(record);
+	const uint32 size = record.totalDataSize();
+	ASSERT_GT(size, 0u);
+	std::vector<char> buffer(size);
+	ASSERT_TRUE(record.toBuffer(&buffer[0], size));
+	dataManager.clearDirtyFlag();
+	EXPECT_FALSE(dataManager.needsPersistentVarUpdate());
+
+	// a new service start reads the record back, like CAIVarUpdateCallback
+	CAIScriptDataManager restarted;
+	CPersistentDataRecord loaded;
+	ASSERT_TRUE(loaded.fromBuffer(&buffer[0], size));
+	restarted.applyPersistentVariables(loaded);
+
+	// after the restart the guard stays closed for this player and NPC
+	EXPECT_DOUBLE_EQ(restarted.getVar_f(metKey), 1.0);
+
+	// the flag is per player and per NPC: another player on the same NPC and
+	// the same player on another NPC keep their own first-meet line
+	const std::string otherPlayerKey = std::string("dyron_citizen_ila:(12346:2:1:9)");
+	const std::string otherNpcKey = std::string("dyron_citizen_ikauf:(12345:2:1:9)");
+	EXPECT_DOUBLE_EQ(restarted.getVar_f(otherPlayerKey), 0.0);
+	EXPECT_DOUBLE_EQ(restarted.getVar_f(otherNpcKey), 0.0);
+
+	// the flag lives in its own set (named after the script), so the
+	// saved-var machinery cannot evict it: dropSavedVars scans only
+	// KAI_SAVED_VAR_SET, and KaiMaxSavedVars caps saved declarations at load
+	// time, not persistent keys
+	const TVariableSets &sets = restarted.getPersistentVariables().getVariableSet();
+	ASSERT_NE(sets.find(std::string("dyron_citizen_ila")), sets.end());
+	EXPECT_EQ(sets.find(std::string(KAI_SAVED_VAR_SET)), sets.end());
+}
