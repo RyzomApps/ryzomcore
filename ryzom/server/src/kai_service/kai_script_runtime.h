@@ -55,6 +55,7 @@
 class CAIInstance;
 class CGroup;
 class CGroupNpc;
+class CSpawnGroupNpc;
 class CStateInstance;
 
 /*
