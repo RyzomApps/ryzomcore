@@ -21,6 +21,7 @@
 #include "stdpch.h"
 #include "kai_witness.h"
 
+#include "kai_attacker_memory.h"
 #include "kai_gossip.h"
 #include "kai_reaction.h"
 
@@ -301,4 +302,35 @@ TEST(KaiWitness, TauntSurvivesANoKillFight)
 	CKaiGossip solo;
 	storeWitness(solo, Taunt, 7, 1000);
 	EXPECT_EQ(softenNoKill(solo, 7, Attack, 2000, 2000), KAI_WITNESS_TAUNT_SCORE);
+}
+
+TEST(KaiWitness, NoKillSofteningDelayKeepsTheAttackerHostile)
+{
+	// NPC-248: a fight the attacker broke off by stepping into the water used
+	// to soften his mark in the very tick it ended. With the delay the regret
+	// waits KaiWitnessNoKillSofteningSeconds: through that time the guards and
+	// witnesses still read him as the attacker.
+	const uint64 episodeTick = 1000;
+	const uint64 applyTick = episodeTick + attackerMemoryTicks(60); // 1600
+	CKaiGossip digest;
+	EXPECT_EQ(storeWitness(digest, Attack, 7, episodeTick), (sint32)-45);
+
+	// Before the apply tick the sweep must not soften: still hostile.
+	EXPECT_FALSE(KAI_ATTACKER_MEMORY::noKillSofteningDue(false, applyTick, 1200));
+	EXPECT_TRUE(hostile(witnessScoreOf(digest, 7, 1200)));
+
+	// A new fight episode of the same player holds the regret back.
+	EXPECT_FALSE(KAI_ATTACKER_MEMORY::noKillSofteningDue(true, applyTick, applyTick));
+
+	// Applied at or after the apply tick the regret is exactly the late form of
+	// the AUDIT-145 SEC-E softening: the attacker drops out of the hostile band
+	// only once the cooldown passed, not at the water edge.
+	EXPECT_TRUE(KAI_ATTACKER_MEMORY::noKillSofteningDue(false, applyTick, applyTick));
+	const sint32 after = softenNoKill(digest, 7, Attack, episodeTick, applyTick);
+	EXPECT_EQ(after, -45 + noKillRegret(Attack));
+	EXPECT_FALSE(hostile(after));
+	EXPECT_TRUE(after < 0); // the softening is a cooldown, not a clean record
+
+	// A pending regret whose episode is too old to mean anything is pruned.
+	EXPECT_TRUE(KAI_ATTACKER_MEMORY::noKillSofteningStale(episodeTick, applyTick + 2 * 600, 2 * 600));
 }

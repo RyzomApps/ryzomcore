@@ -18,6 +18,8 @@
 #include "ai_player.h"
 #include "server_share/msg_brick_service.h"
 #include "ai_profile_npc.h"
+#include "ai_variables.h"
+#include "kai_attacker_memory.h"
 
 using namespace NLMISC;
 
@@ -430,7 +432,20 @@ bool s_move(
 			{
 				// ...forget it
 				// (exploit?, seems to be a short term memory problem).
-				_Bot->forgetAggroFor(target->dataSetRow(), true);
+				if (AggroAttackerMemorySeconds.get() > 0)
+				{
+					// Classic+ (NPC-248): the missing path must not drop the player as the
+					// attacker: the memory goes to the retention queue instead, so EGS keeps
+					// him in the aggressiveness list of the creature. Only a move of his makes
+					// a new path search worth it; otherwise the memory ends after
+					// AggroAttackerMemorySeconds.
+					_Bot->retainAggroFor(target->dataSetRow(),
+						KAI_ATTACKER_MEMORY::attackerMemoryTicks(AggroAttackerMemorySeconds.get()), true);
+				}
+				else
+				{
+					_Bot->forgetAggroFor(target->dataSetRow(), true);
+				}
 				s_disengage(_Bot, _RangeCalculated, _Engaged, heal);
 				if (!heal && CBotProfileFightHeal::fleeUnreachableTargets)
 					_Bot->setUnreachableTarget(target);
@@ -589,8 +604,21 @@ static void s_updateProfile(
 	{
 		// Disengage from fight
 		s_disengage(_Bot, _RangeCalculated, _Engaged, heal);
-		// Forget the aggro on target
-		_Bot->forgetAggroFor(target->dataSetRow(), true);
+		if (AggroAttackerMemorySeconds.get() > 0)
+		{
+			// Classic+ (NPC-248): the NPC cannot hit a target standing in the water, but
+			// it keeps him as its attacker: no lost-aggro message to EGS, so the player
+			// stays in the aggressiveness list of the creature and its guards read him as
+			// the attacker when he comes back out. The memory ends after
+			// AggroAttackerMemorySeconds.
+			_Bot->retainAggroFor(target->dataSetRow(),
+				KAI_ATTACKER_MEMORY::attackerMemoryTicks(AggroAttackerMemorySeconds.get()), false);
+		}
+		else
+		{
+			// Forget the aggro on target
+			_Bot->forgetAggroFor(target->dataSetRow(), true);
+		}
 		return;
 	}
 	// Ignore players that go out of authorized zones

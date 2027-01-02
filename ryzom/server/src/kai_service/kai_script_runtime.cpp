@@ -34,6 +34,7 @@
 #include "group_profile.h"
 #include "kai_ambient.h"
 #include "kai_data_file.h"
+#include "kai_attacker_memory.h"
 #include "kai_emote.h"
 #include "kai_emote_events.h"
 #include "kai_emote_runtime.h"
@@ -123,6 +124,13 @@ CVariable<uint32> KaiWitnessTargetMemorySeconds("kai", "KaiWitnessTargetMemorySe
 CVariable<uint32> KaiWitnessTauntCooldownSeconds("kai", "KaiWitnessTauntCooldownSeconds",
 	"KAI: seconds between taunt witness writes for one NPC and player (0 = no cooldown, NPC-194).",
 	10, 0, true);
+// NPC-248: a fight that broke off without a kill (the attacker stepped into the
+// water, the chase lost him) used to soften the witness memory in the very tick
+// it ended, so the attacker read as neutral at once. The regret waits this many
+// seconds instead; 0 restores the instant softening.
+CVariable<uint32> KaiWitnessNoKillSofteningSeconds("kai", "KaiWitnessNoKillSofteningSeconds",
+	"KAI: seconds a no-kill fight end waits before softening the witness memory (0 = instant, NPC-248).",
+	60, 0, true);
 
 // Hostile gesture (NPC-131): a hostile player (witness memory) targeting the
 // NPC plays a HOSTILE catalog animation, with a per-NPC/player cooldown.
@@ -2689,6 +2697,12 @@ void CKaiScriptRuntime::updateFightAwareness(CAIInstance &instance, uint64 nowTi
 				&& !attacker.isNULL() && CMirrors::getEntityId(attacker).getType() == RYZOMID::player)
 			{
 				const uint32 playerId = (uint32)attacker.getIndex();
+				// NPC-248: a new episode of the same player cancels his pending regret
+				// for this group: the fresh impression stands, the old break-off does
+				// not half it.
+				if (KaiWitnessNoKillSofteningSeconds.get() > 0)
+					_PendingWitnessSoftenings.erase(
+						SInteractionKey(instance.getInstanceNumber(), binding.GroupAlias, playerId));
 				const sint32 ownScore = KAI_WITNESS::storeWitness(binding.Gossip, KAI_WITNESS::Attack,
 					playerId, nowTick);
 				saveGossip(binding);
@@ -4653,6 +4667,7 @@ void CKaiScriptRuntime::updateInstance(CAIInstance &instance, uint64 nowRyzomTic
 	updateGuardWakes(instance, nowRyzomTick);
 	updateGuardResponses(instance, nowRyzomTick);
 	updateFightAwareness(instance, nowRyzomTick);
+	updateWitnessNoKillSoftening(instance, nowRyzomTick);
 	updateRelief(instance, nowRyzomTick);
 	KAI_DANGER::CKaiDangerResponses *danger = findDanger(instance.getInstanceNumber());
 	const vector<uint32> *bindings = instanceBindingIndices(instance.getInstanceNumber());
@@ -7100,6 +7115,10 @@ void CKaiScriptRuntime::handleWitnessEvent(CAIInstance &instance, CGroup &group,
 	if (sourceSpawn == NULL)
 		return;
 
+	// NPC-248: a new episode of the same player cancels his pending regret for
+	// this group: the fresh impression stands, the old break-off does not half it.
+	if (KaiWitnessNoKillSofteningSeconds.get() > 0)
+		_PendingWitnessSoftenings.erase(SInteractionKey(instance.getInstanceNumber(), binding.GroupAlias, playerId));
 	const sint32 ownScore = KAI_WITNESS::storeWitness(binding.Gossip, KAI_WITNESS::Attack, playerId, nowTick);
 	saveGossip(binding);
 	binding.WitnessEpisodeActive = true;
@@ -7157,16 +7176,38 @@ void CKaiScriptRuntime::handleWitnessFightEnd(CAIInstance &instance, SBinding &b
 	binding.WitnessEpisodeTick = 0;
 	if (!episode || playerId == 0)
 		return;
+	// NPC-248: a fight the attacker broke off by entering the water is no kill
+	// either, and the instant regret erased the attacker mark in the same tick.
+	// With a delay the regret waits KaiWitnessNoKillSofteningSeconds; while it is
+	// pending the player stays hostile, and a new episode of the same player
+	// against the same group cancels it (the episode re-writes the impression).
+	const uint32 softeningDelaySeconds = KaiWitnessNoKillSofteningSeconds.get();
+	const uint64 softeningDelayTicks =
+		KAI_ATTACKER_MEMORY::attackerMemoryTicks(softeningDelaySeconds);
 	if (!killed)
 	{
-		const sint32 before = KAI_WITNESS::witnessScoreOf(binding.Gossip, playerId, nowTick);
-		const sint32 after = KAI_WITNESS::softenNoKill(binding.Gossip, playerId, KAI_WITNESS::Attack,
-			episodeTick, nowTick);
-		if (after != before)
+		if (softeningDelayTicks > 0)
 		{
-			saveGossip(binding);
-			nlinfo("KAI witness: group '%s' (%u:%u) no-kill fight softened Attack player=%u score=%d (was %d)",
-				binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, playerId, after, before);
+			SPendingWitnessSoftening pending;
+			pending.Kind = KAI_WITNESS::Attack;
+			pending.EpisodeTick = episodeTick;
+			pending.ApplyTick = nowTick + softeningDelayTicks;
+			_PendingWitnessSoftenings[SInteractionKey(
+				instance.getInstanceNumber(), binding.GroupAlias, playerId)] = pending;
+			nlinfo("KAI witness: group '%s' (%u:%u) no-kill fight pending Attack player=%u softening in %us",
+				binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, playerId, (int)softeningDelaySeconds);
+		}
+		else
+		{
+			const sint32 before = KAI_WITNESS::witnessScoreOf(binding.Gossip, playerId, nowTick);
+			const sint32 after = KAI_WITNESS::softenNoKill(binding.Gossip, playerId, KAI_WITNESS::Attack,
+				episodeTick, nowTick);
+			if (after != before)
+			{
+				saveGossip(binding);
+				nlinfo("KAI witness: group '%s' (%u:%u) no-kill fight softened Attack player=%u score=%d (was %d)",
+					binding.GroupName.c_str(), binding.InstanceNumber, binding.GroupAlias, playerId, after, before);
+			}
 		}
 	}
 	const vector<uint32> *bindingIndices = instanceBindingIndices(instance.getInstanceNumber());
@@ -7183,14 +7224,89 @@ void CKaiScriptRuntime::handleWitnessFightEnd(CAIInstance &instance, SBinding &b
 		other.WitnessWatchedTick = 0;
 		if (killed)
 			continue;
-		const sint32 before = KAI_WITNESS::witnessScoreOf(other.Gossip, playerId, nowTick);
-		const sint32 after = KAI_WITNESS::softenNoKill(other.Gossip, playerId, KAI_WITNESS::FightInSight,
-			episodeTick, nowTick);
+		if (softeningDelayTicks > 0)
+		{
+			SPendingWitnessSoftening pending;
+			pending.Kind = KAI_WITNESS::FightInSight;
+			pending.EpisodeTick = episodeTick;
+			pending.ApplyTick = nowTick + softeningDelayTicks;
+			_PendingWitnessSoftenings[SInteractionKey(
+				instance.getInstanceNumber(), other.GroupAlias, playerId)] = pending;
+		}
+		else
+		{
+			const sint32 before = KAI_WITNESS::witnessScoreOf(other.Gossip, playerId, nowTick);
+			const sint32 after = KAI_WITNESS::softenNoKill(other.Gossip, playerId, KAI_WITNESS::FightInSight,
+				episodeTick, nowTick);
+			if (after != before)
+			{
+				saveGossip(other);
+				nlinfo("KAI witness: group '%s' (%u:%u) no-kill fight softened FightInSight player=%u score=%d (was %d)",
+					other.GroupName.c_str(), other.InstanceNumber, other.GroupAlias, playerId, after, before);
+			}
+		}
+	}
+}
+
+// NPC-248: the delayed no-kill regrets. An attacker who broke off a fight by
+// stepping into the water stays hostile while his regret waits; it applies once
+// KaiWitnessNoKillSofteningSeconds have passed and he is not fighting that group
+// again. A regret whose episode is older than the delay can no longer mean
+// anything (episode still active across a hot reload) and is dropped.
+void CKaiScriptRuntime::updateWitnessNoKillSoftening(CAIInstance &instance, uint64 nowTick)
+{
+	if (_PendingWitnessSoftenings.empty())
+		return;
+	const uint32 delaySeconds = KaiWitnessNoKillSofteningSeconds.get();
+	const uint64 delayTicks = KAI_ATTACKER_MEMORY::attackerMemoryTicks(delaySeconds);
+	const uint64 staleTicks = delayTicks * 2;
+	vector<SInteractionKey> erase;
+	for (map<SInteractionKey, SPendingWitnessSoftening>::iterator it = _PendingWitnessSoftenings.begin();
+		it != _PendingWitnessSoftenings.end(); ++it)
+	{
+		const SInteractionKey &key = it->first;
+		if (key.InstanceNumber != instance.getInstanceNumber())
+			continue;
+		if (KAI_ATTACKER_MEMORY::noKillSofteningStale(it->second.EpisodeTick, nowTick, staleTicks)
+			|| delayTicks == 0)
+		{
+			erase.push_back(key);
+			continue;
+		}
+		SBinding *binding = findBinding(instance.getInstanceNumber(), key.GroupAlias);
+		if (binding == NULL)
+		{
+			erase.push_back(key); // the NPC is gone: nothing to remember on
+			continue;
+		}
+		const bool episodeActive = binding->WitnessEpisodeActive && binding->WitnessEpisodePlayerId == key.PlayerIndex;
+		if (!KAI_ATTACKER_MEMORY::noKillSofteningDue(episodeActive, it->second.ApplyTick, nowTick))
+			continue;
+		const uint32 playerId = key.PlayerIndex;
+		const sint32 before = KAI_WITNESS::witnessScoreOf(binding->Gossip, playerId, nowTick);
+		const sint32 after = KAI_WITNESS::softenNoKill(binding->Gossip, playerId, it->second.Kind,
+			it->second.EpisodeTick, nowTick);
+		erase.push_back(key);
 		if (after != before)
 		{
-			saveGossip(other);
-			nlinfo("KAI witness: group '%s' (%u:%u) no-kill fight softened FightInSight player=%u score=%d (was %d)",
-				other.GroupName.c_str(), other.InstanceNumber, other.GroupAlias, playerId, after, before);
+			saveGossip(*binding);
+			nlinfo("KAI witness: group '%s' (%u:%u) no-kill fight softened %s player=%u score=%d (was %d, NPC-248 delay)",
+				binding->GroupName.c_str(), binding->InstanceNumber, binding->GroupAlias,
+				it->second.Kind == KAI_WITNESS::Attack ? "Attack" : "FightInSight", playerId, after, before);
+		}
+	}
+	for (size_t i = 0; i < erase.size(); ++i)
+		_PendingWitnessSoftenings.erase(erase[i]);
+	if (_PendingWitnessSoftenings.size() > 4096)
+	{
+		// Prune exactly like _TauntWitnessTicks: only entries that can no longer apply.
+		for (map<SInteractionKey, SPendingWitnessSoftening>::iterator old = _PendingWitnessSoftenings.begin();
+			old != _PendingWitnessSoftenings.end(); )
+		{
+			if (KAI_ATTACKER_MEMORY::noKillSofteningStale(old->second.EpisodeTick, nowTick, staleTicks))
+				old = _PendingWitnessSoftenings.erase(old);
+			else
+				++old;
 		}
 	}
 }

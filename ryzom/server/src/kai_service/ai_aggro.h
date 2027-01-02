@@ -76,6 +76,23 @@ class CBotAggroOwner
 public:
 	typedef NLMISC::CSmartPtr<CBotAggroEntry> TAggroEntryPtr;
 	typedef std::map<TDataSetRow, TAggroEntryPtr> TBotAggroList;
+
+	// Classic+ (NPC-248): an attacker the bot cannot hit at the moment (he stands in
+	// water, or no path leads to him) is held here instead of being forgotten. The
+	// live entry goes away without telling EGS, so the player keeps his attacker
+	// flag; updateRetainedAttackers() puts the entry back as soon as the attacker can
+	// be fought again, and ends the memory as a real lost aggro when the retention
+	// time runs out.
+	struct TRetainedAggro
+	{
+		float Aggro;
+		CAITimer Deadline;	// moment the memory ends as a lost aggro to EGS
+		CAIVector Pos;		// where the bot last saw him
+		bool NoPath;		// no path leads to him: only a move makes a retry worth it
+		NLMISC::CSmartPtr<CAIPlace const> Place;
+		TRetainedAggro() : Aggro(0.f), Pos(), NoPath(false), Place(NULL) { }
+	};
+	typedef std::map<TDataSetRow, TRetainedAggro> TRetainedAggroMap;
 	
 public:
 	CBotAggroOwner();
@@ -98,6 +115,11 @@ public:
 	void setAggroMinimumFor(TDataSetRow const& bot, float aggro, bool forceReturnAggro, NLMISC::CSmartPtr<CAIPlace const> place = NLMISC::CSmartPtr<CAIPlace const>(NULL), bool transferAggro = true);
 	// Classic+: chaseAbandoned = the bot gives up the chase because of distance/leash, tell the player
 	void forgetAggroFor(TDataSetRow const& bot, bool forgetDamages = false, bool chaseAbandoned = false);
+	// Classic+ (NPC-248): hold the memory of an attacker that cannot be hit right now
+	// (in water, no path) for the given ticks, without the lost-aggro message to EGS.
+	// noPath = the bot has no path to him: he is only tried again once he moved.
+	// False when the bot holds no aggro entry on that row to retain.
+	bool retainAggroFor(TDataSetRow const& bot, uint32 ticks, bool noPath);
 	bool isAggroValid(TDataSetRow const& bot);
 	bool isNewAggroValid(TDataSetRow const& bot);
 	bool haveAggro() const { return !_BotAggroList.empty(); }
@@ -155,6 +177,10 @@ private:
 	virtual bool atPlace(CAIVectorMirror const& pos) const { if (_FirstHitPlace) return _FirstHitPlace->atPlace(pos); else return true; }
 	virtual bool atPlace(CAIEntityPhysical const* entity) const { if (_FirstHitPlace) return _FirstHitPlace->atPlace(entity); else return true; }
 	
+	// Classic+ (NPC-248): run the retention queue: re-install an attacker who became
+	// reachable again, end the memory of one whose deadline is over.
+	void updateRetainedAttackers();
+	
 private:
 	TBotAggroList	_BotAggroList;
 	uint32			_LastHitTime;
@@ -166,6 +192,7 @@ private:
 	CAITimer		_AggroBlockTimer;
 	RYAI_MAP_CRUNCH::CWorldPosition		_ReturnPos;
 	NLMISC::CSmartPtr<CAIPlace const>	_FirstHitPlace;
+	TRetainedAggroMap					_RetainedAggro; // Classic+ (NPC-248)
 };
 
 #endif

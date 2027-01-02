@@ -164,6 +164,7 @@ extern NLMISC::CVariable<float> AggroPrimaryGroupCoef;
 extern NLMISC::CVariable<float> AggroSecondaryGroupDist;
 extern NLMISC::CVariable<float> AggroSecondaryGroupCoef;
 extern NLMISC::CVariable<float> AggroPropagationRadius;
+extern NLMISC::CVariable<uint32> AggroAttackerMemorySeconds; // NPC-248: attacker memory while unreachable
 extern NLMISC::CVariable<bool> CampNpcShareAggro;
 extern NLMISC::CVariable<std::string> CampNpcShareAggroContinents;
 

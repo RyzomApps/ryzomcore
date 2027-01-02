@@ -33,6 +33,7 @@
 #include "kai_guard_wake.h"
 #include "kai_relief.h"
 #include "kai_gossip.h"
+#include "kai_witness.h"
 #include "kai_hot_reload.h"
 #include "kai_scene.h"
 #include "kai_gathering.h"
@@ -1067,6 +1068,19 @@ namespace KAI_RUNTIME
 			}
 		};
 
+		// NPC-248: the no-kill regret of a witness episode that broke off (the
+		// attacker stepped into water, the chase lost him) waits instead of being
+		// written the moment the fight ends: the attacker must stay hostile for
+		// KaiWitnessNoKillSofteningSeconds, the way the aggro side keeps him with
+		// AggroAttackerMemorySeconds.
+		struct SPendingWitnessSoftening
+		{
+			KAI_WITNESS::EWitnessKind Kind;
+			uint64 EpisodeTick; // witness store tick of the episode the regret belongs to
+			uint64 ApplyTick;   // earliest tick the regret may be written
+			SPendingWitnessSoftening() : Kind(KAI_WITNESS::Attack), EpisodeTick(0), ApplyTick(0) {}
+		};
+
 		// NPC-114: the parts that the schedule runner, guard posts, danger
 		// responses and the patrol runner keep pointers to live in stable
 		// blocks, so a vector growth never invalidates those pointers. The
@@ -1317,6 +1331,7 @@ namespace KAI_RUNTIME
 		bool _WaypointsLoaded;
 		std::map<SInteractionKey, uint64> _HostileEmoteTicks; // NPC-131: per NPC/player hostile gesture cooldown
 		std::map<SInteractionKey, uint64> _TauntWitnessTicks; // NPC-194: per NPC/player taunt witness cooldown
+		std::map<SInteractionKey, SPendingWitnessSoftening> _PendingWitnessSoftenings; // NPC-248: delayed no-kill regrets
 
 		// Budget wiring (NPC-58b): one global queue, pool allocated once on
 		// the first enqueue, drained per tick inside CAIInstance::update().
@@ -1561,6 +1576,8 @@ namespace KAI_RUNTIME
 		void handleReactionEvent(CAIInstance &instance, CGroup &group, const std::string &eventName, uint64 nowTick, bool &suppressHandlers);
 		void handleWitnessEvent(CAIInstance &instance, CGroup &group, SBinding &binding, const std::string &eventName, uint64 nowTick);
 		void handleWitnessFightEnd(CAIInstance &instance, SBinding &binding, uint64 nowTick);
+		// NPC-248: apply the pending no-kill regrets that have matured
+		void updateWitnessNoKillSoftening(CAIInstance &instance, uint64 nowTick);
 		void handleHostileEmote(CAIInstance &instance, CGroup &group, SBinding &binding, const KAI_GUARD_POST::CKaiGuardPosts *guards, uint64 nowTick);
 		void handleFightEmote(SBinding &binding, CGroup &group, uint64 nowTick);
 		void sendAttractionViewerEmote(CAIInstance &instance, SBinding &binding, bool arrival, uint64 nowTick);

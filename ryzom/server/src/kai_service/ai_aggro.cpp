@@ -21,6 +21,7 @@
 #include "ai_entity_physical_inline.h"
 #include "ai_instance.h"
 #include "ai_player.h"
+#include "kai_attacker_memory.h"
 
 //////////////////////////////////////////////////////////////////////////////
 // CBotAggroEntry                                                           //
@@ -268,7 +269,13 @@ void CBotAggroOwner::update(uint32 ticks)
 	{
 		_BotAggroList.erase(*it);
 	}
-	if (_BotAggroList.empty() && _FirstHitPlace)
+	// Classic+ (NPC-248): an attacker the bot cannot hit is not in the live list, he
+	// is in the retention queue; it runs on every bot update.
+	updateRetainedAttackers();
+	// Classic+ (NPC-248): while an attacker is retained, keep the place of the first
+	// hit. Without it the bot would walk home and the leash test of the retained
+	// attacker would fail when he comes back out of the water.
+	if (_BotAggroList.empty() && _FirstHitPlace && _RetainedAggro.empty())
 	{
 		if (_ReturnPos.toAIVector().quickDistTo(getAggroPos().toAIVector()) < getReturnDistCheck())
 			_FirstHitPlace = NULL;
@@ -577,6 +584,105 @@ void CBotAggroOwner::forgetAggroFor(TDataSetRow const& bot, bool forgetDamages, 
 	}
 }
 
+// Classic+ (NPC-248): the fight helper stops hitting a player who stepped into water
+// or hides behind an obstacle, but it must not drop him as the attacker. The entry is
+// moved to the retention queue and the lost-aggro message is suppressed, the same
+// gate clearAggroList uses: EGS keeps the player in the creature's aggressiveness
+// list, so he stays the attacker of that creature and its guards.
+bool CBotAggroOwner::retainAggroFor(TDataSetRow const& bot, uint32 ticks, bool noPath)
+{
+	H_AUTO(AGGRO_retainAggroFor);
+	TBotAggroList::iterator itAggro = _BotAggroList.find(bot);
+	if (itAggro == _BotAggroList.end())
+		return false;
+	// 0.1f is the aggro floor this file uses for a live grudge; below it the
+	// re-installed entry would decay away in the next updates.
+	const float aggro = itAggro->second->finalAggro() < 0.1f ? 0.1f : itAggro->second->finalAggro();
+	const NLMISC::CSmartPtr<CAIPlace const> place = itAggro->second->getLastHitPlace();
+	CAIEntityPhysical const* const entity = CAIS::instance().getEntityPhysical(bot);
+	const CAIVector pos = (entity != NULL) ? CAIVector(entity->pos()) : CAIVector();
+	_SendAggroLostToEGS = false;
+	_BotAggroList.erase(bot); // ~CBotAggroEntry: no aggroLost, so no CAILostAggroMsg to EGS
+	_SendAggroLostToEGS = true;
+	// An attacker who ducks into the water again must not stretch the memory for ever:
+	// the deadline of the first retention stands, only what the bot knows about him is
+	// refreshed.
+	std::pair<TRetainedAggroMap::iterator, bool> const inserted =
+		_RetainedAggro.insert(std::make_pair(bot, TRetainedAggro()));
+	TRetainedAggro &retained = inserted.first->second;
+	if (inserted.second)
+		retained.Deadline.set(ticks);
+	retained.Aggro = aggro;
+	retained.Place = place;
+	retained.Pos = pos;
+	retained.NoPath = noPath;
+	return true;
+}
+
+// Classic+ (NPC-248): the retained attacker is checked on every bot update. While he
+// stays in the water nothing is sent and nothing is forgotten: the bot keeps the
+// grudge and the place of the first hit. Out of the water and still inside that place,
+// the entry goes back into the live list: aggroGain() re-flags him on EGS and the bot
+// fights him again. When the deadline passes the memory ends the way a forgotten entry
+// would have, with a lost-aggro message to EGS: that is the attacker timeout, not an
+// instant forget at the water edge.
+void CBotAggroOwner::updateRetainedAttackers()
+{
+	if (_RetainedAggro.empty())
+		return;
+	H_AUTO(AGGRO_updateRetainedAttackers);
+	std::deque<TDataSetRow> restore, expire, drop;
+	FOREACH(it, TRetainedAggroMap, _RetainedAggro)
+	{
+		TRetainedAggro &retained = it->second;
+		CAIEntityPhysical const* const entity = CAIS::instance().getEntityPhysical(it->first);
+		const bool inWater = entity != NULL
+			&& entity->getRyzomType() == RYZOMID::player
+			&& (entity->getActionFlags() & RYZOMACTIONFLAGS::InWater) != 0;
+		const float movedMeters = (entity != NULL) ? (float)entity->pos().quickDistTo(retained.Pos) : 0.f;
+		const bool reachableAgain = KAI_ATTACKER_MEMORY::attackerReachableAgain(inWater, retained.NoPath,
+			movedMeters, isAggroable(it->first) && isNewAggroValid(it->first));
+		switch (KAI_ATTACKER_MEMORY::attackerMemoryAction(entity != NULL, reachableAgain,
+			retained.Deadline.test()))
+		{
+		case KAI_ATTACKER_MEMORY::HoldAttacker:
+			break;
+		case KAI_ATTACKER_MEMORY::RestoreAttacker:
+			restore.push_back(it->first);
+			break;
+		case KAI_ATTACKER_MEMORY::ExpireAttacker:
+			expire.push_back(it->first);
+			break;
+		case KAI_ATTACKER_MEMORY::DropAttacker:
+			drop.push_back(it->first);
+			break;
+		}
+	}
+	FOREACH(it, std::deque<TDataSetRow>, restore)
+	{
+		TRetainedAggroMap::iterator retained = _RetainedAggro.find(*it);
+		if (retained == _RetainedAggro.end())
+			continue;
+		const float aggro = retained->second.Aggro;
+		const NLMISC::CSmartPtr<CAIPlace const> place = retained->second.Place;
+		_RetainedAggro.erase(retained);
+		// The new entry calls aggroGain(): EGS adds the aggressiveness against the
+		// player again and the guard post reads him as the attacker.
+		setAggroMinimumFor(*it, aggro, true, place);
+	}
+	FOREACH(it, std::deque<TDataSetRow>, expire)
+	{
+		TRetainedAggroMap::iterator retained = _RetainedAggro.find(*it);
+		if (retained == _RetainedAggro.end())
+			continue;
+		_RetainedAggro.erase(retained);
+		if (getSendAggroLostToEGS())
+			aggroLost(*it); // attacker timeout: CAILostAggroMsg + player->removeAggroer
+	}
+	FOREACH(it, std::deque<TDataSetRow>, drop)
+		_RetainedAggro.erase(*it);
+}
+
 bool CBotAggroOwner::hasBeenHit(uint32 ticks) const
 {
 	return (CTimeInterface::gameCycle()-_LastHitTime)<=ticks;
@@ -618,6 +724,7 @@ void CBotAggroOwner::clearAggroList(bool sendMessageToEGS)
 	_SendAggroLostToEGS = sendMessageToEGS;
 	_BotAggroList.clear();
 	_SendAggroLostToEGS = true;
+	_RetainedAggro.clear(); // Classic+ (NPC-248): no phantom attacker after a despawn
 }
 
 float CBotAggroOwner::getAggroFor(TDataSetRow const& bot)

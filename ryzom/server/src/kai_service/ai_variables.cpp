@@ -124,6 +124,11 @@ CVariable<float> AggroPrimaryGroupCoef("ai_aggro", "AggroPrimaryGroupCoef", "%ag
 CVariable<float> AggroSecondaryGroupDist("ai_aggro", "AggroSecondaryGroupDist", "en m", 0.f, 0, true);
 CVariable<float> AggroSecondaryGroupCoef("ai_aggro", "AggroSecondaryGroupCoef", "%age, entre 0 et 1", 0.f, 0, true);
 CVariable<float> AggroPropagationRadius("ai_aggro", "AggroPropagationRadius", "en m", 60.f, 0, true);
+// Classic+ (NPC-248): how long an NPC keeps an attacker it cannot hit right now (he
+// stands in water, or no path leads to him) instead of forgetting him. The lost-aggro
+// message to EGS is held back, so the player keeps his attacker flag and the NPC picks
+// him back up as soon as he is reachable. 0 = forget immediately as before.
+CVariable<uint32> AggroAttackerMemorySeconds("ai_aggro", "AggroAttackerMemorySeconds", "s, 0 = legacy instant forget", 60, 0, true);
 // Classic+: a hit on a bandit or tribe NPC is no longer given to the rest of its group (the camp does not all come at once)
 CVariable<bool> CampNpcShareAggro("ai_aggro", "CampNpcShareAggro", "Give the aggro of a hit on a bandit or tribe NPC to its whole group", false, 0, true);
 // Classic+: the continents where the camps still fight as one group (space separated; terre = the Wastelands)
