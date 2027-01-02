@@ -57,6 +57,18 @@ CVariable<uint32> KaiGazeNpcChance("kai", "KaiGazeNpcChance",
 CVariable<uint32> KaiGazeNpcHoldSeconds("kai", "KaiGazeNpcHoldSeconds",
 	"KAI: seconds an NPC-to-NPC glance is held before the NPC turns back to its base heading (default 3, 0 = hold while the NPC stays in range).",
 	3, 0, true);
+CVariable<uint32> KaiGazeAnimalChance("kai", "KaiGazeAnimalChance",
+	"KAI: percent chance (0..100) that an animal bot (fauna sheet, e.g. mektoub packers and mounts) glances at a nearby player or NPC per acquire (default 2, 0 = never).",
+	2, 0, true);
+CVariable<uint32> KaiGazeAnimalRadius("kai", "KaiGazeAnimalRadius",
+	"KAI: look-at radius for animal bots in metres (0 = off).",
+	3, 0, true);
+CVariable<uint32> KaiGazeAnimalHoldSeconds("kai", "KaiGazeAnimalHoldSeconds",
+	"KAI: seconds an animal glance is held before the animal turns back to its base heading (default 2, 0 = hold while the target stays in range).",
+	2, 0, true);
+CVariable<uint32> KaiGazeAnimalCooldownSeconds("kai", "KaiGazeAnimalCooldownSeconds",
+	"KAI: seconds after an animal glance ends before the same animal starts looking again (default 120, 0 = no cooldown).",
+	120, 0, true);
 CVariable<uint32> KaiGazeThinkIntervalTicks("kai", "KaiGazeThinkIntervalTicks",
 	"KAI: ticks between look-at target scans (10 ticks = 1 s).",
 	10, 1, true);
@@ -90,6 +102,10 @@ namespace
 		/// when the target leaves). NPC-239.
 		uint32 HoldUntilTick;
 		bool HasLastPos;
+		/// True when the bot's creature sheet marks it as fauna (mektoub
+		/// packers and mounts): animals glance at players only rarely and
+		/// use their own quiet tunables (NPC-251).
+		bool IsAnimal;
 
 		SBotGazeState()
 			: NextThinkTick(0)
@@ -103,6 +119,7 @@ namespace
 			, NextAcquireTick(0)
 			, HoldUntilTick(0)
 			, HasLastPos(false)
+			, IsAnimal(false)
 		{
 		}
 	};
@@ -132,8 +149,11 @@ namespace
 			// configured value cannot wrap the uint32 tick and drop the NPC
 			// out of its cooldown at once (AUDIT-156: a6b5b33e0 dropped the
 			// now, making the deadline absolute; the deadline is clamped to
-			// the uint32 tick range).
-			const uint64 cooldownTicks = (uint64)KaiGazeReacquireCooldownSeconds.get() * KAI_GAZE::KAI_GAZE_TICKS_PER_SECOND;
+			// the uint32 tick range). Animals cool down much longer (NPC-251).
+			const uint32 cooldownSeconds = state.IsAnimal
+				? KaiGazeAnimalCooldownSeconds.get()
+				: KaiGazeReacquireCooldownSeconds.get();
+			const uint64 cooldownTicks = (uint64)cooldownSeconds * KAI_GAZE::KAI_GAZE_TICKS_PER_SECOND;
 			state.NextAcquireTick = (uint32)std::min<uint64>((uint64)now + cooldownTicks, 0xFFFFFFFFu);
 		}
 		state.HasTarget = false;
@@ -277,6 +297,13 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 		state.LastUpdateTick = now;
 		const uint32 thinkTicks = std::max<uint32>(1, KaiGazeThinkIntervalTicks.get());
 		state.NextThinkTick = now + (bot.getPersistent().getAlias() % thinkTicks);
+		// NPC-251: fauna sheets (mektoub packers and mounts, other animal
+		// bots standing as NPC bots) classify by the sheet markers, not by
+		// bot aliases. Homin NPC sheets set neither marker.
+		const AISHEETS::ICreatureCPtr sheet = bot.getSheet();
+		state.IsAnimal = sheet.isValid()
+			&& KAI_GAZE_PICK::isAnimalCreatureSheet(true, sheet->ForceDisplayCreatureName(),
+				sheet->FaunaType() != AITYPES::FaunaTypeBadType);
 	}
 	uint32 dt = 1;
 	if (now > state.LastUpdateTick)
@@ -331,11 +358,15 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 		const bool coolingDown = !state.HasTarget && now < state.NextAcquireTick;
 		if (!coolingDown)
 		{
-			const double playerRadius = (double)KaiGazePlayerRadius.get();
-			const double npcRadius = (double)KaiGazeNpcRadius.get();
+			// NPC-251: animal bots use their own quiet radius and chance;
+			// homin NPCs keep the 239/240 tunables.
+			const uint32 playerRadiusCfg = state.IsAnimal ? KaiGazeAnimalRadius.get() : KaiGazePlayerRadius.get();
+			const uint32 npcRadiusCfg = state.IsAnimal ? KaiGazeAnimalRadius.get() : KaiGazeNpcRadius.get();
+			const double playerRadius = (double)playerRadiusCfg;
+			const double npcRadius = (double)npcRadiusCfg;
 			CAIVision<CPersistentOfPhysical> vision;
 			vision.updateBotsAndPlayers(bot.getAIInstance(), CAIVector(bot.pos()),
-				KaiGazePlayerRadius.get(), KaiGazeNpcRadius.get());
+				playerRadiusCfg, npcRadiusCfg);
 
 			CAIEntityPhysical *current = NULL;
 			if (state.HasTarget)
@@ -343,8 +374,8 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 			// NPC-239: the player gaze is a chance event, not a standing rule.
 			// NPC-240: an NPC glance can win when the player roll misses.
 			KAI_GAZE_PICK::SGazePolicy policy;
-			policy.PlayerChancePercent = KaiGazePlayerChance.get();
-			policy.NpcChancePercent = KaiGazeNpcChance.get();
+			policy.PlayerChancePercent = state.IsAnimal ? KaiGazeAnimalChance.get() : KaiGazePlayerChance.get();
+			policy.NpcChancePercent = state.IsAnimal ? KaiGazeAnimalChance.get() : KaiGazeNpcChance.get();
 			CAIEntityPhysical *chosen = findTarget(bot, vision, current, playerRadius, npcRadius,
 				policy, CAIS::rand32(100), CAIS::rand32(100));
 			if (chosen != NULL)
@@ -361,11 +392,12 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 					state.Returning = false;
 					// The glance holds for a bounded time and then turns back,
 					// so neither a player stare nor an NPC-to-NPC lock-on
-					// lasts (NPC-239, NPC-240).
+					// lasts (NPC-239, NPC-240). An animal glance holds only
+					// briefly (NPC-251).
 					const bool targetIsPlayer = dynamic_cast<CBotPlayer*>(chosen) != NULL;
-					const uint32 holdSeconds = targetIsPlayer
-						? KaiGazeHoldSeconds.get()
-						: KaiGazeNpcHoldSeconds.get();
+					const uint32 holdSeconds = state.IsAnimal
+						? KaiGazeAnimalHoldSeconds.get()
+						: (targetIsPlayer ? KaiGazeHoldSeconds.get() : KaiGazeNpcHoldSeconds.get());
 					const uint64 holdTicks = (uint64)holdSeconds * KAI_GAZE::KAI_GAZE_TICKS_PER_SECOND;
 					state.HoldUntilTick = holdTicks > 0
 						? (uint32)std::min<uint64>((uint64)now + holdTicks, 0xFFFFFFFFu)
@@ -391,7 +423,10 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 		else
 		{
 			const bool targetIsPlayer = dynamic_cast<CBotPlayer*>(target) != NULL;
-			const double maxRadius = (targetIsPlayer ? (double)KaiGazePlayerRadius.get() : (double)KaiGazeNpcRadius.get()) * 1.25;
+			const double keepRadius = state.IsAnimal
+				? (double)KaiGazeAnimalRadius.get()
+				: (targetIsPlayer ? (double)KaiGazePlayerRadius.get() : (double)KaiGazeNpcRadius.get());
+			const double maxRadius = keepRadius * 1.25;
 			if (maxRadius <= 0.0 || distanceBetween(bot, target) > maxRadius)
 			{
 				clearGazeTarget(bot, state, true, now);

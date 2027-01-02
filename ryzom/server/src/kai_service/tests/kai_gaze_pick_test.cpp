@@ -17,6 +17,8 @@
 // NPC-239: the player gaze is an occasional glance, not a standing rule. The
 // picker must hold the cooldown, roll the chance per acquire and pick the
 // nearest candidate; a missed roll must pick nothing at all.
+// NPC-240: an NPC glance can win when the player roll misses.
+// NPC-251: fauna sheets classify animal bots; homin NPC sheets do not.
 
 #include "stdpch.h"
 #include "kai_gaze_pick.h"
@@ -118,3 +120,39 @@ TEST(KaiGazePick, NpcGlanceWinsWhenPlayerRollMisses)
 	broken.push_back(candidate(NULL, 1.0));
 	ASSERT_EQ(pickTarget(noPlayers, broken, policy(10, 100, false), 0, 0), (CAIEntityPhysical*)NULL);
 }
+
+TEST(KaiGazePick, AnimalClassificationBySheetMarker)
+{
+	// Mektoub mount sheet (chilb2): "3d data.ForceDisplayCreatureName" set.
+	ASSERT_TRUE(isAnimalCreatureSheet(true, true, false));
+	// Fauna sheet with a Basics.type (Herbivore, Predator, Plant) but no
+	// display flag: still an animal.
+	ASSERT_TRUE(isAnimalCreatureSheet(true, false, true));
+	// Homin NPC sheet (fyfa2, fyros_guard_f_f, merchant sheets): no marker.
+	ASSERT_FALSE(isAnimalCreatureSheet(true, false, false));
+	// A bot without a creature sheet (object bots) is not an animal.
+	ASSERT_FALSE(isAnimalCreatureSheet(false, true, true));
+}
+
+TEST(KaiGazePick, AnimalGlanceRare)
+{
+	std::vector<SGazeCandidate> players;
+	players.push_back(candidate(fake(1), 2.0));
+	std::vector<SGazeCandidate> npcs;
+	npcs.push_back(candidate(fake(2), 3.0));
+	// The animal chance is very low: only rolls below it glance.
+	ASSERT_EQ(pickTarget(players, npcs, policy(2, 2, false), 1, 0), fake(1));
+	ASSERT_EQ(pickTarget(players, npcs, policy(2, 2, false), 2, 1), (CAIEntityPhysical*)NULL);
+	// Animals cool down much longer than NPCs; the picker itself just holds
+	// the cooldown flag (kai_gaze.cpp computes the deadline from
+	// KaiGazeAnimalCooldownSeconds).
+	ASSERT_EQ(pickTarget(players, npcs, policy(100, 100, true), 0, 0), (CAIEntityPhysical*)NULL);
+}
+
+// Covered animal bots (NPC-251 static check): data/kai_dyron.primitive holds
+// exactly eight NPC bots with a fauna sheet - four mektoub mounts (sheet
+// chilb2: mektoub_a_1..4, aliases 15151302, 19903950, 16809704, 21888447) and
+// four mektoub packers (sheet chjfb2: mektoub_b_1..4, aliases 21888446,
+// 15151303, 19903951, 19903952). The remaining npc_bot sheets there are homin
+// NPC sheets (fyfa*, fyha*, fyfc*, fyhc*, mafa*, maha*, fyros_guard_*,
+// cuthroat_*) or object sheets (object_*) and keep the NPC gaze behaviour.

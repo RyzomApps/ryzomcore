@@ -48,6 +48,13 @@ class CSpawnBotNpc;
  * keep their own orientation. The caller in CSpawnBotNpc::update passes
  * whether a player currently controls the bot.
  *
+ * Animal bots (NPC-251): a bot whose creature sheet marks it as fauna (the
+ * sheet sets "3d data.ForceDisplayCreatureName" or a fauna Basics.type, e.g.
+ * the mektoub packers and mounts standing in the villages) is classified by
+ * the sheet, not by a bot alias list, and glances at players or NPCs only
+ * rarely: its own chance, radius, hold and cooldown below. Homin NPCs keep the
+ * player/NPC tunables.
+ *
  * The target pick itself is a pure helper (kai_gaze_pick.h): cooldown, chance
  * rolls and the nearest candidate, testable without an engine service.
  *
@@ -63,6 +70,13 @@ class CSpawnBotNpc;
  *                                  missed (default 6, 0 = never)
  *   KaiGazeNpcHoldSeconds          seconds an NPC-to-NPC glance is held
  *                                  (default 3, 0 = unbounded)
+ *   KaiGazeAnimalChance            percent chance of an animal-bot glance per
+ *                                  acquire (default 2, 0 = never)
+ *   KaiGazeAnimalRadius            animal look-at radius in metres
+ *   KaiGazeAnimalHoldSeconds       seconds an animal glance is held
+ *                                  (default 2, 0 = unbounded)
+ *   KaiGazeAnimalCooldownSeconds   seconds before an animal looks again after
+ *                                  a glance ended (default 120, 0 = off)
  *   KaiGazeThinkIntervalTicks      ticks between target scans (10 = 1 s)
  *   KaiGazeTurnDegreesPerSecond    body turn rate toward the target, in
  *                                  degrees per game second over the real gap

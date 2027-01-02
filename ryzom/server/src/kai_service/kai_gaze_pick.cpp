@@ -30,9 +30,9 @@ bool chanceHits(uint32 roll, uint32 chancePercent)
 	return roll < chancePercent;
 }
 
-bool isAnimalCreatureSheet(bool sheetValid, bool forceDisplayCreatureName)
+bool isAnimalCreatureSheet(bool sheetValid, bool forceDisplayCreatureName, bool faunaTypeSet)
 {
-	return sheetValid && forceDisplayCreatureName;
+	return sheetValid && (forceDisplayCreatureName || faunaTypeSet);
 }
 
 namespace

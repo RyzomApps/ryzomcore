@@ -79,9 +79,10 @@ namespace KAI_GAZE_PICK
 
 	/// True when the creature sheet of a bot marks it as an animal: fauna that
 	/// stands as an NPC bot (mektoub packers and mounts in the villages) sets
-	/// "3d data.ForceDisplayCreatureName" in its sheet; homin NPC sheets never
-	/// do. The sheet flag is the classification, not a bot alias list.
-	bool isAnimalCreatureSheet(bool sheetValid, bool forceDisplayCreatureName);
+	/// "3d data.ForceDisplayCreatureName" or a fauna Basics.type (Herbivore,
+	/// Predator, Plant) in its sheet; homin NPC sheets never do. The sheet is
+	/// the classification, not a bot alias list (NPC-251).
+	bool isAnimalCreatureSheet(bool sheetValid, bool forceDisplayCreatureName, bool faunaTypeSet);
 
 	/// Pick the gaze target of one acquire, or NULL when the NPC looks at
 	/// nothing this time.
