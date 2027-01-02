@@ -705,10 +705,12 @@ void CBotNpc::sendVPA()	// alternate VPA
 			rightSheet = _MealPropSheet;
 			leftSheet = NLMISC::CSheetId::Unknown;
 		}
-		if (_WeaponsSuppressed)
+		if (_WeaponsSuppressed && !_MealOutfitActive)
 		{
 			// NPC-255: off-duty outfit - no weapon in hand. The sheet keeps
-			// its item_right; only the carried visual is cleared.
+			// its item_right; only the carried visual is cleared. The meal
+			// outfit replaces the weapon with its hand prop itself, so the
+			// prop stays visible while it is active.
 			rightSheet = NLMISC::CSheetId::Unknown;
 			leftSheet = NLMISC::CSheetId::Unknown;
 		}
@@ -756,10 +758,12 @@ void CBotNpc::sendVisualProperties()	// VisualPropertyA, B, C
 			propA.PropertySubData.HatModel = 0;
 			propA.PropertySubData.HatColor = 0;
 		}
-		if (_WeaponsSuppressed)
+		if (_WeaponsSuppressed && !_MealOutfitActive)
 		{
 			// NPC-255: off-duty outfit - no weapon in hand. The sheet keeps
-			// its item_right; only the carried visual is cleared.
+			// its item_right; only the carried visual is cleared. The meal
+			// outfit replaces the weapon with its hand prop itself, so the
+			// prop stays visible while it is active.
 			propA.PropertySubData.WeaponRightHand = 0;
 			propA.PropertySubData.WeaponLeftHand = 0;
 		}
