@@ -248,9 +248,12 @@ header is a load error.
 - `post <waypoint>`: the waypoint alias of the post. Required for `giver`
   and `trainer` (the role rules of NPC-48 apply); optional otherwise.
 - `sheet <sheet>`: creature sheet name of the group's bots.
-- `offduty <look sheet>` (guard role only): the civilian look sheet the guard
-  swaps to in its free-time routine slots, back to its armor look in work
-  slots, gaps and fights; visual only (NPC-186). Requires `role guard`.
+- `offduty <look sheet>` (roles `guard` and `giver`): the light-armor look
+  sheet (no helmet) the guard - or the guard chief, a `giver` - swaps to in
+  its free-time routine slots, back to its heavy armor look in work slots,
+  gaps and fights; visual only (NPC-186, NPC-244). The bare look name is
+  resolved with the `.creature` sheet type (`fyhc2` -> `fyhc2.creature`).
+  Requires `role guard` or `role giver`.
 - `swim <look sheet>` (npc role only): the bare swim look sheet a citizen
   wears while a free-time slot holds it in water or on a shore/swim waypoint;
   the spawn look is restored on any other arrival and on fights, danger,

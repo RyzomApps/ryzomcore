@@ -1975,7 +1975,7 @@ routine
 	EXPECT_NE(string::npos, firstDiagnosticText(bad).find("expected true or false after 'allow_free'"));
 }
 
-TEST(KaiScriptCompile, OffDutyPropertyIsGuardOnly)
+TEST(KaiScriptCompile, OffDutyPropertyForGuardsAndGivers)
 {
 	const char *source = R"KAI(npc offduty_guard
   role guard
@@ -1993,7 +1993,23 @@ routine
 	EXPECT_EQ("fyhc2", compiled.Group.OffDutySheet);
 	EXPECT_NE(string::npos, dumpCompiledGroup(compiled.Group).find("offduty fyhc2"));
 
-	// The property belongs to the guard role only.
+	// NPC-244: the guard chief is a giver (role giver) and carries it too.
+	const char *chief = R"KAI(npc offduty_chief
+  role giver
+  post wp_post
+  allow_free true
+  offduty fyhc2
+
+routine
+  08:00-16:00 work wp_post matis
+  16:00-17:00 eat wp_market citizens
+)KAI";
+	const SKaiCompileResult giver = compileScript(chief, "offdutygiver.kai");
+	ASSERT_TRUE(giver.ok()) << compileDiagnosticText(giver);
+	EXPECT_TRUE(giver.Group.HasOffDuty);
+	EXPECT_EQ("fyhc2", giver.Group.OffDutySheet);
+
+	// Other roles do not carry the guard outfit property.
 	const char *citizen = R"KAI(npc citizen
   sheet s
   offduty fyhc2
@@ -2003,7 +2019,7 @@ routine
 )KAI";
 	const SKaiCompileResult rejected = compileScript(citizen, "offdutycitizen.kai");
 	EXPECT_FALSE(rejected.ok());
-	EXPECT_NE(string::npos, compileDiagnosticText(rejected).find("'offduty' requires role 'guard'"));
+	EXPECT_NE(string::npos, compileDiagnosticText(rejected).find("'offduty' requires role 'guard' or 'giver'"));
 
 	// A value is required, like the other npc properties.
 	const SParseResult bad = parseScript("npc offduty_guard\n  role guard\n  offduty\n", "offdutybad.kai");

@@ -30,6 +30,14 @@ namespace
 
 	// Resolved `swim` sheet names (NPC-213), same warning-once rule.
 	map<string, CSheetId> SwimSheets;
+
+	// NPC-244: script look names are bare look sheet names (`fyhc2`), but the
+	// sheet_id.bin keys carry the type suffix (`fyhc2.creature`). Resolving the
+	// bare name resolved to Unknown and silently disabled the outfit swap.
+	CSheetId resolveLookSheet(const string &name)
+	{
+		return CSheetId(name, "creature");
+	}
 }
 
 namespace KAI_OUTFIT
@@ -43,7 +51,7 @@ bool resolveOffDutySheet(const string &name, CSheetId &sheet)
 		sheet = it->second;
 		return sheet != CSheetId::Unknown;
 	}
-	const CSheetId resolved(name);
+	const CSheetId resolved = resolveLookSheet(name);
 	if (resolved == CSheetId::Unknown)
 		nlwarning("KAI outfit: offduty sheet '%s' is not a known sheet; outfit swap off for it",
 			name.c_str());
@@ -60,7 +68,7 @@ bool resolveSwimSheet(const string &name, CSheetId &sheet)
 		sheet = it->second;
 		return sheet != CSheetId::Unknown;
 	}
-	const CSheetId resolved(name);
+	const CSheetId resolved = resolveLookSheet(name);
 	if (resolved == CSheetId::Unknown)
 		nlwarning("KAI outfit: swim sheet '%s' is not a known sheet; swim outfit off for it",
 			name.c_str());

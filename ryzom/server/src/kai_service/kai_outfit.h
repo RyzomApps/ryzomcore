@@ -28,10 +28,11 @@
  * KAI guard duty outfit swaps (NPC-186)
  * ======================================
  *
- * A guard with an `offduty <look sheet>` property in its npc block wears its
- * armor look (the client look sheet of its spawn, the botsheet default when
- * the primitive sets none) on duty and the off-duty look in its free-time
- * routine slots. The swap is visual only: it writes the client look sheet
+ * A guard (or the guard chief, role giver) with an `offduty <look sheet>`
+ * property in its npc block wears its heavy armor look (the client look sheet
+ * of its spawn, the botsheet default when the primitive sets none) on duty and
+ * the light-armor off-duty look in its free-time routine slots. The swap is
+ * visual only: it writes the client look sheet
  * property through the mirror (CMirrors::initSheet), which the client takes
  * as an in-place entity look update. The server combat sheet lives in a
  * separate mirror property (DSPropertySHEET_SERVER, set by initSheetServer at
@@ -43,10 +44,11 @@
  * gate: the work slot is duty (watch, post or, for a registered patrol, the
  * route slots KAI_PATROL::isPatrolDutySlot matches), every other slot
  * (eat, chat, wander, look, sleep) is leisure, a slotless gap and any fight
- * are duty. The look data carries its own gear: the armor look sheets render
- * armor and helmet, the civilian look sheets render civilian clothes.
+ * are duty. The look data carries its own gear: the heavy armor look sheets
+ * render armor and helmet, the light-armor look sheets (the fyros `fyhc*` /
+ * `fyfc*` civil01 shape family) render the light armor without a helmet.
  *
- * The CVar and the look sheet resolution live in kai_outfit.cpp, the mirror
+ * The look sheet resolution lives in kai_outfit.cpp, the mirror
  * writes next to the meal outfit helper in kai_script_runtime.cpp; the gate
  * below is pure so the tests can pin the semantics.
  */
@@ -55,8 +57,8 @@ namespace KAI_OUTFIT
 	/// What a routine slot asks a guard to wear.
 	enum EKaiOutfit : uint8
 	{
-		KAI_OUTFIT_ARMOR = 0,    // the spawn look: armor and helmet
-		KAI_OUTFIT_LEISURE = 1   // the `offduty` look sheet: civilian clothes
+		KAI_OUTFIT_ARMOR = 0,    // the spawn look: heavy armor and helmet
+		KAI_OUTFIT_LEISURE = 1   // the `offduty` look sheet: light armor, no helmet
 	};
 
 	/// True when this slot is free time for a guard: every non-work activity.
@@ -94,12 +96,14 @@ namespace KAI_OUTFIT
 		return inWater || swimWaypoint;
 	}
 
-	/// Resolves one `offduty <look sheet>` name to its sheet id, warning once
-	/// per unknown name. Returns false for an unknown sheet.
+	/// Resolves one `offduty <look sheet>` name to its sheet id (a bare look
+	/// name resolves as a `.creature` sheet, NPC-244), warning once per
+	/// unknown name. Returns false for an unknown sheet.
 	bool resolveOffDutySheet(const std::string &name, NLMISC::CSheetId &sheet);
 
-	/// NPC-213: resolves one `swim <look sheet>` name to its sheet id,
-	/// warning once per unknown name. Returns false for an unknown sheet.
+	/// NPC-213: resolves one `swim <look sheet>` name to its sheet id (a bare
+	/// look name resolves as a `.creature` sheet, NPC-244), warning once per
+	/// unknown name. Returns false for an unknown sheet.
 	bool resolveSwimSheet(const std::string &name, NLMISC::CSheetId &sheet);
 }
 

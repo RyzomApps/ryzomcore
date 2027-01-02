@@ -888,8 +888,9 @@ namespace
 			if ((role == "giver" || role == "trainer") && !hasPost)
 				error(_File.Npc.Pos, "role '" + role + "' requires a 'post' property");
 			// NPC-186: an off-duty look sheet is a guard outfit property.
-			if (hasOffDuty && role != "guard")
-				error(_File.Npc.Pos, "'offduty' requires role 'guard'");
+			// NPC-244: the guard chief is a giver (role giver) and wears it too.
+			if (hasOffDuty && role != "guard" && role != "giver")
+				error(_File.Npc.Pos, "'offduty' requires role 'guard' or 'giver'");
 			if (hasSwim && role != "npc")
 				error(_File.Npc.Pos, "'swim' requires role 'npc'");
 		}

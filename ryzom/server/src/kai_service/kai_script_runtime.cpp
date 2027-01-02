@@ -4134,12 +4134,14 @@ void CKaiScriptRuntime::applyGuardOutfit(SBinding &binding, CGroupNpc *npc, bool
 	uint8 activity, bool forcedDuty)
 {
 	// NPC-186: duty outfit swap for a guard with an `offduty` look sheet.
+	// NPC-244: the guard chief is a rite giver (role giver) with a guard look,
+	// so givers may carry the property too.
 	// Only the mirror look is written, so a respawn or reload needs no reset:
 	// the spawn already writes the armor look (CBot::finalizeSpawn), and a
 	// slotless gap resolves to armor too.
 	if (npc == NULL)
 		return;
-	if (binding.Group.Role != "guard" || !binding.Group.HasOffDuty)
+	if ((binding.Group.Role != "guard" && binding.Group.Role != "giver") || !binding.Group.HasOffDuty)
 		return;
 	const KAI_OUTFIT::EKaiOutfit outfit = KAI_OUTFIT::outfitForSlot(activity, hasSlot, forcedDuty);
 	applyGuardGroupOutfit(npc, binding.Group.OffDutySheet, outfit);
