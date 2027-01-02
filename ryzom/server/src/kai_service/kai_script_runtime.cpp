@@ -151,18 +151,17 @@ CVariable<string> KaiSleepPose("kai", "KaiSleepPose",
 	"rest", 0, true);
 
 // Seconds before the same NPC speaks to the same player again after a click
-// interaction (player_target_npc / player_follow_npc). 0 = off. NPC-137:
-// default 15 matches the server config and keeps click speech from repeating
-// on every click.
+// interaction (player_target_npc / player_follow_npc). 0 = off. NPC-137,
+// restored by NPC-238: the quiet 300 s default; small values are test config.
 CVariable<uint32> KaiInteractionSpeechCooldownSeconds("kai", "KaiInteractionSpeechCooldownSeconds",
 	"KAI: seconds between click speech lines of one NPC for one player (0 = off).",
-	15, 0, true);
+	300, 0, true);
 
-// Percent chance a click interaction speaks at all (NPC-137). 100 = always,
-// 0 = never; the roll is skipped at 100.
+// Percent chance a click interaction speaks at all (NPC-137, restored by
+// NPC-238). 100 = always, 0 = never; the roll is skipped at 100.
 CVariable<uint32> KaiInteractionSpeechChance("kai", "KaiInteractionSpeechChance",
 	"KAI: percent chance a click interaction speaks, 0..100 (100 = always).",
-	100, 0, true);
+	40, 0, true);
 
 // Viewer attraction points (NPC-77): a fight at an NPC group starts one, and
 // the kaiAttract command can start one too.
