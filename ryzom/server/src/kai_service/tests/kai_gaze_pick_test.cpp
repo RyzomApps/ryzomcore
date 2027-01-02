@@ -81,9 +81,10 @@ TEST(KaiGazePick, PlayerGlanceHappensOnlyOnTheRoll)
 	npcs.push_back(candidate(fake(2), 3.0));
 	// The roll below the chance looks at the player.
 	ASSERT_EQ(pickTarget(players, npcs, policy(10, 100, false), 9, 0), fake(1));
-	// A roll at or above the chance looks at nothing, not at the NPC either.
-	ASSERT_EQ(pickTarget(players, npcs, policy(10, 100, false), 10, 0), (CAIEntityPhysical*)NULL);
-	ASSERT_EQ(pickTarget(players, npcs, policy(0, 100, false), 0, 0), (CAIEntityPhysical*)NULL);
+	// A roll at or above the chance does not look at the player. With the NPC
+	// roll missed too it looks at nothing at all.
+	ASSERT_EQ(pickTarget(players, npcs, policy(10, 0, false), 10, 0), (CAIEntityPhysical*)NULL);
+	ASSERT_EQ(pickTarget(players, npcs, policy(0, 0, false), 0, 0), (CAIEntityPhysical*)NULL);
 }
 
 TEST(KaiGazePick, NearestPlayerWins)
@@ -96,18 +97,24 @@ TEST(KaiGazePick, NearestPlayerWins)
 	ASSERT_EQ(pickTarget(players, npcs, policy(10, 100, false), 0, 0), fake(2));
 }
 
-TEST(KaiGazePick, NpcTargetOnlyWithoutPlayer)
+TEST(KaiGazePick, NpcGlanceWinsWhenPlayerRollMisses)
 {
 	std::vector<SGazeCandidate> players;
+	players.push_back(candidate(fake(1), 2.0));
 	std::vector<SGazeCandidate> npcs;
 	npcs.push_back(candidate(fake(4), 4.0));
 	npcs.push_back(candidate(fake(5), 1.5));
-	// No player in range: the nearest NPC is picked.
-	ASSERT_EQ(pickTarget(players, npcs, policy(10, 100, false), 0, 0), fake(5));
+	// A player is in range but the player roll misses: the nearest NPC wins.
+	ASSERT_EQ(pickTarget(players, npcs, policy(10, 6, false), 50, 5), fake(5));
 	// An NPC chance of 0 keeps the NPC looking at nothing.
-	ASSERT_EQ(pickTarget(players, npcs, policy(10, 0, false), 0, 0), (CAIEntityPhysical*)NULL);
+	ASSERT_EQ(pickTarget(players, npcs, policy(10, 0, false), 50, 0), (CAIEntityPhysical*)NULL);
+	// The NPC roll obeys the chance bounds like the player roll.
+	ASSERT_EQ(pickTarget(players, npcs, policy(10, 6, false), 50, 6), (CAIEntityPhysical*)NULL);
+	// No player in range: the NPC glance works the same way.
+	std::vector<SGazeCandidate> noPlayers;
+	ASSERT_EQ(pickTarget(noPlayers, npcs, policy(10, 6, false), 0, 5), fake(5));
 	// A candidate without an entity is not pickable.
 	std::vector<SGazeCandidate> broken;
 	broken.push_back(candidate(NULL, 1.0));
-	ASSERT_EQ(pickTarget(players, broken, policy(10, 100, false), 0, 0), (CAIEntityPhysical*)NULL);
+	ASSERT_EQ(pickTarget(noPlayers, broken, policy(10, 100, false), 0, 0), (CAIEntityPhysical*)NULL);
 }

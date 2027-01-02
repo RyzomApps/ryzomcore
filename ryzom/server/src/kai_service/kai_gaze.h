@@ -25,11 +25,14 @@ class CSpawnBotNpc;
  * ================
  *
  * Idle KAI NPCs occasionally turn to look at a nearby player, or at a nearby
- * NPC when no player is in range. The body heading is rotated and the visual
+ * NPC when the player roll misses. The body heading is rotated and the visual
  * target is set so the client head tracking follows the same target. A glance
  * is a chance event (NPC-239): per acquire the NPC rolls KaiGazePlayerChance,
  * and most scans look at nothing, so walking past a row of standing NPCs does
- * not turn every head. The glance is bounded: after KaiGazeHoldSeconds the
+ * not turn every head. An NPC-to-NPC glance rolls KaiGazeNpcChance and can win
+ * even while a player is in range; its radius is smaller and its hold shorter
+ * than the player glance, and the reacquire cooldown below breaks any
+ * lock-on chain (NPC-240). The glance is bounded: after KaiGazeHoldSeconds the
  * NPC returns to the heading it had before it started looking, even while the
  * player stays in range. When the target leaves, the NPC turns back too. While
  * an NPC is pacing or on a free-time wander slot, only the visual target
@@ -55,6 +58,11 @@ class CSpawnBotNpc;
  *                                  acquire (default 10, 0 = never)
  *   KaiGazeHoldSeconds             seconds a player glance is held before the
  *                                  NPC turns back (default 5, 0 = unbounded)
+ *   KaiGazeNpcChance               percent chance of an NPC-to-NPC glance per
+ *                                  acquire, checked when the player roll
+ *                                  missed (default 6, 0 = never)
+ *   KaiGazeNpcHoldSeconds          seconds an NPC-to-NPC glance is held
+ *                                  (default 3, 0 = unbounded)
  *   KaiGazeThinkIntervalTicks      ticks between target scans (10 = 1 s)
  *   KaiGazeTurnDegreesPerSecond    body turn rate toward the target, in
  *                                  degrees per game second over the real gap

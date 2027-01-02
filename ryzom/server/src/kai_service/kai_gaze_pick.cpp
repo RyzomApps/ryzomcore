@@ -59,14 +59,12 @@ CAIEntityPhysical *pickTarget(const std::vector<SGazeCandidate> &players,
 	if (policy.CoolingDown)
 		return NULL;
 	const SGazeCandidate *player = nearest(players);
-	if (player != NULL)
-	{
-		// A player is in range: the glance only happens on the chance roll.
-		if (chanceHits(playerRoll, policy.PlayerChancePercent))
-			return player->Entity;
-		return NULL;
-	}
 	const SGazeCandidate *npc = nearest(npcs);
+	if (player != NULL && chanceHits(playerRoll, policy.PlayerChancePercent))
+		return player->Entity;
+	// The player roll missed (or no player is in range): an NPC may win. The
+	// glance ends after its bounded hold, so two NPCs do not lock onto each
+	// other continuously (NPC-240).
 	if (npc == NULL || !chanceHits(npcRoll, policy.NpcChancePercent))
 		return NULL;
 	return npc->Entity;

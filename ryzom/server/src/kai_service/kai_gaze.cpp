@@ -44,13 +44,19 @@ CVariable<uint32> KaiGazePlayerRadius("kai", "KaiGazePlayerRadius",
 	6, 0, true);
 CVariable<uint32> KaiGazeNpcRadius("kai", "KaiGazeNpcRadius",
 	"KAI: look-at radius for other NPCs in metres (0 = off).",
-	6, 0, true);
+	4, 0, true);
 CVariable<uint32> KaiGazePlayerChance("kai", "KaiGazePlayerChance",
 	"KAI: percent chance (0..100) that a free NPC glances at a nearby player per acquire (default 10, 0 = never).",
 	10, 0, true);
 CVariable<uint32> KaiGazeHoldSeconds("kai", "KaiGazeHoldSeconds",
 	"KAI: seconds a player glance is held before the NPC turns back to its base heading (default 5, 0 = hold while the player stays in range).",
 	5, 0, true);
+CVariable<uint32> KaiGazeNpcChance("kai", "KaiGazeNpcChance",
+	"KAI: percent chance (0..100) that a free NPC glances at a nearby NPC per acquire, also when a player is in range but the player roll missed (default 6, 0 = never).",
+	6, 0, true);
+CVariable<uint32> KaiGazeNpcHoldSeconds("kai", "KaiGazeNpcHoldSeconds",
+	"KAI: seconds an NPC-to-NPC glance is held before the NPC turns back to its base heading (default 3, 0 = hold while the NPC stays in range).",
+	3, 0, true);
 CVariable<uint32> KaiGazeThinkIntervalTicks("kai", "KaiGazeThinkIntervalTicks",
 	"KAI: ticks between look-at target scans (10 ticks = 1 s).",
 	10, 1, true);
@@ -335,10 +341,10 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 			if (state.HasTarget)
 				current = CAIS::instance().getEntityPhysical(state.TargetRow);
 			// NPC-239: the player gaze is a chance event, not a standing rule.
-			// The NPC target chance is NPC-240's tunable and stays 100 here.
+			// NPC-240: an NPC glance can win when the player roll misses.
 			KAI_GAZE_PICK::SGazePolicy policy;
 			policy.PlayerChancePercent = KaiGazePlayerChance.get();
-			policy.NpcChancePercent = 100;
+			policy.NpcChancePercent = KaiGazeNpcChance.get();
 			CAIEntityPhysical *chosen = findTarget(bot, vision, current, playerRadius, npcRadius,
 				policy, CAIS::rand32(100), CAIS::rand32(100));
 			if (chosen != NULL)
@@ -353,10 +359,13 @@ void updateNpc(CSpawnBotNpc &bot, bool playerControlled)
 					state.TargetRow = chosen->dataSetRow();
 					state.HasTarget = true;
 					state.Returning = false;
-					// The bounded hold belongs to the player glance (NPC-239);
-					// an NPC gaze keeps its target while it stays in reach.
+					// The glance holds for a bounded time and then turns back,
+					// so neither a player stare nor an NPC-to-NPC lock-on
+					// lasts (NPC-239, NPC-240).
 					const bool targetIsPlayer = dynamic_cast<CBotPlayer*>(chosen) != NULL;
-					const uint32 holdSeconds = targetIsPlayer ? KaiGazeHoldSeconds.get() : 0;
+					const uint32 holdSeconds = targetIsPlayer
+						? KaiGazeHoldSeconds.get()
+						: KaiGazeNpcHoldSeconds.get();
 					const uint64 holdTicks = (uint64)holdSeconds * KAI_GAZE::KAI_GAZE_TICKS_PER_SECOND;
 					state.HoldUntilTick = holdTicks > 0
 						? (uint32)std::min<uint64>((uint64)now + holdTicks, 0xFFFFFFFFu)

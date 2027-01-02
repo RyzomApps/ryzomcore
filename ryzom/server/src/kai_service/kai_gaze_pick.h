@@ -36,10 +36,12 @@ class CAIEntityPhysical;
  * Rules:
  *   - While the NPC is cooling down (the reacquire cooldown after the last
  *     glance ended) nothing is acquired at all.
- *   - A player is looked at only when the player chance roll hits. The nearest
+ *   - A player is looked at when the player chance roll hits. The nearest
  *     in-range player wins.
- *   - Nothing is picked when the roll misses: walking past a row of standing
- *     NPCs does not turn every head (NPC-239).
+ *   - When the player roll misses (or no player is in range), the NPC roll is
+ *     checked: a nearby NPC can win (NPC-240). Rolls are independent.
+ *   - Nothing is picked when both rolls miss: walking past a row of standing
+ *     NPCs does not turn every head (NPC-239, NPC-240).
  *   - A chance of 0 never hits, 100 always hits. Rolls are 0..99.
  */
 
