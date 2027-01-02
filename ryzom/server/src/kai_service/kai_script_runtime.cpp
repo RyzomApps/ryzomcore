@@ -2694,7 +2694,7 @@ void CKaiScriptRuntime::updateFightAwareness(CAIInstance &instance, uint64 nowTi
 			CSmartPtr<CAIPlace const> attackerPlace(NULL);
 			const char *attackerSource = NULL;
 			if (resolveVictimAttacker(sourceNpc, attacker, attackerPlace, attackerSource, nowTick)
-				&& !attacker.isNULL() && CMirrors::getEntityId(attacker).getType() == RYZOMID::player)
+				&& !attacker.isNull() && CMirrors::getEntityId(attacker).getType() == RYZOMID::player)
 			{
 				const uint32 playerId = (uint32)attacker.getIndex();
 				// NPC-248: a new episode of the same player cancels his pending regret
