@@ -30,6 +30,7 @@
 #include "nel/misc/string_mapper.h"
 
 #include <gtest/gtest.h>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -3642,6 +3643,163 @@ TEST(KaiWaypoints, ExistingThreeFieldTableLoadsAsBefore)
 	EXPECT_TRUE(waypoints["wp_a"].ZoneId == NULL);
 	EXPECT_TRUE(waypoints["wp_b"].ZoneId == NULL);
 	EXPECT_EQ((size_t)2, result.OutsideZoneNames.size());
+	EXPECT_EQ(0.0, waypoints["wp_a"].MinRadius);
+	EXPECT_EQ(0.0, waypoints["wp_a"].MaxRadius);
+}
+
+TEST(KaiWaypoints, ArrivalRadiiColumnsBehindTheZone)
+{
+	// NPC-237: the min and max arrival radius follow the zone. A row without a
+	// zone writes an empty zone column and puts the radii in the 5th/6th field;
+	// a swim row keeps the flag in front of them.
+	const string text = "wp_plain;1;2\n"
+		"wp_fire;16662;-24704;;2;4\n"
+		"wp_seat_1;16663;-24704;;0;0\n"
+		"wp_beach;16643;-24676;;swim;0;2\n"
+		"wp_counter;16665;-24701;dyron_plaza;;0.5;2\n";
+	map<string, KAI_RUNTIME::SWaypoint> waypoints;
+	vector<string> order;
+	const CTestWaypointZoneResolver resolver;
+	const KAI_RUNTIME::SWaypointParseResult result =
+		KAI_RUNTIME::parseWaypointTable("radii.txt", text, resolver, waypoints, order);
+	ASSERT_TRUE(result.Ok) << result.Error;
+	ASSERT_EQ((size_t)5, waypoints.size());
+
+	EXPECT_EQ(0.0, waypoints["wp_plain"].MinRadius);
+	EXPECT_EQ(0.0, waypoints["wp_plain"].MaxRadius);
+
+	EXPECT_EQ(2.0, waypoints["wp_fire"].MinRadius);
+	EXPECT_EQ(4.0, waypoints["wp_fire"].MaxRadius);
+	EXPECT_TRUE(waypoints["wp_fire"].ZoneName.empty());
+	EXPECT_TRUE(waypoints["wp_fire"].ZoneId == NULL);
+
+	EXPECT_EQ(0.0, waypoints["wp_seat_1"].MinRadius);
+	EXPECT_EQ(0.0, waypoints["wp_seat_1"].MaxRadius);
+
+	EXPECT_TRUE(waypoints["wp_beach"].SwimSite);
+	EXPECT_EQ(0.0, waypoints["wp_beach"].MinRadius);
+	EXPECT_EQ(2.0, waypoints["wp_beach"].MaxRadius);
+
+	EXPECT_EQ(0.5, waypoints["wp_counter"].MinRadius);
+	EXPECT_EQ(2.0, waypoints["wp_counter"].MaxRadius);
+	EXPECT_EQ(string("dyron_plaza"), waypoints["wp_counter"].ZoneName);
+}
+
+TEST(KaiWaypoints, BadArrivalRadiiRejectWholeFileWithPathAndLine)
+{
+	// NPC-237: a negative or unparsable radius and a min above the max are
+	// load errors, like the coordinates: the row is named with path:line.
+	const CTestWaypointZoneResolver resolver;
+	const char *const badTables[] = {
+		"a;1;2\nb;16662;-24704;;-1;4\n",		 // negative min
+		"a;1;2\nb;16662;-24704;;4;four\n",	 // unparsable max
+		"a;1;2\nb;16662;-24704;;6;4\n",		 // min above max
+		"a;1;2\nb;16662;-24704;;;4;6;9\n",	 // eight fields
+	};
+	const char *const expected[] = {
+		"invalid min arrival radius", "invalid max arrival radius",
+		"is above max", "expected 'name;x;y[;zone[;swim[;min[;max]]]]'",
+	};
+	for (uint32 i = 0; i < 4; ++i)
+	{
+		map<string, KAI_RUNTIME::SWaypoint> waypoints;
+		vector<string> order;
+		const KAI_RUNTIME::SWaypointParseResult result =
+			KAI_RUNTIME::parseWaypointTable("bad.txt", badTables[i], resolver, waypoints, order);
+		EXPECT_FALSE(result.Ok) << badTables[i];
+		EXPECT_EQ((size_t)0, waypoints.size()) << badTables[i];
+		EXPECT_EQ((size_t)0, order.size()) << badTables[i];
+		EXPECT_EQ((size_t)0, result.Error.find("bad.txt:2:")) << result.Error;
+		EXPECT_NE(string::npos, result.Error.find(expected[i])) << result.Error;
+	}
+}
+
+TEST(KaiWaypoints, ArrivalSpotFillsTheRingAndIsStablePerGroupAndDay)
+{
+	// NPC-237: a waypoint with a min radius sends the group to a circle that
+	// lies entirely inside the ring [min..max] around the waypoint. The ring
+	// spot is stable per (alias, Ryzom day, waypoint) and differs between
+	// groups and days, so a re-applied slot re-enters the same spot.
+	const CTestWaypointZoneResolver resolver;
+	map<string, KAI_RUNTIME::SWaypoint> waypoints;
+	vector<string> order;
+	const KAI_RUNTIME::SWaypointParseResult result = KAI_RUNTIME::parseWaypointTable(
+		"ring.txt", "wp_fire;16662;-24704;;2;4\nwp_plain;16662;-24700\nwp_wide;16666;-24700;;0;5\n",
+		resolver, waypoints, order);
+	ASSERT_TRUE(result.Ok) << result.Error;
+
+	// min 0, max 0: the move is unchanged (circle of the caller radius on
+	// the waypoint itself), which is what posts, sleep spots and seats need
+	const KAI_RUNTIME::SWaypoint &plain = waypoints["wp_plain"];
+	KAI_RUNTIME::SWaypoint spot;
+	double radius = 0.0;
+	KAI_RUNTIME::kaiWaypointArrivalSpot(plain, 1.0, 11, 3, spot, radius);
+	EXPECT_EQ(plain.X, spot.X);
+	EXPECT_EQ(plain.Y, spot.Y);
+	EXPECT_EQ(1.0, radius);
+
+	// min 0, max set: the circle keeps the waypoint as its centre
+	const KAI_RUNTIME::SWaypoint &wide = waypoints["wp_wide"];
+	KAI_RUNTIME::kaiWaypointArrivalSpot(wide, 1.0, 11, 3, spot, radius);
+	EXPECT_EQ(wide.X, spot.X);
+	EXPECT_EQ(wide.Y, spot.Y);
+	EXPECT_EQ(5.0, radius);
+
+	// min above 0: whole destination circle inside the ring, never inside min
+	const KAI_RUNTIME::SWaypoint &fire = waypoints["wp_fire"];
+	const uint32 aliases[] = {11, 12, 13, 4021, 90000};
+	const uint32 days[] = {1, 2, 7};
+	double minGap = 1e9, maxSpan = -1e9;
+	set<string> seenSpots;
+	for (uint32 a = 0; a < 5; ++a)
+	{
+		for (uint32 d = 0; d < 3; ++d)
+		{
+			KAI_RUNTIME::kaiWaypointArrivalSpot(fire, 1.0, aliases[a], days[d], spot, radius);
+			const double distance = std::hypot(spot.X - fire.X, spot.Y - fire.Y);
+			EXPECT_LE(distance - radius, 2.0 + 1e-9) << "arrival inside the min radius";
+			EXPECT_GE(distance + radius, 2.0 - 1e-9) << "the ring no longer reaches min";
+			EXPECT_LE(distance + radius, 4.0 + 1e-9) << "arrival beyond the max radius";
+			EXPECT_GT(radius, 0.0);
+			minGap = std::min(minGap, distance - radius);
+			maxSpan = std::max(maxSpan, distance + radius);
+			seenSpots.insert(NLMISC::toString((sint32)(spot.X * 100.0)) + ","
+				+ NLMISC::toString((sint32)(spot.Y * 100.0)));
+			// same alias and day, another call: the very same ring spot
+			KAI_RUNTIME::SWaypoint again;
+			double againRadius = 0.0;
+			KAI_RUNTIME::kaiWaypointArrivalSpot(fire, 1.0, aliases[a], days[d], again, againRadius);
+			EXPECT_EQ(spot.X, again.X);
+			EXPECT_EQ(spot.Y, again.Y);
+			EXPECT_EQ(radius, againRadius);
+		}
+	}
+	EXPECT_LE(2.0 - 1e-9, minGap);
+	EXPECT_GE(4.0 + 1e-9, maxSpan);
+	// groups and days spread over the ring instead of crowding one spot
+	EXPECT_GE(seenSpots.size(), (size_t)10);
+}
+
+TEST(KaiWaypoints, ArrivalSpotWithoutMaxUsesTheCallerRadiusOutsideTheMin)
+{
+	// NPC-237: a min radius without a max (a table row that leaves the max
+	// open) keeps the activity default radius as the ring width, so the ring
+	// is [min .. min + activity radius] and the move still has a circle to
+	// pick a spot in.
+	const CTestWaypointZoneResolver resolver;
+	map<string, KAI_RUNTIME::SWaypoint> waypoints;
+	vector<string> order;
+	const KAI_RUNTIME::SWaypointParseResult result =
+		KAI_RUNTIME::parseWaypointTable("open.txt", "wp_open;16662;-24704;;3\n", resolver, waypoints, order);
+	ASSERT_TRUE(result.Ok) << result.Error;
+
+	KAI_RUNTIME::SWaypoint spot;
+	double radius = 0.0;
+	KAI_RUNTIME::kaiWaypointArrivalSpot(waypoints["wp_open"], 1.0, 21, 4, spot, radius);
+	const double distance = std::hypot(spot.X - 16662.0, spot.Y + 24704.0);
+	EXPECT_LE(distance - radius, 3.0 + 1e-9);
+	EXPECT_LE(distance + radius, 4.0 + 1e-9);
+	EXPECT_GT(radius, 0.0);
 }
 
 // NPC-96 showcase: the shipped doc/showcase/keeper_day.kai (byte-identical

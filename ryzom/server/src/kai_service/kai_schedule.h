@@ -751,6 +751,12 @@ namespace KAI_SCHEDULE
 	/// separately from variant picks and optional-row rolls.
 	const uint16 KAI_HASH_STREAM_JOG = 0xFFF8;
 
+	/// Waypoint arrival-ring stream (NPC-237): the direction from a waypoint
+	/// with a min arrival radius to its ring spot. Keyed by (alias, ryzom
+	/// day, waypoint position), so one group re-enters its ring spot and
+	/// different groups at one waypoint pick different spots.
+	const uint16 KAI_HASH_STREAM_WAYPOINT_RING = 0xFFF7;
+
 	/// The 32-bit mix (splitmix finaliser) behind every day decision.
 	uint32 kaiDayHash(uint32 alias, uint32 ryzomDay, uint16 slotIndex, uint16 stream);
 

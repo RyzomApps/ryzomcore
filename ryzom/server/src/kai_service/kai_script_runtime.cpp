@@ -2953,6 +2953,10 @@ void CKaiScriptRuntime::triggerDanger(CAIInstance &instance, CGroup &source, uin
 					// is fine: moveGroupTo then walks straight to the spot.
 					target.ZoneName = "";
 					target.ZoneId = NULL;
+					// NPC-237: the clamp bounded the flee by distance, the
+					// refuge's arrival ring must not shift it further out
+					target.MinRadius = 0.0;
+					target.MaxRadius = 0.0;
 					CKaiInstanceWaypointZoneResolver resolver(&instance);
 					resolver.zoneForPosition(target.X, target.Y, target.ZoneName, target.ZoneId);
 				}
@@ -3974,7 +3978,22 @@ void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, dou
 	{
 		binding->HasRoadContinuation = false;
 		binding->RoadContinuationActive = false;
+		// NPC-237: any new move drops a pending arrival facing; only
+		// applyActivity sets it, so other moves keep their facings.
+		binding->HasArrivalFace = false;
 	}
+
+	// NPC-237: a waypoint with a min/max arrival radius (the optional radii
+	// columns of the table) sends the group to a hashed ring spot around it: no arrival
+	// lands nearer to the waypoint than MinRadius nor farther than
+	// MaxRadius. The spot is stable per (alias, Ryzom day, waypoint), so a
+	// re-applied slot returns the group to the same spot and different
+	// groups at one waypoint stand at different spots. Without ring
+	// columns the move is exactly as before.
+	SWaypoint arrival = spot;
+	double arrivalRadius = radiusMetres;
+	kaiWaypointArrivalSpot(spot, radiusMetres, group->getAlias(),
+		KAI_SCHEDULE::ryzomDayOfTick(currentRyzomTick()), arrival, arrivalRadius);
 
 	CNpcZone *startZone = zoneAtGroupPosition(instance, spawnGroup);
 	if (startZone == NULL && binding != NULL && instance != NULL)
@@ -3995,8 +4014,8 @@ void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, dou
 			new CGrpProfileDynFollowPath(spawnGroup, startZone, endZone, AITYPES::CPropertySet()));
 		binding->HasRoadContinuation = true;
 		binding->RoadContinuationActive = false;
-		binding->RoadTarget = spot;
-		binding->RoadRadius = radiusMetres;
+		binding->RoadTarget = arrival;
+		binding->RoadRadius = arrivalRadius;
 		binding->RoadHold = hold;
 		binding->RoadHoldTicks = holdTicks;
 		++_RoadCounters.Routed;
@@ -4014,7 +4033,7 @@ void CKaiScriptRuntime::moveGroupTo(CGroupNpc *group, const SWaypoint &spot, dou
 		KAI_STAT::CKaiStat::roadNoZone();
 	}
 
-	wanderGroupTo(spawnGroup, spot, radiusMetres, hold, holdTicks);
+	wanderGroupTo(spawnGroup, arrival, arrivalRadius, hold, holdTicks);
 }
 
 void CKaiScriptRuntime::applyGuardOutfit(SBinding &binding, CGroupNpc *npc, bool hasSlot,
@@ -4108,9 +4127,13 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 		SWaypoint target = *waypoint;
 		if (breakAway)
 		{
-			// a short step away from the post, KAI_ROLES break plan
+			// a short step away from the post, KAI_ROLES break plan; the
+			// offset spot is computed from the post itself, the post's
+			// arrival ring must not shift the group further (NPC-237)
 			target.X += 3.0;
 			target.Y += 3.0;
+			target.MinRadius = 0.0;
+			target.MaxRadius = 0.0;
 		}
 		// NPC-214: a sit slot that names a fire waypoint seats the group on
 		// that fire's seat ring instead of on the fire itself. One seat is
@@ -4133,8 +4156,14 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 					const SWaypoint *seat = findWaypoint(waypointName + "_seat_" + toString(seatNum));
 					if (seat != NULL)
 					{
+						// the seat row only carries the spot and its own arrival
+						// radii (0 in the shipped table: the seat geometry
+						// already places it around the fire, NPC-237); the target
+						// keeps the zone of the fire it belongs to
 						target.X = seat->X;
 						target.Y = seat->Y;
+						target.MinRadius = seat->MinRadius;
+						target.MaxRadius = seat->MaxRadius;
 						binding.HasSeat = true;
 						binding.SeatCellId = cellId;
 						binding.SeatNum = seatNum;
@@ -4151,6 +4180,10 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 						binding.GroupAlias, fx, fy);
 					target.X = fx;
 					target.Y = fy;
+					// NPC-237: the overflow spot is the deterministic
+					// placement around the fire, no further ring shift
+					target.MinRadius = 0.0;
+					target.MaxRadius = 0.0;
 					nlinfo("KAI seats: seat ring of fire '%s' is full, group '%s' (%u:%u) sits on the overflow spot",
 						waypointName.c_str(), group->getName().c_str(), binding.InstanceNumber, binding.GroupAlias);
 				}
@@ -4162,6 +4195,18 @@ bool CKaiScriptRuntime::applyActivity(SBinding &binding, CAIInstance &instance, 
 		const uint32 holdTicks = (uint32)std::min<uint64>((uint64)KaiHoldPositionWaitSeconds.get() * KAI_ATTRACTION::KAI_ATTRACTION_TICKS_PER_SECOND, 0xFFFFFFFFu);
 		const double radius = (row->Activity == KAI_SCHEDULE::KAI_ACT_WANDER) ? 8.0 : (hold ? 0.5 : 1.0);
 		moveGroupTo(group, target, radius, hold, holdTicks);
+		// NPC-237: sit and look rows turn to face the waypoint centre on
+		// arrival (table, bench, fire, POI). Seat-ring sitters keep the
+		// NPC-214 facing towards the fire; sleeping groups and break-away
+		// steps keep their existing behaviour.
+		const bool faceArrival = (row->Activity == KAI_SCHEDULE::KAI_ACT_LOOK)
+			|| (sit && row->Activity != KAI_SCHEDULE::KAI_ACT_SLEEP);
+		if (faceArrival && !breakAway && !binding.HasSeatFire)
+		{
+			binding.HasArrivalFace = true;
+			binding.ArrivalFaceX = waypoint->X;
+			binding.ArrivalFaceY = waypoint->Y;
+		}
 		if (waypointName == binding.Group.Post && !breakAway)
 			binding.BreakAway = false;
 	}
@@ -5043,6 +5088,19 @@ void CKaiScriptRuntime::dispatchStateEvent(CStateInstance *stateInstance, const 
 		const KAI_SCHEDULE::SKaiSlotRow *slotRow = binding.Controller.hasSlot() ? binding.Controller.slot().Row : NULL;
 		if (npc != NULL && slotRow != NULL && slotRow->Activity == KAI_SCHEDULE::KAI_ACT_EAT)
 			applyMealOutfit(npc, true);
+	}
+	// NPC-237: sit and look arrivals turn to the waypoint centre they were
+	// sent to; seat-ring sitters faced the fire in the block above. Only
+	// applyActivity sets this, so scene, guard post, watch, patrol and
+	// combat arrivals keep their forced facings.
+	if (arrival && binding.HasArrivalFace)
+	{
+		binding.HasArrivalFace = false;
+		CGroupNpc *faceNpc = dynamic_cast<CGroupNpc*>(group);
+		CSpawnBotNpc *faceBot = faceNpc != NULL
+			? dynamic_cast<CSpawnBotNpc*>(KAI_RUNTIME::firstLivingBot(faceNpc)) : NULL;
+		if (faceBot != NULL)
+			faceBot->setFacing(faceBot->pos().angleTo(CAIVector(binding.ArrivalFaceX, binding.ArrivalFaceY)));
 	}
 	if (arrival && binding.SceneId == 0 && binding.Group.HasSwim)
 	{
@@ -7313,6 +7371,10 @@ void CKaiScriptRuntime::handlePatrolPhase(SInstancePatrol &state, uint32 alias, 
 		if (phase == KAI_PATROL::KAI_PATROL_TRAVEL && pointIndex < binding->PatrolRoute.size())
 		{
 			SWaypoint target = binding->PatrolRoute[pointIndex];
+			// NPC-237: the route point is the formation anchor, the group
+			// places itself at its formation offset; no ring shift
+			target.MinRadius = 0.0;
+			target.MaxRadius = 0.0;
 			uint32 slot = 0;
 			uint32 count = 0;
 			patrolFormation(*binding, slot, count);

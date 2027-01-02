@@ -43,6 +43,7 @@
 #include "kai_run.h"
 #include "kai_speech_throttle.h"
 
+#include <cmath>
 #include <map>
 #include <memory>
 #include <string>
@@ -71,6 +72,16 @@ class CStateInstance;
  *
  *   name;x;y
  *   name;x;y;zone
+ *   name;x;y;zone;swim
+ *   name;x;y;zone;min;max
+ *   name;x;y;zone;swim;min;max
+ *
+ * The optional radii fields are the min and max arrival radius in metres
+ * (NPC-237): an arrival lands on a spot of the ring between min and max
+ * around the waypoint, never closer than min; min 0 puts no inner ring on the
+ * waypoint and max 0 keeps the default arrival radius of the activity. The
+ * radii follow the zone directly, the `swim` flag column only appears when a
+ * row uses it.
  *
  * `#` starts a comment, blank lines are ignored, coordinates use the same
  * world units as the primitive CPrimPoint points (metres). The optional
@@ -329,11 +340,17 @@ namespace KAI_RUNTIME
 		// a waypoint table row (`name;x;y;zone;swim`). Citizens with a `swim`
 		// property take their swim look on arrival here even on dry land.
 		bool SwimSite;
+		// NPC-237: arrival ring of the waypoint in metres (6th/7th table
+		// columns). A group reaches a spot of the ring [MinRadius..MaxRadius]
+		// around the waypoint, never inside MinRadius. MinRadius 0 = no inner
+		// ring; MaxRadius 0 = the default arrival radius of the activity.
+		double MinRadius;
+		double MaxRadius;
 
-		SWaypoint() : X(0.0), Y(0.0), ZoneId(NULL), SwimSite(false) {}
-		SWaypoint(double x, double y) : X(x), Y(y), ZoneId(NULL), SwimSite(false) {}
+		SWaypoint() : X(0.0), Y(0.0), ZoneId(NULL), SwimSite(false), MinRadius(0.0), MaxRadius(0.0) {}
+		SWaypoint(double x, double y) : X(x), Y(y), ZoneId(NULL), SwimSite(false), MinRadius(0.0), MaxRadius(0.0) {}
 		SWaypoint(double x, double y, const std::string &zoneName, NLMISC::TStringId zoneId)
-			: X(x), Y(y), ZoneName(zoneName), ZoneId(zoneId), SwimSite(false) {}
+			: X(x), Y(y), ZoneName(zoneName), ZoneId(zoneId), SwimSite(false), MinRadius(0.0), MaxRadius(0.0) {}
 	};
 
 	/// NPC-214: seat ring of one fire waypoint. Seats are the waypoints
@@ -370,10 +387,40 @@ namespace KAI_RUNTIME
 		SWaypointParseResult() : Ok(false) {}
 	};
 
-	/// Parse a KaiWaypointsFile table (`name;x;y[;zone]`). Explicit zone
-	/// names must resolve through the resolver or the whole file is rejected
-	/// with path:line; an empty zone is resolved from x;y and a point that
-	/// falls in no zone loads with ZoneId 0 (listed in OutsideZoneNames).
+	/// NPC-237: one arrival-radius column of the waypoint table. An empty
+	/// column means 0; the column must otherwise be a plain number. The
+	/// return value is false when the field is no number at all (the caller
+	/// reports it as an unknown flag), outNegative marks a number below 0.
+	inline bool kaiRadiusColumn(const std::string &field, bool &outNegative, double &outRadius)
+	{
+		if (field.empty())
+		{
+			outNegative = false;
+			outRadius = 0.0;
+			return true;
+		}
+		char *end = NULL;
+		const double value = strtod(field.c_str(), &end);
+		if (end == field.c_str() || *end != '\0')
+		{
+			outNegative = false;
+			outRadius = 0.0;
+			return false;
+		}
+		outNegative = value < 0.0;
+		outRadius = value;
+		return true;
+	}
+
+	/// Parse a KaiWaypointsFile table (`name;x;y[;zone[;swim[;min[;max]]]]`).
+	/// Explicit zone names must resolve through the resolver or the whole file
+	/// is rejected with path:line; an empty zone is resolved from x;y and a
+	/// point that falls in no zone loads with ZoneId 0 (listed in
+	/// OutsideZoneNames). The arrival radii (NPC-237) sit behind the zone: the
+	/// 5th field is the `swim` flag, or the min radius when it holds a number,
+	/// so a plain row writes its radii without an empty flag column. The max
+	/// follows the min. An empty radius means 0; a negative or unparsable
+	/// radius and a min above the max reject the row with path:line.
 	inline SWaypointParseResult parseWaypointTable(const std::string &path,
 		const std::string &text, const IKaiWaypointZoneResolver &resolver,
 		std::map<std::string, SWaypoint> &waypoints, std::vector<std::string> &order)
@@ -411,16 +458,34 @@ namespace KAI_RUNTIME
 					break;
 				fieldPos = sep + 1;
 			}
-			if (fields.size() < 3 || fields.size() > 5)
+			if (fields.size() < 3 || fields.size() > 7)
 			{
-				result.Error = path + ":" + NLMISC::toString((uint32)lineNumber) + ": expected 'name;x;y[;zone[;swim]]'";
+				result.Error = path + ":" + NLMISC::toString((uint32)lineNumber) + ": expected 'name;x;y[;zone[;swim[;min[;max]]]]'";
 				waypoints.clear();
 				order.clear();
 				return result;
 			}
-			if (fields.size() == 5 && fields[4] != "swim")
+			// NPC-237: which column starts the arrival radii. The 5th field is
+			// the `swim` flag, or the min radius when it holds a number, so a
+			// plain row needs no empty column for the flag; an empty 5th field
+			// with more fields behind it puts the radii in the 6th/7th.
+			bool swimFlag = false;
+			size_t radiusField = fields.size();
+			if (fields.size() >= 5)
 			{
-				result.Error = path + ":" + NLMISC::toString((uint32)lineNumber) + ": unknown waypoint flag '" + fields[4] + "' (only 'swim' is known)";
+				if (fields[4] == "swim")
+				{
+					swimFlag = true;
+					radiusField = 5;
+				}
+				else if (!fields[4].empty())
+					radiusField = 4;
+				else if (fields.size() >= 6)
+					radiusField = 5;
+			}
+			if (fields.size() > radiusField + 2)
+			{
+				result.Error = path + ":" + NLMISC::toString((uint32)lineNumber) + ": expected 'name;x;y[;zone[;swim[;min[;max]]]]'";
 				waypoints.clear();
 				order.clear();
 				return result;
@@ -444,8 +509,63 @@ namespace KAI_RUNTIME
 				order.clear();
 				return result;
 			}
+			// NPC-237: the min and max arrival radius. An empty column means 0
+			// (no inner ring, the default arrival radius of the activity); a
+			// 5th field that is neither `swim` nor a number is an unknown flag,
+			// a negative radius and a min above the max reject the row with
+			// path:line like the coordinates.
+			double minRadius = 0.0;
+			double maxRadius = 0.0;
+			if (radiusField < fields.size())
+			{
+				bool negative = false;
+				if (!kaiRadiusColumn(fields[radiusField], negative, minRadius))
+				{
+					// in the 5th field the column could still be a flag, behind
+					// the flag column it is a radius column for sure
+					result.Error = path + ":" + NLMISC::toString((uint32)lineNumber);
+					if (radiusField == 4)
+						result.Error += ": unknown waypoint flag '" + fields[radiusField] + "' (only 'swim' is known)";
+					else
+						result.Error += ": invalid min arrival radius for '" + name + "'";
+					waypoints.clear();
+					order.clear();
+					return result;
+				}
+				if (negative)
+				{
+					result.Error = path + ":" + NLMISC::toString((uint32)lineNumber)
+						+ ": invalid min arrival radius for '" + name + "'";
+					waypoints.clear();
+					order.clear();
+					return result;
+				}
+			}
+			if (radiusField + 1 < fields.size())
+			{
+				bool negative = false;
+				if (!kaiRadiusColumn(fields[radiusField + 1], negative, maxRadius) || negative)
+				{
+					result.Error = path + ":" + NLMISC::toString((uint32)lineNumber)
+						+ ": invalid max arrival radius for '" + name + "'";
+					waypoints.clear();
+					order.clear();
+					return result;
+				}
+			}
+			if (maxRadius > 0.0 && minRadius > maxRadius)
+			{
+				result.Error = path + ":" + NLMISC::toString((uint32)lineNumber)
+					+ ": min arrival radius " + fields[radiusField] + " is above max "
+					+ fields[radiusField + 1] + " for '" + name + "'";
+				waypoints.clear();
+				order.clear();
+				return result;
+			}
 			SWaypoint spot(x, y);
-			spot.SwimSite = (fields.size() == 5 && fields[4] == "swim");
+			spot.SwimSite = swimFlag;
+			spot.MinRadius = minRadius;
+			spot.MaxRadius = maxRadius;
 			const std::string zone = fields.size() >= 4 ? fields[3] : std::string();
 			if (!zone.empty())
 			{
@@ -478,6 +598,49 @@ namespace KAI_RUNTIME
 		}
 		result.Ok = true;
 		return result;
+	}
+
+	/// NPC-237: arrival spot of a waypoint with an arrival ring. Returns the
+	/// CNpcZonePlaceNoPrim destination (outSpot) and wander radius (outRadius)
+	/// that make every arrival fall inside [MinRadius..MaxRadius] metres of
+	/// the waypoint. MinRadius 0 and MaxRadius 0 keep the move unchanged (the
+	/// circle of callerRadius centred on the waypoint). MaxRadius alone shrinks
+	/// or widens that circle. With MinRadius above 0 the destination circle is
+	/// centred on a hashed direction of the waypoint at the ring middle, its
+	/// radius spans the ring, so no arrival lands inside MinRadius. The
+	/// direction is deterministic per (alias, Ryzom day, position): the same
+	/// group re-enters the same ring spot on a re-applied slot, another group
+	/// at the same waypoint stands at another spot of the ring.
+	inline void kaiWaypointArrivalSpot(const SWaypoint &spot, double callerRadius,
+		uint32 alias, uint32 ryzomDay, SWaypoint &outSpot, double &outRadius)
+	{
+		outSpot = spot;
+		outRadius = callerRadius;
+		const double minR = spot.MinRadius > 0.0 ? spot.MinRadius : 0.0;
+		double maxR = spot.MaxRadius > 0.0 ? spot.MaxRadius : 0.0;
+		if (minR <= 0.0)
+		{
+			if (maxR > 0.0)
+				outRadius = maxR;
+			return;
+		}
+		if (maxR <= minR)
+			maxR = minR + (callerRadius > 0.0 ? callerRadius : 1.0);
+		// position-mixed stream key: two groups at one waypoint share the key,
+		// different waypoints of one group get different ring directions
+		const uint32 ix = (uint32)(sint32)(spot.X * 8.0);
+		const uint32 iy = (uint32)(sint32)(spot.Y * 8.0);
+		uint32 key = ix * 0x9E3779B9u + iy;
+		key ^= key >> 15;
+		key *= 0x85EBCA6Bu;
+		key ^= key >> 13;
+		const uint16 streamKey = (uint16)(key >> 16) ^ (uint16)(key & 0xFFFFu);
+		const uint32 roll = KAI_SCHEDULE::kaiDayHash(alias, ryzomDay, streamKey,
+			KAI_SCHEDULE::KAI_HASH_STREAM_WAYPOINT_RING);
+		const double angle = (double)roll * (6.283185307179586 / 4294967296.0);
+		outSpot.X = spot.X + std::cos(angle) * (minR + maxR) * 0.5;
+		outSpot.Y = spot.Y + std::sin(angle) * (minR + maxR) * 0.5;
+		outRadius = (maxR - minR) * 0.5;
 	}
 
 	/// Routine posture of a KAI NPC (NPC-128). REST is the AFK sleep pose.
@@ -940,6 +1103,15 @@ namespace KAI_RUNTIME
 			bool HasSeatFire;
 			double SeatFireX;
 			double SeatFireY;
+			// NPC-237: sit and look moves face the waypoint centre on
+			// arrival. applyActivity sets the fields when it issues the
+			// move, the arrival event applies and clears them. moveGroupTo
+			// clears the flag on every other move, so scene, guard post,
+			// watch and patrol moves keep their forced facings; seat-ring
+			// sitters keep the NPC-214 facing towards the fire.
+			bool HasArrivalFace;
+			double ArrivalFaceX;
+			double ArrivalFaceY;
 			bool BreakAway;
 			uint32 BreakDay;
 			// NPC-116: last day/minute the break window check ran for this
@@ -1032,6 +1204,9 @@ namespace KAI_RUNTIME
 				, HasSeatFire(false)
 				, SeatFireX(0.0)
 				, SeatFireY(0.0)
+				, HasArrivalFace(false)
+				, ArrivalFaceX(0.0)
+				, ArrivalFaceY(0.0)
 				, BreakAway(false)
 				, BreakDay(0xFFFFFFFFu)
 				, BreakCheckDay(0xFFFFFFFFu)
